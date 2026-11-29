@@ -168,7 +168,7 @@ const parseArguments = (values: ReadonlyArray<string>): Arguments => {
       throw new Error(`Unknown option: ${argument}`)
     }
     const value = inline ?? values[index + 1]
-    if (value === undefined || (inline === undefined && isKnownOption(value))) {
+    if (value === undefined || (inline === undefined && (value === "--" || isKnownOption(value)))) {
       throw new Error(`${rawName} requires a value`)
     }
     const previous = options.get(name)
@@ -1084,7 +1084,7 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
     if (!Number.isInteger(interval) || interval < 1 || interval > 300)
       throw new Error("--interval must be a whole number from 1 to 300 seconds")
     if (process.stdout.isTTY !== true) {
-      print(await Effect.runPromise(relay.deviceOverview()))
+      printLine(await Effect.runPromise(relay.deviceOverview()))
       return
     }
     const controller = new AbortController()

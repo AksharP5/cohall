@@ -8,7 +8,8 @@ import {
   type Provider as ProviderName,
 } from "@cohall/protocol"
 import { Effect, Schema } from "effect"
-import { access, chmod, mkdir, readFile, realpath, rename, stat, writeFile } from "node:fs/promises"
+import { randomUUID } from "node:crypto"
+import { mkdir, open, readFile, realpath, rename, rm, stat } from "node:fs/promises"
 import { homedir, hostname, platform } from "node:os"
 import { dirname, isAbsolute, join, resolve } from "node:path"
 
@@ -113,9 +114,13 @@ export const normalizeRelayUrl = (input: string): string => {
   if (url.pathname !== "/" && url.pathname !== "") {
     throw new Error("Relay URL cannot include a path")
   }
-  url.pathname = "/"
-  return url.toString().replace(/\/$/, "")
+  return url.origin
 }
+
+export const isLoopback = (url: URL): boolean =>
+  url.hostname === "localhost" ||
+  url.hostname === "[::1]" ||
+  /^127(?:\.\d{1,3}){3}$/.test(url.hostname)
 
 export const parseWorkspaces = (
   workspaceList: string,
@@ -159,37 +164,43 @@ export const parseProviders = (input: string): ReadonlyArray<ProviderName> =>
 
 export const readStoredConfiguration = async (): Promise<StoredConfiguration | undefined> => {
   const path = configurationPath()
-  if (
-    !(await access(path)
-      .then(() => true)
-      .catch(() => false))
-  ) {
-    return undefined
-  }
-  if (platform() !== "win32") {
-    await chmod(path, 0o600)
-  }
+  const file = await open(path, "r").catch((cause: unknown) => {
+    if (cause instanceof Error && "code" in cause && cause.code === "ENOENT") return undefined
+    throw cause
+  })
+  if (file === undefined) return undefined
   try {
-    return Schema.decodeUnknownSync(ReadableConfiguration)(JSON.parse(await readFile(path, "utf8")))
+    if (!(await file.stat()).isFile()) throw new Error("Configuration must be a regular file")
+    if (platform() !== "win32") await file.chmod(0o600)
+    return Schema.decodeUnknownSync(ReadableConfiguration)(JSON.parse(await file.readFile("utf8")))
   } catch (cause) {
     throw new Error(`Invalid Cohall configuration at ${path}: ${String(cause)}`)
+  } finally {
+    await file.close()
   }
 }
 
-export const writeStoredConfiguration = async (
-  configuration: StoredConfiguration,
+export const writeStoredConfiguration = async (configuration: StoredConfiguration): Promise<void> =>
+  writePrivateConfigurationFile(configurationPath(), configuration)
+
+export const writePrivateConfigurationFile = async (
+  path: string,
+  value: unknown,
 ): Promise<void> => {
-  const path = configurationPath()
   const directory = dirname(path)
-  const temporary = `${path}.${process.pid}.tmp`
+  const temporary = join(directory, `.cohall-${randomUUID()}.tmp`)
   await mkdir(directory, { recursive: true, mode: 0o700 })
-  if (platform() !== "win32") {
-    await chmod(directory, 0o700)
-  }
-  await writeFile(temporary, `${JSON.stringify(configuration, null, 2)}\n`, { mode: 0o600 })
-  await rename(temporary, path)
-  if (platform() !== "win32") {
-    await chmod(path, 0o600)
+  const file = await open(temporary, "wx", 0o600)
+  try {
+    try {
+      await file.writeFile(`${JSON.stringify(value, null, 2)}\n`)
+      if (platform() !== "win32") await file.chmod(0o600)
+    } finally {
+      await file.close()
+    }
+    await rename(temporary, path)
+  } finally {
+    await rm(temporary, { force: true })
   }
 }
 
@@ -197,7 +208,11 @@ export const credentialsForRelay = (
   configuration: StoredConfiguration | undefined,
   relayUrl: string,
 ): { readonly clientToken?: string; readonly deviceToken?: string } => {
-  if (configuration?.relayUrl !== normalizeRelayUrl(relayUrl)) {
+  if (configuration === undefined) return {}
+  const target = normalizeRelayUrl(relayUrl)
+  try {
+    if (normalizeRelayUrl(configuration.relayUrl) !== target) return {}
+  } catch {
     return {}
   }
   return {
@@ -287,6 +302,19 @@ const storedOrDefaults = async (): Promise<StoredConfiguration> => {
   )
 }
 
+const ownerTokenForRelay = async (relayUrl: string): Promise<string | undefined> => {
+  const token =
+    process.env.COHALL_TOKEN ??
+    (isLoopback(new URL(relayUrl))
+      ? await readFile(join(relayDataDirectory(), "owner-token"), "utf8")
+          .then((value) => value.trim())
+          .catch(() => undefined)
+      : undefined)
+  if (token === undefined || token.length === 0) return undefined
+  assertOwnerToken(token)
+  return token
+}
+
 export const loadClientConfiguration = Effect.tryPromise({
   try: async () => {
     const stored = await storedOrDefaults()
@@ -295,10 +323,7 @@ export const loadClientConfiguration = Effect.tryPromise({
     const token =
       process.env.COHALL_CLIENT_TOKEN ??
       credentialsForRelay(stored, relayUrl).clientToken ??
-      (await Effect.runPromise(loadOwnerConfiguration).then(
-        (owner) => owner.token,
-        () => undefined,
-      ))
+      (await ownerTokenForRelay(relayUrl).catch(() => undefined))
     if (token === undefined) {
       throw new Error(
         `No client credential. Run cohall join with a pairing token on stdin, set COHALL_CLIENT_TOKEN, or run this command on the relay host.`,
@@ -324,20 +349,15 @@ export const loadClientConfiguration = Effect.tryPromise({
 export const loadOwnerConfiguration = Effect.tryPromise({
   try: async () => {
     const stored = await storedOrDefaults()
-    const ownerTokenPath = join(relayDataDirectory(), "owner-token")
-    const token =
-      process.env.COHALL_TOKEN ??
-      (await readFile(ownerTokenPath, "utf8")
-        .then((value) => value.trim())
-        .catch(() => undefined))
-    if (token === undefined || token.length === 0) {
+    const relayUrl = normalizeRelayUrl(process.env.COHALL_RELAY_URL ?? stored.relayUrl)
+    const token = await ownerTokenForRelay(relayUrl)
+    if (token === undefined) {
       throw new Error(
-        "No owner credential. Run this command on the relay host or set COHALL_TOKEN.",
+        "No owner credential. Use a loopback relay URL on the relay host or set COHALL_TOKEN.",
       )
     }
-    assertOwnerToken(token)
     return ClientConfiguration.make({
-      relayUrl: normalizeRelayUrl(process.env.COHALL_RELAY_URL ?? stored.relayUrl),
+      relayUrl,
       token,
     })
   },

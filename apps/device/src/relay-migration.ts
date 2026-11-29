@@ -29,6 +29,7 @@ import { isDeepStrictEqual } from "node:util"
 import { WebSocket } from "ws"
 import {
   StoredConfiguration,
+  isLoopback,
   normalizeRelayUrl,
   readStoredConfiguration,
   relayDataDirectory,
@@ -266,11 +267,6 @@ const websocketUrl = (relayUrl: string): string => {
   url.pathname = "/ws/device"
   return url.toString()
 }
-
-const isLoopback = (url: URL): boolean =>
-  url.hostname === "localhost" ||
-  url.hostname === "[::1]" ||
-  /^127(?:\.\d{1,3}){3}$/.test(url.hostname)
 
 const verifyClientCredential = async (relayUrl: string, token: string): Promise<void> => {
   await Effect.runPromise(RelayClient.make({ baseUrl: relayUrl, token }).devices())

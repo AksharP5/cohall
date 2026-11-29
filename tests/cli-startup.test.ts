@@ -38,6 +38,27 @@ registerHooks({
   }
 })
 
+it.each(["delegate", "send"])("treats help as a positional prompt for %s", async (command) => {
+  const directory = await mkdtemp(join(tmpdir(), "cohall-cli-prompt-"))
+  try {
+    const entrypoint = fileURLToPath(new URL("../bin/cohall.js", import.meta.url))
+    await expect(
+      execute(process.execPath, [entrypoint, command, "help"], {
+        env: {
+          PATH: process.env.PATH ?? "",
+          COHALL_CONFIG: join(directory, "absent.json"),
+          COHALL_DATA_DIR: join(directory, "empty-data"),
+        },
+      }),
+    ).rejects.toMatchObject({
+      code: 1,
+      stderr: expect.stringContaining("No client credential"),
+    })
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
+})
+
 it("prints version and help without loading runtime dependencies", async () => {
   const directory = await mkdtemp(join(tmpdir(), "cohall-startup-"))
   const packaged = fileURLToPath(new URL("../bin/", import.meta.url))

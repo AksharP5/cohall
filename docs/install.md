@@ -205,8 +205,8 @@ Configuration locations:
 - macOS: `~/Library/Application Support/Cohall/config.json`
 - Windows: `%APPDATA%\Cohall\config.json`
 
-Use `COHALL_CONFIG` to override the path. On Unix, Cohall enforces directory mode
-`0700` and file mode `0600`.
+Use `COHALL_CONFIG` to override the path. On Unix, Cohall creates missing
+configuration directories with mode `0700` and protects the file with mode `0600`.
 
 On Linux, `XDG_CONFIG_HOME` and `XDG_DATA_HOME` must be absolute paths. Empty or
 relative values use `~/.config` and `~/.local/share` instead. Relay data defaults

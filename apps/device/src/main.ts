@@ -14,9 +14,12 @@ const main = async (): Promise<void> => {
     return
   }
   const commandArguments = process.argv.slice(3)
+  const [firstArgument] = commandArguments
   if (
     commandArguments.length === 1 &&
-    ["--help", "-h", "help"].includes(commandArguments[0] ?? "")
+    (firstArgument === "--help" ||
+      firstArgument === "-h" ||
+      (firstArgument === "help" && command !== "delegate" && command !== "send"))
   ) {
     printHelp()
     return

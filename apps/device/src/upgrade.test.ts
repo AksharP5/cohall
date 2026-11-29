@@ -1,7 +1,7 @@
 import { chmod, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises"
 import { once } from "node:events"
 import { createServer } from "node:http"
-import { tmpdir } from "node:os"
+import { homedir, tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { execa } from "execa"
 import { afterEach, describe, expect, it, vi } from "vitest"
@@ -50,6 +50,12 @@ it("runs pnpm discovery independently of project dispatch, including Windows cmd
 
 const temporaryDirectory = async (): Promise<string> => {
   const path = await realpath(await mkdtemp(join(tmpdir(), "cohall-upgrade-")))
+  temporaryDirectories.push(path)
+  return path
+}
+
+const trustedTemporaryDirectory = async (): Promise<string> => {
+  const path = await mkdtemp(join(await realpath(homedir()), ".cohall-upgrade-"))
   temporaryDirectories.push(path)
   return path
 }
@@ -731,11 +737,13 @@ describe("package installation", () => {
   it.skipIf(process.platform === "win32")(
     "skips directories when resolving trusted executables",
     async () => {
-      const root = await mkdtemp(join(process.cwd(), ".cohall-upgrade-directory-"))
-      temporaryDirectories.push(root)
+      const root = await trustedTemporaryDirectory()
       const first = join(root, "first")
       const second = join(root, "second")
-      await Promise.all([mkdir(join(first, "npm"), { recursive: true }), mkdir(second)])
+      await Promise.all([
+        mkdir(join(first, "npm"), { recursive: true }),
+        mkdir(second, { mode: 0o700 }),
+      ])
       await writeFile(join(second, "npm"), "#!/bin/sh\nexit 0\n", { mode: 0o755 })
       vi.stubEnv("PATH", `${first}:${second}`)
       await expect(trustedExecutable("npm")).resolves.toBe(join(second, "npm"))
@@ -970,8 +978,7 @@ describe("package installation", () => {
   it.skipIf(process.platform === "win32")(
     "preserves a selected manager symlink while validating both path ancestries",
     async () => {
-      const root = await mkdtemp(join(process.cwd(), ".cohall-manager-path-"))
-      temporaryDirectories.push(root)
+      const root = await trustedTemporaryDirectory()
       const safe = join(root, "safe")
       const unsafe = join(root, "unsafe")
       await mkdir(safe, { mode: 0o700 })
@@ -998,8 +1005,7 @@ describe("package installation", () => {
   it.skipIf(process.platform === "win32")(
     "uses a trusted PATH candidate when an earlier installation is unsafe",
     async () => {
-      const root = await mkdtemp(join(process.cwd(), ".cohall-upgrade-path-"))
-      temporaryDirectories.push(root)
+      const root = await trustedTemporaryDirectory()
       const unsafe = join(root, "unsafe")
       const safe = join(root, "safe")
       for (const directory of [unsafe, safe]) {

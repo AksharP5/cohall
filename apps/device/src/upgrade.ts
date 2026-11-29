@@ -1,21 +1,10 @@
 import { Schema } from "effect"
 import { execa } from "execa"
 import { constants } from "node:fs"
-import {
-  access,
-  chmod,
-  mkdir,
-  readFile,
-  readdir,
-  realpath,
-  rename,
-  rm,
-  stat,
-  writeFile,
-} from "node:fs/promises"
+import { access, readFile, readdir, realpath, rm, stat } from "node:fs/promises"
 import { delimiter, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path"
 import { platform as operatingSystem } from "node:os"
-import { configurationPath } from "./config.ts"
+import { configurationPath, writePrivateConfigurationFile } from "./config.ts"
 
 const packageName = "@akshar5/cohall"
 const minimumBunLookupVersion = "1.2.15"
@@ -844,16 +833,8 @@ const readReceipt = async (path: string): Promise<RestartReceipt | undefined> =>
     .then((decoded) => (decoded._tag === "Some" ? decoded.value : undefined))
     .catch(() => undefined)
 
-const writeReceipt = async (path: string, value: RestartReceipt): Promise<void> => {
-  const directory = dirname(path)
-  const temporary = `${path}.${process.pid}.tmp`
-  await mkdir(directory, { recursive: true, mode: 0o700 })
-  if (operatingSystem() !== "win32") {
-    await chmod(directory, 0o700)
-  }
-  await writeFile(temporary, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 })
-  await rename(temporary, path)
-}
+const writeReceipt = (path: string, value: RestartReceipt): Promise<void> =>
+  writePrivateConfigurationFile(path, value)
 
 const installedVersion = async (entrypoint: string): Promise<string> => {
   const canonicalEntrypoint = await realpath(entrypoint)
