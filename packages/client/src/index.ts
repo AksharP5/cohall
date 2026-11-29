@@ -156,7 +156,12 @@ const jsonBody = async (
     bytes.set(chunk, offset)
     offset += chunk.byteLength
   }
-  const text = new TextDecoder().decode(bytes)
+  let text: string
+  try {
+    text = new TextDecoder("utf-8", { fatal: true }).decode(bytes)
+  } catch {
+    throw new RelayDecodeError({ operation, message: "Relay returned invalid UTF-8" })
+  }
   try {
     return JSON.parse(text) as unknown
   } catch (cause) {

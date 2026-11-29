@@ -47,29 +47,32 @@ it("reads explicit local files within the size bound", async () => {
   }
 })
 
-it("bounds input bytes when the file grows after its size check", async () => {
-  const directory = await mkdtemp(join(tmpdir(), "cohall-growing-input-"))
-  const path = join(directory, "input.bin")
-  await writeFile(path, Buffer.alloc(1_024))
-  const prototype = await fileHandlePrototype(path)
-  const originalStat = prototype.stat
-  const stat = vi.spyOn(prototype, "stat").mockImplementation(async function (this: FileHandle) {
-    const metadata = await originalStat.call(this)
-    await truncate(path, 8 * 1024 * 1024)
-    return metadata
-  })
-  const readFileSpy = vi.spyOn(prototype, "readFile").mockImplementation(async () => {
-    throw new Error("Unbounded file read")
-  })
-  try {
-    await expect(readInputAttachments([path])).rejects.toThrow("changed size while reading")
-    expect(readFileSpy).not.toHaveBeenCalled()
-  } finally {
-    stat.mockRestore()
-    readFileSpy.mockRestore()
-    await rm(directory, { recursive: true, force: true })
-  }
-})
+it.each([512, 8 * 1024 * 1024])(
+  "rejects an input resized to %s bytes after its size check",
+  async (size) => {
+    const directory = await mkdtemp(join(tmpdir(), "cohall-growing-input-"))
+    const path = join(directory, "input.bin")
+    await writeFile(path, Buffer.alloc(1_024))
+    const prototype = await fileHandlePrototype(path)
+    const originalStat = prototype.stat
+    const stat = vi.spyOn(prototype, "stat").mockImplementation(async function (this: FileHandle) {
+      const metadata = await originalStat.call(this)
+      await truncate(path, size)
+      return metadata
+    })
+    const readFileSpy = vi.spyOn(prototype, "readFile").mockImplementation(async () => {
+      throw new Error("Unbounded file read")
+    })
+    try {
+      await expect(readInputAttachments([path])).rejects.toThrow("changed size while reading")
+      expect(readFileSpy).not.toHaveBeenCalled()
+    } finally {
+      stat.mockRestore()
+      readFileSpy.mockRestore()
+      await rm(directory, { recursive: true, force: true })
+    }
+  },
+)
 
 it("reads all bytes when an input read returns short chunks", async () => {
   const directory = await mkdtemp(join(tmpdir(), "cohall-short-input-"))
