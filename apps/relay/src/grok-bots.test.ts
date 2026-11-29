@@ -114,16 +114,18 @@ it("runs bot and local CLI tasks in separate slots while upgrades wait for every
         "owner",
       ),
     )
-    expect((await Effect.runPromise(store.assignTask(botTask.id))).status).toBe("assigned")
+    expect((await Effect.runPromise(store.assignTask(botTask.id))).work.status).toBe("assigned")
     await Effect.runPromise(store.acceptTask(botTask.id, device.id))
-    expect((await Effect.runPromise(store.assignTask(botFollowup.id))).status).toBe("queued")
-    expect((await Effect.runPromise(store.assignTask(scoutTask.id))).status).toBe("assigned")
+    expect((await Effect.runPromise(store.assignTask(botFollowup.id))).work.status).toBe("queued")
+    expect((await Effect.runPromise(store.assignTask(scoutTask.id))).work.status).toBe("assigned")
 
     const [operation] = await Effect.runPromise(
       store.createUpgradeOperations({ target: "latest", restart: true }),
     )
     if (operation === undefined) throw new Error("Expected device upgrade")
-    expect((await Effect.runPromise(store.assignOperation(operation.id))).status).toBe("queued")
+    expect((await Effect.runPromise(store.assignOperation(operation.id))).work.status).toBe(
+      "queued",
+    )
     const child = await Effect.runPromise(
       store.createDelegation(
         {
@@ -136,7 +138,7 @@ it("runs bot and local CLI tasks in separate slots while upgrades wait for every
         "owner",
       ),
     )
-    expect((await Effect.runPromise(store.assignTask(child.id))).status).toBe("assigned")
+    expect((await Effect.runPromise(store.assignTask(child.id))).work.status).toBe("assigned")
     expect(child.parentTaskId).toBe(botTask.id)
     const otherCli = await Effect.runPromise(
       store.createDelegation(
@@ -145,21 +147,25 @@ it("runs bot and local CLI tasks in separate slots while upgrades wait for every
         "owner",
       ),
     )
-    expect((await Effect.runPromise(store.assignTask(otherCli.id))).status).toBe("queued")
+    expect((await Effect.runPromise(store.assignTask(otherCli.id))).work.status).toBe("queued")
     await Effect.runPromise(
       store.finishTask(botTask.id, device.id, "Bot answer", "reacher-session"),
     )
     await Effect.runPromise(
       store.finishTask(scoutTask.id, device.id, "Scout answer", "scout-session"),
     )
-    expect((await Effect.runPromise(store.assignOperation(operation.id))).status).toBe("queued")
+    expect((await Effect.runPromise(store.assignOperation(operation.id))).work.status).toBe(
+      "queued",
+    )
     await Effect.runPromise(store.finishTask(child.id, device.id, "Built", "codex-session"))
-    expect((await Effect.runPromise(store.assignOperation(operation.id))).status).toBe("assigned")
-    expect((await Effect.runPromise(store.assignTask(botFollowup.id))).status).toBe("queued")
-    expect((await Effect.runPromise(store.assignTask(otherCli.id))).status).toBe("queued")
+    expect((await Effect.runPromise(store.assignOperation(operation.id))).work.status).toBe(
+      "assigned",
+    )
+    expect((await Effect.runPromise(store.assignTask(botFollowup.id))).work.status).toBe("queued")
+    expect((await Effect.runPromise(store.assignTask(otherCli.id))).work.status).toBe("queued")
     await Effect.runPromise(store.finishOperation(operation.id, device.id, "Upgraded"))
-    expect((await Effect.runPromise(store.assignTask(botFollowup.id))).status).toBe("assigned")
-    expect((await Effect.runPromise(store.assignTask(otherCli.id))).status).toBe("assigned")
+    expect((await Effect.runPromise(store.assignTask(botFollowup.id))).work.status).toBe("assigned")
+    expect((await Effect.runPromise(store.assignTask(otherCli.id))).work.status).toBe("assigned")
     expect((await Effect.runPromise(store.getTask(botTask.id))).providerSessionId).toBeUndefined()
     expect(
       await Effect.runPromise(store.sessionFor(botTask.threadId, device.id, "grok-bot")),
@@ -286,10 +292,10 @@ it("preserves uncertain dispatch across restarts and migrates outstanding bot ta
     migrated = ManagedRuntime.make(RelayStore.layerFromDatabase(database))
     const restored = await migrated.runPromise(RelayStore.Service)
     await expect(Effect.runPromise(restored.requestCancellation(legacy.id))).rejects.toBeDefined()
-    const oldDispatch = await Effect.runPromise(restored.assignTask(legacy.id))
+    const oldDispatch = (await Effect.runPromise(restored.assignTask(legacy.id))).work
     expect(oldDispatch.runId).toBeUndefined()
     await Effect.runPromise(restored.requeueTasksFor(device.id))
-    expect((await Effect.runPromise(restored.assignTask(legacy.id))).runId).toBeUndefined()
+    expect((await Effect.runPromise(restored.assignTask(legacy.id))).work.runId).toBeUndefined()
     await Effect.runPromise(restored.finishTask(legacy.id, device.id, "Original callback"))
     const fresh = await Effect.runPromise(
       restored.createDelegation({ prompt: "New queued work", botId: scout.id }, device.id, "owner"),
@@ -301,7 +307,7 @@ it("preserves uncertain dispatch across restarts and migrates outstanding bot ta
     const dispatched = await Effect.runPromise(
       restored.createDelegation({ prompt: "Lost acceptance", botId: scout.id }, device.id, "owner"),
     )
-    expect((await Effect.runPromise(restored.assignTask(dispatched.id))).runId).toBeUndefined()
+    expect((await Effect.runPromise(restored.assignTask(dispatched.id))).work.runId).toBeUndefined()
     Effect.runSync(restored.markTaskDispatched(dispatched.id))
     await migrated.dispose()
     restarted = ManagedRuntime.make(RelayStore.layerFromDatabase(database))
@@ -319,7 +325,9 @@ it("preserves uncertain dispatch across restarts and migrates outstanding bot ta
         }),
       ),
     )
-    expect((await Effect.runPromise(recovered.assignTask(dispatched.id))).runId).toBeUndefined()
+    expect(
+      (await Effect.runPromise(recovered.assignTask(dispatched.id))).work.runId,
+    ).toBeUndefined()
     const modern = await Effect.runPromise(
       recovered.createDelegation(
         { prompt: "New turn-aware work", botId: reacher.id },
@@ -327,7 +335,7 @@ it("preserves uncertain dispatch across restarts and migrates outstanding bot ta
         "owner",
       ),
     )
-    expect((await Effect.runPromise(recovered.assignTask(modern.id))).runId).toBeDefined()
+    expect((await Effect.runPromise(recovered.assignTask(modern.id))).work.runId).toBeDefined()
   } finally {
     await original.dispose()
     await migrated?.dispose()

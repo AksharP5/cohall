@@ -574,10 +574,17 @@ export const TaskTrace = Schema.Struct({
 }).check(Schema.makeFilter(validBotTarget), Schema.makeFilter(validClarificationState))
 export interface TaskTrace extends Schema.Schema.Type<typeof TaskTrace> {}
 
+export const ThreadRootTask = Schema.Struct({
+  provider: Task.fields.provider,
+  botId: Task.fields.botId,
+  targetDeviceId: Task.fields.targetDeviceId,
+})
+
 export const ThreadContext = Schema.Struct({
   thread: Thread,
   messages: boundedArray(Message, 20),
   tasks: boundedArray(Task, 20),
+  latestRootTask: Schema.optionalKey(ThreadRootTask),
   truncated: Schema.Boolean,
 })
 export interface ThreadContext extends Schema.Schema.Type<typeof ThreadContext> {}

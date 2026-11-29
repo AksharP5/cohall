@@ -43,7 +43,7 @@ it("settles replayed terminal replies after history pruning while retaining devi
       const task = await Effect.runPromise(
         store.createDelegation({ prompt: "Complete before pruning" }, device.id, "owner"),
       )
-      const assigned = await Effect.runPromise(store.assignTask(task.id))
+      const { work: assigned } = await Effect.runPromise(store.assignTask(task.id))
       await Effect.runPromise(store.acceptTask(task.id, device.id, assigned.runId))
       return Effect.runPromise(
         store.finishTask(task.id, device.id, "Done", undefined, undefined, assigned.runId),

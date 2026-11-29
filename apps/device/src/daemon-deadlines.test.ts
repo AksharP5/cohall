@@ -100,7 +100,7 @@ it("stops a coding run at its deadline while disconnected and replays its acknow
   }
 }, 8_000)
 
-it("stops a coding run soon after the device wakes past its deadline", async () => {
+it.each(["timer", "result"] as const)("cancels a late run at wake on %s", async (wake) => {
   vi.useFakeTimers({
     toFake: ["Date", "setTimeout", "clearTimeout", "setInterval", "clearInterval"],
   })
@@ -123,10 +123,12 @@ it("stops a coding run soon after the device wakes past its deadline", async () 
   })
   const controller = new AbortController()
   const started = Promise.withResolvers<void>()
+  const result = Promise.withResolvers<Providers.RunResult>()
+  const terminal = Promise.withResolvers<SocketEvent>()
   let stopped = false
   const provider = vi.spyOn(Providers, "run").mockImplementation(() =>
     Effect.sync(() => started.resolve()).pipe(
-      Effect.andThen(Effect.never),
+      Effect.andThen(Effect.promise(() => result.promise)),
       Effect.onInterrupt(() =>
         Effect.sync(() => {
           stopped = true
@@ -147,6 +149,7 @@ it("stops a coding run soon after the device wakes past its deadline", async () 
           }),
         )
       if (event._tag === "DeviceHello") socket.send(JSON.stringify({ _tag: "TaskAssigned", task }))
+      if (event._tag === "TaskCancelled" || event._tag === "TaskFinished") terminal.resolve(event)
     })
   })
   const daemon = Effect.runPromise(
@@ -165,9 +168,19 @@ it("stops a coding run soon after the device wakes past its deadline", async () 
     await started.promise
     // Timers pause while the host sleeps, but the wall clock keeps moving.
     vi.setSystemTime(Date.now() + 60 * 60_000)
-    await vi.advanceTimersByTimeAsync(15_000)
-    await vi.waitFor(() => expect(stopped).toBe(true))
+    if (wake === "timer") {
+      await vi.advanceTimersByTimeAsync(15_000)
+      await vi.waitFor(() => expect(stopped).toBe(true))
+    } else {
+      result.resolve({ result: "Finished after wake" })
+      expect(await terminal.promise).toEqual({
+        _tag: "TaskCancelled",
+        taskId: task.id,
+        runId: task.runId,
+      })
+    }
   } finally {
+    result.resolve({ result: "Finished" })
     controller.abort()
     await daemon
     for (const socket of server.clients) socket.terminate()

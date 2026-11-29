@@ -162,8 +162,9 @@ traces use `expiresAt`. Omit the field for work without a deadline.
 The deadline covers queueing, execution, and time awaiting clarification.
 Coding tasks delegated from it inherit the deadline unless they set an earlier
 one. Restarting or resuming a task keeps its original deadline. An expired task
-fails with `Task deadline exceeded`. Undispatched turns fail on the relay. Tasks
-that may have reached a worker stay `cancelling` until it confirms termination.
+fails with `Task deadline exceeded`. Turns that have not been dispatched or
+are paused for clarification fail on the relay. Turns that may still be running
+stay `cancelling` until the worker confirms termination.
 An offline worker acknowledges after reconnecting; its local timer stops active
 coding work even while disconnected. A manual cancellation requested before the
 deadline still finishes as `cancelled`.

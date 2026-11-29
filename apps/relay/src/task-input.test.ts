@@ -49,7 +49,7 @@ it.each(["running", "queued", "assigned"] as const)(
         store.createDelegation({ prompt: "Research", botId }, target.id, "owner"),
       )
       for (let index = 0; index < maxTaskClarifications; index += 1) {
-        const assigned = await Effect.runPromise(store.assignTask(task.id))
+        const assigned = (await Effect.runPromise(store.assignTask(task.id))).work
         if (assigned.runId === undefined) throw new Error("Missing Bot turn")
         await Effect.runPromise(store.acceptTask(task.id, target.id, assigned.runId))
         const input = Schema.decodeUnknownSync(RequestTaskInput)({
@@ -72,7 +72,7 @@ it.each(["running", "queued", "assigned"] as const)(
           ),
         )
       }
-      const assigned = await Effect.runPromise(store.assignTask(task.id))
+      const assigned = (await Effect.runPromise(store.assignTask(task.id))).work
       if (assigned.runId === undefined) throw new Error("Missing Bot turn")
       await Effect.runPromise(store.acceptTask(task.id, target.id, assigned.runId))
       const input = Schema.decodeUnknownSync(RequestTaskInput)({
@@ -102,7 +102,7 @@ it.each(["running", "queued", "assigned"] as const)(
         store.createDelegation({ prompt: "Next task", botId }, target.id, "owner"),
       )
       if (status !== "queued") {
-        expect((await Effect.runPromise(store.assignTask(followup.id))).status).toBe("queued")
+        expect((await Effect.runPromise(store.assignTask(followup.id))).work.status).toBe("queued")
       }
       const failed = await Effect.runPromise(store.pauseTaskForInput(task.id, target.id, input))
       expect(failed).toMatchObject({ status: "failed", error })
@@ -117,7 +117,7 @@ it.each(["running", "queued", "assigned"] as const)(
           errorPreview: error,
         }),
       )
-      expect((await Effect.runPromise(store.assignTask(followup.id))).status).toBe("assigned")
+      expect((await Effect.runPromise(store.assignTask(followup.id))).work.status).toBe("assigned")
     } finally {
       await runtime.dispose()
     }
@@ -140,7 +140,7 @@ it.each(["queued", "assigned"] as const)(
       const task = await Effect.runPromise(
         store.createDelegation({ prompt: "Research", botId }, target.id, "owner"),
       )
-      const assigned = await Effect.runPromise(store.assignTask(task.id))
+      const assigned = (await Effect.runPromise(store.assignTask(task.id))).work
       if (assigned.runId === undefined) throw new Error("Missing Bot turn")
       const running = await Effect.runPromise(store.acceptTask(task.id, target.id, assigned.runId))
       await Effect.runPromise(store.requeueTasksFor(target.id))
@@ -209,7 +209,7 @@ it.each(["failed", "cancelled"] as const)(
       const task = await Effect.runPromise(
         store.createDelegation({ prompt: "Build" }, target.id, "owner"),
       )
-      const assigned = await Effect.runPromise(store.assignTask(task.id))
+      const assigned = (await Effect.runPromise(store.assignTask(task.id))).work
       const runId = assigned.runId
       if (runId === undefined) throw new Error("Missing turn")
       await Effect.runPromise(store.acceptTask(task.id, target.id, runId))
@@ -263,7 +263,7 @@ it("cancels a resumed Bot turn that has not been dispatched", async () => {
     const task = await Effect.runPromise(
       store.createDelegation({ prompt: "Research", botId }, target.id, "owner"),
     )
-    const assigned = await Effect.runPromise(store.assignTask(task.id))
+    const assigned = (await Effect.runPromise(store.assignTask(task.id))).work
     const runId = assigned.runId
     if (runId === undefined) throw new Error("Missing turn")
     await Effect.runPromise(store.markTaskDispatched(task.id))
@@ -311,7 +311,7 @@ it.each([
       const task = await Effect.runPromise(
         store.createDelegation({ prompt: "Build" }, target.id, "owner"),
       )
-      const assigned = await Effect.runPromise(store.assignTask(task.id))
+      const assigned = (await Effect.runPromise(store.assignTask(task.id))).work
       const runId = assigned.runId
       if (runId === undefined) throw new Error("Missing turn")
       await Effect.runPromise(store.acceptTask(task.id, target.id, runId))
@@ -328,7 +328,7 @@ it.each([
       const interrupted = await Effect.runPromise(store.getTask(task.id))
       expect(interrupted).toMatchObject({ status: "queued", runId, clarifications: [question] })
       if (status === "assigned") {
-        expect(await Effect.runPromise(store.assignTask(task.id))).toMatchObject({
+        expect((await Effect.runPromise(store.assignTask(task.id))).work).toMatchObject({
           status,
           runId,
         })
@@ -373,7 +373,7 @@ it.each([
         ),
       )
       expect(answered.providerSessionId).toBe("late-session")
-      expect((await Effect.runPromise(restored.assignTask(task.id))).providerSessionId).toBe(
+      expect((await Effect.runPromise(restored.assignTask(task.id))).work.providerSessionId).toBe(
         "late-session",
       )
     } finally {
@@ -401,7 +401,7 @@ it("pauses, frees the worker, and resumes only the current question for its requ
     const task = await Effect.runPromise(
       store.createDelegation({ prompt: "Ship the change" }, target.id, sender),
     )
-    const assigned = await Effect.runPromise(store.assignTask(task.id))
+    const assigned = (await Effect.runPromise(store.assignTask(task.id))).work
     const runId = assigned.runId
     if (runId === undefined) throw new Error("Missing worker turn")
     await Effect.runPromise(store.acceptTask(task.id, target.id, runId))
@@ -449,7 +449,7 @@ it("pauses, frees the worker, and resumes only the current question for its requ
     const another = await Effect.runPromise(
       store.createDelegation({ prompt: "Other work" }, target.id, other),
     )
-    expect((await Effect.runPromise(store.assignTask(another.id))).status).toBe("assigned")
+    expect((await Effect.runPromise(store.assignTask(another.id))).work.status).toBe("assigned")
     await Effect.runPromise(store.finishTask(another.id, target.id, "Done"))
     await expect(
       Effect.runPromise(store.answerTaskInput(task.id, other, answer)),
@@ -486,7 +486,7 @@ it("pauses, frees the worker, and resumes only the current question for its requ
       (await Effect.runPromise(store.finishTask(task.id, target.id, "Unidentified old result")))
         .status,
     ).toBe("queued")
-    const next = await Effect.runPromise(store.assignTask(task.id))
+    const next = (await Effect.runPromise(store.assignTask(task.id))).work
     await Effect.runPromise(store.acceptTask(task.id, target.id, next.runId))
     const finished = await Effect.runPromise(
       store.finishTask(task.id, target.id, "Shipped", "provider-session", undefined, next.runId),
@@ -513,7 +513,7 @@ it("preserves an interrupted questioning turn across disconnect and restart unti
     const task = await Effect.runPromise(
       store.createDelegation({ prompt: "Build" }, target.id, "owner"),
     )
-    const assigned = await Effect.runPromise(store.assignTask(task.id))
+    const assigned = (await Effect.runPromise(store.assignTask(task.id))).work
     if (assigned.runId === undefined) throw new Error("Missing turn")
     await Effect.runPromise(store.acceptTask(task.id, target.id, assigned.runId))
     const question = await Effect.runPromise(
@@ -549,7 +549,7 @@ it("preserves an interrupted questioning turn across disconnect and restart unti
         ),
       ),
     ).rejects.toMatchObject({ status: 409 })
-    expect(await Effect.runPromise(recovered.assignTask(task.id))).toMatchObject({
+    expect((await Effect.runPromise(recovered.assignTask(task.id))).work).toMatchObject({
       status: "assigned",
       runId: assigned.runId,
     })

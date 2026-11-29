@@ -570,8 +570,8 @@ export const runRelay = async (): Promise<void> => {
       }
     }
     if (!hub.hasDevice(task.targetDeviceId)) return task
-    const assigned = await Effect.runPromise(store.assignTask(task.id))
-    if (assigned.status !== "assigned") {
+    const { work: assigned, claimed } = Effect.runSync(store.assignTask(task.id))
+    if (!claimed || assigned.status !== "assigned") {
       if (assigned.status === "cancelling") sendCancellation(assigned)
       return assigned
     }
@@ -597,17 +597,13 @@ export const runRelay = async (): Promise<void> => {
     ) {
       return assigned
     }
-    return Effect.runPromise(store.rollbackAssignment(task.id))
+    return Effect.runSync(store.rollbackAssignment(task.id))
   }
 
   const dispatchOperation = async (operation: DeviceOperation): Promise<DeviceOperation> => {
-    const assigned = await run(
-      Effect.gen(function* () {
-        const store = yield* RelayStore.Service
-        return yield* store.assignOperation(operation.id)
-      }),
-    )
-    if (assigned.status !== "assigned") {
+    const store = await run(RelayStore.Service)
+    const { work: assigned, claimed } = Effect.runSync(store.assignOperation(operation.id))
+    if (!claimed || assigned.status !== "assigned") {
       return assigned
     }
     if (
@@ -618,12 +614,7 @@ export const runRelay = async (): Promise<void> => {
     ) {
       return assigned
     }
-    return run(
-      Effect.gen(function* () {
-        const store = yield* RelayStore.Service
-        return yield* store.rollbackOperation(operation.id)
-      }),
-    )
+    return Effect.runSync(store.rollbackOperation(operation.id))
   }
 
   const dispatchPendingOperations = async (deviceId: DeviceIdType): Promise<void> => {
@@ -997,6 +988,9 @@ export const runRelay = async (): Promise<void> => {
           operation.targetDeviceId,
           SocketEvent.make({ _tag: "OperationSettled", operationId: operation.id }),
         )
+        if (hub.hasDevice(operation.targetDeviceId)) {
+          yield* Effect.tryPromise(() => dispatchPending(operation.targetDeviceId))
+        }
         return json(operation)
       }
       const forgetDevice = url.pathname.match(/^\/api\/devices\/([^/]+)\/forget$/)

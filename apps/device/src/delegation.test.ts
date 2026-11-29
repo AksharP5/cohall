@@ -181,6 +181,22 @@ it("keeps waiting through a relay restart but stops on a rejected credential", a
   await expect(waitThrough(rejected)).rejects.toMatchObject({ status: 401 })
 })
 
+it("retries the first status lookup when a persisted task's relay is restarting", async () => {
+  const outage = new RelayRequestError({ operation: "getTask", status: 503, message: "Restarting" })
+  const responses = [Effect.fail(outage), Effect.succeed(task)]
+  const getTask = () => Effect.suspend(() => responses.shift() ?? Effect.die("Polled again"))
+  const completed = await Effect.runPromise(
+    Effect.gen(function* () {
+      const waiting = yield* waitForTask({ ...client(), getTask }, task.id, 5).pipe(
+        Effect.forkChild,
+      )
+      yield* TestClock.adjust("1 second")
+      return yield* Fiber.join(waiting)
+    }).pipe(Effect.provide(TestClock.layer())),
+  )
+  expect(completed).toEqual(task)
+})
+
 it("says the relay is unreachable when a wait times out during an outage", async () => {
   const outage = new RelayRequestError({ operation: "getTask", message: "fetch failed" })
   const relay = { ...client(), getTask: () => Effect.fail(outage) }
@@ -633,6 +649,59 @@ describe("bot delegation", () => {
       targetDeviceId: device.id,
       provider: "grok-bot",
       botId: "research-id",
+    })
+  })
+
+  it("keeps a follow-up addressed to its original bot ID when that ID becomes another bot's name", async () => {
+    const renamed = Device.make({
+      ...device,
+      bots: [{ id: BotId.make("other-bot"), name: "research-id" }],
+    })
+    const relay = client([renamed], [task])
+    await Effect.runPromise(
+      createDelegation(relay, configuration, { prompt: "Tell me more", threadId: task.threadId }),
+    )
+    expect(relay.createTask).toHaveBeenCalledExactlyOnceWith({
+      prompt: "Tell me more",
+      threadId: task.threadId,
+      targetDeviceId: device.id,
+      provider: "grok-bot",
+      botId: task.botId,
+    })
+  })
+
+  it("continues the latest bot when the root turn was trimmed from thread context", async () => {
+    const relay = client()
+    const { botId, ...codingTask } = task
+    const oldRoot = Task.make({ ...codingTask, provider: "codex" })
+    relay.threadContext.mockReturnValue(
+      relay.threadContext().pipe(
+        Effect.map((context) =>
+          ThreadContext.make({
+            ...context,
+            tasks: [oldRoot],
+            truncated: true,
+            latestRootTask: {
+              targetDeviceId: task.targetDeviceId,
+              provider: task.provider,
+              ...(botId === undefined ? {} : { botId }),
+            },
+          }),
+        ),
+      ),
+    )
+    expect(await Effect.runPromise(threadContext(relay, task.threadId))).not.toHaveProperty(
+      "latestRootTask",
+    )
+    await Effect.runPromise(
+      createDelegation(relay, configuration, { prompt: "Tell me more", threadId: task.threadId }),
+    )
+    expect(relay.createTask).toHaveBeenCalledExactlyOnceWith({
+      prompt: "Tell me more",
+      threadId: task.threadId,
+      targetDeviceId: device.id,
+      provider: "grok-bot",
+      botId: task.botId,
     })
   })
 

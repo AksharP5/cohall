@@ -495,6 +495,11 @@ const execute = (configuration: DeviceConfiguration, state: State, task: Task): 
 
   const done = Effect.runPromise(workflow, { signal: controller.signal })
     .then((result) => {
+      // A provider can finish before the timer callback runs when the host wakes from sleep.
+      if (task.expiresAt !== undefined && Date.parse(task.expiresAt) <= Date.now()) {
+        controller.abort()
+      }
+      controller.signal.throwIfAborted()
       let finished: TaskTerminalEvent
       if (result.question !== undefined) {
         if (!state.supportsClarification || task.runId === undefined)
@@ -817,6 +822,7 @@ const connect = (
                   catch: () => new DeviceConnectionError({ message: "Relay sent invalid JSON" }),
                 }).pipe(Effect.flatMap(decodeSocketEvent)),
               )
+              if (closed) return
               if (event._tag === "Connected") {
                 state.rejection = undefined
                 state.supportsAttachments = event.taskAttachments === true
@@ -872,6 +878,11 @@ const connect = (
               }
               if (event._tag === "OperationSettled") {
                 state.operationTerminal.delete(event.operationId)
+                rememberOperation(state, event.operationId)
+                const index = state.operationQueue.findIndex(
+                  (operation) => operation.id === event.operationId,
+                )
+                if (index !== -1) state.operationQueue.splice(index, 1)
                 return
               }
               if (event._tag === "Error") {

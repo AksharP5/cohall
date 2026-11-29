@@ -380,7 +380,7 @@ describe("device relay connection", () => {
                   )
                 }
                 if (event._tag === "DeviceHello") {
-                  const assigned = await Effect.runPromise(store.assignTask(task.id))
+                  const { work: assigned } = await Effect.runPromise(store.assignTask(task.id))
                   socket.send(JSON.stringify({ _tag: "TaskAssigned", task: assigned }))
                 }
                 if (event._tag === "TaskAccepted") {
@@ -495,7 +495,7 @@ describe("device relay connection", () => {
     const task = await Effect.runPromise(
       store.createDelegation({ prompt: "Ask before continuing" }, target.id, "owner"),
     )
-    const assigned = await Effect.runPromise(store.assignTask(task.id))
+    const { work: assigned } = await Effect.runPromise(store.assignTask(task.id))
     if (assigned.runId === undefined) throw new Error("Missing original turn")
     const sockets: Array<WebSocket> = []
     const cancelled = Promise.withResolvers<Task>()
@@ -1296,6 +1296,56 @@ describe("device relay connection", () => {
     expect(upgrade).not.toHaveBeenCalled()
     finish.get("bot-b-one")?.()
     await vi.waitFor(() => expect(upgrade).toHaveBeenCalledOnce())
+  })
+
+  it("skips an abandoned queued upgrade after the active upgrade exits", async () => {
+    const { server, relayUrl } = await startServer()
+    const firstUpgrade = Promise.withResolvers<UpgradeResult>()
+    const queued = Promise.withResolvers<void>()
+    const upgrade = vi
+      .spyOn(Upgrades, "upgrade")
+      .mockImplementationOnce(() => firstUpgrade.promise)
+      .mockRejectedValue(new Error("test upgrade"))
+    const operation = (requestedVersion: string) =>
+      DeviceOperation.make({
+        id: OperationId.make(crypto.randomUUID()),
+        kind: "upgrade",
+        status: "assigned",
+        targetDeviceId: DeviceId.make("11111111-1111-4111-8111-111111111111"),
+        requestedVersion,
+        restart: false,
+        createdAt: now(),
+        updatedAt: now(),
+      })
+    const active = operation("1.0.0")
+    const abandoned = operation("1.0.1")
+    const replacement = operation("1.0.2")
+    vi.spyOn(console, "error").mockImplementation((message) => {
+      if (message === "Relay error: Queue sent") queued.resolve()
+    })
+    server.once("connection", (socket) => {
+      socket.on("message", (message) => {
+        const event = Schema.decodeUnknownSync(SocketEvent)(JSON.parse(message.toString()))
+        const assign = (operation: DeviceOperation) =>
+          socket.send(JSON.stringify({ _tag: "OperationAssigned", operation }))
+        if (event._tag === "Authenticate")
+          socket.send(
+            JSON.stringify({ _tag: "Connected", serverVersion: "test", connectedAt: now() }),
+          )
+        if (event._tag === "DeviceHello") assign(active)
+        if (event._tag !== "OperationAccepted" || event.operationId !== active.id) return
+        assign(abandoned)
+        socket.send(JSON.stringify({ _tag: "OperationSettled", operationId: abandoned.id }))
+        assign(replacement)
+        socket.send(JSON.stringify({ _tag: "Error", code: "test", message: "Queue sent" }))
+      })
+    })
+    void run(relayUrl)
+    await queued.promise
+    expect(upgrade).toHaveBeenCalledOnce()
+    firstUpgrade.reject(new Error("active upgrade exited"))
+    await vi.waitFor(() => expect(upgrade).toHaveBeenCalledTimes(2))
+    expect(upgrade).toHaveBeenLastCalledWith(expect.objectContaining({ target: "1.0.2" }))
   })
 
   it("accepts a reconnect burst of distinct bots without closing the connection", async () => {

@@ -163,7 +163,7 @@ it("summarizes current work without transferring full rosters or including forgo
     const paused = await Effect.runPromise(
       store.createDelegation({ prompt: "Ask" }, device.id, "owner"),
     )
-    const assigned = await Effect.runPromise(store.assignTask(paused.id))
+    const assigned = (await Effect.runPromise(store.assignTask(paused.id))).work
     await Effect.runPromise(store.acceptTask(paused.id, device.id))
     if (assigned.runId === undefined) throw new Error("Expected an assigned turn")
     await Effect.runPromise(
@@ -466,7 +466,7 @@ it.each([
       const task = await Effect.runPromise(
         store.createDelegation({ prompt: "Working" }, device.id, "owner"),
       )
-      const assigned = await Effect.runPromise(store.assignTask(task.id))
+      const assigned = (await Effect.runPromise(store.assignTask(task.id))).work
       if (status === "running" || status === "legacy running")
         await Effect.runPromise(store.acceptTask(task.id, device.id, assigned.runId))
       if (status === "legacy assigned" || status === "legacy running")
@@ -490,7 +490,7 @@ it.each([
       }
       const interrupted = await Effect.runPromise(store.getTask(task.id))
       if (interruption === "reconnect") {
-        const reassigned = await Effect.runPromise(store.assignTask(task.id))
+        const reassigned = (await Effect.runPromise(store.assignTask(task.id))).work
         expect(reassigned.runId).toBe(interrupted.runId)
       }
       const cancelling = await Effect.runPromise(store.requestCancellation(task.id))
@@ -540,7 +540,7 @@ it.each(["disconnect", "restart"] as const)(
       const older = await Effect.runPromise(
         store.createDelegation({ prompt: "Ask before continuing" }, device.id, "owner"),
       )
-      const firstTurn = await Effect.runPromise(store.assignTask(older.id))
+      const firstTurn = (await Effect.runPromise(store.assignTask(older.id))).work
       if (firstTurn.runId === undefined) throw new Error("Missing questioning turn")
       await Effect.runPromise(store.acceptTask(older.id, device.id, firstTurn.runId))
       database
@@ -562,7 +562,7 @@ it.each(["disconnect", "restart"] as const)(
       const newer = await Effect.runPromise(
         store.createDelegation({ prompt: "Keep working" }, device.id, "owner"),
       )
-      const active = await Effect.runPromise(store.assignTask(newer.id))
+      const active = (await Effect.runPromise(store.assignTask(newer.id))).work
       if (active.runId === undefined) throw new Error("Missing active turn")
       await Effect.runPromise(store.acceptTask(newer.id, device.id, active.runId))
       const answered = await Effect.runPromise(
@@ -573,7 +573,7 @@ it.each(["disconnect", "restart"] as const)(
         ),
       )
       expect(answered.startedAt).toBe("2026-01-01T00:00:01.000Z")
-      expect((await Effect.runPromise(store.assignTask(older.id))).status).toBe("queued")
+      expect((await Effect.runPromise(store.assignTask(older.id))).work.status).toBe("queued")
       await Effect.runPromise(
         interruption === "restart" ? store.recover() : store.requeueTasksFor(device.id),
       )
@@ -770,14 +770,14 @@ it("assigns queued followups with the session completed before a restart", async
     const followup = await Effect.runPromise(
       store.createDelegation({ prompt: "Continue", threadId: first.threadId }, device.id, "owner"),
     )
-    expect((await Effect.runPromise(store.assignTask(followup.id))).status).toBe("queued")
+    expect((await Effect.runPromise(store.assignTask(followup.id))).work.status).toBe("queued")
     await Effect.runPromise(store.finishTask(first.id, device.id, "Answer", "completed-session"))
     await original.dispose()
 
     restored = ManagedRuntime.make(RelayStore.layer(databasePath))
     const recovered = await restored.runPromise(RelayStore.Service)
     await Effect.runPromise(recovered.recover())
-    expect(await Effect.runPromise(recovered.assignTask(followup.id))).toMatchObject({
+    expect((await Effect.runPromise(recovered.assignTask(followup.id))).work).toMatchObject({
       status: "assigned",
       providerSessionId: "completed-session",
     })
@@ -1137,8 +1137,15 @@ it("bounds outstanding work, serial assignment, and thread context", async () =>
         return yield* store.assignTask(second.id)
       }),
     )
-    expect(assigned.status).toBe("assigned")
-    expect(stillQueued.status).toBe("queued")
+    expect(assigned).toMatchObject({ claimed: true, work: { status: "assigned" } })
+    expect(stillQueued).toMatchObject({ claimed: false, work: { status: "queued" } })
+    const duplicate = await run(
+      Effect.gen(function* () {
+        const store = yield* RelayStore.Service
+        return yield* store.assignTask(first.id)
+      }),
+    )
+    expect(duplicate).toEqual({ claimed: false, work: assigned.work })
 
     const trace = await run(
       Effect.gen(function* () {
@@ -1172,6 +1179,51 @@ it("bounds outstanding work, serial assignment, and thread context", async () =>
   } finally {
     await runtime.dispose()
     await rm(directory, { recursive: true, force: true })
+  }
+})
+
+it("keeps the latest thread root's target when recent history trims the task", async () => {
+  const runtime = ManagedRuntime.make(RelayStore.layer(":memory:"))
+  try {
+    const store = await runtime.runPromise(RelayStore.Service)
+    const device = Device.make({
+      id: makeDeviceId(),
+      name: "thread-worker",
+      hostname: "localhost",
+      platform: "linux",
+      architecture: "x64",
+      status: "online",
+      providers: ["codex", "grok-bot"],
+      capabilities: [],
+      workspaces: [],
+      version,
+      lastSeenAt: now(),
+    })
+    await Effect.runPromise(store.upsertDevice(device))
+    const botId = BotId.make("research")
+    const root = await Effect.runPromise(
+      store.createDelegation({ botId, prompt: "\0".repeat(131_072) }, device.id, "owner"),
+    )
+    const expectedTarget = { targetDeviceId: device.id, provider: "grok-bot", botId }
+
+    const largeRoot = await Effect.runPromise(store.threadContext(root.threadId))
+    expect(largeRoot).toMatchObject({ latestRootTask: expectedTarget, truncated: true, tasks: [] })
+
+    for (let index = 0; index < 20; index += 1) {
+      await Effect.runPromise(
+        store.createDelegation(
+          { threadId: root.threadId, parentTaskId: root.id, prompt: `Child ${index}` },
+          device.id,
+          "owner",
+        ),
+      )
+    }
+    const manyChildren = await Effect.runPromise(store.threadContext(root.threadId))
+    expect(manyChildren.latestRootTask).toEqual(expectedTarget)
+    expect(manyChildren.tasks).toHaveLength(20)
+    expect(manyChildren.tasks.every((task) => task.parentTaskId === root.id)).toBe(true)
+  } finally {
+    await runtime.dispose()
   }
 })
 
@@ -1704,7 +1756,7 @@ it("summarizes retained work and runs typed upgrades across registered devices",
       run(
         Effect.gen(function* () {
           const store = yield* RelayStore.Service
-          return yield* store.assignOperation(laptopOperation.id)
+          return (yield* store.assignOperation(laptopOperation.id)).work
         }),
       ),
     ).resolves.toMatchObject({ status: "queued" })
@@ -1721,7 +1773,7 @@ it("summarizes retained work and runs typed upgrades across registered devices",
             serverId,
             '{"upgraded":true}',
           )
-          const replayed = yield* store.assignOperation(serverOperation.id)
+          const replayed = (yield* store.assignOperation(serverOperation.id)).work
           return { completed, replayed }
         }),
       ),
@@ -1837,7 +1889,7 @@ it("forgets a lost Grok Bot host that still held an uncancellable request", asyn
         "owner",
       ),
     )
-    const assigned = await Effect.runPromise(store.assignTask(task.id))
+    const assigned = (await Effect.runPromise(store.assignTask(task.id))).work
     await Effect.runPromise(store.markTaskDispatched(task.id))
     await Effect.runPromise(store.acceptTask(task.id, device.id, assigned.runId))
     await Effect.runPromise(store.markDeviceOffline(device.id))
@@ -1878,7 +1930,7 @@ it("settles cancellations only a forgotten worker could confirm", async () => {
     const task = await Effect.runPromise(
       store.createDelegation({ prompt: "Run the tests" }, device.id, "owner"),
     )
-    const assigned = await Effect.runPromise(store.assignTask(task.id))
+    const assigned = (await Effect.runPromise(store.assignTask(task.id))).work
     await Effect.runPromise(store.acceptTask(task.id, device.id, assigned.runId))
     await Effect.runPromise(store.markDeviceOffline(device.id))
     await Effect.runPromise(store.requeueTasksFor(device.id))
