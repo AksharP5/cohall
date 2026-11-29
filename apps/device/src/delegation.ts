@@ -23,7 +23,7 @@ import {
   type TaskTrace,
   type ThreadId as ThreadIdType,
 } from "@cohall/protocol"
-import { Effect, Schema } from "effect"
+import { Effect, Schedule, Schema } from "effect"
 import type { ClientConfiguration } from "./config.ts"
 
 export class DeviceSelectionError extends Schema.TaggedErrorClass<DeviceSelectionError>()(
@@ -260,7 +260,8 @@ export const createDelegation = Effect.fn("Cohall.createDelegation")(function* (
     configuration.mcpTaskId === undefined
   ) {
     const context = yield* client.threadContext(options.threadId)
-    const previous = context.tasks.findLast((task) => task.parentTaskId === undefined)
+    const previous =
+      context.latestRootTask ?? context.tasks.findLast((task) => task.parentTaskId === undefined)
     if (previous === undefined && context.truncated) {
       return yield* new DeviceSelectionError({
         message: "Earlier thread targets are no longer in the retained context; specify --target",
@@ -268,7 +269,8 @@ export const createDelegation = Effect.fn("Cohall.createDelegation")(function* (
       })
     }
     if (previous?.provider === "grok-bot" && previous.botId !== undefined) {
-      target = yield* selectTarget(devices, `@${previous.targetDeviceId}/${previous.botId}`)
+      // A saved Bot ID identifies a conversation. A different Bot may now have that name.
+      target = { deviceId: previous.targetDeviceId, botId: previous.botId }
     }
   }
   const botId = target?.botId
@@ -342,7 +344,11 @@ export const waitForTask = Effect.fn("Cohall.waitForTask")(function* (
   let unreachableSince: string | undefined
   // Known tasks survive relay restarts and proxy outages, so polls keep their last state.
   return yield* Effect.gen(function* () {
-    if (task === undefined) task = yield* client.getTask(id)
+    if (task === undefined) {
+      task = yield* client
+        .getTask(id)
+        .pipe(Effect.retry({ while: isRelayOutage, schedule: Schedule.spaced("1 second") }))
+    }
     while (!isTerminalTask(task) && task.status !== "needs_input") {
       yield* Effect.sleep("1 second")
       const known: Task = task
@@ -407,7 +413,7 @@ export const threadContext = Effect.fn("Cohall.threadContext")(function* (
   client: RelayClient,
   threadId: ThreadIdType,
 ) {
-  const context = yield* client.threadContext(threadId)
+  const { latestRootTask: _latestRootTask, ...context } = yield* client.threadContext(threadId)
   return {
     ...context,
     tasks: context.tasks.map(

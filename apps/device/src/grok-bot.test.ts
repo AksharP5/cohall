@@ -549,6 +549,25 @@ describe("Grok Bot gateway", () => {
     expect(fixture.calls.map((call) => call.method)).toEqual(["promptAcceptanceStatus"])
   })
 
+  it("receives a callback while the gateway's original send response is stalled", async () => {
+    const task = makeTask()
+    const sendClosed = Promise.withResolvers<void>()
+    const fixture = await gateway(async ({ method }, response) => {
+      if (method === "promptAcceptanceStatus") return { outcome: "not-found" }
+      if (method === "listAgents") return [bot]
+      replies.receipts.set(task.id, { result: "Finished before the HTTP acknowledgement" })
+      response.once("close", sendClosed.resolve)
+      await sendClosed.promise
+      return {}
+    })
+    const signal = AbortSignal.timeout(5_000)
+    await expect(runGrokBot(fixture.path, task, signal)).resolves.toEqual({
+      result: "Finished before the HTTP acknowledgement",
+    })
+    await sendClosed.promise
+    expect(fixture.calls.filter((call) => call.method === "sendPrompt")).toHaveLength(1)
+  })
+
   it("stops acceptance checks once accepted and still waits for the callback", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] })
     const task = makeTask()

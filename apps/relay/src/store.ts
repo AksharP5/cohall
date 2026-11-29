@@ -31,6 +31,7 @@ import {
   Timestamp,
   Thread,
   ThreadContext,
+  ThreadRootTask,
   UsageSummary,
   assertDeviceOperationSupport,
   makeAuthSessionId,
@@ -232,6 +233,11 @@ export interface TaskUpdate {
   readonly completedAt?: Timestamp
 }
 
+interface Assignment<A> {
+  readonly work: A
+  readonly claimed: boolean
+}
+
 export interface Interface {
   readonly recover: () => Effect.Effect<void, PersistenceError>
   readonly listDevices: () => Effect.Effect<ReadonlyArray<Device>, PersistenceError>
@@ -300,7 +306,7 @@ export interface Interface {
   readonly pendingTasksFor: (
     deviceId: DeviceId,
   ) => Effect.Effect<ReadonlyArray<Task>, PersistenceError>
-  readonly assignTask: (taskId: TaskId) => Effect.Effect<Task, PersistenceError>
+  readonly assignTask: (taskId: TaskId) => Effect.Effect<Assignment<Task>, PersistenceError>
   readonly markTaskDispatched: (taskId: TaskId) => Effect.Effect<void, PersistenceError>
   readonly rollbackAssignment: (taskId: TaskId) => Effect.Effect<Task, PersistenceError>
   readonly acceptTask: (
@@ -344,7 +350,7 @@ export interface Interface {
   ) => Effect.Effect<ReadonlyArray<DeviceOperation>, PersistenceError>
   readonly assignOperation: (
     operationId: OperationId,
-  ) => Effect.Effect<DeviceOperation, PersistenceError>
+  ) => Effect.Effect<Assignment<DeviceOperation>, PersistenceError>
   readonly rollbackOperation: (
     operationId: OperationId,
   ) => Effect.Effect<DeviceOperation, PersistenceError>
@@ -1315,10 +1321,10 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000): Interface => 
   ) {
     const current = yield* getOperation(operationId)
     if (current.status !== "queued") {
-      return current
+      return { work: current, claimed: false }
     }
     const timestamp = now()
-    yield* Effect.try({
+    const updated = yield* Effect.try({
       try: () =>
         db
           .query(
@@ -1337,7 +1343,7 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000): Interface => 
           .run(timestamp, operationId, current.targetDeviceId, current.targetDeviceId, operationId),
       catch: operationError("RelayStore.assignOperation"),
     })
-    return yield* getOperation(operationId)
+    return { work: yield* getOperation(operationId), claimed: updated.changes === 1 }
   })
 
   const acceptOperation = (operationId: OperationId, deviceId: DeviceId) =>
@@ -1790,7 +1796,7 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000): Interface => 
         }),
       )
     }
-    const [messageRows, taskRows] = yield* Effect.try({
+    const [messageRows, taskRows, latestRootRow] = yield* Effect.try({
       try: () =>
         [
           db
@@ -1809,6 +1815,13 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000): Interface => 
                ) ORDER BY created_at, sequence`,
             )
             .all(threadId),
+          db
+            .query<Pick<TaskRow, "target_device_id" | "provider" | "bot_id">, [string]>(
+              `SELECT target_device_id, provider, bot_id FROM tasks
+               WHERE thread_id = ? AND parent_task_id IS NULL
+               ORDER BY created_at DESC, rowid DESC LIMIT 1`,
+            )
+            .get(threadId),
         ] as const,
       catch: operationError("RelayStore.threadContext.items"),
     })
@@ -1819,10 +1832,19 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000): Interface => 
     ])
     const recentMessages = recentWithin(messages, 256 * 1024)
     const recentTasks = recentWithin(tasks, 768 * 1024)
+    const latestRootTask =
+      latestRootRow === null
+        ? undefined
+        : yield* decode("RelayStore.threadContext.latestRootTask", ThreadRootTask, {
+            targetDeviceId: latestRootRow.target_device_id,
+            provider: latestRootRow.provider,
+            ...(latestRootRow.bot_id === null ? {} : { botId: latestRootRow.bot_id }),
+          })
     return ThreadContext.make({
       thread,
       messages: recentMessages.items,
       tasks: recentTasks.items,
+      ...(latestRootTask === undefined ? {} : { latestRootTask }),
       truncated:
         messageRows.length > 20 ||
         taskRows.length > 20 ||
@@ -1917,17 +1939,18 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000): Interface => 
       ["cancelling", "completed", "failed", "cancelled"].includes(task.status)
     )
       return task
-    const neverDispatched =
-      task.status === "queued" && isUndispatchedTurn(task, yield* hasDispatchEvidence(task.id))
+    const stopped =
+      task.status === "needs_input" ||
+      (task.status === "queued" && isUndispatchedTurn(task, yield* hasDispatchEvidence(task.id)))
     return yield* transition(
       task.id,
       [task.status],
       {
-        status: neverDispatched ? "failed" : "cancelling",
+        status: stopped ? "failed" : "cancelling",
         error: taskDeadlineError,
-        ...(neverDispatched ? { completedAt: now() } : {}),
+        ...(stopped ? { completedAt: now() } : {}),
       },
-      { kind: neverDispatched ? "failed" : "cancelling", detail: taskDeadlineError },
+      { kind: stopped ? "failed" : "cancelling", detail: taskDeadlineError },
     )
   })
 
@@ -1950,10 +1973,10 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000): Interface => 
   const assignTask = Effect.fn("RelayStore.assignTask")(function* (taskId: TaskId) {
     const current = yield* getTask(taskId).pipe(Effect.flatMap(expireTask))
     if (current.status !== "queued") {
-      return current
+      return { work: current, claimed: false }
     }
     const timestamp = now()
-    yield* Effect.try({
+    const updated = yield* Effect.try({
       try: () =>
         db.transaction(() => {
           const result = db
@@ -2004,10 +2027,11 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000): Interface => 
               timestamp,
             )
           }
+          return result
         })(),
       catch: operationError("RelayStore.assignTask"),
     })
-    return yield* getTask(taskId)
+    return { work: yield* getTask(taskId), claimed: updated.changes === 1 }
   })
 
   const requireTarget = Effect.fn("RelayStore.requireTarget")(function* (
@@ -2462,12 +2486,18 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000): Interface => 
     }
     const timestamp = now()
     const neverDispatched = isUndispatchedTurn(current, dispatched)
-    return neverDispatched || (current.status === "needs_input" && current.provider === "grok-bot")
+    return neverDispatched || current.status === "needs_input"
       ? yield* transition(
           taskId,
           ["queued", "needs_input"],
           { status: "cancelled", completedAt: timestamp },
-          { kind: "cancelled", detail: "Client cancelled the task before dispatch" },
+          {
+            kind: "cancelled",
+            detail:
+              current.status === "needs_input"
+                ? "Client cancelled the task while it awaited clarification"
+                : "Client cancelled the task before dispatch",
+          },
         )
       : yield* transition(
           taskId,

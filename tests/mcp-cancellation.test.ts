@@ -18,7 +18,7 @@ import { join } from "node:path"
 import { expect, it, vi } from "vitest"
 
 const withRelay = async (
-  tool: "delegate" | "wait_task",
+  tool: "delegate" | "wait_task" | "task_status",
   test: (context: {
     readonly client: McpClient
     readonly task: Task
@@ -134,8 +134,8 @@ const withRelay = async (
   }
 }
 
-it.each(["delegate", "wait_task"] as const)(
-  "interrupts %s polling when its MCP caller cancels, preserving the completion inbox",
+it.each(["delegate", "wait_task", "task_status"] as const)(
+  "interrupts %s when its MCP caller cancels, preserving the completion inbox",
   async (tool) => {
     await withRelay(tool, async ({ client, task, poll, complete, acknowledged, cancellations }) => {
       const controller = new AbortController()
@@ -145,7 +145,9 @@ it.each(["delegate", "wait_task"] as const)(
           arguments:
             tool === "delegate"
               ? { target: "@cancel-worker", prompt: task.prompt, timeout_seconds: 5 }
-              : { task_id: task.id, timeout_seconds: 5 },
+              : tool === "wait_task"
+                ? { task_id: task.id, timeout_seconds: 5 }
+                : { task_id: task.id },
         },
         undefined,
         { signal: controller.signal },

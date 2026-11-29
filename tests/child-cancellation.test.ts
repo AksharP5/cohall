@@ -40,7 +40,7 @@ it("stops delegated child work when its parent task is cancelled", async () => {
     const parent = await Effect.runPromise(
       store.createDelegation({ prompt: "Parent" }, parentWorker.id, "owner"),
     )
-    const assigned = await Effect.runPromise(store.assignTask(parent.id))
+    const { work: assigned } = await Effect.runPromise(store.assignTask(parent.id))
     await Effect.runPromise(store.acceptTask(parent.id, parentWorker.id, assigned.runId))
     const child = await Effect.runPromise(
       store.createDelegation(

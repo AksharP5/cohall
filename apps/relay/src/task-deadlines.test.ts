@@ -54,7 +54,7 @@ it.each(["assigned", "running"] as const)(
           "owner",
         ),
       )
-      const assigned = await Effect.runPromise(store.assignTask(task.id))
+      const assigned = (await Effect.runPromise(store.assignTask(task.id))).work
       if (status === "running")
         await Effect.runPromise(store.acceptTask(task.id, target.id, assigned.runId))
       database.query("UPDATE tasks SET run_id = NULL WHERE id = ?").run(task.id)
@@ -93,7 +93,7 @@ it("preserves deadlines through clarification and restart, expires queued work, 
     const resumed = await Effect.runPromise(
       store.createDelegation({ prompt: "Work", expiresAt }, target.id, "owner"),
     )
-    const assigned = await Effect.runPromise(store.assignTask(resumed.id))
+    const assigned = (await Effect.runPromise(store.assignTask(resumed.id))).work
     const runId = assigned.runId
     if (runId === undefined) throw new Error("Missing run")
     await Effect.runPromise(store.acceptTask(resumed.id, target.id, runId))
@@ -115,7 +115,7 @@ it("preserves deadlines through clarification and restart, expires queued work, 
       ),
     )
     expect(answered.expiresAt).toBe(expiresAt)
-    const resumedAssignment = await Effect.runPromise(store.assignTask(resumed.id))
+    const resumedAssignment = (await Effect.runPromise(store.assignTask(resumed.id))).work
     expect(resumedAssignment.status).toBe("assigned")
     await Effect.runPromise(store.requeueTasksFor(target.id))
     const queued = await Effect.runPromise(
@@ -124,7 +124,7 @@ it("preserves deadlines through clarification and restart, expires queued work, 
     const manual = await Effect.runPromise(
       store.createDelegation({ prompt: "Cancel manually", expiresAt }, target.id, "owner"),
     )
-    const manualAssigned = await Effect.runPromise(store.assignTask(manual.id))
+    const manualAssigned = (await Effect.runPromise(store.assignTask(manual.id))).work
     await Effect.runPromise(store.requestCancellation(manual.id))
     await runtime.dispose()
     runtime = ManagedRuntime.make(RelayStore.layer(database))
@@ -220,7 +220,7 @@ it.each(["queued", "running"] as const)(
         ),
       )
       const assigned =
-        status === "running" ? await Effect.runPromise(store.assignTask(task.id)) : task
+        status === "running" ? (await Effect.runPromise(store.assignTask(task.id))).work : task
       if (status === "running")
         await Effect.runPromise(store.acceptTask(task.id, target.id, assigned.runId))
       vi.setSystemTime("2030-01-01T00:00:01.001Z")
@@ -256,7 +256,7 @@ it("records a worker's own deadline stop as a deadline failure when its clock ru
         "owner",
       ),
     )
-    const assigned = await Effect.runPromise(store.assignTask(task.id))
+    const assigned = (await Effect.runPromise(store.assignTask(task.id))).work
     await Effect.runPromise(store.acceptTask(task.id, target.id, assigned.runId))
     // Nobody asked to cancel; the worker's deadline timer fired a second early by the relay's clock.
     vi.setSystemTime("2030-01-01T00:00:02.000Z")
