@@ -345,6 +345,27 @@ it.each([{ operation: "deviceOverview" }, { operation: "exchangePairing" }])(
   },
 )
 
+it("rejects malformed UTF-8 in JSON responses", async () => {
+  const payload = Buffer.from(JSON.stringify([pageDevice(1, "Label")]))
+  payload[payload.indexOf("Label")] = 0xff
+  const fetch = vi
+    .spyOn(globalThis, "fetch")
+    .mockImplementation(async (input) =>
+      new URL(String(input)).pathname === "/api/devices/page"
+        ? Response.json({ error: "Route not found" }, { status: 404 })
+        : new Response(payload),
+    )
+  try {
+    const client = make({ baseUrl: "http://relay.test", token: "test" })
+    await expect(Effect.runPromise(client.devices())).rejects.toMatchObject({
+      _tag: "RelayClient.DecodeError",
+      message: "Relay returned invalid UTF-8",
+    })
+  } finally {
+    fetch.mockRestore()
+  }
+})
+
 it.each([
   { status: 200, operation: "getTask" },
   { status: 503, operation: "getTask" },

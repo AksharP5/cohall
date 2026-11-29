@@ -52,7 +52,7 @@ export const readInputAttachments = async (
           )
         }
         const data = await readBoundedFile(handle, maxAttachmentBytes)
-        if (data.length < 1 || data.length > maxAttachmentBytes) {
+        if (data.length !== metadata.size) {
           throw new Error(`Attachment ${name} changed size while reading`)
         }
         return { name, data: data.toString("base64") }
@@ -152,7 +152,7 @@ const collectOutputs = async (directory: string): Promise<ReadonlyArray<InputAtt
         throw new Error(`Output ${name} must be a regular file of 1 to ${maxAttachmentBytes} bytes`)
       }
       const data = await readBoundedFile(handle, maxAttachmentBytes)
-      if (data.length < 1 || data.length > maxAttachmentBytes) {
+      if (data.length !== metadata.size) {
         throw new Error(`Output ${name} changed size while reading`)
       }
       files.push({ name, data: data.toString("base64") })

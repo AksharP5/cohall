@@ -300,6 +300,7 @@ export const AttachmentName = Schema.String.check(
   Schema.isMinLength(1),
   Schema.isMaxLength(128),
   Schema.makeFilter((name) =>
+    name.isWellFormed() &&
     name !== "." &&
     name !== ".." &&
     !/[<>:"/\\|?*]/.test(name) &&
@@ -308,7 +309,7 @@ export const AttachmentName = Schema.String.check(
     new TextEncoder().encode(name).byteLength <= 128 &&
     [...name].every((character) => character.charCodeAt(0) >= 32 && character.charCodeAt(0) !== 127)
       ? undefined
-      : "Use a file name without path separators or control characters",
+      : "Use a valid Unicode file name without path separators or control characters",
   ),
 )
 export type AttachmentName = typeof AttachmentName.Type
