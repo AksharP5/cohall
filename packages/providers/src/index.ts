@@ -385,8 +385,10 @@ const parseCodex = async (stdout: Readable, existingSession?: string): Promise<R
       const item = record(event.item)
       if (text(item?.type) === "agent_message") {
         const content = text(item?.text) ?? text(item?.content)
-        result = content ?? result
-        if (content !== undefined && content.length > 0) discardedEvent = false
+        if (content !== undefined && content.length > 0) {
+          result = content
+          discardedEvent = false
+        }
       }
     },
     () => {
@@ -404,6 +406,12 @@ const parseCodex = async (stdout: Readable, existingSession?: string): Promise<R
 
 const parseClaude = (stdout: string, existingSession?: string): RunResult => {
   const value = record(JSON.parse(stdout) as unknown)
+  if (value?.is_error === true) {
+    throw new ProviderRunError({
+      provider: "claude-code",
+      message: (claudeResultError(value) ?? "Claude Code reported an error").slice(0, 16_384),
+    })
+  }
   const result = text(value?.result) ?? text(value?.content)
   if (result === undefined) {
     throw new Error("Claude Code returned JSON without a result")
@@ -412,18 +420,22 @@ const parseClaude = (stdout: string, existingSession?: string): RunResult => {
   return { result, ...(sessionId === undefined ? {} : { sessionId }) }
 }
 
+const claudeResultError = (value: JsonRecord | undefined): string | undefined => {
+  const result = text(value?.result) ?? text(value?.content)
+  if (result?.trim()) return result
+  const errors = value?.errors
+  const detail = Array.isArray(errors)
+    ? errors
+        .map(text)
+        .filter((error) => error !== undefined)
+        .join("\n")
+    : text(errors)
+  return detail?.trim() ? detail : undefined
+}
+
 const claudeFailureMessage = (stdout: string): string | undefined => {
   try {
-    const value = record(JSON.parse(stdout) as unknown)
-    const result = text(value?.result) ?? text(value?.content)
-    if (result?.trim()) return result
-    const errors = value?.errors
-    return Array.isArray(errors)
-      ? errors
-          .map(text)
-          .filter((error) => error !== undefined)
-          .join("\n") || undefined
-      : text(errors)
+    return claudeResultError(record(JSON.parse(stdout) as unknown))
   } catch {
     return undefined
   }
@@ -904,6 +916,8 @@ export const run = (options: RunOptions): Effect.Effect<RunResult, ProviderError
             Effect.catchIf(
               (error) =>
                 error._tag === "CohallProvider.RunError" &&
+                // A structured turn failure can quote the same text after work has started.
+                error.exitCode !== undefined &&
                 missingSession[options.provider](error.message, sessionId),
               () => startOver,
             ),

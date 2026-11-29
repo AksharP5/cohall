@@ -58,6 +58,7 @@ it.skipIf(process.platform === "win32").each([
   ["claude-code", "not JSON", 1, "Not logged in.", "Not logged in."],
   ["claude-code", "{}", 0, "", "Claude Code returned JSON without a result"],
   ["claude-code", '{"is_error":true,"result":"Not logged in."}', 1, "", "Not logged in."],
+  ["claude-code", '{"is_error":true,"result":"Turn limit reached."}', 0, "", "Turn limit reached."],
   [
     "claude-code",
     '{"is_error":true,"result":"There is an issue with the selected model."}',
@@ -202,6 +203,25 @@ it.skipIf(process.platform === "win32")(
   },
 )
 
+it.skipIf(process.platform === "win32")(
+  "preserves the Codex answer when a later message is empty",
+  async () => {
+    const directory = await providerFixture(
+      "codex",
+      `
+    for (const text of ["Done.", ""]) {
+      console.log(JSON.stringify({ type: "item.completed", item: { type: "agent_message", text } }))
+    }
+  `,
+    )
+    await expect(
+      Effect.runPromise(
+        run({ provider: "codex", threadId: "test", prompt: "test", cwd: directory }),
+      ),
+    ).resolves.toEqual({ result: "Done." })
+  },
+)
+
 it.skipIf(process.platform === "win32").each([
   [
     "claude-code",
@@ -328,6 +348,36 @@ it.skipIf(process.platform === "win32").each([
   expect(answer.startsWith(prefix)).toBe(true)
   expect(Buffer.byteLength(result)).toBeLessThanOrEqual(128 * 1024)
 })
+
+it.skipIf(process.platform === "win32")(
+  "does not retry a Codex turn that already started",
+  async () => {
+    const message = "Tool failed: no rollout found for thread id gone"
+    const directory = await providerFixture(
+      "codex",
+      `
+    if (process.argv.includes("gone")) {
+      console.log(JSON.stringify({ type: "thread.started", thread_id: "gone" }))
+      console.log(JSON.stringify({ type: "turn.failed", error: { message: ${JSON.stringify(message)} } }))
+      process.exitCode = 1
+    } else {
+      console.log(JSON.stringify({ type: "item.completed", item: { type: "agent_message", text: "Ran again" } }))
+    }
+  `,
+    )
+    await expect(
+      Effect.runPromise(
+        run({
+          provider: "codex",
+          threadId: "test",
+          prompt: "test",
+          cwd: directory,
+          sessionId: "gone",
+        }),
+      ),
+    ).rejects.toMatchObject({ message })
+  },
+)
 
 it.skipIf(process.platform === "win32")(
   "resumes an OpenCode session only in the directory that created it",
