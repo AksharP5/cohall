@@ -7,6 +7,7 @@ import {
   loadDeviceConfiguration,
   loadOwnerConfiguration,
   makeStoredConfiguration,
+  readStoredConfiguration,
   relayDataDirectory,
   writeStoredConfiguration,
 } from "./config.ts"
@@ -16,12 +17,14 @@ import { Effect } from "effect"
 import { execFile } from "node:child_process"
 import { syncBuiltinESMExports } from "node:module"
 import {
+  chmod,
   mkdir,
   mkdtemp,
   readFile,
   realpath,
   rename,
   rm,
+  stat,
   symlink,
   writeFile,
 } from "node:fs/promises"
@@ -81,6 +84,41 @@ describe.skipIf(platform() === "win32" || platform() === "darwin")("XDG storage 
 })
 
 describe("device workspace configuration", () => {
+  it.skipIf(platform() === "win32")(
+    "rejects a directory supplied as a config file without changing its permissions",
+    async () => {
+      const directory = await temporary()
+      vi.stubEnv("COHALL_CONFIG", directory)
+      await chmod(directory, 0o750)
+
+      await expect(readStoredConfiguration()).rejects.toThrow(
+        "Configuration must be a regular file",
+      )
+      expect((await stat(directory)).mode & 0o777).toBe(0o750)
+    },
+  )
+
+  it.skipIf(platform() === "win32")(
+    "protects a custom config file without changing its existing parent directory",
+    async () => {
+      const directory = await temporary()
+      const path = join(directory, "cohall.json")
+      vi.stubEnv("COHALL_CONFIG", path)
+      await chmod(directory, 0o755)
+      const configuration = await makeStoredConfiguration({ relayUrl: "https://relay.example" })
+
+      await Promise.all(
+        ["first", "second"].map((deviceName) =>
+          writeStoredConfiguration({ ...configuration, deviceName }),
+        ),
+      )
+
+      expect((await stat(directory)).mode & 0o777).toBe(0o755)
+      expect((await stat(path)).mode & 0o777).toBe(0o600)
+      expect(["first", "second"]).toContain((await readStoredConfiguration())?.deviceName)
+    },
+  )
+
   it("preserves descriptions through reconfiguration and applies validated worker overrides", async () => {
     const directory = await temporary()
     vi.stubEnv("COHALL_CONFIG", join(directory, "config.json"))
@@ -209,6 +247,16 @@ describe("device workspace configuration", () => {
       clientToken: "client-secret",
       deviceToken: "device-secret",
     })
+    expect(credentialsForRelay(configuration, "https://old-relay.example/?#")).toEqual({
+      clientToken: "client-secret",
+      deviceToken: "device-secret",
+    })
+    expect(
+      credentialsForRelay(
+        { ...configuration, relayUrl: "https://old-relay.example/?#" },
+        configuration.relayUrl,
+      ),
+    ).toEqual({ clientToken: "client-secret", deviceToken: "device-secret" })
     expect(credentialsForRelay(configuration, "https://new-relay.example")).toEqual({})
   })
 
@@ -324,6 +372,24 @@ describe("device workspace configuration", () => {
       restore("COHALL_CLIENT_TOKEN", previous.clientToken)
       restore("COHALL_RELAY_URL", previous.relay)
     }
+  })
+
+  it("requires an explicit owner credential for a non-loopback relay", async () => {
+    const directory = await temporary()
+    await writeFile(join(directory, "owner-token"), `${"x".repeat(32)}\n`, { mode: 0o600 })
+    vi.stubEnv("COHALL_CONFIG", join(directory, "config.json"))
+    vi.stubEnv("COHALL_DATA_DIR", directory)
+    vi.stubEnv("COHALL_RELAY_URL", "https://another-relay.example")
+    vi.stubEnv("COHALL_TOKEN", undefined)
+    vi.stubEnv("COHALL_CLIENT_TOKEN", undefined)
+
+    await expect(Effect.runPromise(loadOwnerConfiguration)).rejects.toThrow("No owner credential")
+    await expect(Effect.runPromise(loadClientConfiguration)).rejects.toThrow("No client credential")
+    vi.stubEnv("COHALL_TOKEN", "y".repeat(32))
+    await expect(Effect.runPromise(loadClientConfiguration)).resolves.toMatchObject({
+      relayUrl: "https://another-relay.example",
+      token: "y".repeat(32),
+    })
   })
 
   it("normalizes provider allowlists and advertises only installed selections", () => {

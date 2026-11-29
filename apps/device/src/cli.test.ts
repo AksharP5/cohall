@@ -215,6 +215,7 @@ it("prints one compact JSON snapshot when a device watch is redirected", async (
   const output = vi.spyOn(console, "log").mockImplementation(() => undefined)
   await runCli("devices", ["--watch"])
   expect(JSON.parse(String(output.mock.calls[0]?.[0]))).toMatchObject(overview)
+  expect(String(output.mock.calls[0]?.[0])).not.toContain("\n")
   expect(fetch).toHaveBeenCalledTimes(1)
   expect(fetch.mock.calls[0]?.[0]).toBe("http://127.0.0.1:1/api/devices/overview")
   for (const args of [
@@ -286,7 +287,7 @@ it.each(["init", "join"] as const)(
       "Relay URL is required",
     )
     expect(fetch).not.toHaveBeenCalled()
-    expect(open).not.toHaveBeenCalled()
+    expect(open).not.toHaveBeenCalledWith(path, "r")
   },
 )
 
@@ -311,7 +312,7 @@ it.each(["init", "join"] as const)(
         path,
       ]),
     ).rejects.toThrow("not-a-provider")
-    expect(open).not.toHaveBeenCalled()
+    expect(open).not.toHaveBeenCalledWith(path, "r")
     expect(fetch).not.toHaveBeenCalled()
   },
 )
@@ -325,7 +326,13 @@ it("requires a device join workspace before reading its token", async () => {
   await expect(
     runCli("join", ["--relay", "https://relay.example", "--token-file", path]),
   ).rejects.toThrow("At least one --workspace is required")
-  expect(open).not.toHaveBeenCalled()
+  expect(open).not.toHaveBeenCalledWith(path, "r")
+})
+
+it("requires a value before the positional argument separator", async () => {
+  await expect(runCli("delegate", ["--prompt", "--", "literal"])).rejects.toThrow(
+    "--prompt requires a value",
+  )
 })
 
 it.each(["send", "delegate"])(

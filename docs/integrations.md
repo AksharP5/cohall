@@ -106,7 +106,9 @@ turn for replay and waits for the worker to confirm that it ended. Answer the
 question once the task reaches `needs_input`.
 
 The original requester credential or relay owner answers the current question.
-On a relay host without a client pairing, client commands use the owner credential:
+On a relay host without a client pairing, client commands can use the owner credential.
+The local owner-token file is used only with a loopback relay URL. Set
+`COHALL_TOKEN` explicitly for owner access through another address.
 
 ```bash
 cohall answer <task-id> --request-id <question-id> --message 'Use main.'
