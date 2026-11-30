@@ -1,3 +1,5 @@
+import { compareParsedVersions, parseVersion } from "./semver.ts"
+export { compareVersions, parseVersion } from "./semver.ts"
 import { Effect, Schema } from "effect"
 
 export { version } from "./version.ts"
@@ -234,33 +236,16 @@ export interface DevicePage extends Schema.Schema.Type<typeof DevicePage> {}
 
 export const minimumDeviceOperationVersion = "0.5.0"
 
-const parsedVersion = (value: string): readonly [number, number, number, boolean] | undefined => {
-  const match = /^v?(\d+)\.(\d+)\.(\d+)(-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/.exec(value)
-  if (match === null) {
-    return undefined
-  }
-  const core = match.slice(1, 4).map(Number)
-  if (core.length !== 3 || core.some((part) => !Number.isSafeInteger(part))) {
-    return undefined
-  }
-  return [core[0] ?? 0, core[1] ?? 0, core[2] ?? 0, match[4] !== undefined]
-}
-
+const minimumDeviceVersion = parseVersion(minimumDeviceOperationVersion)
 export const supportsDeviceOperations = (candidate: string): boolean => {
-  if (candidate === "0.0.0-development") {
-    return true
-  }
-  const current = parsedVersion(candidate)
-  const minimum = parsedVersion(minimumDeviceOperationVersion)
-  if (current === undefined || minimum === undefined) {
-    return false
-  }
-  for (let index = 0; index < 3; index += 1) {
-    if (current[index] !== minimum[index]) {
-      return (current[index] ?? 0) > (minimum[index] ?? 0)
-    }
-  }
-  return !current[3]
+  if (candidate === "0.0.0-development") return true
+  const version = parseVersion(candidate.replace(/^v/, ""))
+  return (
+    version !== undefined &&
+    minimumDeviceVersion !== undefined &&
+    version.core.every((part) => Number.isSafeInteger(Number(part))) &&
+    compareParsedVersions(version, minimumDeviceVersion) >= 0
+  )
 }
 
 export const assertDeviceOperationSupport = (
@@ -364,17 +349,19 @@ const validBotTarget = (input: {
     : "The grok-bot provider requires botId; other providers cannot select a bot"
 }
 
+const nonblankText = (maxBytes: number, description: string) =>
+  bounded(maxBytes).check(
+    Schema.makeFilter((value) =>
+      value.trim().length > 0 && new TextEncoder().encode(value).byteLength <= maxBytes
+        ? undefined
+        : `Expected ${description} of at most ${maxBytes} UTF-8 bytes`,
+    ),
+  )
+
 export const TaskProgressInput = Schema.Struct({
-  note: bounded(maxProgressNoteBytes)
-    .check(
-      Schema.makeFilter((value) =>
-        value.trim().length > 0 &&
-        new TextEncoder().encode(value).byteLength <= maxProgressNoteBytes
-          ? undefined
-          : `Expected a nonblank progress note of at most ${maxProgressNoteBytes} UTF-8 bytes`,
-      ),
-    )
-    .pipe(Schema.brand("TaskProgressNote")),
+  note: nonblankText(maxProgressNoteBytes, "a nonblank progress note").pipe(
+    Schema.brand("TaskProgressNote"),
+  ),
 })
 export interface TaskProgressInput extends Schema.Schema.Type<typeof TaskProgressInput> {}
 
@@ -383,15 +370,9 @@ export interface TaskProgress extends Schema.Schema.Type<typeof TaskProgress> {}
 
 export const maxClarificationBytes = 4096
 export const maxTaskClarifications = 10
-const clarificationText = bounded(maxClarificationBytes)
-  .check(
-    Schema.makeFilter((value) =>
-      value.trim().length > 0 && new TextEncoder().encode(value).byteLength <= maxClarificationBytes
-        ? undefined
-        : `Expected nonblank text of at most ${maxClarificationBytes} UTF-8 bytes`,
-    ),
-  )
-  .pipe(Schema.brand("ClarificationText"))
+const clarificationText = nonblankText(maxClarificationBytes, "nonblank text").pipe(
+  Schema.brand("ClarificationText"),
+)
 
 export const RequestTaskInput = Schema.Struct({ runId: TaskRunId, question: clarificationText })
 export interface RequestTaskInput extends Schema.Schema.Type<typeof RequestTaskInput> {}
@@ -407,7 +388,14 @@ export const TaskClarification = Schema.Struct({
   answer: Schema.optionalKey(Schema.Struct({ text: AnswerTaskInput.fields.answer, at: Timestamp })),
 })
 export interface TaskClarification extends Schema.Schema.Type<typeof TaskClarification> {}
-const clarifications = boundedArray(TaskClarification, maxTaskClarifications)
+const clarifications = boundedArray(TaskClarification, maxTaskClarifications).check(
+  Schema.makeFilter(
+    (history) =>
+      history.every(
+        (question, index) => question.answer !== undefined || index === history.length - 1,
+      ) || "Only the latest clarification can be unanswered",
+  ),
+)
 
 const validClarificationState = (task: {
   readonly status: TaskStatus
@@ -458,6 +446,7 @@ export const TaskInboxItem = Schema.Struct({
   completedAt: Schema.optionalKey(Timestamp),
   inputRequest: Schema.optionalKey(TaskClarification),
 }).check(
+  Schema.makeFilter(validBotTarget),
   Schema.makeFilter((item) =>
     item.status === "needs_input"
       ? item.inputRequest !== undefined &&
@@ -481,14 +470,22 @@ export interface TaskInbox extends Schema.Schema.Type<typeof TaskInbox> {}
 export const taskSlot = (task: Pick<Task, "provider" | "botId">): string =>
   task.provider === "grok-bot" ? `grok-bot:${task.botId}` : "cli"
 
-const upgradeVersion = Schema.String.check(
+// Preserve the wire format of operations stored by earlier relays.
+const storedUpgradeVersion = Schema.String.check(
   Schema.isPattern(/^(?:latest|v?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?)$/, {
     expected: "latest or an exact semantic version",
   }),
 )
 
 export const CreateUpgradeOperationsInput = Schema.Struct({
-  target: upgradeVersion,
+  target: Schema.String.check(
+    Schema.makeFilter(
+      (value) =>
+        value === "latest" ||
+        parseVersion(value.replace(/^v/, "")) !== undefined ||
+        "Expected an exact semantic version",
+    ),
+  ),
   restart: Schema.Boolean,
 })
 export interface CreateUpgradeOperationsInput extends Schema.Schema.Type<
@@ -500,7 +497,7 @@ export const DeviceOperation = Schema.Struct({
   kind: Schema.Literal("upgrade"),
   status: OperationStatus,
   targetDeviceId: DeviceId,
-  requestedVersion: upgradeVersion,
+  requestedVersion: storedUpgradeVersion,
   restart: Schema.Boolean,
   result: Schema.optionalKey(optionalText(16_384)),
   error: Schema.optionalKey(optionalText(16_384)),
@@ -579,7 +576,7 @@ export const ThreadRootTask = Schema.Struct({
   provider: Task.fields.provider,
   botId: Task.fields.botId,
   targetDeviceId: Task.fields.targetDeviceId,
-})
+}).check(Schema.makeFilter(validBotTarget))
 
 export const ThreadContext = Schema.Struct({
   thread: Thread,
