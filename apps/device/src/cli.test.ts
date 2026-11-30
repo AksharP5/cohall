@@ -426,26 +426,40 @@ it("requires a value before the positional argument separator", async () => {
 })
 
 it.each(["send", "delegate"])(
-  "rejects multiple task workspaces for %s before submitting",
+  "submits %s with zero or one workspace and rejects every duplicate before submission",
   async (command) => {
     await temporary()
-    const fetch = vi
-      .fn<typeof globalThis.fetch>()
-      .mockRejectedValue(new Error("Input reached relay"))
+    const fetch = vi.fn<typeof globalThis.fetch>(async () =>
+      Response.json({ error: "Submitted" }, { status: 400 }),
+    )
     vi.stubGlobal("fetch", fetch)
-    await expect(
-      runCli(command, [
-        "--target",
-        taskId,
-        "--workspace",
-        "repo-a",
-        "--workspace",
-        "repo-b",
-        "--no-wait",
-        "Review the repository",
-      ]),
-    ).rejects.toThrow("--workspace may only be specified once")
-    expect(fetch).not.toHaveBeenCalled()
+    await FastCheck.assert(
+      FastCheck.asyncProperty(
+        FastCheck.array(
+          FastCheck.tuple(FastCheck.boolean(), FastCheck.constantFrom("repo-a", "repo-b")),
+          { maxLength: 5 },
+        ),
+        async (workspaces) => {
+          fetch.mockClear()
+          const flags = workspaces.flatMap(([joined, path]) =>
+            joined ? [`--workspace=${path}`] : ["--workspace", path],
+          )
+          const submission = runCli(command, [
+            "--target",
+            taskId,
+            "--no-wait",
+            ...flags,
+            "Review the repository",
+          ])
+          const valid = workspaces.length <= 1
+          await expect(submission).rejects.toThrow(
+            valid ? "Submitted" : "--workspace may only be specified once",
+          )
+          expect(fetch).toHaveBeenCalledTimes(valid ? 1 : 0)
+        },
+      ),
+      { seed: 314, numRuns: 30 },
+    )
   },
 )
 
