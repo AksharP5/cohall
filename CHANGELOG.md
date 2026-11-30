@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.12.19](https://github.com/AksharP5/cohall/compare/v0.12.18...v0.12.19) (2026-11-30)
+
+
+### Bug Fixes
+
+* **cli:** preserve local config and command input ([#373](https://github.com/AksharP5/cohall/issues/373)) ([469cc0a](https://github.com/AksharP5/cohall/commit/469cc0ac5073586b29f7adc67e0ffdc4a0c7951b))
+* **protocol:** reject corrupt relay responses and attachments ([#372](https://github.com/AksharP5/cohall/issues/372)) ([027848f](https://github.com/AksharP5/cohall/commit/027848fb65a37e6a7b32368fd06f7aaa26c9b378))
+* **providers:** preserve answers and report failed turns ([#374](https://github.com/AksharP5/cohall/issues/374)) ([5f90a7f](https://github.com/AksharP5/cohall/commit/5f90a7fa3fc8268c6470332ee32e632f7c4bdd10))
+* **relay:** keep task dispatch and settlement in sync ([#371](https://github.com/AksharP5/cohall/issues/371)) ([7639342](https://github.com/AksharP5/cohall/commit/7639342739af96c634ca9b090c21e15cbaca28c1))
+* **tasks:** prevent duplicate provider runs and preserve task state across retries ([#376](https://github.com/AksharP5/cohall/issues/376)) ([2653fa0](https://github.com/AksharP5/cohall/commit/2653fa05166f71ef56d77a15f198e718d01c2684))
+
 ## [0.12.18](https://github.com/AksharP5/cohall/compare/v0.12.17...v0.12.18) (2026-11-27)
 
 
