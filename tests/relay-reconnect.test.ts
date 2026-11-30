@@ -1,3 +1,5 @@
+import { testDevice } from "../apps/relay/src/test-fixtures.ts"
+import { availablePort } from "./relay-fixture.ts"
 import { RelayClient, exchangePairing } from "../packages/client/src/index.ts"
 import {
   AnswerTaskInput,
@@ -7,37 +9,28 @@ import {
   SocketEvent,
   TaskProgressInput,
   Timestamp,
-  makeDeviceId,
-  now,
   taskDeadlineError,
-  version,
 } from "../packages/protocol/src/index.ts"
 import { Effect, Schema } from "effect"
 import { spawn } from "node:child_process"
 import { once } from "node:events"
 import { mkdtemp, rm } from "node:fs/promises"
-import { createServer } from "node:net"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { expect, it, vi } from "vitest"
 import { WebSocket } from "ws"
 
 it("expires undispatched offline work and delivers interrupted-task cancellation on reconnect", async () => {
-  const reservation = createServer()
-  reservation.listen(0, "127.0.0.1")
-  await once(reservation, "listening")
-  const address = reservation.address()
-  if (address === null || typeof address === "string") throw new Error("Expected test port")
-  await new Promise<void>((resolve) => reservation.close(() => resolve()))
+  const relayPort = await availablePort()
   const directory = await mkdtemp(join(tmpdir(), "cohall-reconnect-"))
   const token = "reconnect-test-owner-token".padEnd(64, "0")
-  const baseUrl = `http://127.0.0.1:${address.port}`
+  const baseUrl = `http://127.0.0.1:${relayPort}`
   const relay = spawn(process.execPath, ["bin/cohall.js", "relay"], {
     cwd: process.cwd(),
     env: {
       ...process.env,
       COHALL_RELAY_HOST: "127.0.0.1",
-      COHALL_RELAY_PORT: String(address.port),
+      COHALL_RELAY_PORT: String(relayPort),
       COHALL_DATA_DIR: directory,
       COHALL_TOKEN: token,
     },
@@ -45,22 +38,14 @@ it("expires undispatched offline work and delivers interrupted-task cancellation
   })
   const sockets: Array<WebSocket> = []
   const botId = BotId.make("reconnecting-bot")
-  let device = Device.make({
-    id: makeDeviceId(),
+  let device = testDevice({
     name: "reconnecting-device",
-    hostname: "localhost",
-    platform: "linux",
-    architecture: "x64",
     providers: ["codex", "grok-bot"],
     bots: [{ id: botId, name: "Research" }],
     capabilities: [
       { id: "task-clarification", label: "Clarification" },
       { id: "task-deadlines", label: "Deadlines" },
     ],
-    workspaces: [],
-    version,
-    status: "online",
-    lastSeenAt: now(),
   })
   const client = RelayClient.make({ baseUrl, token })
   const connect = async (credential: string, replay?: SocketEvent) => {
@@ -374,39 +359,25 @@ it("expires undispatched offline work and delivers interrupted-task cancellation
 })
 
 it("replays the active coding turn before an older answered task on reconnect", async () => {
-  const reservation = createServer()
-  reservation.listen(0, "127.0.0.1")
-  await once(reservation, "listening")
-  const address = reservation.address()
-  if (address === null || typeof address === "string") throw new Error("Expected test port")
-  await new Promise<void>((resolve) => reservation.close(() => resolve()))
+  const relayPort = await availablePort()
   const directory = await mkdtemp(join(tmpdir(), "cohall-replay-order-"))
   const token = "replay-order-test-owner-token".padEnd(64, "0")
-  const baseUrl = `http://127.0.0.1:${address.port}`
+  const baseUrl = `http://127.0.0.1:${relayPort}`
   const relay = spawn(process.execPath, ["bin/cohall.js", "relay"], {
     cwd: process.cwd(),
     env: {
       ...process.env,
       COHALL_RELAY_HOST: "127.0.0.1",
-      COHALL_RELAY_PORT: String(address.port),
+      COHALL_RELAY_PORT: String(relayPort),
       COHALL_DATA_DIR: directory,
       COHALL_TOKEN: token,
     },
     stdio: "ignore",
   })
   const sockets: Array<WebSocket> = []
-  const device = Device.make({
-    id: makeDeviceId(),
+  const device = testDevice({
     name: "replay-order-device",
-    hostname: "localhost",
-    platform: "linux",
-    architecture: "x64",
-    providers: ["codex"],
     capabilities: [{ id: "task-clarification", label: "Clarification" }],
-    workspaces: [],
-    version,
-    status: "online",
-    lastSeenAt: now(),
   })
   const client = RelayClient.make({ baseUrl, token })
   const connect = async () => {

@@ -1,37 +1,21 @@
+import { testDevice } from "../apps/relay/src/test-fixtures.ts"
+import { availablePort, startRelay, stop } from "./relay-fixture.ts"
 import { RelayClient } from "../packages/client/src/index.ts"
-import { Device, makeDeviceId, now, version } from "../packages/protocol/src/index.ts"
+import { version } from "../packages/protocol/src/index.ts"
 import { Effect } from "effect"
-import { spawn } from "node:child_process"
 import { once } from "node:events"
 import { mkdtemp, rm } from "node:fs/promises"
-import { createServer } from "node:net"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { expect, it, vi } from "vitest"
 import { WebSocket } from "ws"
 
 it("explains which legacy devices block an all-device upgrade and resumes work after abandonment", async () => {
-  const reservation = createServer()
-  reservation.listen(0, "127.0.0.1")
-  await once(reservation, "listening")
-  const address = reservation.address()
-  if (address === null || typeof address === "string") throw new Error("Expected test port")
-  await new Promise<void>((resolve) => reservation.close(() => resolve()))
+  const relayPort = await availablePort()
   const directory = await mkdtemp(join(tmpdir(), "cohall-upgrades-"))
   const token = "legacy-upgrade-owned-test-token".padEnd(64, "0")
-  const baseUrl = `http://127.0.0.1:${address.port}`
-  const relay = spawn(process.execPath, ["apps/relay/src/main.ts"], {
-    cwd: process.cwd(),
-    env: {
-      ...process.env,
-      COHALL_RELAY_HOST: "127.0.0.1",
-      COHALL_RELAY_PORT: String(address.port),
-      COHALL_DATA_DIR: directory,
-      COHALL_TOKEN: token,
-    },
-    stdio: "ignore",
-  })
-  const exited = once(relay, "exit")
+  const baseUrl = `http://127.0.0.1:${relayPort}`
+  const relay = startRelay(directory, relayPort, token)
   let worker: WebSocket | undefined
   try {
     await vi.waitFor(async () => expect((await fetch(`${baseUrl}/api/health`)).ok).toBe(true), {
@@ -43,18 +27,9 @@ it("explains which legacy devices block an all-device upgrade and resumes work a
     const connected = once(worker, "message")
     worker.send(JSON.stringify({ _tag: "Authenticate", token }))
     await connected
-    const device = Device.make({
-      id: makeDeviceId(),
+    const device = testDevice({
       name: "legacy-worker",
-      hostname: "localhost",
-      platform: "linux",
-      architecture: "x64",
-      status: "online",
-      providers: ["codex"],
-      capabilities: [],
-      workspaces: [],
       version: "0.4.10",
-      lastSeenAt: now(),
     })
     worker.send(JSON.stringify({ _tag: "DeviceHello", device }))
     await vi.waitFor(async () => {
@@ -115,8 +90,7 @@ it("explains which legacy devices block an all-device upgrade and resumes work a
     )
   } finally {
     worker?.terminate()
-    relay.kill()
-    await exited
+    await stop(relay)
     await rm(directory, { recursive: true, force: true })
   }
 })

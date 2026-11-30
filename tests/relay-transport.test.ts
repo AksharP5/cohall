@@ -1,44 +1,27 @@
+import { testDevice } from "../apps/relay/src/test-fixtures.ts"
+import { availablePort, startRelay, stop } from "./relay-fixture.ts"
 import { RelayClient } from "../packages/client/src/index.ts"
 import {
   BotId,
   Device,
   makeDeviceId,
   maxSocketPayloadBytes,
-  now,
-  version,
 } from "../packages/protocol/src/index.ts"
 import { Effect } from "effect"
-import { spawn } from "node:child_process"
 import { once } from "node:events"
 import { mkdtemp, rm } from "node:fs/promises"
-import { connect, createServer } from "node:net"
+import { connect } from "node:net"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { expect, it, vi } from "vitest"
 import { WebSocket } from "ws"
 
 it("isolates invalid connections and requeues work when a device connection fails", async () => {
-  const reservation = createServer()
-  reservation.listen(0, "127.0.0.1")
-  await once(reservation, "listening")
-  const address = reservation.address()
-  if (address === null || typeof address === "string") throw new Error("Expected test port")
-  await new Promise<void>((resolve) => reservation.close(() => resolve()))
+  const relayPort = await availablePort()
   const directory = await mkdtemp(join(tmpdir(), "cohall-transport-"))
   const token = "\\".repeat(512)
-  const baseUrl = `http://127.0.0.1:${address.port}`
-  const relay = spawn(process.execPath, ["apps/relay/src/main.ts"], {
-    cwd: process.cwd(),
-    env: {
-      ...process.env,
-      COHALL_RELAY_HOST: "127.0.0.1",
-      COHALL_RELAY_PORT: String(address.port),
-      COHALL_DATA_DIR: directory,
-      COHALL_TOKEN: token,
-    },
-    stdio: "ignore",
-  })
-  const exited = once(relay, "exit")
+  const baseUrl = `http://127.0.0.1:${relayPort}`
+  const relay = startRelay(directory, relayPort, token)
   const sockets: Array<WebSocket> = []
   const client = RelayClient.make({ baseUrl, token })
   const openSocket = async () => {
@@ -54,7 +37,7 @@ it("isolates invalid connections and requeues work when a device connection fail
   try {
     await vi.waitFor(healthy, { timeout: 10_000 })
 
-    const invalidUpgrade = connect(address.port, "127.0.0.1")
+    const invalidUpgrade = connect(relayPort, "127.0.0.1")
     let response = ""
     invalidUpgrade.on("data", (chunk) => {
       response += chunk.toString()
@@ -72,18 +55,8 @@ it("isolates invalid connections and requeues work when a device connection fail
     await oversizedClosed
     await healthy()
 
-    const device = Device.make({
-      id: makeDeviceId(),
+    const device = testDevice({
       name: "transport-device",
-      hostname: "localhost",
-      platform: "linux",
-      architecture: "x64",
-      providers: ["codex"],
-      capabilities: [],
-      workspaces: [],
-      version,
-      status: "online",
-      lastSeenAt: now(),
     })
     const worker = await openSocket()
     const connected = once(worker, "message", { signal: AbortSignal.timeout(5_000) })
@@ -162,8 +135,7 @@ it("isolates invalid connections and requeues work when a device connection fail
     expect((await Effect.runPromise(client.cancelTask(unsent.id))).status).toBe("cancelled")
   } finally {
     for (const socket of sockets) socket.terminate()
-    if (relay.exitCode === null) relay.kill("SIGKILL")
-    await exited
+    await stop(relay)
     await rm(directory, { recursive: true, force: true })
   }
 })

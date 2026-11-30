@@ -1,3 +1,4 @@
+import { availablePort, stop } from "./relay-fixture.ts"
 import { RelayClient, exchangePairing } from "../packages/client/src/index.ts"
 import {
   AttachmentName,
@@ -15,15 +16,16 @@ import {
   isTerminalTask,
   taskDeadlineError,
   type AuthSession,
+  type PairingResult,
 } from "../packages/protocol/src/index.ts"
 import { TaskResult } from "../apps/device/src/delegation.ts"
 import { StoredConfiguration } from "../apps/device/src/config.ts"
 import { Effect, Schedule, Schema } from "effect"
 import { Client as McpClient } from "@modelcontextprotocol/sdk/client/index.js"
+import { CallToolResultSchema } from "@modelcontextprotocol/sdk/types.js"
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { execFile, spawn, type ChildProcess } from "node:child_process"
 import { access, chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises"
-import { createServer } from "node:net"
 import { createServer as createHttpServer } from "node:http"
 import { tmpdir } from "node:os"
 import { join, relative } from "node:path"
@@ -34,35 +36,9 @@ import { WebSocket } from "ws"
 const children: Array<ChildProcess> = []
 const directories: Array<string> = []
 const executeFile = promisify(execFile)
-
-const port = async (): Promise<number> =>
-  new Promise((resolve, reject) => {
-    const server = createServer()
-    server.once("error", reject)
-    server.listen(0, "127.0.0.1", () => {
-      const address = server.address()
-      if (address === null || typeof address === "string") {
-        server.close()
-        reject(new Error("Could not reserve a test port"))
-        return
-      }
-      server.close(() => resolve(address.port))
-    })
-  })
-
-const stop = async (child: ChildProcess): Promise<void> => {
-  if (child.exitCode !== null) {
-    return
-  }
-  child.kill("SIGTERM")
-  await Promise.race([
-    new Promise<void>((resolve) => child.once("exit", () => resolve())),
-    new Promise<void>((resolve) => setTimeout(resolve, 2_000)),
-  ])
-}
+const root = process.cwd()
 
 const runCohall = async (
-  root: string,
   args: ReadonlyArray<string>,
   env: NodeJS.ProcessEnv = process.env,
 ): Promise<string> => {
@@ -74,24 +50,66 @@ const runCohall = async (
   return result.stdout
 }
 
-const waitForRelay = async (relayUrl: string): Promise<void> => {
+const startPackaged = (command: "device" | "relay", env: NodeJS.ProcessEnv) => {
+  children.push(spawn("node", ["bin/cohall.js", command], { cwd: root, env, stdio: "ignore" }))
+}
+
+const startRelay = async (directory: string, ownerToken: string, env = process.env) => {
+  const port = await availablePort()
+  const relayUrl = `http://127.0.0.1:${port}`
+  startPackaged("relay", {
+    ...env,
+    COHALL_DATA_DIR: join(directory, "relay"),
+    COHALL_RELAY_PORT: String(port),
+    COHALL_TOKEN: ownerToken,
+  })
+  const owner = RelayClient.make({ baseUrl: relayUrl, token: ownerToken })
+
   for (let attempt = 0; attempt < 100; attempt += 1) {
     const response = await fetch(`${relayUrl}/api/health`).catch(() => undefined)
-    if (response?.ok === true) {
-      return
-    }
+    if (response?.ok === true) return { owner, relayUrl }
     await new Promise((resolve) => setTimeout(resolve, 50))
   }
   throw new Error("Relay did not start")
 }
 
-const waitForTerminal = (client: ReturnType<typeof RelayClient.make>, task: Task) =>
-  client.getTask(task.id).pipe(
-    Effect.repeat({
-      until: isTerminalTask,
-      schedule: Schedule.spaced("50 millis"),
-    }),
-    Effect.timeout("10 seconds"),
+const mcpTransport = (configPath: string, relayUrl: string, token: string) =>
+  new StdioClientTransport({
+    command: "node",
+    args: ["bin/cohall.js", "mcp"],
+    cwd: root,
+    env: {
+      PATH: process.env.PATH ?? "",
+      COHALL_CONFIG: configPath,
+      COHALL_RELAY_URL: relayUrl,
+      COHALL_CLIENT_TOKEN: token,
+    },
+    stderr: "ignore",
+  })
+
+const callMcpTask = async (mcp: McpClient, name: string, args: Record<string, unknown>) => {
+  const response = CallToolResultSchema.parse(await mcp.callTool({ name, arguments: args }))
+  expect(response.isError).not.toBe(true)
+  const text = response.content.find((part) => part.type === "text")?.text
+  if (typeof text !== "string") throw new Error("Missing MCP task JSON")
+  return Schema.decodeUnknownSync(TaskResult)(JSON.parse(text))
+}
+
+const workerCredentials = ({ credentials }: PairingResult) => {
+  const clientCredential = credentials.find(({ session }) => session.role === "client")
+  const deviceCredential = credentials.find(({ session }) => session.role === "device")
+  const deviceId = deviceCredential?.session.deviceId
+  if (!clientCredential || !deviceCredential || !deviceId)
+    throw new Error("Missing paired worker credentials")
+  return { clientCredential, deviceCredential, deviceId }
+}
+
+const pollUntil = <A, E>(read: Effect.Effect<A, E>, until: (value: A) => boolean, seconds = 10) =>
+  Effect.runPromise(
+    read.pipe(
+      Effect.repeat({ until, schedule: Schedule.spaced("50 millis") }),
+      Effect.timeout(`${seconds} seconds`),
+    ),
   )
 
 afterEach(async () => {
@@ -165,27 +183,24 @@ describe("headless Cohall", () => {
       COHALL_RELAY_URL: relayUrl,
       COHALL_CLIENT_TOKEN: "bot-test-token",
     }
+    const cli = (...args: Array<string>) => runCohall(args, environment)
     const mcp = new McpClient({ name: "bot-test", version: "1.0.0" })
     try {
       const gatewayPath = join(directory, "gateway.json")
-      await runCohall(
-        process.cwd(),
-        [
-          "configure",
-          "--grok-gateway",
-          relative(process.cwd(), gatewayPath),
-          "--providers",
-          "codex,grok-bot",
-        ],
-        environment,
+      await cli(
+        "configure",
+        "--grok-gateway",
+        relative(process.cwd(), gatewayPath),
+        "--providers",
+        "codex,grok-bot",
       )
-      await runCohall(process.cwd(), ["configure", "--name", "cloud"], environment)
-      expect(JSON.parse(await runCohall(process.cwd(), ["config"], environment))).toMatchObject({
+      await cli("configure", "--name", "cloud")
+      expect(JSON.parse(await cli("config"))).toMatchObject({
         grok_gateway: gatewayPath,
         providers: ["codex", "grok-bot"],
         device_name: "cloud",
       })
-      const bots: unknown = JSON.parse(await runCohall(process.cwd(), ["bots"], environment))
+      const bots: unknown = JSON.parse(await cli("bots"))
       expect(bots).toEqual([
         {
           id: "research-id",
@@ -205,13 +220,7 @@ describe("headless Cohall", () => {
         },
       ])
       const sent = Schema.decodeUnknownSync(TaskResult)(
-        JSON.parse(
-          await runCohall(
-            process.cwd(),
-            ["send", "@Research", "Find a project", "--no-wait"],
-            environment,
-          ),
-        ),
+        JSON.parse(await cli("send", "@Research", "Find a project", "--no-wait")),
       )
       expect(sent).toMatchObject({ provider: "grok-bot", bot_id: "research-id" })
       expect(requests.at(-1)).toMatchObject({
@@ -223,11 +232,7 @@ describe("headless Cohall", () => {
         for (const flags of [[], ["--no-wait"]]) {
           const before = requests.length
           await expect(
-            runCohall(
-              process.cwd(),
-              [command, "--target", "@Research", "Hello", "--timeout", "oops", ...flags],
-              environment,
-            ),
+            cli(command, "--target", "@Research", "Hello", "--timeout", "oops", ...flags),
           ).rejects.toMatchObject({
             stderr: expect.stringContaining("--timeout must be an integer between 5 and 86400"),
           })
@@ -235,28 +240,11 @@ describe("headless Cohall", () => {
         }
       }
       await expect(
-        runCohall(
-          process.cwd(),
-          ["send", "@Research", "--target", "@Writer", "Hello", "--no-wait"],
-          environment,
-        ),
+        cli("send", "@Research", "--target", "@Writer", "Hello", "--no-wait"),
       ).rejects.toMatchObject({
         stderr: expect.stringContaining("either a positional target or --target"),
       })
-      await mcp.connect(
-        new StdioClientTransport({
-          command: "node",
-          args: ["bin/cohall.js", "mcp"],
-          cwd: process.cwd(),
-          env: {
-            PATH: process.env.PATH ?? "",
-            COHALL_CONFIG: configPath,
-            COHALL_RELAY_URL: relayUrl,
-            COHALL_CLIENT_TOKEN: "bot-test-token",
-          },
-          stderr: "ignore",
-        }),
-      )
+      await mcp.connect(mcpTransport(configPath, relayUrl, "bot-test-token"))
       expect(await mcp.callTool({ name: "list_bots", arguments: {} })).toMatchObject({
         content: [{ type: "text", text: JSON.stringify(bots, null, 2) }],
       })
@@ -355,33 +343,18 @@ printf '%s\n' '{"type":"text","sessionID":"44444444-4444-4444-8444-444444444444"
     )
     await Promise.all(["codex", "claude", "opencode"].map((name) => chmod(join(bin, name), 0o755)))
 
-    const relayPort = await port()
     const ownerToken = "integration-owner-token".padEnd(64, "0")
-    const relayUrl = `http://127.0.0.1:${relayPort}`
-    const root = process.cwd()
-    const skill = await runCohall(root, ["skill"])
+    const skill = await runCohall(["skill"])
     expect(skill).toContain("# Cohall")
     expect(skill).toContain("Use the installed `cohall` executable when it is available")
     expect(skill).toContain("cohall delegate")
     expect(skill).toContain("cohall inbox")
-    expect(await runCohall(root, [])).toContain("cohall join")
-    expect(await runCohall(root, ["device", "--help"])).toContain("cohall device")
-    expect(await runCohall(root, ["delegate", "--help"])).toContain("cohall delegate")
-    expect(await runCohall(root, ["upgrade", "--help"])).toContain("cohall upgrade")
+    expect(await runCohall([])).toContain("cohall join")
+    expect(await runCohall(["device", "--help"])).toContain("cohall device")
+    expect(await runCohall(["delegate", "--help"])).toContain("cohall delegate")
+    expect(await runCohall(["upgrade", "--help"])).toContain("cohall upgrade")
 
-    const relay = spawn("node", ["bin/cohall.js", "relay"], {
-      cwd: root,
-      env: {
-        ...process.env,
-        COHALL_DATA_DIR: join(directory, "relay"),
-        COHALL_RELAY_PORT: String(relayPort),
-        COHALL_TOKEN: ownerToken,
-      },
-      stdio: "ignore",
-    })
-    children.push(relay)
-    await waitForRelay(relayUrl)
-    const owner = RelayClient.make({ baseUrl: relayUrl, token: ownerToken })
+    const { owner, relayUrl } = await startRelay(directory, ownerToken)
 
     const registrationTimeout = new Promise<number>((resolve, reject) => {
       const socket = new WebSocket(`${relayUrl.replace("http", "ws")}/ws/device`)
@@ -393,14 +366,14 @@ printf '%s\n' '{"type":"text","sessionID":"44444444-4444-4444-8444-444444444444"
     })
     await expect(registrationTimeout).resolves.toBe(4003)
 
-    const ownerEnvironment = {
+    const ownerEnvironment: NodeJS.ProcessEnv = {
       ...process.env,
       COHALL_RELAY_URL: relayUrl,
       COHALL_TOKEN: ownerToken,
     }
     delete ownerEnvironment.COHALL_CLIENT_TOKEN
     const pairingJson: unknown = JSON.parse(
-      await runCohall(root, ["pair", "--label", "Test machine"], ownerEnvironment),
+      await runCohall(["pair", "--label", "Test machine"], ownerEnvironment),
     )
     const pairing = Schema.decodeUnknownSync(Schema.Struct({ pairing_token: Schema.String }))(
       pairingJson,
@@ -412,19 +385,7 @@ printf '%s\n' '{"type":"text","sessionID":"44444444-4444-4444-8444-444444444444"
       "client",
       "device",
     ])
-    const credential = (role: "client" | "device") => {
-      const found = paired.credentials.find((value) => value.session.role === role)
-      if (found === undefined) {
-        throw new Error(`Missing ${role} credential`)
-      }
-      return found
-    }
-    const clientCredential = credential("client")
-    const deviceCredential = credential("device")
-    const deviceId = deviceCredential.session.deviceId
-    if (deviceId === undefined) {
-      throw new Error("Device credential is not bound to a device")
-    }
+    const { clientCredential, deviceCredential, deviceId } = workerCredentials(paired)
     expect(clientCredential.token).not.toBe(deviceCredential.token)
     expect(clientCredential.session.deviceId).toBe(deviceId)
     await expect(
@@ -444,7 +405,6 @@ printf '%s\n' '{"type":"text","sessionID":"44444444-4444-4444-8444-444444444444"
     const pairingTokenPath = join(directory, "pairing-token")
     await writeFile(pairingTokenPath, joinPairing.token, { mode: 0o600 })
     await runCohall(
-      root,
       ["join", "--token-file", pairingTokenPath, "--relay", relayUrl, "--client-only"],
       {
         ...process.env,
@@ -456,18 +416,18 @@ printf '%s\n' '{"type":"text","sessionID":"44444444-4444-4444-8444-444444444444"
     expect(saved.clientToken).toBeTypeOf("string")
     expect(saved).not.toHaveProperty("deviceToken")
     await expect(
-      runCohall(root, ["devices"], {
+      runCohall(["devices"], {
         ...process.env,
         COHALL_CONFIG: configPath,
         COHALL_RELAY_URL: "http://127.0.0.1:1",
       }),
     ).rejects.toMatchObject({ stderr: expect.stringContaining("No client credential") })
-    await runCohall(root, ["configure", "--name", "same-relay"], {
+    await runCohall(["configure", "--name", "same-relay"], {
       ...process.env,
       COHALL_CONFIG: configPath,
     })
     expect(JSON.parse(await readFile(configPath, "utf8"))).toHaveProperty("clientToken")
-    await runCohall(root, ["configure", "--relay", "http://127.0.0.1:1"], {
+    await runCohall(["configure", "--relay", "http://127.0.0.1:1"], {
       ...process.env,
       COHALL_CONFIG: configPath,
     })
@@ -476,34 +436,22 @@ printf '%s\n' '{"type":"text","sessionID":"44444444-4444-4444-8444-444444444444"
     expect(moved).not.toHaveProperty("deviceToken")
 
     const client = RelayClient.make({ baseUrl: relayUrl, token: clientCredential.token })
-    const device = spawn("node", ["bin/cohall.js", "device"], {
-      cwd: root,
-      env: {
-        ...process.env,
-        PATH: `${bin}:${process.env.PATH ?? ""}`,
-        PROVIDER_FAKE_LOG: fakeLog,
-        COHALL_CONFIG: configPath,
-        COHALL_DEVICE_ID: deviceId,
-        COHALL_DEVICE_NAME: "test-device",
-        COHALL_DEVICE_WORKSPACES: root,
-        COHALL_RELAY_URL: relayUrl,
-        COHALL_DEVICE_TOKEN: deviceCredential.token,
-        COHALL_TOKEN: ownerToken,
-        COHALL_CLIENT_TOKEN: clientCredential.token,
-        COHALL_SANDBOX: "workspace-write",
-      },
-      stdio: "ignore",
+    startPackaged("device", {
+      ...process.env,
+      PATH: `${bin}:${process.env.PATH ?? ""}`,
+      PROVIDER_FAKE_LOG: fakeLog,
+      COHALL_CONFIG: configPath,
+      COHALL_DEVICE_ID: deviceId,
+      COHALL_DEVICE_NAME: "test-device",
+      COHALL_DEVICE_WORKSPACES: root,
+      COHALL_RELAY_URL: relayUrl,
+      COHALL_DEVICE_TOKEN: deviceCredential.token,
+      COHALL_TOKEN: ownerToken,
+      COHALL_CLIENT_TOKEN: clientCredential.token,
+      COHALL_SANDBOX: "workspace-write",
     })
-    children.push(device)
-    const known = await Effect.runPromise(
-      client.devices().pipe(
-        Effect.repeat({
-          until: (devices) =>
-            devices.some((value) => value.id === deviceId && value.status === "online"),
-          schedule: Schedule.spaced("50 millis"),
-        }),
-        Effect.timeout("10 seconds"),
-      ),
+    const known = await pollUntil(client.devices(), (devices) =>
+      devices.some((device) => device.id === deviceId && device.status === "online"),
     )
     const advertised = known.find((value) => value.id === deviceId)
     expect(advertised?.providers).toEqual(["codex", "claude-code", "opencode"])
@@ -513,23 +461,19 @@ printf '%s\n' '{"type":"text","sessionID":"44444444-4444-4444-8444-444444444444"
       COHALL_RELAY_URL: relayUrl,
       COHALL_CLIENT_TOKEN: clientCredential.token,
     }
-    const listed: unknown = JSON.parse(await runCohall(root, ["devices"], cliEnvironment))
+    const cli = (...args: Array<string>) => runCohall(args, cliEnvironment)
+    const delegate = async (...args: Array<string>) =>
+      Schema.decodeUnknownSync(TaskResult)(
+        JSON.parse(await cli("delegate", "--target", "test-device", "--workspace", root, ...args)),
+      )
+    const waitForTerminal = (id: TaskId) => pollUntil(client.getTask(id), isTerminalTask)
+    const listed: unknown = JSON.parse(await cli("devices"))
     expect(Schema.decodeUnknownSync(Schema.Array(Device))(listed)).toHaveLength(1)
 
     const mcp = new McpClient({ name: "cohall-test", version: "0.2.0" })
-    const transport = new StdioClientTransport({
-      command: "node",
-      args: ["bin/cohall.js", "mcp"],
-      cwd: root,
-      env: {
-        PATH: process.env.PATH ?? "",
-        COHALL_CONFIG: join(directory, "mcp-client.json"),
-        COHALL_RELAY_URL: relayUrl,
-        COHALL_CLIENT_TOKEN: clientCredential.token,
-      },
-      stderr: "ignore",
-    })
-    await mcp.connect(transport)
+    await mcp.connect(
+      mcpTransport(join(directory, "mcp-client.json"), relayUrl, clientCredential.token),
+    )
     const tools = (await mcp.listTools()).tools
     expect(tools.map((tool) => tool.name)).toEqual([
       "task_request_input",
@@ -564,116 +508,74 @@ printf '%s\n' '{"type":"text","sessionID":"44444444-4444-4444-8444-444444444444"
     })
     const screenshot = join(directory, "report.txt")
     await writeFile(screenshot, "draft")
-    const attachmentTask = Schema.decodeUnknownSync(TaskResult)(
-      JSON.parse(
-        await runCohall(
-          root,
-          [
-            "delegate",
-            "--target",
-            "test-device",
-            "--workspace",
-            root,
-            "--attach",
-            screenshot,
-            "--no-wait",
-            "--prompt",
-            "ATTACHMENT_HANDOFF",
-          ],
-          cliEnvironment,
-        ),
-      ),
+    const attachmentTask = await delegate(
+      "--attach",
+      screenshot,
+      "--no-wait",
+      "--prompt",
+      "ATTACHMENT_HANDOFF",
     )
-    const attachmentFinished = await Effect.runPromise(
-      waitForTerminal(client, await Effect.runPromise(client.getTask(attachmentTask.task_id))),
-    )
+    const attachmentFinished = await waitForTerminal(attachmentTask.task_id)
     expect(attachmentFinished.status).toBe("completed")
-    expect(
-      JSON.parse(await runCohall(root, ["attachments", attachmentTask.task_id], cliEnvironment)),
-    ).toEqual([
+    expect(JSON.parse(await cli("attachments", attachmentTask.task_id))).toEqual([
       { name: "report.txt", direction: "input", bytes: 5 },
       { name: "report.txt", direction: "output", bytes: 6 },
     ])
     const downloaded = join(directory, "downloaded-report.txt")
-    await runCohall(
-      root,
-      ["download", attachmentTask.task_id, "report.txt", "--output", downloaded],
-      cliEnvironment,
-    )
+    await cli("download", attachmentTask.task_id, "report.txt", "--output", downloaded)
     expect(await readFile(downloaded, "utf8")).toBe("report")
     const original = join(directory, "original-report.txt")
-    await runCohall(
-      root,
-      [
-        "download",
-        attachmentTask.task_id,
-        "report.txt",
-        "--direction",
-        "input",
-        "--output",
-        original,
-      ],
-      cliEnvironment,
+    await cli(
+      "download",
+      attachmentTask.task_id,
+      "report.txt",
+      "--direction",
+      "input",
+      "--output",
+      original,
     )
     expect(await readFile(original, "utf8")).toBe("draft")
     await expect(
-      runCohall(
-        root,
-        ["download", attachmentTask.task_id, "report.txt", "--output", downloaded],
-        cliEnvironment,
-      ),
+      cli("download", attachmentTask.task_id, "report.txt", "--output", downloaded),
     ).rejects.toMatchObject({ stderr: expect.stringContaining("EEXIST") })
 
-    const delegatedWithFile = await mcp.callTool({
-      name: "delegate",
-      arguments: {
-        prompt: "ATTACHMENT_HANDOFF",
-        target: "test-device",
-        workspace: root,
-        attachment_paths: [screenshot],
-        wait: false,
-      },
+    const mcpAttachmentTask = await callMcpTask(mcp, "delegate", {
+      prompt: "ATTACHMENT_HANDOFF",
+      target: "test-device",
+      workspace: root,
+      attachment_paths: [screenshot],
+      wait: false,
     })
-    const taskText = delegatedWithFile.content.find((part) => part.type === "text")?.text
-    if (typeof taskText !== "string") throw new Error("MCP delegate did not return task JSON")
-    const mcpAttachmentTask = Schema.decodeUnknownSync(TaskResult)(JSON.parse(taskText))
-    const mcpAttachmentFinished = await Effect.runPromise(
-      waitForTerminal(client, await Effect.runPromise(client.getTask(mcpAttachmentTask.task_id))),
-    )
+    const mcpAttachmentFinished = await waitForTerminal(mcpAttachmentTask.task_id)
     expect(mcpAttachmentFinished.status).toBe("completed")
     const listedFiles = await mcp.callTool({
       name: "list_task_attachments",
       arguments: { task_id: mcpAttachmentTask.task_id },
     })
-    expect(listedFiles.content[0]).toMatchObject({
-      type: "text",
-      text: expect.stringContaining("report.txt"),
-    })
-    const mcpDownload = join(directory, "mcp-report.txt")
-    expect(
-      (
-        await mcp.callTool({
-          name: "download_task_attachment",
-          arguments: {
-            task_id: mcpAttachmentTask.task_id,
-            name: "report.txt",
-            output_path: mcpDownload,
-          },
-        })
-      ).isError,
-    ).not.toBe(true)
-    expect(await readFile(mcpDownload, "utf8")).toBe("report")
-    const mcpInput = join(directory, "mcp-input.txt")
-    await mcp.callTool({
-      name: "download_task_attachment",
-      arguments: {
-        task_id: mcpAttachmentTask.task_id,
-        name: "report.txt",
-        direction: "input",
-        output_path: mcpInput,
-      },
-    })
-    expect(await readFile(mcpInput, "utf8")).toBe("draft")
+    expect(listedFiles).toHaveProperty(
+      "content.0",
+      expect.objectContaining({
+        type: "text",
+        text: expect.stringContaining("report.txt"),
+      }),
+    )
+    for (const [direction, expected] of [
+      ["output", "report"],
+      ["input", "draft"],
+    ] as const) {
+      const path = join(directory, `mcp-${direction}.txt`)
+      const response = await mcp.callTool({
+        name: "download_task_attachment",
+        arguments: {
+          task_id: mcpAttachmentTask.task_id,
+          name: "report.txt",
+          output_path: path,
+          ...(direction === "input" ? { direction } : {}),
+        },
+      })
+      expect(response.isError).not.toBe(true)
+      expect(await readFile(path, "utf8")).toBe(expected)
+    }
     const targetFiles = RelayClient.make({ baseUrl: relayUrl, token: deviceCredential.token })
     expect(
       await Effect.runPromise(
@@ -700,26 +602,8 @@ printf '%s\n' '{"type":"text","sessionID":"44444444-4444-4444-8444-444444444444"
     ).rejects.toMatchObject({ status: 403 })
     await Effect.runPromise(client.acknowledgeCompletion(attachmentFinished.id))
     await Effect.runPromise(client.acknowledgeCompletion(mcpAttachmentFinished.id))
-    const rawQueued: unknown = JSON.parse(
-      await runCohall(
-        root,
-        [
-          "delegate",
-          "--target",
-          "test-device",
-          "--workspace",
-          root,
-          "--no-wait",
-          "--prompt",
-          "Inspect the local environment",
-        ],
-        cliEnvironment,
-      ),
-    )
-    const queued = Schema.decodeUnknownSync(TaskResult)(rawQueued)
-    const completed = await Effect.runPromise(
-      waitForTerminal(client, await Effect.runPromise(client.getTask(queued.task_id))),
-    )
+    const queued = await delegate("--no-wait", "--prompt", "Inspect the local environment")
+    const completed = await waitForTerminal(queued.task_id)
     expect(completed.sourceDeviceId).toBe(deviceId)
     expect(completed.result).toBe("Codex completed the delegated work.")
     expect(completed.providerSessionId).toBe("22222222-2222-4222-8222-222222222222")
@@ -729,7 +613,7 @@ printf '%s\n' '{"type":"text","sessionID":"44444444-4444-4444-8444-444444444444"
       resultPreview: completed.result,
     })
     expect((await Effect.runPromise(owner.inbox())).items).toEqual([])
-    const cliInbox: unknown = JSON.parse(await runCohall(root, ["inbox"], cliEnvironment))
+    const cliInbox: unknown = JSON.parse(await cli("inbox"))
     expect(cliInbox).toMatchObject({
       items: expect.arrayContaining([expect.objectContaining({ id: queued.task_id })]),
       hasMore: false,
@@ -744,11 +628,9 @@ printf '%s\n' '{"type":"text","sessionID":"44444444-4444-4444-8444-444444444444"
     ).rejects.toMatchObject({
       status: 404,
     })
-    await runCohall(root, ["inbox", "ack", completed.id], cliEnvironment)
+    await cli("inbox", "ack", completed.id)
     expect((await Effect.runPromise(client.inbox())).items).toEqual([])
-    const rawTrace: unknown = JSON.parse(
-      await runCohall(root, ["trace", queued.task_id], cliEnvironment),
-    )
+    const rawTrace: unknown = JSON.parse(await cli("trace", queued.task_id))
     const trace = Schema.decodeUnknownSync(TaskTrace)(rawTrace)
     expect(trace.events.map((event) => event.kind)).toEqual([
       "queued",
@@ -760,126 +642,62 @@ printf '%s\n' '{"type":"text","sessionID":"44444444-4444-4444-8444-444444444444"
     expect(rawTrace).not.toHaveProperty("prompt")
     expect(rawTrace).not.toHaveProperty("result")
     expect(rawTrace).not.toHaveProperty("providerSessionId")
-    const followedTrace: unknown = JSON.parse(
-      await runCohall(root, ["trace", queued.task_id, "--follow"], cliEnvironment),
-    )
+    const followedTrace: unknown = JSON.parse(await cli("trace", queued.task_id, "--follow"))
     expect(Schema.decodeUnknownSync(TaskTrace)(followedTrace).status).toBe("completed")
 
-    const continued = await Effect.runPromise(
-      client.createTask({
-        threadId: queued.thread_id,
-        prompt: "Continue in the same session",
-        provider: "codex",
-        targetDeviceId: deviceId,
-        workspace: root,
-      }),
-    )
+    const createTask = (input: Pick<CreateTaskInput, "prompt" | "provider" | "threadId">) =>
+      Effect.runPromise(client.createTask({ targetDeviceId: deviceId, workspace: root, ...input }))
+    const continued = await createTask({
+      threadId: queued.thread_id,
+      prompt: "Continue in the same session",
+      provider: "codex",
+    })
     expect(continued.providerSessionId).toBe("22222222-2222-4222-8222-222222222222")
-    expect((await Effect.runPromise(waitForTerminal(client, continued))).status).toBe("completed")
+    expect((await waitForTerminal(continued.id)).status).toBe("completed")
 
-    const providerCases = [
+    for (const [provider, result] of [
       ["claude-code", "Claude completed the delegated work."],
       ["opencode", "OpenCode completed the delegated work."],
-    ] as const
-    for (const [provider, result] of providerCases) {
-      const task = await Effect.runPromise(
-        client.createTask({
-          prompt: `Use ${provider}`,
-          provider,
-          targetDeviceId: deviceId,
-          workspace: root,
-        }),
-      )
-      expect(await Effect.runPromise(waitForTerminal(client, task))).toMatchObject({
-        status: "completed",
-        result,
-      })
+    ] as const) {
+      const task = await createTask({ prompt: `Use ${provider}`, provider })
+      expect(await waitForTerminal(task.id)).toMatchObject({ status: "completed", result })
     }
-
-    const openCodeError = await Effect.runPromise(
-      client.createTask({
-        prompt: "OPEN_CODE_ERROR",
-        provider: "opencode",
-        targetDeviceId: deviceId,
-        workspace: root,
-      }),
-    )
-    expect(await Effect.runPromise(waitForTerminal(client, openCodeError))).toMatchObject({
+    const openCodeError = await createTask({ prompt: "OPEN_CODE_ERROR", provider: "opencode" })
+    expect(await waitForTerminal(openCodeError.id)).toMatchObject({
       status: "failed",
       error: "OpenCode ProviderAuthError: OpenAI API key is missing.",
     })
-
-    const noisy = await Effect.runPromise(
-      client.createTask({ prompt: "NOISY_STDERR", targetDeviceId: deviceId, workspace: root }),
-    )
-    expect(await Effect.runPromise(waitForTerminal(client, noisy))).toMatchObject({
-      status: "completed",
-      result: "Codex completed the delegated work.",
-    })
-
-    const noisyOutput = await Effect.runPromise(
-      client.createTask({ prompt: "NOISY_STDOUT", targetDeviceId: deviceId, workspace: root }),
-    )
-    expect(await Effect.runPromise(waitForTerminal(client, noisyOutput))).toMatchObject({
-      status: "completed",
-      result: "Codex completed the delegated work.",
-    })
-
-    const oversizedEvent = await Effect.runPromise(
-      client.createTask({ prompt: "OVERSIZED_EVENT", targetDeviceId: deviceId, workspace: root }),
-    )
-    expect(await Effect.runPromise(waitForTerminal(client, oversizedEvent))).toMatchObject({
-      status: "completed",
-      result: "Codex completed the delegated work.",
-      providerSessionId: "22222222-2222-4222-8222-222222222222",
-    })
-
-    const long = await Effect.runPromise(
-      client.createTask({ prompt: "LONG_RUNNING", targetDeviceId: deviceId, workspace: root }),
-    )
-    const running = await Effect.runPromise(
-      client.getTask(long.id).pipe(
-        Effect.repeat({
-          until: (task) => task.status === "running",
-          schedule: Schedule.spaced("50 millis"),
-        }),
-        Effect.timeout("5 seconds"),
-      ),
-    )
+    for (const prompt of ["NOISY_STDERR", "NOISY_STDOUT", "OVERSIZED_EVENT"]) {
+      const task = await createTask({ prompt })
+      expect(await waitForTerminal(task.id)).toMatchObject({
+        status: "completed",
+        result: "Codex completed the delegated work.",
+        providerSessionId: "22222222-2222-4222-8222-222222222222",
+      })
+    }
+    const long = await createTask({ prompt: "LONG_RUNNING" })
+    const running = await pollUntil(client.getTask(long.id), (task) => task.status === "running", 5)
     expect(running.status).toBe("running")
     expect((await Effect.runPromise(client.cancelTask(long.id))).status).toBe("cancelling")
-    expect((await Effect.runPromise(waitForTerminal(client, long))).status).toBe("cancelled")
+    expect((await waitForTerminal(long.id)).status).toBe("cancelled")
     expect(
       (await Effect.runPromise(client.traceTask(long.id))).events.map((event) => event.kind),
     ).toEqual(["queued", "assigned", "running", "cancelling", "cancelled"])
 
     const expiresAt = new Date(Date.now() + 2_000).toISOString()
-    const deadlineTask = Schema.decodeUnknownSync(TaskResult)(
-      JSON.parse(
-        await runCohall(
-          root,
-          [
-            "delegate",
-            "--target",
-            "test-device",
-            "--workspace",
-            root,
-            "--prompt",
-            "LONG_RUNNING",
-            "--deadline",
-            expiresAt,
-            "--no-wait",
-          ],
-          cliEnvironment,
-        ),
-      ),
+    const deadlineTask = await delegate(
+      "--prompt",
+      "LONG_RUNNING",
+      "--deadline",
+      expiresAt,
+      "--no-wait",
     )
     expect(deadlineTask.expires_at).toBe(expiresAt)
-    expect(
-      await Effect.runPromise(
-        waitForTerminal(client, await Effect.runPromise(client.getTask(deadlineTask.task_id))),
-      ),
-    ).toMatchObject({ status: "failed", error: taskDeadlineError, expiresAt })
+    expect(await waitForTerminal(deadlineTask.task_id)).toMatchObject({
+      status: "failed",
+      error: taskDeadlineError,
+      expiresAt,
+    })
     expect((await Effect.runPromise(client.traceTask(deadlineTask.task_id))).expiresAt).toBe(
       expiresAt,
     )
@@ -909,14 +727,7 @@ printf '%s\n' '{"type":"text","sessionID":"44444444-4444-4444-8444-444444444444"
       await expect(access(promptPath ?? "missing")).rejects.toMatchObject({ code: "ENOENT" })
     }
 
-    const synchronous: unknown = JSON.parse(
-      await runCohall(
-        root,
-        ["delegate", "--target", "test-device", "--workspace", root, "--prompt", "Check again"],
-        cliEnvironment,
-      ),
-    )
-    expect(Schema.decodeUnknownSync(TaskResult)(synchronous).status).toBe("completed")
+    expect((await delegate("--prompt", "Check again")).status).toBe("completed")
     expect(
       (await Effect.runPromise(client.inbox())).items.some(
         (item) => item.promptPreview === "Check again",
@@ -927,20 +738,15 @@ printf '%s\n' '{"type":"text","sessionID":"44444444-4444-4444-8444-444444444444"
       status: 409,
     })
     await Effect.runPromise(owner.revokeAuthSession(deviceCredential.session.id))
-    const offline = await Effect.runPromise(
-      client.devices().pipe(
-        Effect.repeat({
-          until: (devices) =>
-            devices.some((value) => value.id === deviceId && value.status === "offline"),
-          schedule: Schedule.spaced("50 millis"),
-        }),
-        Effect.timeout("5 seconds"),
-      ),
+    const offline = await pollUntil(
+      client.devices(),
+      (devices) => devices.some((device) => device.id === deviceId && device.status === "offline"),
+      5,
     )
     expect(offline.find((value) => value.id === deviceId)?.status).toBe("offline")
     expect(await Effect.runPromise(client.devices())).toHaveLength(1)
     const forgotten = Schema.decodeUnknownSync(Device)(
-      JSON.parse(await runCohall(root, ["forget", deviceId], ownerEnvironment)),
+      JSON.parse(await runCohall(["forget", deviceId], ownerEnvironment)),
     )
     expect(forgotten.id).toBe(deviceId)
     expect(await Effect.runPromise(owner.devices())).toEqual([])
@@ -951,7 +757,6 @@ printf '%s\n' '{"type":"text","sessionID":"44444444-4444-4444-8444-444444444444"
   }, 40_000)
 
   it("pauses for a worker question and resumes the same provider session through MCP", async () => {
-    const root = process.cwd()
     const directory = await mkdtemp(join(tmpdir(), "cohall-task-input-"))
     directories.push(directory)
     const configPath = join(directory, "worker.json")
@@ -984,33 +789,16 @@ if (!process.argv.includes('resume')) {
 `,
     )
     await chmod(codex, 0o755)
-    const relayPort = await port()
-    const relayUrl = `http://127.0.0.1:${relayPort}`
     const ownerToken = "clarification-test-owner".padEnd(64, "0")
-    children.push(
-      spawn("node", ["bin/cohall.js", "relay"], {
-        cwd: root,
-        env: {
-          ...baseEnvironment,
-          COHALL_CONFIG: join(directory, "relay-config.json"),
-          COHALL_DATA_DIR: join(directory, "relay"),
-          COHALL_RELAY_PORT: String(relayPort),
-          COHALL_TOKEN: ownerToken,
-        },
-        stdio: "ignore",
-      }),
-    )
-    await waitForRelay(relayUrl)
-    const owner = RelayClient.make({ baseUrl: relayUrl, token: ownerToken })
+    const { owner, relayUrl } = await startRelay(directory, ownerToken, {
+      ...baseEnvironment,
+      COHALL_CONFIG: join(directory, "relay-config.json"),
+    })
     const pairing = await Effect.runPromise(
       owner.createPairing({ label: "Worker", roles: ["client", "device"] }),
     )
     const paired = await Effect.runPromise(exchangePairing(relayUrl, { token: pairing.token }))
-    const workerClient = paired.credentials.find((value) => value.session.role === "client")
-    const workerDevice = paired.credentials.find((value) => value.session.role === "device")
-    const deviceId = workerDevice?.session.deviceId
-    if (workerClient === undefined || workerDevice === undefined || deviceId === undefined)
-      throw new Error("Missing worker credentials")
+    const { clientCredential, deviceCredential, deviceId } = workerCredentials(paired)
     await writeFile(
       configPath,
       JSON.stringify(
@@ -1020,33 +808,19 @@ if (!process.argv.includes('resume')) {
           deviceId,
           deviceName: "clarification-worker",
           workspaces: [root],
-          clientToken: workerClient.token,
-          deviceToken: workerDevice.token,
+          clientToken: clientCredential.token,
+          deviceToken: deviceCredential.token,
           providers: ["codex"],
         }),
       ),
       { mode: 0o600 },
     )
-    children.push(
-      spawn("node", ["bin/cohall.js", "device"], {
-        cwd: root,
-        env: {
-          ...baseEnvironment,
-          PATH: `${bin}:${baseEnvironment.PATH ?? ""}`,
-          COHALL_CONFIG: configPath,
-        },
-        stdio: "ignore",
-      }),
-    )
-    await Effect.runPromise(
-      owner.devices().pipe(
-        Effect.repeat({
-          until: (devices) => devices.some((device) => device.id === deviceId),
-          schedule: Schedule.spaced("50 millis"),
-        }),
-        Effect.timeout("10 seconds"),
-      ),
-    )
+    startPackaged("device", {
+      ...baseEnvironment,
+      PATH: `${bin}:${baseEnvironment.PATH ?? ""}`,
+      COHALL_CONFIG: configPath,
+    })
+    await pollUntil(owner.devices(), (devices) => devices.some((device) => device.id === deviceId))
     const senderPairing = await Effect.runPromise(
       owner.createPairing({ label: "Requester", roles: ["client"] }),
     )
@@ -1057,37 +831,14 @@ if (!process.argv.includes('resume')) {
     if (senderToken === undefined) throw new Error("Missing requester credential")
     const requester = RelayClient.make({ baseUrl: relayUrl, token: senderToken })
     const mcp = new McpClient({ name: "clarification-test", version: "1.0.0" })
-    const callTask = async (input: Parameters<McpClient["callTool"]>[0]) => {
-      const response = await mcp.callTool(input)
-      expect(response.isError).not.toBe(true)
-      const text = response.content.find((part) => part.type === "text")?.text
-      if (typeof text !== "string") throw new Error("Missing MCP task JSON")
-      return Schema.decodeUnknownSync(TaskResult)(JSON.parse(text))
-    }
     try {
-      await mcp.connect(
-        new StdioClientTransport({
-          command: "node",
-          args: ["bin/cohall.js", "mcp"],
-          cwd: root,
-          env: {
-            PATH: baseEnvironment.PATH ?? "",
-            COHALL_CONFIG: join(directory, "requester.json"),
-            COHALL_RELAY_URL: relayUrl,
-            COHALL_CLIENT_TOKEN: senderToken,
-          },
-          stderr: "ignore",
-        }),
-      )
-      const paused = await callTask({
-        name: "delegate",
-        arguments: {
-          target: "clarification-worker",
-          workspace: root,
-          prompt: "Inspect the requested branch",
-          wait: true,
-          timeout_seconds: 10,
-        },
+      await mcp.connect(mcpTransport(join(directory, "requester.json"), relayUrl, senderToken))
+      const paused = await callMcpTask(mcp, "delegate", {
+        target: "clarification-worker",
+        workspace: root,
+        prompt: "Inspect the requested branch",
+        wait: true,
+        timeout_seconds: 10,
       })
       expect(paused).toMatchObject({
         status: "needs_input",
@@ -1105,17 +856,14 @@ if (!process.argv.includes('resume')) {
           inputRequest: question,
         }),
       ])
-      await callTask({
-        name: "task_answer",
-        arguments: {
-          task_id: paused.task_id,
-          request_id: question.id,
-          answer: "Inspect release/next.",
-        },
+      await callMcpTask(mcp, "task_answer", {
+        task_id: paused.task_id,
+        request_id: question.id,
+        answer: "Inspect release/next.",
       })
-      const completed = await callTask({
-        name: "wait_task",
-        arguments: { task_id: paused.task_id, timeout_seconds: 10 },
+      const completed = await callMcpTask(mcp, "wait_task", {
+        task_id: paused.task_id,
+        timeout_seconds: 10,
       })
       expect(completed).toMatchObject({
         task_id: paused.task_id,
@@ -1147,26 +895,20 @@ if (!process.argv.includes('resume')) {
       expect(runs[1]?.args.at(-2)).toBe("22222222-2222-4222-8222-222222222222")
       expect(runs[1]?.prompt).toContain("Which branch should I inspect?")
       expect(runs[1]?.prompt).toContain("Inspect release/next.")
-      const largeTask = await callTask({
-        name: "delegate",
-        arguments: {
-          target: "clarification-worker",
-          workspace: root,
-          prompt: "\0".repeat(86_000),
-          context: "\0".repeat(87_000),
-          wait: true,
-          timeout_seconds: 10,
-        },
+      const largeTask = await callMcpTask(mcp, "delegate", {
+        target: "clarification-worker",
+        workspace: root,
+        prompt: "\0".repeat(86_000),
+        context: "\0".repeat(87_000),
+        wait: true,
+        timeout_seconds: 10,
       })
       const largeQuestion = largeTask.input_request
       if (largeQuestion === undefined) throw new Error("Missing large-task clarification")
-      const rejected = await callTask({
-        name: "task_answer",
-        arguments: {
-          task_id: largeTask.task_id,
-          request_id: largeQuestion.id,
-          answer: `main${"\0".repeat(4092)}`,
-        },
+      const rejected = await callMcpTask(mcp, "task_answer", {
+        task_id: largeTask.task_id,
+        request_id: largeQuestion.id,
+        answer: `main${"\0".repeat(4092)}`,
       })
       expect(rejected).toMatchObject({
         status: "failed",

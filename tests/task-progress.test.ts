@@ -1,12 +1,13 @@
+import { testDevice } from "../apps/relay/src/test-fixtures.ts"
+import { availablePort } from "./relay-fixture.ts"
 import { RelayClient, exchangePairing } from "../packages/client/src/index.ts"
-import { Device, TaskProgress, now, version } from "../packages/protocol/src/index.ts"
+import { TaskProgress } from "../packages/protocol/src/index.ts"
 import { Effect, Schema } from "effect"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { spawn } from "node:child_process"
 import { once } from "node:events"
 import { mkdtemp, rm } from "node:fs/promises"
-import { createServer } from "node:net"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { execa } from "execa"
@@ -14,22 +15,17 @@ import { expect, it, vi } from "vitest"
 import { WebSocket } from "ws"
 
 it("reports progress through CLI and MCP only for the authenticated target worker", async () => {
-  const reservation = createServer()
-  reservation.listen(0, "127.0.0.1")
-  await once(reservation, "listening")
-  const address = reservation.address()
-  if (address === null || typeof address === "string") throw new Error("Missing test port")
-  await new Promise<void>((resolve) => reservation.close(() => resolve()))
+  const relayPort = await availablePort()
   const directory = await mkdtemp(join(tmpdir(), "cohall-progress-api-"))
   const token = "progress-test-owner-token".padEnd(64, "0")
-  const relayUrl = `http://127.0.0.1:${address.port}`
+  const relayUrl = `http://127.0.0.1:${relayPort}`
   const relay = spawn(process.execPath, ["bin/cohall.js", "relay"], {
     env: {
       ...process.env,
       COHALL_CONFIG: join(directory, "missing.json"),
       COHALL_DATA_DIR: directory,
       COHALL_RELAY_HOST: "127.0.0.1",
-      COHALL_RELAY_PORT: String(address.port),
+      COHALL_RELAY_PORT: String(relayPort),
       COHALL_TOKEN: token,
     },
     stdio: ["ignore", "ignore", "pipe"],
@@ -71,18 +67,9 @@ it("reports progress through CLI and MCP only for the authenticated target worke
     const deviceId = deviceCredential?.session.deviceId
     if (clientCredential === undefined || deviceCredential === undefined || deviceId === undefined)
       throw new Error("Missing worker credentials")
-    const device = Device.make({
+    const device = testDevice({
       id: deviceId,
       name: "progress-worker",
-      hostname: "localhost",
-      platform: "linux",
-      architecture: "x64",
-      status: "online",
-      providers: ["codex"],
-      capabilities: [],
-      workspaces: [],
-      version,
-      lastSeenAt: now(),
     })
     socket = new WebSocket(`${relayUrl.replace("http", "ws")}/ws/device`)
     await once(socket, "open")
