@@ -27,8 +27,8 @@ b5522b4,fix(providers): keep Claude Code results when it lists large denied writ
 85e7670,fix(relay): route provider-specific follow-ups to that provider's thread device (#328),new or expanded property,tests/relay-properties.test.ts,apps/relay/src/routing.test.ts
 a800203,fix(cli): clear the saved model and Grok gateway with empty values (#326),new or expanded property,apps/device/src/cli.test.ts,apps/device/src/cli.test.ts
 6a5dad0,fix(providers): keep recovered results within the byte limit (#315),new or expanded property,packages/providers/src/index.test.ts,packages/providers/src/index.test.ts
-25d9ee0,fix(cli): reject repeated task workspace flags (#314),finite or generated checks,apps/device/src/cli.test.ts,apps/device/src/cli.test.ts
-9cc59d8,fix(relay): settle undispatched clarification turns offline (#313),finite or generated checks,tests/relay-clarification-cancellation.test.ts,apps/relay/src/task-deadlines.test.ts tests/relay-clarification-cancellation.test.ts
+25d9ee0,fix(cli): reject repeated task workspace flags (#314),new or expanded property,apps/device/src/cli.test.ts,apps/device/src/cli.test.ts
+9cc59d8,fix(relay): settle undispatched clarification turns offline (#313),existing parameterized or generated checks,tests/relay-clarification-cancellation.test.ts,apps/relay/src/task-deadlines.test.ts tests/relay-clarification-cancellation.test.ts
 31d9229,fix(relay): keep thread follow-ups on the thread's provider (#309),new or expanded property,tests/relay-properties.test.ts,apps/relay/src/routing.test.ts
 b8e43f4,"fix(cli): show client-only, name, and token-file setup options in help (#306)",new or expanded property,tests/cli-startup.test.ts,tests/cli-startup.test.ts
 cca2289,fix(relay): spread back-to-back untargeted tasks across idle devices (#304),new or expanded property,apps/relay/src/routing.test.ts,apps/relay/src/routing.test.ts
@@ -40,13 +40,13 @@ b0f1655,fix(providers): run OpenCode in the task workspace when the worker was s
 2f78cc4,fix(providers): keep thread follow-ups working after the provider loses its session (#292),new or expanded property,packages/providers/src/index.test.ts,packages/providers/src/index.test.ts
 79a3514,fix(relay): reject untargeted follow-ups while the thread's device is offline (#290),new or expanded property,tests/relay-properties.test.ts,apps/relay/src/routing.test.ts
 06a3b1a,fix(relay): stop delegated child tasks when their parent is cancelled (#288),new or expanded property,tests/relay-properties.test.ts,tests/child-cancellation.test.ts
-018a506,fix(device): stop overdue work promptly after the device wakes from sleep (#286),finite or generated checks,apps/device/src/daemon-deadlines.test.ts,apps/device/src/daemon-deadlines.test.ts
+018a506,fix(device): stop overdue work promptly after the device wakes from sleep (#286),existing parameterized or generated checks,apps/device/src/daemon-deadlines.test.ts,apps/device/src/daemon-deadlines.test.ts
 422799d,fix(relay): route untargeted work to idle devices before busy ones (#283),new or expanded property,apps/relay/src/routing.test.ts,apps/relay/src/routing.test.ts
 b4396a1,fix(relay): keep relay backups to the three documented files (#281),new or expanded property,apps/device/src/relay-migration.test.ts,apps/device/src/relay-migration.test.ts
 2c2b48c,fix(cli): keep following traces through relay restarts (#279),new or expanded property,apps/device/src/delegation.test.ts,apps/device/src/delegation.test.ts
 8f14865,fix(relay): keep delegated child tasks within their parent's deadline (#277),new or expanded property,apps/relay/src/routing.test.ts,apps/relay/src/routing.test.ts
 7b5092b,fix(providers): read Claude Code results when verbose output is on (#275),new or expanded property,packages/providers/src/index.test.ts,packages/providers/src/index.test.ts
-0b915c1,fix(providers): stop OpenCode shell commands when a task is cancelled (#273),finite or generated checks,packages/providers/src/index.test.ts,packages/providers/src/index.test.ts
+0b915c1,fix(providers): stop OpenCode shell commands when a task is cancelled (#273),existing parameterized or generated checks,packages/providers/src/index.test.ts,packages/providers/src/index.test.ts
 cf1d77a,fix(mcp): let Codex pass delegated task IDs to Cohall MCP (#271),new or expanded property,apps/device/src/cli.test.ts,apps/device/src/cli.test.ts
 9fec7e3,fix(client): show why the relay could not be reached (#269),new or expanded property,packages/client/src/index.test.ts,packages/client/src/index.test.ts
 5b9f224,fix(device): log why the relay rejects the worker connection (#267),new or expanded property,apps/device/src/daemon-connection.test.ts,apps/device/src/daemon-connection.test.ts
@@ -57,92 +57,92 @@ cf1d77a,fix(mcp): let Codex pass delegated task IDs to Cohall MCP (#271),new or 
 0299b48,fix(cli): accept Markdown lists and other dash-led option values (#253),new or expanded property,apps/device/src/cli.test.ts,apps/device/src/cli.test.ts
 469636d,fix(upgrade): restart Linux workers once during all-device upgrades (#251),new or expanded property,apps/device/src/upgrade.test.ts,apps/device/src/upgrade.test.ts
 b41a8bc,fix(providers): let Claude Code and OpenCode read and return task files (#249),new or expanded property,packages/providers/src/index.test.ts,apps/device/src/daemon.test.ts packages/providers/src/index.test.ts
-b4686d5,fix(device): wait for the Grok gateway after VM freezes (#246),finite or generated checks,apps/device/src/grok-bot.test.ts,apps/device/src/grok-bot.test.ts tests/relay-reconnect.test.ts
-5f6e749,fix(device): recover Grok Bot tasks after VM resume (#244),finite or generated checks,apps/device/src/grok-bot.test.ts,apps/device/src/daemon-connection.test.ts apps/device/src/grok-bot.test.ts
-9811828,fix(auth): keep active devices paired automatically (#242),finite or generated checks,apps/relay/src/auth-sessions.test.ts,apps/relay/src/auth-sessions.test.ts apps/relay/src/hub.test.ts tests/relay-session-renewal.test.ts
-d0fe22a,fix(mcp): stop polling when the host disconnects (#235),finite or generated checks,tests/mcp-shutdown.test.ts,tests/mcp-shutdown.test.ts
-c2b3edb,fix(device): stop stalled gateway discovery during shutdown (#233),finite or generated checks,tests/device-shutdown.test.ts,tests/device-shutdown.test.ts
-4c1b048,fix(upgrade): keep pnpm lookups out of project settings (#230),finite or generated checks,apps/device/src/upgrade.test.ts,apps/device/src/upgrade.test.ts
+b4686d5,fix(device): wait for the Grok gateway after VM freezes (#246),existing parameterized or generated checks,apps/device/src/grok-bot.test.ts,apps/device/src/grok-bot.test.ts tests/relay-reconnect.test.ts
+5f6e749,fix(device): recover Grok Bot tasks after VM resume (#244),existing parameterized or generated checks,apps/device/src/grok-bot.test.ts,apps/device/src/daemon-connection.test.ts apps/device/src/grok-bot.test.ts
+9811828,fix(auth): keep active devices paired automatically (#242),new or expanded property,apps/relay/src/auth-sessions.test.ts,apps/relay/src/auth-sessions.test.ts apps/relay/src/hub.test.ts tests/relay-session-renewal.test.ts
+d0fe22a,fix(mcp): stop polling when the host disconnects (#235),existing parameterized or generated checks,tests/mcp-shutdown.test.ts,tests/mcp-shutdown.test.ts
+c2b3edb,fix(device): stop stalled gateway discovery during shutdown (#233),existing parameterized or generated checks,tests/device-shutdown.test.ts,tests/device-shutdown.test.ts
+4c1b048,fix(upgrade): keep pnpm lookups out of project settings (#230),existing parameterized or generated checks,apps/device/src/upgrade.test.ts,apps/device/src/upgrade.test.ts
 b6cf546,fix(client): recover device watch after interrupted responses (#228),new or expanded property,packages/client/src/index.test.ts,apps/device/src/device-watch.test.ts packages/client/src/index.test.ts
 6c7ae16,fix(service): keep Windows workers available on battery (#226),new or expanded property,apps/device/src/service.test.ts,apps/device/src/service.test.ts
 582640b,fix(relay): recover queued work after storage errors (#224),new or expanded property,apps/relay/src/store.test.ts,tests/relay-persistence-recovery.test.ts
 ff83d57,fix(service): preserve working definitions after failed writes (#222),new or expanded property,apps/device/src/service.test.ts,apps/device/src/service.test.ts
-6378625,fix(upgrade): restore latest upgrades with npm 12 (#214),finite or generated checks,apps/device/src/upgrade.test.ts,apps/device/src/upgrade.test.ts
+6378625,fix(upgrade): restore latest upgrades with npm 12 (#214),existing parameterized or generated checks,apps/device/src/upgrade.test.ts,apps/device/src/upgrade.test.ts
 5119b62,fix(providers): preserve relative config across workspaces (#213),new or expanded property,packages/providers/src/index.test.ts,packages/providers/src/index.test.ts
-e826403,fix(upgrade): support Homebrew managers with custom global prefixes (#209),finite or generated checks,apps/device/src/upgrade.test.ts,apps/device/src/upgrade.test.ts
+e826403,fix(upgrade): support Homebrew managers with custom global prefixes (#209),existing parameterized or generated checks,apps/device/src/upgrade.test.ts,apps/device/src/upgrade.test.ts
 90d8e14,fix(auth): keep owner tokens working with devices and backups (#207),new or expanded property,apps/device/src/relay-migration.test.ts,apps/device/src/config.test.ts apps/device/src/relay-migration.test.ts apps/relay/src/config.test.ts tests/relay-transport.test.ts
 1c5b991,fix(relay): route work using target workspace path rules (#205),new or expanded property,apps/relay/src/routing.test.ts,apps/relay/src/routing.test.ts
 f481a45,fix(tasks): resolve Bot names with retry request IDs (#204),new or expanded property,apps/device/src/delegation.test.ts,apps/device/src/delegation.test.ts tests/task-retries.test.ts
 a56272a,fix(providers): preserve errors when prompt delivery fails (#203),new or expanded property,packages/providers/src/index.test.ts,packages/providers/src/index.test.ts
-b9914a1,fix(service): keep custom pnpm providers available (#201),finite or generated checks,apps/device/src/service.test.ts,apps/device/src/service.test.ts
+b9914a1,fix(service): keep custom pnpm providers available (#201),existing parameterized or generated checks,apps/device/src/service.test.ts,apps/device/src/service.test.ts
 110645c,fix(relay): reject updates from closing connections (#199),new or expanded property,apps/relay/src/hub.test.ts,apps/relay/src/hub.test.ts
 14b4df2,fix(providers): show why a Codex turn failed (#198),new or expanded property,packages/providers/src/output.test.ts,packages/providers/src/index.test.ts
-a58c44e,fix(providers): preserve the real error when a command fails (#194),finite or generated checks,packages/providers/src/index.test.ts,packages/providers/src/index.test.ts
-cefbe66,fix(upgrade): resolve runnable commands and preserve root prefixes (#196),finite or generated checks,apps/device/src/upgrade.test.ts,apps/device/src/upgrade.test.ts
+a58c44e,fix(providers): preserve the real error when a command fails (#194),existing parameterized or generated checks,packages/providers/src/index.test.ts,packages/providers/src/index.test.ts
+cefbe66,fix(upgrade): resolve runnable commands and preserve root prefixes (#196),root prefixes vary with one command shadowing example,apps/device/src/upgrade.test.ts,apps/device/src/upgrade.test.ts
 5f6c487,fix(tasks): keep simultaneous follow-ups in submission order (#195),new or expanded property,tests/relay-properties.test.ts,apps/relay/src/store.test.ts
-e399483,fix(relay): preserve active turns through reconnects (#189),finite or generated checks,apps/relay/src/task-input.test.ts,apps/device/src/daemon.test.ts apps/relay/src/store.test.ts apps/relay/src/task-input.test.ts tests/relay-reconnect.test.ts
+e399483,fix(relay): preserve active turns through reconnects (#189),existing parameterized or generated checks,apps/relay/src/task-input.test.ts,apps/device/src/daemon.test.ts apps/relay/src/store.test.ts apps/relay/src/task-input.test.ts tests/relay-reconnect.test.ts
 6cde0b9,fix(providers): preserve helper commands when changing workspaces (#188),new or expanded property,packages/providers/src/index.test.ts,packages/providers/src/index.test.ts
 67d124d,fix(device): recheck workspace authorization before provider startup (#187),workspace selection only,apps/device/src/daemon.test.ts,apps/device/src/daemon.test.ts
-2bb1cc9,fix(upgrade): check installed version before recovering restarts (#186),finite or generated checks,apps/device/src/upgrade.test.ts,apps/device/src/upgrade.test.ts
-e0445e4,fix(cli): preserve new settings during relay verification (#185),finite or generated checks,apps/device/src/relay-migration.test.ts,apps/device/src/relay-migration.test.ts
-21bc5b4,fix(setup): reject device names the relay cannot register (#184),finite or generated checks,apps/device/src/setup.test.ts,apps/device/src/config.test.ts apps/device/src/setup.test.ts
+2bb1cc9,fix(upgrade): check installed version before recovering restarts (#186),existing parameterized or generated checks,apps/device/src/upgrade.test.ts,apps/device/src/upgrade.test.ts
+e0445e4,fix(cli): preserve new settings during relay verification (#185),existing parameterized or generated checks,apps/device/src/relay-migration.test.ts,apps/device/src/relay-migration.test.ts
+21bc5b4,fix(setup): reject device names the relay cannot register (#184),existing parameterized or generated checks,apps/device/src/setup.test.ts,apps/device/src/config.test.ts apps/device/src/setup.test.ts
 41dc4aa,fix(grok): reject non-file gateway discovery without blocking (#183),regular filesystem entries only,apps/device/src/grok-bot.test.ts,apps/device/src/grok-bot.test.ts
 49d4229,fix(mcp): keep recording after temporary storage errors (#181),new or expanded property,apps/device/src/mcp-host-diagnostics.test.ts,apps/device/src/mcp-host-diagnostics.test.ts
-b7d98b0,fix(upgrade): check latest releases with pending manual restarts (#177),finite or generated checks,apps/device/src/upgrade.test.ts,apps/device/src/upgrade.test.ts
+b7d98b0,fix(upgrade): check latest releases with pending manual restarts (#177),existing parameterized or generated checks,apps/device/src/upgrade.test.ts,apps/device/src/upgrade.test.ts
 b62e806,fix(providers): resolve runnable executables before changing workspaces (#179),new or expanded property,packages/providers/src/index.test.ts,packages/providers/src/index.test.ts
-fc71fe9,fix(service): find providers under custom npm prefixes (#178),finite or generated checks,apps/device/src/service.test.ts,apps/device/src/service.test.ts
-c76e142,fix(setup): allow client joins with removed worker directories (#176),finite or generated checks,apps/device/src/cli.test.ts,apps/device/src/cli.test.ts
-30e870a,fix(setup): fail fast on bad providers and missing join workspaces (#174),finite or generated checks,apps/device/src/cli.test.ts,apps/device/src/cli.test.ts apps/device/src/setup.test.ts
-dbf2d0d,fix(setup): unblock client repair and reject missing relays early (#171),finite or generated checks,apps/device/src/cli.test.ts,apps/device/src/cli.test.ts
-87c3baa,fix(relay): change addresses while workers are connected (#166),finite or generated checks,apps/device/src/relay-migration.test.ts,apps/device/src/relay-migration.test.ts
+fc71fe9,fix(service): find providers under custom npm prefixes (#178),existing parameterized or generated checks,apps/device/src/service.test.ts,apps/device/src/service.test.ts
+c76e142,fix(setup): allow client joins with removed worker directories (#176),existing parameterized or generated checks,apps/device/src/cli.test.ts,apps/device/src/cli.test.ts
+30e870a,fix(setup): fail fast on bad providers and missing join workspaces (#174),existing parameterized or generated checks,apps/device/src/cli.test.ts,apps/device/src/cli.test.ts apps/device/src/setup.test.ts
+dbf2d0d,fix(setup): unblock client repair and reject missing relays early (#171),existing parameterized or generated checks,apps/device/src/cli.test.ts,apps/device/src/cli.test.ts
+87c3baa,fix(relay): change addresses while workers are connected (#166),fallback responses vary with one connected migration example,apps/device/src/relay-migration.test.ts,apps/device/src/relay-migration.test.ts
 92702ee,fix(client): cancel pairing response body reads (#165),new or expanded property,packages/client/src/index.test.ts,packages/client/src/index.test.ts
 1b91dc4,fix(mcp): stop cancelled attachment downloads before writing (#164),new or expanded property,tests/mcp-cancellation.test.ts,tests/mcp-cancellation.test.ts
 5764e37,fix(device): allow workspace names beginning with two dots (#163),new or expanded property,apps/device/src/daemon.test.ts,apps/device/src/daemon.test.ts
-7eae2ca,fix(device): reject attachment FIFOs without blocking (#162),finite or generated checks,apps/device/src/task-attachments.test.ts,apps/device/src/task-attachments.test.ts
+7eae2ca,fix(device): reject attachment FIFOs without blocking (#162),existing parameterized or generated checks,apps/device/src/task-attachments.test.ts,apps/device/src/task-attachments.test.ts
 219c988,fix(providers): preserve multipart OpenCode answers (#161),new or expanded property,packages/providers/src/output.test.ts,packages/providers/src/index.test.ts
-c6ef1d1,fix(cli): prevent oversized files from bypassing input limits (#160),finite or generated checks,apps/device/src/cli.test.ts,apps/device/src/cli.test.ts
+c6ef1d1,fix(cli): prevent oversized files from bypassing input limits (#160),existing parameterized or generated checks,apps/device/src/cli.test.ts,apps/device/src/cli.test.ts
 a01b960,fix(relay): keep usage available for all retained devices (#159),new or expanded property,apps/relay/src/store.test.ts,apps/relay/src/store.test.ts
 10e9acb,fix(config): ignore invalid XDG directories (#157),new or expanded property,apps/device/src/service.test.ts,apps/device/src/config.test.ts apps/relay/src/config.test.ts
-068e619,fix(upgrade): verify global installations before changing them (#156),finite or generated checks,apps/device/src/upgrade.test.ts,apps/device/src/service.test.ts apps/device/src/upgrade.test.ts
-4d74a5e,fix(service): honor the Linux user config directory (#155),finite or generated checks,apps/device/src/service.test.ts,apps/device/src/service.test.ts apps/device/src/upgrade.test.ts
-6714f25,fix(relay): release Bot slots after rejected questions (#154),finite or generated checks,apps/relay/src/task-input.test.ts,apps/relay/src/task-input.test.ts
+068e619,fix(upgrade): verify global installations before changing them (#156),existing parameterized or generated checks,apps/device/src/upgrade.test.ts,apps/device/src/service.test.ts apps/device/src/upgrade.test.ts
+4d74a5e,fix(service): honor the Linux user config directory (#155),existing parameterized or generated checks,apps/device/src/service.test.ts,apps/device/src/service.test.ts apps/device/src/upgrade.test.ts
+6714f25,fix(relay): release Bot slots after rejected questions (#154),existing parameterized or generated checks,apps/relay/src/task-input.test.ts,apps/relay/src/task-input.test.ts
 9845f49,fix(setup): preserve worker settings when repairing setup (#153),new or expanded property,apps/device/src/setup.test.ts,apps/device/src/setup.test.ts
 baf441b,fix(device): reject queued work for disabled providers (#152),new or expanded property,apps/device/src/config.test.ts,apps/device/src/daemon.test.ts
-024a319,fix(relay): preserve Bot questions completed while offline (#151),finite or generated checks,apps/relay/src/task-input.test.ts,apps/relay/src/task-input.test.ts tests/relay-reconnect.test.ts
-902c49a,fix(device): restore task status after reconnect (#150),finite or generated checks,apps/device/src/daemon.test.ts,apps/device/src/daemon.test.ts
+024a319,fix(relay): preserve Bot questions completed while offline (#151),existing parameterized or generated checks,apps/relay/src/task-input.test.ts,apps/relay/src/task-input.test.ts tests/relay-reconnect.test.ts
+902c49a,fix(device): restore task status after reconnect (#150),existing parameterized or generated checks,apps/device/src/daemon.test.ts,apps/device/src/daemon.test.ts
 4bec2fd,fix(relay): settle worker replies after history pruning (#149),new or expanded property,tests/relay-properties.test.ts,tests/relay-terminal-replay.test.ts
-d72fc2c,fix(service): keep pnpm workers on the upgraded version (#145),finite or generated checks,apps/device/src/upgrade.test.ts,apps/device/src/daemon.test.ts apps/device/src/service.test.ts apps/device/src/upgrade.test.ts
-44cbbdb,fix(doctor): warn about unavailable gateways in automatic mode (#146),finite or generated checks,apps/device/src/mcp-diagnostics.test.ts,apps/device/src/mcp-diagnostics.test.ts
+d72fc2c,fix(service): keep pnpm workers on the upgraded version (#145),existing parameterized or generated checks,apps/device/src/upgrade.test.ts,apps/device/src/daemon.test.ts apps/device/src/service.test.ts apps/device/src/upgrade.test.ts
+44cbbdb,fix(doctor): warn about unavailable gateways in automatic mode (#146),existing parameterized or generated checks,apps/device/src/mcp-diagnostics.test.ts,apps/device/src/mcp-diagnostics.test.ts
 e02bf88,fix(discovery): read large device inventories through bounded pages (#142),new or expanded property,packages/protocol/src/invariants.test.ts packages/client/src/index.test.ts,apps/device/src/mcp-build-notice.test.ts apps/relay/src/store.test.ts packages/client/src/index.test.ts packages/protocol/src/index.test.ts
-32bebb0,fix(upgrade): keep unfinished restarts when changing versions (#141),finite or generated checks,apps/device/src/upgrade.test.ts,apps/device/src/upgrade.test.ts
+32bebb0,fix(upgrade): keep unfinished restarts when changing versions (#141),existing parameterized or generated checks,apps/device/src/upgrade.test.ts,apps/device/src/upgrade.test.ts
 48b7022,fix(client): read large task traces without relaxing other limits (#138),new or expanded property,packages/client/src/index.test.ts,packages/client/src/index.test.ts
-c5c7930,fix(upgrade): preserve unfinished restarts and validate recovery (#137),finite or generated checks,apps/device/src/upgrade.test.ts,apps/device/src/upgrade.test.ts tests/device-shutdown.test.ts
+c5c7930,fix(upgrade): preserve unfinished restarts and validate recovery (#137),existing parameterized or generated checks,apps/device/src/upgrade.test.ts,apps/device/src/upgrade.test.ts tests/device-shutdown.test.ts
 5a3817b,fix(device): retry relay switches without starting stopped workers (#134),new or expanded property,apps/device/src/service.test.ts,apps/device/src/relay-migration.test.ts apps/device/src/service.test.ts
-5c3987f,fix(upgrade): reject Windows tasks using a different installation (#131),finite or generated checks,apps/device/src/upgrade.test.ts,apps/device/src/service.test.ts apps/device/src/upgrade.test.ts
-c734f1d,fix(device): reconnect when relay connections stall (#129),finite or generated checks,apps/device/src/daemon-connection.test.ts,apps/device/src/daemon-connection.test.ts
-9c7910e,fix(device): clean task files before cancellation completes (#127),finite or generated checks,apps/device/src/daemon.test.ts,apps/device/src/daemon.test.ts apps/device/src/task-attachments.test.ts
+5c3987f,fix(upgrade): reject Windows tasks using a different installation (#131),existing parameterized or generated checks,apps/device/src/upgrade.test.ts,apps/device/src/service.test.ts apps/device/src/upgrade.test.ts
+c734f1d,fix(device): reconnect when relay connections stall (#129),existing parameterized or generated checks,apps/device/src/daemon-connection.test.ts,apps/device/src/daemon-connection.test.ts
+9c7910e,fix(device): clean task files before cancellation completes (#127),existing parameterized or generated checks,apps/device/src/daemon.test.ts,apps/device/src/daemon.test.ts apps/device/src/task-attachments.test.ts
 7918a3c,fix(tasks): honor wait timeouts through relay responses (#126),new or expanded property,packages/client/src/index.test.ts,apps/device/src/delegation.test.ts packages/client/src/index.test.ts
 ef7ca4a,fix(mcp): preserve results when requester waits are cancelled (#123),new or expanded property,tests/mcp-cancellation.test.ts,apps/device/src/delegation.test.ts tests/mcp-cancellation.test.ts
 5d2877b,fix(providers): reject answers lost to event limits (#122),new or expanded property,packages/providers/src/output.test.ts,packages/providers/src/index.test.ts
-639d185,fix(tasks): finish offline deadlines and confirm cancellation (#118),finite or generated checks,apps/relay/src/task-deadlines.test.ts,apps/relay/src/store.test.ts apps/relay/src/task-deadlines.test.ts tests/relay-reconnect.test.ts
-5835dc5,fix(device): stop coding providers before worker exit (#119),finite or generated checks,tests/device-shutdown.test.ts,apps/device/src/daemon.test.ts tests/device-shutdown.test.ts
+639d185,fix(tasks): finish offline deadlines and confirm cancellation (#118),existing parameterized or generated checks,apps/relay/src/task-deadlines.test.ts,apps/relay/src/store.test.ts apps/relay/src/task-deadlines.test.ts tests/relay-reconnect.test.ts
+5835dc5,fix(device): stop coding providers before worker exit (#119),existing parameterized or generated checks,tests/device-shutdown.test.ts,apps/device/src/daemon.test.ts tests/device-shutdown.test.ts
 3c170e3,fix(attachments): bound local file reads after size checks (#117),new or expanded property,apps/device/src/task-attachments.test.ts,apps/device/src/task-attachments.test.ts
 a5d503e,fix(tasks): preserve cancellation acknowledgements after reconnect (#110),new or expanded property,apps/device/src/daemon.test.ts,apps/device/src/daemon.test.ts
-1932a6a,fix(upgrade): preserve newer installations when latest is older (#103),finite or generated checks,apps/device/src/upgrade.test.ts,apps/device/src/upgrade.test.ts
+1932a6a,fix(upgrade): preserve newer installations when latest is older (#103),existing parameterized or generated checks,apps/device/src/upgrade.test.ts,apps/device/src/upgrade.test.ts
 106e4a6,fix(mcp): warn when upgrades need a connection restart (#99),new or expanded property,apps/device/src/mcp-build-notice.test.ts,apps/device/src/mcp-build-notice.test.ts
-8744622,fix(doctor): report rejected client credentials (#92),finite or generated checks,apps/device/src/mcp-diagnostics.test.ts,apps/device/src/mcp-diagnostics.test.ts
+8744622,fix(doctor): report rejected client credentials (#92),existing parameterized or generated checks,apps/device/src/mcp-diagnostics.test.ts,apps/device/src/mcp-diagnostics.test.ts
 e324530,fix(bot): retain cancellation limits after uncertain dispatch (#81),new or expanded property,apps/relay/src/store.test.ts,apps/relay/src/grok-bots.test.ts apps/relay/src/hub.test.ts tests/relay-transport.test.ts
 5b1e891,fix(delegation): keep child tasks out of blocked parent slots (#80),new or expanded property,tests/relay-properties.test.ts,apps/relay/src/grok-bots.test.ts apps/relay/src/routing.test.ts apps/relay/src/store.test.ts
-6ccc4f8,"fix(windows): launch providers, upgrades, and background workers reliably (#78)",finite or generated checks,packages/providers/src/index.test.ts,apps/device/src/service.test.ts apps/device/src/upgrade.test.ts packages/providers/src/index.test.ts
+6ccc4f8,"fix(windows): launch providers, upgrades, and background workers reliably (#78)",shim arguments vary with partial native Windows coverage,packages/providers/src/index.test.ts apps/device/src/service.test.ts apps/device/src/upgrade.test.ts,apps/device/src/service.test.ts apps/device/src/upgrade.test.ts packages/providers/src/index.test.ts
 5f383c6,fix(pairing): track the source of worker requests (#79),new or expanded property,apps/relay/src/store.test.ts,apps/relay/src/store.test.ts tests/delegation.test.ts
 10801c9,fix(deps): update packages with published advisories (#77),new or expanded property,scripts/check-package.ts,
 3b22717,fix(tasks): preserve continuity after reconnects (#76),new or expanded property,apps/relay/src/store.test.ts,apps/relay/src/grok-bots.test.ts apps/relay/src/store.test.ts
 7b86305,fix(config): reject files as workspace roots (#75),new or expanded property,apps/device/src/config.test.ts,apps/device/src/config.test.ts
-a4ff068,fix(provider): finish cancellation before releasing the worker (#74),finite or generated checks,packages/providers/src/index.test.ts,packages/providers/src/index.test.ts
+a4ff068,fix(provider): finish cancellation before releasing the worker (#74),process trees vary with one pending preparation example,packages/providers/src/index.test.ts,packages/providers/src/index.test.ts
 9811d1b,fix(service): retain the configured file and Node runtime (#73),new or expanded property,apps/device/src/service.test.ts,apps/device/src/service.test.ts
 035868d,fix(relay): isolate failed device connections (#72),unmapped,,tests/relay-transport.test.ts
 bac67e9,fix(cli): reject invalid timeouts before sending work (#70),new or expanded property,apps/device/src/cli.test.ts,tests/delegation.test.ts
-e0d7a06,fix(bot): release rejected tasks without waiting six hours (#67),finite or generated checks,apps/device/src/grok-bot.test.ts,apps/device/src/grok-bot.test.ts
+e0d7a06,fix(bot): release rejected tasks without waiting six hours (#67),existing parameterized or generated checks,apps/device/src/grok-bot.test.ts,apps/device/src/grok-bot.test.ts
 bccfb18,fix(upgrade): preserve recovery state and resolve trusted tools (#66),new or expanded property,apps/device/src/upgrade.test.ts,apps/device/src/upgrade.test.ts
 d4a7cd7,fix(provider): pass OpenCode prompt before files (#62),new or expanded property,packages/providers/src/index.test.ts,tests/delegation.test.ts
 ebc1980,fix(provider): keep OpenCode delegation reliable (#60),new or expanded property,packages/providers/src/index.test.ts,tests/delegation.test.ts
@@ -154,9 +154,9 @@ f150574,fix(device): trust service manager executables (#50),new or expanded pro
 63fd304,fix(relay): make fleet maintenance recoverable (#49),new or expanded property,apps/relay/src/store.test.ts,apps/relay/src/store.test.ts
 fd8c8f3,fix(relay): harden relay moves (#48),new or expanded property,apps/device/src/relay-migration.test.ts,apps/device/src/relay-migration.test.ts
 aef9f0d,fix(device): preserve macOS provider startup (#42),platform-independent startup only,apps/device/src/daemon.test.ts,apps/device/src/config.test.ts
-8f0090d,fix: harden cross-device runtime boundaries (#40),finite or generated checks,packages/providers/src/index.test.ts,apps/device/src/config.test.ts apps/device/src/daemon.test.ts apps/device/src/upgrade.test.ts apps/relay/src/config.test.ts apps/relay/src/hub.test.ts apps/relay/src/store.test.ts packages/protocol/src/index.test.ts packages/providers/src/index.test.ts tests/delegation.test.ts
+8f0090d,fix: harden cross-device runtime boundaries (#40),several boundaries with partial coverage,packages/providers/src/index.test.ts,apps/device/src/config.test.ts apps/device/src/daemon.test.ts apps/device/src/upgrade.test.ts apps/relay/src/config.test.ts apps/relay/src/hub.test.ts apps/relay/src/store.test.ts packages/protocol/src/index.test.ts packages/providers/src/index.test.ts tests/delegation.test.ts
 d9bdd8a,fix(docs): make public onboarding concise and private-safe (#38),package links only,scripts/check-package.ts,
-f96382f,fix(skill): carry conversation context into handoffs (#36),agent guidance; example checks only,,tests/delegation.test.ts
+f96382f,fix(skill): carry conversation context into handoffs (#36),agent guidance with example checks only,,tests/delegation.test.ts
 0bba7b9,fix(skill): explain cross-device workflows and recovery (#34),prose-only change,,
 d5b054d,fix(relay): keep upgrades available and forget stale devices (#32),new or expanded property,apps/relay/src/store.test.ts,apps/device/src/config.test.ts apps/relay/src/main.test.ts apps/relay/src/store.test.ts tests/delegation.test.ts
 2c7e9c7,fix(upgrade): retain delegated restart receipts,new or expanded property,apps/device/src/upgrade.test.ts,apps/device/src/upgrade.test.ts
@@ -170,6 +170,6 @@ a2c775f,fix(upgrade): restart already-current services,new or expanded property,
 25a0973,fix(security): keep credentials scoped to their relay (#19),new or expanded property,apps/device/src/config.test.ts,apps/device/src/config.test.ts tests/delegation.test.ts
 565259a,fix: stream large provider event output,new or expanded property,packages/providers/src/output.test.ts,tests/delegation.test.ts
 4155c00,fix: patch MCP dependencies and release runtime (#13),locked dependencies only,scripts/check-package.ts,
-3c621c7,fix: make setup and provider diagnostics reliable (#11),finite or generated checks,apps/device/src/config.test.ts,apps/device/src/config.test.ts tests/delegation.test.ts
+3c621c7,fix: make setup and provider diagnostics reliable (#11),provider selection and diagnostic capture only,apps/device/src/config.test.ts packages/providers/src/output.test.ts,apps/device/src/config.test.ts tests/delegation.test.ts
 974e0d1,fix: make Codex and OpenCode delegation reliable,new or expanded property,packages/providers/src/index.test.ts,tests/delegation.test.ts
 29b090f,fix: use the publishable npm package scope,new or expanded property,tests/package.test.ts,
