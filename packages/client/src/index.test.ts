@@ -1,9 +1,13 @@
+import { FastCheck as fc } from "effect/testing"
+import { DatabaseSync } from "node:sqlite"
 import { createServer } from "node:http"
 import { type AddressInfo } from "node:net"
 import { Effect } from "effect"
 import { expect, it, vi } from "vitest"
 import { exchangePairing, make } from "./index.ts"
 import {
+  AttachmentName,
+  maxAttachmentBytes,
   Bot,
   BotId,
   Device,
@@ -107,6 +111,55 @@ it("assembles large device pages and restores name ordering", async () => {
     expect(paths).toEqual(["/api/devices/page", `/api/devices/page?after=${firstCursor}`])
   } finally {
     fetch.mockRestore()
+  }
+})
+
+it("preserves the legacy SQLite device order for every page partition", async () => {
+  const db = new DatabaseSync(":memory:")
+  db.exec("CREATE TABLE devices (id TEXT, name TEXT)")
+  const insert = db.prepare("INSERT INTO devices VALUES (?, ?)")
+  const ordered = db.prepare("SELECT id FROM devices ORDER BY name COLLATE NOCASE, id")
+  let pages: DevicePage[] = []
+  const fetch = vi
+    .spyOn(globalThis, "fetch")
+    .mockImplementation(async () => Response.json(pages.shift()))
+  const client = make({ baseUrl: "http://relay.test", token: "test" })
+  try {
+    const name = fc
+      .array(fc.constantFrom("A", "a", "B", "b", "é", "É", "水", "\0"), {
+        minLength: 1,
+        maxLength: 12,
+      })
+      .map((chars) => chars.join(""))
+    await fc.assert(
+      fc.asyncProperty(
+        fc.array(name, { minLength: 1, maxLength: 25 }),
+        fc.integer({ min: 1, max: 16 }),
+        async (names, pageSize) => {
+          db.exec("DELETE FROM devices")
+          const devices = names.map((name, index) => pageDevice(index, name))
+          for (const device of devices) insert.run(device.id, device.name)
+          pages = []
+          for (let start = 0; start < devices.length; start += pageSize) {
+            const batch = devices.slice(start, start + pageSize)
+            const last = batch.at(-1)
+            pages.push(
+              DevicePage.make({
+                devices: batch,
+                ...(last && start + pageSize < devices.length && { nextCursor: last.id }),
+              }),
+            )
+          }
+          expect((await Effect.runPromise(client.devices())).map((device) => device.id)).toEqual(
+            ordered.all().map((row) => row.id),
+          )
+        },
+      ),
+      { examples: [[["a\0z", "A\0a"], 1]] },
+    )
+  } finally {
+    fetch.mockRestore()
+    db.close()
   }
 })
 
@@ -280,70 +333,87 @@ it("reads a completed trace built from accepted device updates and clarification
   }
 })
 
-it("rejects a trace response over 4 MiB", async () => {
+it("enforces the route's byte limit independently of the last response chunk", async () => {
   const trace = largeTrace()
-  const payload = JSON.stringify(trace)
-  const padded = `${payload}${" ".repeat(4 * 1024 * 1024 + 1 - Buffer.byteLength(payload))}`
-  const fetch = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(padded))
+  const client = make({ baseUrl: "http://relay.test", token: "test" })
+  const fetch = vi.spyOn(globalThis, "fetch")
   try {
-    const client = make({ baseUrl: "http://relay.test", token: "test" })
-    await expect(Effect.runPromise(client.traceTask(trace.taskId))).rejects.toMatchObject({
-      message: "Relay response exceeded 4 MiB",
-    })
-  } finally {
-    fetch.mockRestore()
-  }
-})
-
-it("keeps the 2 MiB limit for ordinary JSON responses", async () => {
-  const device = largeTrace().targetDevice
-  const payload = JSON.stringify([device, { ...device, id: makeDeviceId() }])
-  expect(Buffer.byteLength(payload)).toBeGreaterThan(2 * 1024 * 1024)
-  const fetch = vi
-    .spyOn(globalThis, "fetch")
-    .mockImplementation(async (input) =>
-      new URL(String(input)).pathname === "/api/devices/page"
-        ? Response.json({ error: "Route not found" }, { status: 404 })
-        : new Response(payload),
-    )
-  try {
-    const client = make({ baseUrl: "http://relay.test", token: "test" })
-    await expect(Effect.runPromise(client.devices())).rejects.toMatchObject({
-      message: "Relay response exceeded 2 MiB",
-    })
-  } finally {
-    fetch.mockRestore()
-  }
-})
-
-it.each([{ operation: "deviceOverview" }, { operation: "exchangePairing" }])(
-  "reports a broken $operation body as a network failure",
-  async ({ operation }) => {
-    const response = new Response(
-      new ReadableStream({
-        pull() {
-          throw new TypeError("terminated")
-        },
-      }),
-    )
-    const fetch = vi.spyOn(globalThis, "fetch").mockResolvedValue(response)
-    try {
-      const result =
-        operation === "deviceOverview"
-          ? Effect.runPromise(
-              make({ baseUrl: "http://relay.test", token: "test" }).deviceOverview(),
-            )
-          : Effect.runPromise(exchangePairing("http://relay.test", { token: "test" }))
-      await expect(result).rejects.toMatchObject({
-        _tag: "RelayClient.RequestError",
-        operation: `RelayClient.${operation}`,
-        message: "terminated",
-      })
-    } finally {
-      fetch.mockRestore()
+    for (const { value, read, mib } of [
+      { value: trace, read: () => Effect.runPromise(client.traceTask(trace.taskId)), mib: 4 },
+      { value: [], read: () => Effect.runPromise(client.deviceOverview()), mib: 2 },
+    ]) {
+      const json = Buffer.from(JSON.stringify(value))
+      const limit = mib * 1024 * 1024
+      for (const delta of [-1, 0, 1]) {
+        const bytes = Buffer.alloc(limit + delta, " ")
+        json.copy(bytes)
+        for (const split of [1, json.length, bytes.length - 1]) {
+          fetch.mockResolvedValueOnce(
+            new Response(
+              new ReadableStream({
+                start(controller) {
+                  controller.enqueue(bytes.subarray(0, split))
+                  controller.enqueue(bytes.subarray(split))
+                  controller.close()
+                },
+              }),
+            ),
+          )
+          if (delta > 0)
+            await expect(read()).rejects.toMatchObject({
+              message: `Relay response exceeded ${mib} MiB`,
+            })
+          else await expect(read()).resolves.toEqual(value)
+        }
+      }
     }
-  },
-)
+  } finally {
+    fetch.mockRestore()
+  }
+})
+
+it("keeps the network cause when any response stream breaks after partial delivery", async () => {
+  const baseUrl = "http://relay.test"
+  const client = make({ baseUrl, token: "test" })
+  const operations = {
+    deviceOverview: () => Effect.runPromise(client.deviceOverview()),
+    readAttachment: () =>
+      Effect.runPromise(client.readAttachment(makeTaskId(), AttachmentName.make("test.txt"))),
+    exchangePairing: () => Effect.runPromise(exchangePairing(baseUrl, { token: "test" })),
+  }
+  const fetch = vi.spyOn(globalThis, "fetch")
+  try {
+    await fc.assert(
+      fc.asyncProperty(
+        fc.uint8Array({ maxLength: 4096 }),
+        fc.string({ minLength: 1 }),
+        async (prefix, reason) => {
+          for (const [name, read] of Object.entries(operations)) {
+            let sent = false
+            fetch.mockResolvedValueOnce(
+              new Response(
+                new ReadableStream({
+                  pull(controller) {
+                    if (sent) throw new TypeError("terminated", { cause: new Error(reason) })
+                    sent = true
+                    controller.enqueue(prefix)
+                  },
+                }),
+              ),
+            )
+            await expect(read()).rejects.toMatchObject({
+              _tag: "RelayClient.RequestError",
+              operation: `RelayClient.${name}`,
+              message: `terminated: ${reason}`,
+            })
+          }
+        },
+      ),
+    )
+  } finally {
+    fetch.mockRestore()
+  }
+})
 
 it("rejects malformed UTF-8 in JSON responses", async () => {
   const payload = Buffer.from(JSON.stringify([pageDevice(1, "Label")]))
@@ -366,12 +436,11 @@ it("rejects malformed UTF-8 in JSON responses", async () => {
   }
 })
 
-it.each([
-  { status: 200, operation: "getTask" },
-  { status: 503, operation: "getTask" },
-  { status: 200, operation: "exchangePairing" },
-  { status: 503, operation: "exchangePairing" },
-])(
+it.each(
+  ["getTask", "exchangePairing", "readAttachment"].flatMap((operation) =>
+    [200, 503].map((status) => ({ operation, status })),
+  ),
+)(
   "closes a partial $status $operation response when its caller cancels",
   async ({ status, operation }) => {
     const headersReceived = Promise.withResolvers<void>()
@@ -395,14 +464,17 @@ it.each([
         return response
       })
       const baseUrl = `http://127.0.0.1:${address.port}`
+      const client = make({ baseUrl, token: "test" })
+      const options = { signal: controller.signal }
       const running =
         operation === "getTask"
-          ? Effect.runPromise(make({ baseUrl, token: "test" }).getTask(makeTaskId()), {
-              signal: controller.signal,
-            })
-          : Effect.runPromise(exchangePairing(baseUrl, { token: "test" }), {
-              signal: controller.signal,
-            })
+          ? Effect.runPromise(client.getTask(makeTaskId()), options)
+          : operation === "readAttachment"
+            ? Effect.runPromise(
+                client.readAttachment(makeTaskId(), AttachmentName.make("data.bin")),
+                options,
+              )
+            : Effect.runPromise(exchangePairing(baseUrl, { token: "test" }), options)
       const rejected = expect(running).rejects.toBeDefined()
       await headersReceived.promise
       await new Promise<void>((resolve) => setImmediate(resolve))
@@ -532,6 +604,41 @@ it("rejects files before submitting to a relay without attachment support", asyn
       ),
     ).rejects.toMatchObject({ message: "Upgrade the Cohall relay before sending file attachments" })
     expect(created).toBe(false)
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()))
+  }
+})
+
+it("returns the same attachment bytes for every chunking and rejects empty or oversized files", async () => {
+  let chunks: Uint8Array[] = []
+  const server = createServer((_request, response) => {
+    for (const chunk of chunks) response.write(chunk)
+    response.end()
+  })
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve))
+  const { port } = server.address() as AddressInfo
+  const client = make({ baseUrl: `http://127.0.0.1:${port}`, token: "test" })
+  const read = () =>
+    Effect.runPromise(client.readAttachment(makeTaskId(), AttachmentName.make("data.bin")))
+  try {
+    await fc.assert(
+      fc.asyncProperty(
+        fc.array(fc.uint8Array({ maxLength: 1024 }), { minLength: 1, maxLength: 12 }),
+        async (parts) => {
+          chunks = parts
+          const bytes = Buffer.concat(parts)
+          if (bytes.length === 0)
+            await expect(read()).rejects.toMatchObject({ _tag: "RelayClient.DecodeError" })
+          else expect(Buffer.from(await read())).toEqual(bytes)
+        },
+      ),
+    )
+    for (const size of [0, maxAttachmentBytes, maxAttachmentBytes + 1]) {
+      const bytes = Buffer.alloc(size, 127)
+      chunks = [bytes.subarray(0, size - 1), bytes.subarray(size - 1)]
+      if (size === maxAttachmentBytes) expect(Buffer.from(await read()).equals(bytes)).toBe(true)
+      else await expect(read()).rejects.toMatchObject({ _tag: "RelayClient.DecodeError" })
+    }
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()))
   }
