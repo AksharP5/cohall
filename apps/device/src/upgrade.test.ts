@@ -4,6 +4,7 @@ import { createServer } from "node:http"
 import { homedir, tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { execa } from "execa"
+import { FastCheck } from "effect/testing"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { DeviceId, DeviceOperation, OperationId, now } from "@cohall/protocol"
 import { performDeviceOperation } from "./daemon.ts"
@@ -23,6 +24,7 @@ import {
   type CommandResult,
   type CommandRunner,
   type PackageManager,
+  type UpgradeOptions,
 } from "./upgrade.ts"
 
 const temporaryDirectories: Array<string> = []
@@ -83,7 +85,7 @@ const npmGlobalCommand = async (
   await symlink(entrypoint, command, "file")
 }
 
-const success = (): CommandResult => ({ exitCode: 0, stdout: "", stderr: "" })
+const success = (stdout = ""): CommandResult => ({ exitCode: 0, stdout, stderr: "" })
 const resolveExecutable = (command: string): Promise<string> =>
   Promise.resolve(command === "systemctl" ? "/usr/bin/systemctl" : command)
 
@@ -158,46 +160,148 @@ describe("upgrade target", () => {
     expect(() => normalizeUpgradeTarget("1.2.3; reboot")).toThrow("exact semantic version")
   })
 
-  it("trusts fixed Linux OS paths without trusting other users' private paths", () => {
-    expect(isTrustedSystemPath("linux", "/usr/bin/systemctl")).toBe(true)
-    expect(isTrustedSystemPath("linux", "/usr/lib/node_modules/npm/bin/npm-cli.js")).toBe(true)
-    expect(isTrustedSystemPath("linux", "/usr/share/nodejs/npm/bin/npm-cli.js")).toBe(true)
-    expect(isTrustedSystemPath("linux", "/nix/store/hash/bin/systemctl")).toBe(true)
-    expect(isTrustedSystemPath("linux", "/usr/bin-attacker/systemctl")).toBe(false)
-    expect(isTrustedSystemPath("linux", "/usr/local/bin/systemctl")).toBe(false)
-    expect(isTrustedSystemPath("darwin", "/usr/bin/systemctl")).toBe(false)
-    expect(isTrustedSystemPath("linux", "/")).toBe(true)
-    expect(isTrustedSystemPath("linux", "/usr")).toBe(true)
-    expect(isTrustedSystemPath("linux", "/home")).toBe(true)
-    expect(isTrustedSystemPath("linux", "/home/other-user/bin/npm")).toBe(false)
-    expect(isTrustedSystemPath("linux", "/home-attacker")).toBe(false)
+  it("recognizes Linux package and service files under every supported system root", () => {
+    FastCheck.assert(
+      FastCheck.property(FastCheck.uuid(), (name) => {
+        for (const root of [
+          "/bin",
+          "/sbin",
+          "/usr/bin",
+          "/usr/sbin",
+          "/usr/lib/node_modules",
+          "/usr/share/nodejs",
+          "/nix/store",
+        ]) {
+          const file = `${root}/${name}/bin/tool`
+          expect(isTrustedSystemPath("linux", file)).toBe(true)
+          expect(isTrustedSystemPath("darwin", file)).toBe(false)
+          expect(isTrustedSystemPath("linux", `${root}-${name}/bin/tool`)).toBe(false)
+        }
+        expect(isTrustedSystemPath("linux", `/home/${name}/bin/npm`)).toBe(false)
+        expect(isTrustedSystemPath("linux", `/usr/local/bin/${name}`)).toBe(false)
+      }),
+      { seed: 56 },
+    )
+    for (const ancestor of ["/", "/usr", "/usr/share", "/home"])
+      expect(isTrustedSystemPath("linux", ancestor)).toBe(true)
   })
 })
 
-describe("latest upgrades", () => {
-  const installation = async (
-    version: string,
-    manager: PackageManager = "npm",
-    platform: NodeJS.Platform = process.platform,
-  ) => {
-    const root = await temporaryDirectory()
-    const prefix =
-      manager === "bun"
-        ? join(root, ".bun", "install", "global")
-        : manager === "pnpm"
-          ? join(root, "pnpm", "global", "5")
-          : platform === "win32"
-            ? root
-            : join(root, "lib")
-    const entrypoint = join(prefix, "node_modules", "@akshar5", "cohall", "bin", "cohall.js")
-    const metadata = join(dirname(dirname(entrypoint)), "package.json")
-    await mkdir(dirname(entrypoint), { recursive: true })
-    await writeFile(entrypoint, "#!/usr/bin/env node\n")
-    await writeFile(metadata, JSON.stringify({ name: "@akshar5/cohall", version }))
-    if (manager === "npm") await npmGlobalCommand(entrypoint, platform)
-    return { root, entrypoint, metadata }
-  }
+const installation = async (
+  version: string,
+  manager: PackageManager = "npm",
+  platform: NodeJS.Platform = process.platform,
+) => {
+  const root = await temporaryDirectory()
+  const prefix =
+    manager === "bun"
+      ? join(root, ".bun", "install", "global")
+      : manager === "pnpm"
+        ? join(root, "pnpm", "global", "5")
+        : platform === "win32"
+          ? root
+          : join(root, "lib")
+  const entrypoint = join(prefix, "node_modules", "@akshar5", "cohall", "bin", "cohall.js")
+  const metadata = join(dirname(dirname(entrypoint)), "package.json")
+  await mkdir(dirname(entrypoint), { recursive: true })
+  await writeFile(entrypoint, "#!/usr/bin/env node\n")
+  await writeFile(metadata, JSON.stringify({ name: "@akshar5/cohall", version }))
+  if (manager === "npm") await npmGlobalCommand(entrypoint, platform)
+  return { root, entrypoint, metadata }
+}
 
+const workerUnit = "systemd-user:cohall-device.service"
+const linuxServices = [
+  "systemd-user:cohall-relay.service",
+  "systemd-system:cohall-relay.service",
+  workerUnit,
+]
+const pendingReceipts = Array.from({ length: 2 ** linuxServices.length - 1 }, (_, index) => ({
+  pendingServices: linuxServices.filter((_, bit) => ((index + 1) & (1 << bit)) !== 0),
+}))
+
+// The package metadata and restart receipt are real files. Only the npm/systemctl processes are fixtures.
+const linuxUpgradeFixture = async (
+  installedVersion: string,
+  active: readonly string[] = [],
+  latest = installedVersion,
+) => {
+  const { root, entrypoint, metadata } = await installation(installedVersion, "npm", "linux")
+  const statePath = join(root, "receipt.json")
+  const units = new Map(active.map((unit) => [unit, entrypoint]))
+  const commands: string[] = []
+  const installs: string[][] = []
+  const restarts: string[] = []
+  const run = (
+    overrides: Partial<UpgradeOptions> = {},
+    onRestart?: (unit: string) => CommandResult | Promise<CommandResult>,
+  ) =>
+    upgrade({
+      currentVersion: installedVersion,
+      restart: true,
+      dryRun: false,
+      entrypoint,
+      platform: "linux",
+      uid: 1000,
+      statePath,
+      resolveExecutable,
+      runner: {
+        run: async (command, args) => {
+          commands.push([command, ...args].join(" "))
+          if (command === "npm" && args[0] === "view") return success(JSON.stringify(latest))
+          if (command === "npm" && args[0] === "install") {
+            const spec = args.at(-1)
+            if (!spec?.startsWith(packageName + "@"))
+              throw new Error(`Unexpected package spec: ${spec}`)
+            installs.push([...args])
+            await writeFile(
+              metadata,
+              JSON.stringify({ name: packageName, version: spec.slice(packageName.length + 1) }),
+            )
+            return success()
+          }
+          if (command === "/usr/bin/systemctl") {
+            const unit = `systemd-${args.includes("--user") ? "user" : "system"}:${args.at(-1)}`
+            if (args.includes("is-active"))
+              return { ...success(), exitCode: units.has(unit) ? 0 : 3 }
+            if (args.includes("show") && units.has(unit))
+              return success(`{ path=${units.get(unit)} ; }`)
+            if (args.includes("restart")) {
+              restarts.push(unit)
+              return onRestart?.(unit) ?? success()
+            }
+          }
+          throw new Error(`Unexpected upgrade command: ${command} ${args.join(" ")}`)
+        },
+      },
+      ...overrides,
+    })
+  const seedReceipt = async (receipt: {
+    version: string
+    fromVersion: string
+    pendingServices: readonly string[]
+    restartedServices?: readonly string[]
+    restartingService?: string
+  }) => {
+    const json = JSON.stringify({ packageManager: "npm", restartedServices: [], ...receipt })
+    await writeFile(statePath, json)
+    return json
+  }
+  return {
+    root,
+    entrypoint,
+    metadata,
+    statePath,
+    units,
+    commands,
+    installs,
+    restarts,
+    run,
+    seedReceipt,
+  }
+}
+
+describe("latest upgrades", () => {
   it.each([
     ["2.0.0", "1.99.99"],
     ["1.10.0", "1.9.99"],
@@ -208,138 +312,59 @@ describe("latest upgrades", () => {
     ["1.2.3-beta.1", "1.2.3-beta"],
     ["1.2.4-rc.1+build.1", "1.2.3+build.99"],
   ])("leaves %s installed when latest is older (%s)", async (currentVersion, latest) => {
-    const { root, entrypoint, metadata } = await installation(currentVersion, "npm", "linux")
-    const invocations: Array<string> = []
-    const runner: CommandRunner = {
-      run: async (command, arguments_) => {
-        const invocation = [command, ...arguments_].join(" ")
-        invocations.push(invocation)
-        if (arguments_[0] === "view") {
-          return { exitCode: 0, stdout: JSON.stringify(latest), stderr: "" }
-        }
-        if (arguments_.includes("show")) {
-          return {
-            exitCode: 0,
-            stdout: `{ path=${entrypoint} ; argv[]=${entrypoint} device ; }`,
-            stderr: "",
-          }
-        }
-        if (command === "npm") {
-          await writeFile(metadata, JSON.stringify({ name: "@akshar5/cohall", version: latest }))
-        }
-        return success()
-      },
-    }
-
-    const result = await upgrade({
-      currentVersion,
-      restart: true,
-      dryRun: false,
-      entrypoint,
-      platform: "linux",
-      statePath: join(root, "receipt.json"),
-      runner,
-      resolveExecutable,
-    })
-
+    const fixture = await linuxUpgradeFixture(currentVersion, linuxServices, latest)
+    const result = await fixture.run()
     expect(result).toMatchObject({
       upgraded: false,
       installed_version: currentVersion,
       requested_version: "latest",
       services_restarted: [],
     })
-    expect(invocations).toContain(
-      `npm view --global --prefix ${root} @akshar5/cohall@latest version --json`,
+    expect(fixture.commands).toContain(
+      `npm view --global --prefix ${fixture.root} @akshar5/cohall@latest version --json`,
     )
-    expect(invocations.some((invocation) => invocation.includes(" install "))).toBe(false)
-    expect(invocations.some((invocation) => invocation.includes(" restart "))).toBe(false)
-    expect(JSON.parse(await readFile(metadata, "utf8"))).toMatchObject({ version: currentVersion })
+    expect(fixture.installs).toEqual([])
+    expect(fixture.restarts).toEqual([])
+    expect(JSON.parse(await readFile(fixture.metadata, "utf8"))).toMatchObject({
+      version: currentVersion,
+    })
   })
 
   it("reports retained pending restarts when latest is older", async () => {
-    const { root, entrypoint } = await installation("1.2.3", "npm", "linux")
-    const statePath = join(root, "receipt.json")
-    const pendingServices = ["systemd-user:cohall-device.service"]
-    const receipt = JSON.stringify({
+    const fixture = await linuxUpgradeFixture("1.2.3", [], "1.2.2")
+    const pendingServices = [workerUnit]
+    const receipt = await fixture.seedReceipt({
       version: "1.2.3",
       fromVersion: "1.2.2",
-      packageManager: "npm",
       pendingServices,
-      restartedServices: [],
     })
-    await writeFile(statePath, receipt)
-    const invocations: Array<string> = []
-    const result = await upgrade({
-      currentVersion: "1.2.3",
-      restart: false,
-      dryRun: false,
-      entrypoint,
-      platform: "linux",
-      statePath,
-      resolveExecutable,
-      runner: {
-        run: async (command, arguments_) => {
-          invocations.push([command, ...arguments_].join(" "))
-          return arguments_[0] === "view"
-            ? { ...success(), stdout: JSON.stringify("1.2.2") }
-            : { exitCode: 3, stdout: "", stderr: "" }
-        },
-      },
-    })
+    const result = await fixture.run({ restart: false })
     expect(result).toMatchObject({
       upgraded: false,
       installed_version: "1.2.3",
       services_pending_restart: pendingServices,
     })
-    expect(await readFile(statePath, "utf8")).toBe(receipt)
-    expect(invocations.some((invocation) => invocation.includes(" install "))).toBe(false)
-    expect(invocations.some((invocation) => invocation.includes(" restart "))).toBe(false)
+    expect(await readFile(fixture.statePath, "utf8")).toBe(receipt)
+    expect(fixture.installs).toEqual([])
+    expect(fixture.restarts).toEqual([])
   })
 
-  it("installs a newer latest when the pending service never came back", async () => {
-    const { root, entrypoint, metadata } = await installation("1.2.3", "npm", "linux")
-    const statePath = join(root, "receipt.json")
-    await writeFile(
-      statePath,
-      JSON.stringify({
-        version: "1.2.3",
-        fromVersion: "1.2.2",
-        packageManager: "npm",
-        pendingServices: ["systemd-user:cohall-device.service"],
-        restartedServices: [],
-      }),
-    )
-    const installedTargets: Array<string | undefined> = []
-    const result = await upgrade({
-      currentVersion: "1.2.3",
-      restart: true,
-      dryRun: false,
-      entrypoint,
-      platform: "linux",
-      uid: 1000,
-      statePath,
-      resolveExecutable,
-      runner: {
-        run: async (command, arguments_) => {
-          if (arguments_.includes("is-active")) return { exitCode: 3, stdout: "", stderr: "" }
-          if (arguments_[0] === "view") return { ...success(), stdout: JSON.stringify("1.2.4") }
-          if (command === "npm" && arguments_[0] === "install") {
-            installedTargets.push(arguments_.at(-1))
-            await writeFile(metadata, JSON.stringify({ name: packageName, version: "1.2.4" }))
-          }
-          return success()
-        },
-      },
-    })
-
-    expect(installedTargets).toEqual([`${packageName}@1.2.4`])
-    expect(result).toMatchObject({
-      upgraded: true,
-      from_version: "1.2.3",
-      installed_version: "1.2.4",
-      resumed_after_restart: false,
-    })
-  })
+  it.each(pendingReceipts)(
+    "installs a newer latest when all pending services are inactive ($pendingServices)",
+    async ({ pendingServices }) => {
+      const fixture = await linuxUpgradeFixture("1.2.3", [], "1.2.4")
+      await fixture.seedReceipt({ version: "1.2.3", fromVersion: "1.2.2", pendingServices })
+      const result = await fixture.run()
+      expect(fixture.installs.map((args) => args.at(-1))).toEqual([`${packageName}@1.2.4`])
+      expect(result).toMatchObject({
+        upgraded: true,
+        from_version: "1.2.3",
+        installed_version: "1.2.4",
+        resumed_after_restart: false,
+        services_pending_restart: pendingServices,
+      })
+    },
+  )
 
   it.each([
     { target: "1.2.3", latest: "1.2.4", installed: "1.2.3", installs: 1, restarts: 1 },
@@ -348,56 +373,20 @@ describe("latest upgrades", () => {
   ])(
     "checks disk before recovering a stale $target receipt with latest=$latest",
     async ({ target, latest, installed, installs, restarts }) => {
-      const { root, entrypoint, metadata } = await installation("1.2.4", "npm", "linux")
-      const statePath = join(root, "receipt.json")
-      const pendingServices = ["systemd-user:cohall-device.service"]
-      const receipt = JSON.stringify({
+      const pendingServices = [workerUnit]
+      const fixture = await linuxUpgradeFixture("1.2.4", pendingServices, latest)
+      const { metadata, statePath } = fixture
+      const receipt = await fixture.seedReceipt({
         version: "1.2.3",
         fromVersion: "1.2.2",
-        packageManager: "npm",
         pendingServices,
-        restartedServices: [],
       })
-      await writeFile(statePath, receipt)
-      const installedTargets: Array<string | undefined> = []
-      const restartedVersions: Array<string> = []
-      const result = await upgrade({
-        currentVersion: "1.2.3",
-        target,
-        restart: true,
-        dryRun: false,
-        entrypoint,
-        platform: "linux",
-        uid: 1000,
-        statePath,
-        resolveExecutable,
-        runner: {
-          run: async (command, arguments_) => {
-            if (arguments_.includes("is-active"))
-              return {
-                ...success(),
-                exitCode:
-                  arguments_.includes("--user") && arguments_.at(-1) === "cohall-device.service"
-                    ? 0
-                    : 3,
-              }
-            if (arguments_.includes("show"))
-              return {
-                ...success(),
-                stdout: `{ path=${entrypoint} ; argv[]=${entrypoint} device ; }`,
-              }
-            if (arguments_[0] === "view") return { ...success(), stdout: JSON.stringify(latest) }
-            if (command === "npm" && arguments_[0] === "install") {
-              installedTargets.push(arguments_.at(-1))
-              await writeFile(metadata, JSON.stringify({ name: packageName, version: installed }))
-            }
-            if (arguments_.includes("restart"))
-              restartedVersions.push(JSON.parse(await readFile(metadata, "utf8")).version)
-            return success()
-          },
-        },
+      const restartedVersions: string[] = []
+      const result = await fixture.run({ currentVersion: "1.2.3", target }, async () => {
+        restartedVersions.push(JSON.parse(await readFile(metadata, "utf8")).version)
+        return success()
       })
-
+      const installedTargets = fixture.installs.map((args) => args.at(-1))
       expect(result).toMatchObject({
         installed_version: installed,
         requested_version: target,
@@ -420,6 +409,7 @@ describe("latest upgrades", () => {
   ] as const)(
     "pins a newer latest version before installing with %s response %s version %s",
     async (manager, stdout, pnpmVersion) => {
+      vi.stubEnv("COHALL_PNPM_GLOBAL_BIN_DIR", undefined)
       const { root, entrypoint, metadata } = await installation("1.2.3-rc.1", manager)
       const invocations: Array<string> = []
       const lookupDirectories: Array<string | undefined> = []
@@ -472,14 +462,13 @@ describe("latest upgrades", () => {
             ? "pnpm view @akshar5/cohall@latest version --json"
             : "pnpm view --ignore-workspace @akshar5/cohall@latest version --json",
         )
-      const install = packageInstallCommand(
-        {
-          ...packageInstallation(await realpath(entrypoint)),
-          ...(manager === "pnpm" ? { globalDir: join(root, "pnpm", "global") } : {}),
-        },
-        "1.2.3",
-      )
-      expect(invocations).toContain([install.command, ...install.arguments].join(" "))
+      const pinned = `${packageName}@1.2.3`
+      const expectedInstall = {
+        npm: `npm install --global --prefix ${root.replaceAll("\\", "/")} ${pinned}`,
+        bun: `bun add --global ${pinned}`,
+        pnpm: `pnpm add --global --global-dir ${join(root, "pnpm", "global")} ${pinned}`,
+      }
+      expect(invocations).toContain(expectedInstall[manager])
       expect(invocations.some((invocation) => /(?:install|add).*@latest$/.test(invocation))).toBe(
         false,
       )
@@ -1062,7 +1051,15 @@ describe("package installation", () => {
         ownerGid: 80,
       }
 
-      expect(isTrustedGroupWritablePath(homebrew)).toBe(true)
+      for (const platform of ["linux", "darwin"] as const) {
+        for (const uid of [undefined, 501, 502]) {
+          for (const ownerGid of [20, 80]) {
+            expect(isTrustedGroupWritablePath({ ...homebrew, platform, uid, ownerGid })).toBe(
+              platform === "darwin" && uid === homebrew.ownerUid && ownerGid === 80,
+            )
+          }
+        }
+      }
       expect(
         isTrustedGroupWritablePath({
           ...homebrew,
@@ -1070,10 +1067,6 @@ describe("package installation", () => {
           path: `${root}/..tools`,
         }),
       ).toBe(true)
-      expect(isTrustedGroupWritablePath({ ...homebrew, platform: "linux" })).toBe(false)
-      expect(isTrustedGroupWritablePath({ ...homebrew, ownerGid: 20 })).toBe(false)
-      expect(isTrustedGroupWritablePath({ ...homebrew, ownerUid: 502 })).toBe(false)
-      expect(isTrustedGroupWritablePath({ ...homebrew, uid: undefined })).toBe(false)
       for (const path of ["/", "/opt", "/usr", "/Users/user/.local", `${root}-other`]) {
         expect(isTrustedGroupWritablePath({ ...homebrew, path })).toBe(false)
         expect(isTrustedGroupWritablePath({ ...homebrew, canonical: `${path}/bin/npm` })).toBe(
@@ -1317,330 +1310,110 @@ describe("managed service upgrades", () => {
     ])
   })
 
-  it("installs the requested version and restarts only active services", async () => {
-    const root = await temporaryDirectory()
-    const entrypoint = join(root, "lib", "node_modules", "@akshar5", "cohall", "bin", "cohall.js")
-    const packageRoot = dirname(dirname(entrypoint))
-    await mkdir(dirname(entrypoint), { recursive: true })
-    await writeFile(entrypoint, "#!/usr/bin/env node\n")
-    await npmGlobalCommand(entrypoint, "linux")
-    await writeFile(
-      join(packageRoot, "package.json"),
-      JSON.stringify({ name: "@akshar5/cohall", version: "1.2.2" }),
-    )
-
-    const invocations: Array<string> = []
-    const restartReceipts: Array<string> = []
-    const statePath = join(root, "upgrade-restart.json")
-    const runner: CommandRunner = {
-      run: async (command, arguments_) => {
-        const invocation = [command, ...arguments_].join(" ")
-        invocations.push(invocation)
-        if (command === "npm") {
-          await writeFile(
-            join(packageRoot, "package.json"),
-            JSON.stringify({ name: "@akshar5/cohall", version: "1.2.3" }),
+  it.each(["1.2.2", "1.2.3"])(
+    "restarts exactly the active services when upgrading from %s",
+    async (currentVersion) => {
+      const target = "1.2.3"
+      for (let mask = 0; mask < 2 ** linuxServices.length; mask++) {
+        const active = linuxServices.filter((_, index) => (mask & (1 << index)) !== 0)
+        for (const delegated of [false, true]) {
+          const { run, root, statePath, installs, restarts } = await linuxUpgradeFixture(
+            currentVersion,
+            active,
           )
-        }
-        if (invocation === "/usr/bin/systemctl is-active --quiet cohall-relay.service") {
-          return { exitCode: 3, stdout: "", stderr: "" }
-        }
-        if (invocation.includes(" show --property=ExecStart --value ")) {
-          return {
-            exitCode: 0,
-            stdout: `{ path=${entrypoint} ; argv[]=${entrypoint} device ; }`,
-            stderr: "",
-          }
-        }
-        if (invocation.includes(" restart ")) {
-          restartReceipts.push(await readFile(statePath, "utf8"))
-        }
-        return success()
-      },
-    }
-
-    const result = await upgrade({
-      currentVersion: "1.2.2",
-      target: "1.2.3",
-      restart: true,
-      dryRun: false,
-      entrypoint,
-      platform: "linux",
-      uid: 1000,
-      statePath,
-      runner,
-      resolveExecutable,
-    })
-
-    expect(result.installed_version).toBe("1.2.3")
-    expect(result.services_restarted).toEqual([
-      "systemd-user:cohall-relay.service",
-      "systemd-user:cohall-device.service",
-    ])
-    expect(invocations).toContain(`npm install --global --prefix ${root} @akshar5/cohall@1.2.3`)
-    expect(invocations.filter((invocation) => invocation.includes(" restart "))).toEqual([
-      "/usr/bin/systemctl --user restart cohall-relay.service",
-      "/usr/bin/systemctl --user restart cohall-device.service",
-    ])
-    expect(restartReceipts[0]).toContain('"restartingService": "systemd-user:cohall-relay.service"')
-    expect(restartReceipts[1]).toContain(
-      '"restartingService": "systemd-user:cohall-device.service"',
-    )
-    await expect(readFile(statePath, "utf8")).rejects.toMatchObject({ code: "ENOENT" })
-  })
-
-  it("restarts active services when the installed files are already current", async () => {
-    const root = await temporaryDirectory()
-    const entrypoint = join(root, "lib", "node_modules", "@akshar5", "cohall", "bin", "cohall.js")
-    const packageRoot = dirname(dirname(entrypoint))
-    await mkdir(dirname(entrypoint), { recursive: true })
-    await writeFile(entrypoint, "#!/usr/bin/env node\n")
-    await npmGlobalCommand(entrypoint, "linux")
-    await writeFile(
-      join(packageRoot, "package.json"),
-      JSON.stringify({ name: "@akshar5/cohall", version: "1.2.3" }),
-    )
-
-    const invocations: Array<string> = []
-    const runner: CommandRunner = {
-      run: (command, arguments_) => {
-        const invocation = [command, ...arguments_].join(" ")
-        invocations.push(invocation)
-        if (invocation === "/usr/bin/systemctl is-active --quiet cohall-relay.service") {
-          return Promise.resolve({ exitCode: 3, stdout: "", stderr: "" })
-        }
-        if (invocation.includes(" show --property=ExecStart --value ")) {
-          return Promise.resolve({
-            exitCode: 0,
-            stdout: `{ path=${entrypoint} ; argv[]=${entrypoint} device ; }`,
-            stderr: "",
+          const result = await run({ target, delegated }, async (id) => {
+            expect(JSON.parse(await readFile(statePath, "utf8"))).toMatchObject({
+              restartingService: id,
+            })
+            return success()
           })
-        }
-        return Promise.resolve(success())
-      },
-    }
-
-    const result = await upgrade({
-      currentVersion: "1.2.3",
-      target: "1.2.3",
-      restart: true,
-      dryRun: false,
-      delegated: true,
-      entrypoint,
-      platform: "linux",
-      uid: 1000,
-      statePath: join(root, "upgrade-restart.json"),
-      runner,
-      resolveExecutable,
-    })
-
-    expect(result.upgraded).toBe(false)
-    expect(result.services_restarted).toEqual([
-      "systemd-user:cohall-relay.service",
-      "systemd-user:cohall-device.service",
-    ])
-    expect(invocations.filter((invocation) => invocation.includes(" restart "))).toEqual([
-      "/usr/bin/systemctl --user restart cohall-relay.service",
-      "/usr/bin/systemctl --user restart cohall-device.service",
-    ])
-    expect(invocations.some((invocation) => invocation.startsWith("npm install"))).toBe(false)
-    await expect(readFile(join(root, "upgrade-restart.json"), "utf8")).resolves.toContain(
-      '"restartingService": "systemd-user:cohall-device.service"',
-    )
-  })
-
-  it("refuses to restart a service backed by a different installation", async () => {
-    const root = await temporaryDirectory()
-    const entrypoint = join(
-      root,
-      "current",
-      "lib",
-      "node_modules",
-      "@akshar5",
-      "cohall",
-      "bin",
-      "cohall.js",
-    )
-    const serviceEntrypoint = join(
-      root,
-      "service",
-      "lib",
-      "node_modules",
-      "@akshar5",
-      "cohall",
-      "bin",
-      "cohall.js",
-    )
-    for (const path of [entrypoint, serviceEntrypoint]) {
-      await mkdir(dirname(path), { recursive: true })
-      await writeFile(path, "#!/usr/bin/env node\n")
-      await npmGlobalCommand(path, "linux")
-      await writeFile(
-        join(dirname(dirname(path)), "package.json"),
-        JSON.stringify({ name: "@akshar5/cohall", version: "1.2.3" }),
-      )
-    }
-    const invocations: Array<string> = []
-    const runner: CommandRunner = {
-      run: (command, arguments_) => {
-        const invocation = [command, ...arguments_].join(" ")
-        invocations.push(invocation)
-        if (invocation.includes("is-active") && !invocation.includes("cohall-device")) {
-          return Promise.resolve({ exitCode: 3, stdout: "", stderr: "" })
-        }
-        if (invocation.includes(" show --property=ExecStart --value ")) {
-          return Promise.resolve({
-            exitCode: 0,
-            stdout: `{ path=${serviceEntrypoint} ; argv[]=${serviceEntrypoint} device ; }`,
-            stderr: "",
+          expect(installs).toEqual(
+            currentVersion === target
+              ? []
+              : [["install", "--global", "--prefix", root, `${packageName}@${target}`]],
+          )
+          expect(restarts).toEqual(active)
+          expect(result).toMatchObject({
+            installed_version: target,
+            upgraded: currentVersion !== target,
+            services_restarted: active,
           })
-        }
-        return Promise.resolve(success())
-      },
-    }
-
-    await expect(
-      upgrade({
-        currentVersion: "1.2.3",
-        target: "1.2.3",
-        restart: true,
-        dryRun: false,
-        entrypoint,
-        platform: "linux",
-        uid: 1000,
-        statePath: join(root, "upgrade-restart.json"),
-        runner,
-        resolveExecutable,
-      }),
-    ).rejects.toThrow("uses")
-    expect(invocations.some((invocation) => invocation.startsWith("npm install"))).toBe(false)
-    expect(invocations.some((invocation) => invocation.includes(" restart "))).toBe(false)
-  })
-
-  it("restarts a delegated worker once when systemd stops its restart command", async () => {
-    const root = await temporaryDirectory()
-    const entrypoint = join(root, "lib/node_modules/@akshar5/cohall/bin/cohall.js")
-    const metadata = join(dirname(dirname(entrypoint)), "package.json")
-    const statePath = join(root, "upgrade-restart.json")
-    await mkdir(dirname(entrypoint), { recursive: true })
-    await writeFile(entrypoint, "")
-    await npmGlobalCommand(entrypoint, "linux")
-    await writeFile(metadata, JSON.stringify({ name: packageName, version: "1.2.2" }))
-    const restarts: Array<string> = []
-    const runner: CommandRunner = {
-      run: async (command, arguments_) => {
-        if (arguments_.includes("is-active"))
-          return {
-            exitCode: arguments_.includes("cohall-device.service") ? 0 : 3,
-            stdout: "",
-            stderr: "",
+          const worker = "systemd-user:cohall-device.service"
+          if (delegated && active.includes(worker)) {
+            expect(JSON.parse(await readFile(statePath, "utf8"))).toMatchObject({
+              restartingService: worker,
+              pendingServices: [worker],
+            })
+          } else {
+            await expect(readFile(statePath)).rejects.toMatchObject({ code: "ENOENT" })
           }
-        if (arguments_.includes("show"))
-          return {
-            exitCode: 0,
-            stdout: `{ path=${entrypoint} ; argv[]=${entrypoint} device ; }`,
-            stderr: "",
-          }
-        if (command === "npm")
-          await writeFile(metadata, JSON.stringify({ name: packageName, version: "1.2.3" }))
-        if (arguments_.includes("restart")) {
-          restarts.push(arguments_.join(" "))
-          // Stopping the worker's unit also terminates the systemctl client it started.
-          return { exitCode: 1, stdout: "", stderr: "", error: "Command was killed with SIGTERM" }
         }
-        return success()
-      },
-    }
-    const options = {
-      target: "1.2.3",
-      restart: true,
-      dryRun: false,
-      delegated: true,
-      entrypoint,
-      platform: "linux" as const,
-      uid: 1000,
-      statePath,
-      runner,
-      resolveExecutable,
-    }
-    await expect(upgrade({ ...options, currentVersion: "1.2.2" })).rejects.toThrow("SIGTERM")
+      }
+    },
+  )
 
-    // The relay redelivers the unfinished operation to the replacement worker.
-    const resumed = await upgrade({ ...options, currentVersion: "1.2.3" })
+  it.each(linuxServices)(
+    "refuses to restart %s backed by a different installation",
+    async (unit) => {
+      const fixture = await linuxUpgradeFixture("1.2.3")
+      const other = await installation("1.2.3", "npm", "linux")
+      fixture.units.set(unit, other.entrypoint)
+      await expect(fixture.run({ target: "1.2.3" })).rejects.toThrow("uses")
+      expect(fixture.installs).toEqual([])
+      expect(fixture.restarts).toEqual([])
+    },
+  )
 
-    expect(restarts).toEqual(["--user restart cohall-device.service"])
-    expect(resumed.services_restarted).toEqual(["systemd-user:cohall-device.service"])
-    await expect(readFile(statePath, "utf8")).rejects.toMatchObject({ code: "ENOENT" })
-  })
+  it.each([0, 1, 2, 3])(
+    "restarts a delegated worker once after any combination of relay restarts (mask %i)",
+    async (mask) => {
+      const active = [
+        ...linuxServices.slice(0, 2).filter((_, index) => (mask & (1 << index)) !== 0),
+        workerUnit,
+      ]
+      const { run, commands, statePath } = await linuxUpgradeFixture("1.2.2", active)
+      const options = { target: "1.2.3", delegated: true }
+      // Stopping the worker's unit also terminates the systemctl client it started.
+      await expect(
+        run(options, (unit) =>
+          unit === workerUnit
+            ? { ...success(), exitCode: 1, error: "Command was killed with SIGTERM" }
+            : success(),
+        ),
+      ).rejects.toThrow("SIGTERM")
+      const resumed = await run({ ...options, currentVersion: "1.2.3" })
+      const expectedCommands = [
+        ...(mask & 1 ? ["/usr/bin/systemctl --user restart cohall-relay.service"] : []),
+        ...(mask & 2 ? ["/usr/bin/systemctl restart cohall-relay.service"] : []),
+        "/usr/bin/systemctl --user restart cohall-device.service",
+      ]
+      expect(commands.filter((command) => command.includes(" restart "))).toEqual(expectedCommands)
+      expect(resumed.services_restarted).toEqual(active)
+      await expect(readFile(statePath, "utf8")).rejects.toMatchObject({ code: "ENOENT" })
+    },
+  )
 
   it.each([true, false])(
     "verifies device restart recovery with delegated=%s",
     async (delegated) => {
-      const root = await temporaryDirectory()
-      const entrypoint = join(root, "lib/node_modules/@akshar5/cohall/bin/cohall.js")
-      await mkdir(dirname(entrypoint), { recursive: true })
-      await writeFile(entrypoint, "")
-      await npmGlobalCommand(entrypoint, "linux")
-      await writeFile(
-        join(dirname(dirname(entrypoint)), "package.json"),
-        JSON.stringify({ name: "@akshar5/cohall", version: "1.2.3" }),
-      )
-      const statePath = join(root, "upgrade-restart.json")
-      await writeFile(
+      const {
+        run,
         statePath,
-        JSON.stringify({
-          version: "1.2.3",
-          fromVersion: "1.2.2",
-          packageManager: "npm",
-          pendingServices: ["systemd-user:cohall-device.service"],
-          restartedServices: ["systemd-user:cohall-relay.service"],
-          restartingService: "systemd-user:cohall-device.service",
-        }),
-      )
-      const invocations: Array<string> = []
-      const runner: CommandRunner = {
-        run: (command, arguments_) => {
-          invocations.push([command, ...arguments_].join(" "))
-          if (arguments_.includes("show"))
-            return Promise.resolve({
-              exitCode: 0,
-              stdout: `{ path=${entrypoint} ; argv[]=${entrypoint} device ; }`,
-              stderr: "",
-            })
-          return Promise.resolve(success())
-        },
-      }
-
-      const preview = await upgrade({
-        currentVersion: "1.2.3",
-        restart: true,
-        dryRun: true,
-        delegated,
-        entrypoint,
-        platform: "linux",
-        uid: 1000,
-        statePath,
-        runner,
-        resolveExecutable,
+        seedReceipt,
+        commands: invocations,
+      } = await linuxUpgradeFixture("1.2.3", linuxServices)
+      await seedReceipt({
+        version: "1.2.3",
+        fromVersion: "1.2.2",
+        pendingServices: [workerUnit],
+        restartedServices: ["systemd-user:cohall-relay.service"],
+        restartingService: workerUnit,
       })
-
-      expect(preview.services_pending_restart).toEqual(["systemd-user:cohall-device.service"])
-      expect(await readFile(statePath, "utf8")).toContain("systemd-user:cohall-device.service")
+      const preview = await run({ dryRun: true, delegated })
+      expect(preview.services_pending_restart).toEqual([workerUnit])
+      expect(await readFile(statePath, "utf8")).toContain(workerUnit)
       invocations.length = 0
-
-      const result = await upgrade({
-        currentVersion: "1.2.3",
-        restart: true,
-        dryRun: false,
-        delegated,
-        entrypoint,
-        platform: "linux",
-        uid: 1000,
-        statePath,
-        runner,
-        resolveExecutable,
-      })
-
+      const result = await run({ delegated })
       expect(result.resumed_after_restart).toBe(true)
       expect(result.services_restarted).toEqual([
         "systemd-user:cohall-relay.service",
@@ -1658,93 +1431,41 @@ describe("managed service upgrades", () => {
   it.each(["stopped worker", "changed installation"])(
     "keeps failed upgrade recovery intact after a %s",
     async (scenario) => {
-      const root = await temporaryDirectory()
-      const entrypoint = join(root, "current/lib/node_modules/@akshar5/cohall/bin/cohall.js")
-      const other = join(root, "other/lib/node_modules/@akshar5/cohall/bin/cohall.js")
-      for (const path of [entrypoint, other]) {
-        await mkdir(dirname(path), { recursive: true })
-        await writeFile(path, "")
-        await npmGlobalCommand(path, "linux")
-        await writeFile(
-          join(dirname(dirname(path)), "package.json"),
-          JSON.stringify({ name: "@akshar5/cohall", version: "1.2.3" }),
-        )
-      }
-      const statePath = join(root, "receipt.json")
-      const commands: Array<ReadonlyArray<string>> = []
-      let running = true
-      let serviceEntrypoint = entrypoint
-      let failRestart = true
-      const runner: CommandRunner = {
-        run: async (command, arguments_) => {
-          commands.push(arguments_)
-          if (arguments_.includes("is-active"))
-            return {
-              exitCode: running && arguments_.includes("cohall-device.service") ? 0 : 3,
-              stdout: "",
-              stderr: "",
-            }
-          if (arguments_.includes("show"))
-            return {
-              exitCode: 0,
-              stdout: `{ path=${serviceEntrypoint} ; argv[]=${serviceEntrypoint} device ; }`,
-              stderr: "",
-            }
-          if (command === "npm")
-            await writeFile(
-              join(dirname(dirname(entrypoint)), "package.json"),
-              JSON.stringify({ name: "@akshar5/cohall", version: "1.2.4" }),
-            )
-          if (arguments_.includes("restart") && failRestart) {
-            if (scenario === "stopped worker") running = false
-            return { exitCode: 1, stdout: "", stderr: "fixture restart failed" }
-          }
-          return success()
-        },
-      }
-      const options = {
-        currentVersion: "1.2.3",
-        target: "1.2.4",
-        restart: true,
-        dryRun: false,
-        entrypoint,
-        platform: "linux" as const,
-        uid: 1000,
-        statePath,
-        runner,
-        resolveExecutable,
-      }
-      await expect(upgrade(options)).rejects.toThrow("fixture restart failed")
+      const { run, units, statePath, entrypoint, installs, restarts } = await linuxUpgradeFixture(
+        "1.2.3",
+        [workerUnit],
+      )
+      const target = "1.2.4"
+      await expect(
+        run({ target }, () => {
+          if (scenario === "stopped worker") units.delete(workerUnit)
+          return { ...success(), exitCode: 1, stderr: "fixture restart failed" }
+        }),
+      ).rejects.toThrow("fixture restart failed")
       const receipt = await readFile(statePath, "utf8")
-      expect(JSON.parse(receipt)).toMatchObject({
-        pendingServices: ["systemd-user:cohall-device.service"],
-      })
-      failRestart = false
-      if (scenario === "changed installation") serviceEntrypoint = other
-      commands.length = 0
-      const retry = { ...options, currentVersion: "1.2.4" }
+      expect(JSON.parse(receipt)).toMatchObject({ pendingServices: [workerUnit] })
+      if (scenario === "changed installation")
+        units.set(workerUnit, (await installation("1.2.3", "npm", "linux")).entrypoint)
+      restarts.length = 0
+      installs.length = 0
+      const retry = { target, currentVersion: target }
 
       if (scenario === "stopped worker") {
         for (const overrides of [{ dryRun: true }, { restart: false }, {}]) {
-          await expect(upgrade({ ...retry, ...overrides })).resolves.toMatchObject({
+          await expect(run({ ...retry, ...overrides })).resolves.toMatchObject({
             services_restarted: [],
             services_pending_restart: ["systemd-user:cohall-device.service"],
           })
           expect(await readFile(statePath, "utf8")).toBe(receipt)
         }
       } else {
-        await expect(upgrade(retry)).rejects.toThrow("uses")
+        await expect(run(retry)).rejects.toThrow("uses")
         expect(await readFile(statePath, "utf8")).toBe(receipt)
       }
-      expect(
-        commands.some(
-          (arguments_) => arguments_.includes("restart") || arguments_.includes("install"),
-        ),
-      ).toBe(false)
-
-      running = true
-      serviceEntrypoint = entrypoint
-      await expect(upgrade(retry)).resolves.toMatchObject({
+      expect(installs).toEqual([])
+      expect(restarts).toEqual([])
+      units.set(workerUnit, entrypoint)
+      await expect(run(retry)).resolves.toMatchObject({
         services_restarted: ["systemd-user:cohall-device.service"],
         services_pending_restart: [],
         resumed_after_restart: true,
@@ -1756,72 +1477,26 @@ describe("managed service upgrades", () => {
   it.each([true, false])(
     "carries an unfinished device restart into a new target with restart=%s",
     async (restart) => {
-      const root = await temporaryDirectory()
-      const entrypoint = join(root, "lib/node_modules/@akshar5/cohall/bin/cohall.js")
-      const metadata = join(dirname(dirname(entrypoint)), "package.json")
-      const statePath = join(root, "receipt.json")
-      await mkdir(dirname(entrypoint), { recursive: true })
-      await writeFile(entrypoint, "")
-      await npmGlobalCommand(entrypoint, "linux")
-      await writeFile(metadata, JSON.stringify({ name: "@akshar5/cohall", version: "1.2.3" }))
-      const active = new Set(["cohall-relay.service", "cohall-device.service"])
-      const restarts: Array<string> = []
-      let failDeviceRestart = true
-      const runner: CommandRunner = {
-        run: async (command, arguments_) => {
-          const service = arguments_.at(-1)
-          if (arguments_.includes("is-active"))
-            return {
-              exitCode: arguments_.includes("--user") && active.has(service ?? "") ? 0 : 3,
-              stdout: "",
-              stderr: "",
-            }
-          if (arguments_.includes("show"))
-            return {
-              exitCode: 0,
-              stdout: `{ path=${entrypoint} ; argv[]=${entrypoint} device ; }`,
-              stderr: "",
-            }
-          if (command === "npm")
-            await writeFile(
-              metadata,
-              JSON.stringify({
-                name: "@akshar5/cohall",
-                version: arguments_.at(-1)?.replace("@akshar5/cohall@", ""),
-              }),
-            )
-          if (arguments_.includes("restart") && service !== undefined) {
-            restarts.push(service)
-            if (service === "cohall-device.service" && failDeviceRestart) {
-              active.delete(service)
-              return { exitCode: 1, stdout: "", stderr: "fixture restart failed" }
-            }
-          }
-          return success()
-        },
-      }
-      const options = {
-        currentVersion: "1.2.3",
-        target: "1.2.4",
-        restart: true,
-        dryRun: false,
-        entrypoint,
-        platform: "linux" as const,
-        uid: 1000,
-        statePath,
-        runner,
-        resolveExecutable,
-      }
-      await expect(upgrade(options)).rejects.toThrow("fixture restart failed")
+      const userRelay = "systemd-user:cohall-relay.service"
+      const { run, units, entrypoint, statePath, restarts } = await linuxUpgradeFixture("1.2.3", [
+        userRelay,
+        workerUnit,
+      ])
+      await expect(
+        run({ target: "1.2.4" }, (unit) => {
+          if (unit !== workerUnit) return success()
+          units.delete(unit)
+          return { ...success(), exitCode: 1, stderr: "fixture restart failed" }
+        }),
+      ).rejects.toThrow("fixture restart failed")
       const previous = await readFile(statePath, "utf8")
       expect(JSON.parse(previous)).toMatchObject({
         pendingServices: ["systemd-user:cohall-device.service"],
         restartedServices: ["systemd-user:cohall-relay.service"],
       })
-      failDeviceRestart = false
       restarts.length = 0
-      const changedTarget = { ...options, currentVersion: "1.2.4", target: "1.2.5", restart }
-      await expect(upgrade({ ...changedTarget, dryRun: true })).resolves.toMatchObject({
+      const changedTarget = { currentVersion: "1.2.4", target: "1.2.5", restart }
+      await expect(run({ ...changedTarget, dryRun: true })).resolves.toMatchObject({
         requested_version: "1.2.5",
         services_pending_restart: [
           "systemd-user:cohall-device.service",
@@ -1830,7 +1505,7 @@ describe("managed service upgrades", () => {
       })
       expect(await readFile(statePath, "utf8")).toBe(previous)
 
-      const result = await upgrade(changedTarget)
+      const result = await run(changedTarget)
       expect(result.installed_version).toBe("1.2.5")
       expect(result.services_pending_restart).toEqual([
         "systemd-user:cohall-device.service",
@@ -1840,67 +1515,41 @@ describe("managed service upgrades", () => {
         version: "1.2.5",
         pendingServices: result.services_pending_restart,
       })
-      expect(restarts).toEqual(restart ? ["cohall-relay.service"] : [])
-      expect(active.has("cohall-device.service")).toBe(false)
+      expect(restarts).toEqual(restart ? [userRelay] : [])
+      expect(units.has(workerUnit)).toBe(false)
 
-      active.add("cohall-device.service")
+      units.set(workerUnit, entrypoint)
       restarts.length = 0
       await expect(
-        upgrade({ ...changedTarget, currentVersion: "1.2.5", restart: true }),
+        run({ ...changedTarget, currentVersion: "1.2.5", restart: true }),
       ).resolves.toMatchObject({ services_pending_restart: [] })
-      expect(restarts).toEqual([
-        ...(restart ? [] : ["cohall-relay.service"]),
-        "cohall-device.service",
-      ])
+      expect(restarts).toEqual([...(restart ? [] : [userRelay]), workerUnit])
       await expect(readFile(statePath, "utf8")).rejects.toMatchObject({ code: "ENOENT" })
     },
   )
 
-  it("preserves recovery state during a preview or failed installation", async () => {
-    const root = await temporaryDirectory()
-    const entrypoint = join(root, "lib/node_modules/@akshar5/cohall/bin/cohall.js")
-    await mkdir(dirname(entrypoint), { recursive: true })
-    await writeFile(entrypoint, "#!/usr/bin/env node\n")
-    await npmGlobalCommand(entrypoint, "linux")
-    await writeFile(
-      join(dirname(dirname(entrypoint)), "package.json"),
-      JSON.stringify({ name: "@akshar5/cohall", version: "1.2.3" }),
-    )
-    const statePath = join(root, "upgrade-restart.json")
-    const receipt = JSON.stringify({
-      version: "1.2.2",
-      fromVersion: "1.2.1",
-      packageManager: "npm",
-      pendingServices: ["systemd-user:cohall-device.service"],
-      restartedServices: [],
-    })
-    await writeFile(statePath, receipt)
-    const invocations: Array<string> = []
-    const runner: CommandRunner = {
-      run: async (command, arguments_) => {
-        invocations.push([command, ...arguments_].join(" "))
-        return { exitCode: 1, stdout: "", stderr: "Installation unavailable" }
-      },
-    }
-    const options = {
-      platform: "linux" as const,
-      currentVersion: "1.2.3",
-      target: "1.2.4",
-      restart: true,
-      entrypoint,
-      statePath,
-      runner,
-      resolveExecutable,
-    }
+  it.each(pendingReceipts)(
+    "preserves $pendingServices throughout a preview and a failed install",
+    async ({ pendingServices }) => {
+      const { run, statePath, seedReceipt } = await linuxUpgradeFixture("1.2.3")
+      const receipt = await seedReceipt({ version: "1.2.2", fromVersion: "1.2.1", pendingServices })
+      const invocations: Array<string> = []
+      const runner: CommandRunner = {
+        run: async (command, arguments_) => {
+          invocations.push([command, ...arguments_].join(" "))
+          return { exitCode: 1, stdout: "", stderr: "Installation unavailable" }
+        },
+      }
+      const options = { target: "1.2.4", runner }
+      const preview = await run({ ...options, dryRun: true })
+      expect(preview.requested_version).toBe("1.2.4")
+      expect(invocations.some((invocation) => invocation.startsWith("npm install"))).toBe(false)
+      expect(await readFile(statePath, "utf8")).toBe(receipt)
 
-    const preview = await upgrade({ ...options, dryRun: true })
-    expect(preview.requested_version).toBe("1.2.4")
-    expect(invocations.some((invocation) => invocation.startsWith("npm install"))).toBe(false)
-    expect(await readFile(statePath, "utf8")).toBe(receipt)
-
-    await expect(upgrade({ ...options, dryRun: false })).rejects.toThrow("Installation unavailable")
-    expect(await readFile(statePath, "utf8")).toBe(receipt)
-  })
+      await expect(run({ ...options, dryRun: false })).rejects.toThrow("Installation unavailable")
+      expect(await readFile(statePath, "utf8")).toBe(receipt)
+    },
+  )
 
   it.each([undefined, "incomplete JSON"])(
     "repairs damaged package metadata during an upgrade: %s",
@@ -1947,58 +1596,31 @@ describe("managed service upgrades", () => {
   ])(
     "upgrades $target with restart=$restart, delegated=$delegated",
     async ({ target, restart, delegated }) => {
-      const root = await temporaryDirectory()
-      const entrypoint = join(root, "lib/node_modules/@akshar5/cohall/bin/cohall.js")
-      const metadata = join(dirname(dirname(entrypoint)), "package.json")
-      await mkdir(dirname(entrypoint), { recursive: true })
-      await writeFile(entrypoint, "#!/usr/bin/env node\n")
-      await npmGlobalCommand(entrypoint, "linux")
-      await writeFile(metadata, JSON.stringify({ name: "@akshar5/cohall", version: "1.2.3" }))
-      const statePath = join(root, "upgrade-restart.json")
-      const receipt = JSON.stringify({
+      const {
+        run,
+        root,
+        statePath,
+        commands: invocations,
+        seedReceipt,
+      } = await linuxUpgradeFixture("1.2.3", [], "1.2.4")
+      const receipt = await seedReceipt({
         version: "1.2.3",
         fromVersion: "1.2.2",
-        packageManager: "npm",
-        pendingServices: ["systemd-user:cohall-device.service"],
-        restartedServices: [],
+        pendingServices: [workerUnit],
       })
-      await writeFile(statePath, receipt)
-      const invocations: Array<string> = []
-      const runner: CommandRunner = {
-        run: async (command, arguments_) => {
-          invocations.push([command, ...arguments_].join(" "))
-          if (command !== "npm") return { exitCode: 3, stdout: "", stderr: "" }
-          if (arguments_.includes("view")) return { ...success(), stdout: JSON.stringify("1.2.4") }
-          await writeFile(metadata, JSON.stringify({ name: "@akshar5/cohall", version: "1.2.4" }))
-          return success()
-        },
-      }
-      const options = {
-        platform: "linux" as const,
-        currentVersion: "1.2.3",
-        restart,
-        delegated,
-        dryRun: false,
-        entrypoint,
-        statePath,
-        runner,
-        resolveExecutable,
-      }
-
-      await expect(upgrade({ ...options, target: "invalid" })).rejects.toThrow(
-        "exact semantic version",
-      )
+      const options = { restart, delegated }
+      await expect(run({ ...options, target: "invalid" })).rejects.toThrow("exact semantic version")
       expect(invocations).toEqual([])
       expect(await readFile(statePath, "utf8")).toBe(receipt)
 
-      await expect(upgrade({ ...options, target, dryRun: true })).resolves.toMatchObject({
+      await expect(run({ ...options, target, dryRun: true })).resolves.toMatchObject({
         requested_version: target,
         services_pending_restart: ["systemd-user:cohall-device.service"],
       })
       expect(await readFile(statePath, "utf8")).toBe(receipt)
       expect(invocations.some((invocation) => invocation.startsWith("npm install"))).toBe(false)
 
-      const result = await upgrade({ ...options, target })
+      const result = await run({ ...options, target })
       expect(result.requested_version).toBe(target)
       expect(result.installed_version).toBe("1.2.4")
       expect(result.resumed_after_restart).toBe(false)
