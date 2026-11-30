@@ -7,30 +7,11 @@ import {
   AuthSession,
   AttachmentName,
   CreateTaskInput,
-  TaskClarification,
-  TaskRunId,
-  Timestamp,
   maxAttachmentBytes,
 } from "@cohall/protocol"
-import {
-  canDispatchTaskToDevice,
-  canReadTaskAttachments,
-  maxTaskRequestBodyBytes,
-  relayListenOptions,
-} from "./main.ts"
+import { canReadTaskAttachments, maxTaskRequestBodyBytes, relayListenOptions } from "./main.ts"
 
 const configuration = { host: "127.0.0.1", port: 8787 }
-
-it("holds deadline work when a reconnected worker no longer supports it", () => {
-  const task = { provider: "codex" as const, expiresAt: Timestamp.make("2030-01-01T00:00:00Z") }
-  expect(canDispatchTaskToDevice(task, undefined)).toBe(false)
-  expect(canDispatchTaskToDevice(task, { capabilities: [] })).toBe(false)
-  expect(
-    canDispatchTaskToDevice(task, {
-      capabilities: [{ id: "task-deadlines", label: "Deadlines" }],
-    }),
-  ).toBe(true)
-})
 
 it("accepts a schema-valid task with maximum escaped text and two maximum files", () => {
   const data = Buffer.alloc(maxAttachmentBytes).toString("base64")
@@ -46,40 +27,6 @@ it("accepts a schema-valid task with maximum escaped text and two maximum files"
   })
 
   expect(Buffer.byteLength(JSON.stringify(task))).toBeLessThan(maxTaskRequestBodyBytes)
-})
-
-it("holds resumed clarification work until the worker advertises support", () => {
-  const clarifications = [
-    Schema.decodeUnknownSync(TaskClarification)({
-      id: crypto.randomUUID(),
-      question: "Which branch?",
-      at: now(),
-      answer: { text: "main", at: now() },
-    }),
-  ]
-  expect(canDispatchTaskToDevice({ provider: "codex", clarifications }, { capabilities: [] })).toBe(
-    false,
-  )
-  expect(canDispatchTaskToDevice({ provider: "codex", clarifications }, undefined)).toBe(false)
-  expect(
-    canDispatchTaskToDevice(
-      { provider: "codex", clarifications },
-      {
-        capabilities: [{ id: "task-clarification", label: "Clarification" }],
-      },
-    ),
-  ).toBe(true)
-})
-
-it("keeps a Bot turn's callback identity when the worker is downgraded", () => {
-  const task = { provider: "grok-bot" as const, runId: TaskRunId.make(crypto.randomUUID()) }
-  expect(canDispatchTaskToDevice(task, { capabilities: [] })).toBe(false)
-  expect(
-    canDispatchTaskToDevice(task, {
-      capabilities: [{ id: "task-clarification", label: "Clarification" }],
-    }),
-  ).toBe(true)
-  expect(canDispatchTaskToDevice({ provider: "grok-bot" }, { capabilities: [] })).toBe(true)
 })
 
 describe("relay listener", () => {
@@ -139,19 +86,4 @@ it("limits device file reads to its target tasks", () => {
   expect(canReadTaskAttachments(session("client", makeDeviceId()), task)).toBe(true)
   expect(canReadTaskAttachments(session("device"), task)).toBe(true)
   expect(canReadTaskAttachments(session("device", makeDeviceId()), task)).toBe(false)
-})
-
-it("holds attached work when a reconnected worker no longer advertises file support", () => {
-  const task = {
-    provider: "codex" as const,
-    inputAttachmentNames: [AttachmentName.make("report.txt")],
-  }
-  const capable = { capabilities: [{ id: "task-attachments", label: "Task files" }] }
-  const downgraded = { capabilities: [] }
-  expect(canDispatchTaskToDevice(task, capable)).toBe(true)
-  expect(canDispatchTaskToDevice(task, downgraded)).toBe(false)
-  expect(canDispatchTaskToDevice(task, undefined)).toBe(false)
-  expect(canDispatchTaskToDevice({ provider: "codex", inputAttachmentNames: [] }, downgraded)).toBe(
-    true,
-  )
 })

@@ -249,7 +249,7 @@ export const resolveDelegation = (
       seen.add(parentId)
       const parent = yield* store.getTask(parentId).pipe(
         Effect.catch((cause) => {
-          const missing = cause.message === `Unknown task ${parentId}`
+          const missing = cause.missingRecord === "task"
           if (missing && ancestors.length > 0) return Effect.succeed(undefined)
           return Effect.fail(
             new RequestError({ status: missing ? 404 : 500, message: cause.message }),
@@ -412,13 +412,16 @@ export const resolveDelegation = (
         .filter((device) => device.active + device.cancelling > 0)
         .map((device) => device.id),
     )
-    const selected = candidates
-      .filter((device) => !blocked.has(device.id))
-      .sort(
-        (left, right) =>
-          scoreDevice(right, input, sourceDeviceId, threadDeviceId, occupied) -
-          scoreDevice(left, input, sourceDeviceId, threadDeviceId, occupied),
-      )[0]
+    let selected: Device | undefined
+    let highestScore = -Infinity
+    for (const device of candidates) {
+      if (blocked.has(device.id)) continue
+      const score = scoreDevice(device, input, sourceDeviceId, threadDeviceId, occupied)
+      if (score > highestScore) {
+        highestScore = score
+        selected = device
+      }
+    }
     if (selected === undefined) {
       return yield* new RequestError({
         status: 409,
@@ -453,20 +456,31 @@ export const canReadTaskAttachments = (
 ): boolean =>
   principal === "owner" || principal.role === "client" || principal.deviceId === task.targetDeviceId
 
-const requiresClarificationSupport = (task: Pick<Task, "provider" | "runId" | "clarifications">) =>
-  (task.clarifications?.length ?? 0) > 0 ||
-  (task.provider === "grok-bot" && task.runId !== undefined)
+type DispatchTask = Pick<
+  Task,
+  "provider" | "runId" | "inputAttachmentNames" | "clarifications" | "expiresAt"
+>
+type DispatchDevice = Pick<Device, "capabilities">
+
+// Hold deadline and resumed work for a capable worker. Losing file support alone fails the task.
+const missingDispatchCapability = (task: DispatchTask, device?: DispatchDevice) => {
+  const supports = (id: string) => device?.capabilities.some((capability) => capability.id === id)
+  if (task.expiresAt !== undefined && !supports("task-deadlines")) return "task-deadlines"
+  if (
+    ((task.clarifications?.length ?? 0) > 0 ||
+      (task.provider === "grok-bot" && task.runId !== undefined)) &&
+    !supports("task-clarification")
+  )
+    return "task-clarification"
+  if ((task.inputAttachmentNames?.length ?? 0) > 0 && !supports("task-attachments"))
+    return "task-attachments"
+  return undefined
+}
 
 export const canDispatchTaskToDevice = (
-  task: Pick<Task, "provider" | "runId" | "inputAttachmentNames" | "clarifications" | "expiresAt">,
-  device: Pick<Device, "capabilities"> | undefined,
-): boolean =>
-  (task.expiresAt === undefined ||
-    device?.capabilities.some((capability) => capability.id === "task-deadlines") === true) &&
-  ((task.inputAttachmentNames?.length ?? 0) === 0 ||
-    device?.capabilities.some((capability) => capability.id === "task-attachments") === true) &&
-  (!requiresClarificationSupport(task) ||
-    device?.capabilities.some((capability) => capability.id === "task-clarification") === true)
+  task: DispatchTask,
+  device: DispatchDevice | undefined,
+): boolean => missingDispatchCapability(task, device) === undefined
 
 export const runRelay = async (): Promise<void> => {
   const configuration = await Effect.runPromise(loadEnvironmentConfiguration)
@@ -541,24 +555,14 @@ export const runRelay = async (): Promise<void> => {
 
   const dispatch = async (task: Task): Promise<Task> => {
     const store = await run(RelayStore.Service)
-    if (
-      task.expiresAt !== undefined ||
-      (task.inputAttachmentNames?.length ?? 0) > 0 ||
-      requiresClarificationSupport(task)
-    ) {
+    if (!canDispatchTaskToDevice(task, undefined)) {
       const devices = await Effect.runPromise(store.listDevices())
-      const target = devices.find((device) => device.id === task.targetDeviceId)
-      if (
-        task.expiresAt !== undefined &&
-        !target?.capabilities.some((capability) => capability.id === "task-deadlines")
+      const missing = missingDispatchCapability(
+        task,
+        devices.find((device) => device.id === task.targetDeviceId),
       )
-        return task
-      if (
-        requiresClarificationSupport(task) &&
-        !target?.capabilities.some((capability) => capability.id === "task-clarification")
-      )
-        return task
-      if (!canDispatchTaskToDevice(task, target)) {
+      if (missing === "task-deadlines" || missing === "task-clarification") return task
+      if (missing === "task-attachments") {
         return Effect.runPromise(
           store.failTask(
             task.id,

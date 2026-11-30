@@ -1,0 +1,569 @@
+import { openTestRelay, testDevice } from "../apps/relay/src/test-fixtures.ts"
+import { Effect, ManagedRuntime, Schema } from "effect"
+import * as fc from "effect/testing/FastCheck"
+import { expect, it, onTestFinished, vi } from "vitest"
+import { once } from "node:events"
+import { mkdtemp, rm } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { WebSocket } from "ws"
+import { availablePort, startRelay, stop } from "./relay-fixture.ts"
+import { RelayStore } from "../apps/relay/src/store.ts"
+import { canDispatchTaskToDevice, resolveDelegation } from "../apps/relay/src/main.ts"
+import {
+  AttachmentName,
+  BotId,
+  type Device,
+  now,
+  Provider,
+  TaskClarification,
+  SocketEvent,
+  ErrorResponse,
+  TaskRunId,
+  TaskRequestId,
+  Timestamp,
+  taskDeadlineError,
+  type Task,
+  type TaskId,
+} from "../packages/protocol/src/index.ts"
+
+const capabilities = ["task-deadlines", "task-clarification", "task-attachments"] as const
+
+const subsets = <A>(values: readonly A[]): A[][] =>
+  values.reduce<A[][]>((sets, value) => sets.concat(sets.map((set) => [...set, value])), [[]])
+
+it.each(Provider.literals)(
+  "dispatches %s turns exactly when the worker supports all their features",
+  (provider) => {
+    const file = AttachmentName.make("note.txt")
+    const expiresAt = now()
+    const runId = TaskRunId.make(crypto.randomUUID())
+    const clarification = Schema.decodeUnknownSync(TaskClarification)({
+      id: crypto.randomUUID(),
+      at: now(),
+      question: "Which branch?",
+      answer: { text: "main", at: now() },
+    })
+    const workers = subsets(capabilities).map((ids) => ({
+      capabilities: ids.map((id) => ({ id, label: id })),
+    }))
+    for (const features of subsets(["question", "run", "files", "deadline"] as const)) {
+      const task = {
+        provider,
+        ...(features.includes("run") ? { runId } : {}),
+        ...(features.includes("deadline") ? { expiresAt } : {}),
+        clarifications: features.includes("question") ? [clarification] : [],
+        inputAttachmentNames: features.includes("files") ? [file] : [],
+      }
+      const required = [
+        ...(task.expiresAt ? ["task-deadlines"] : []),
+        ...(task.inputAttachmentNames.length ? ["task-attachments"] : []),
+        ...(task.clarifications.length || (task.runId && provider === "grok-bot")
+          ? ["task-clarification"]
+          : []),
+      ]
+      for (const device of [undefined, ...workers]) {
+        const actual = canDispatchTaskToDevice(task, device)
+        const ids = device?.capabilities.map(({ id }) => id) ?? []
+        expect(actual, JSON.stringify({ provider, features, ids })).toBe(
+          required.every((id) => ids.some((cap) => cap === id)),
+        )
+      }
+    }
+  },
+)
+
+const worker = () =>
+  testDevice({
+    name: "test",
+    providers: Provider.literals,
+    capabilities: capabilities.map((id) => ({ id, label: id })),
+  })
+
+it("keeps the cause of a stop through retries, recovery and clock changes", () => {
+  const base = Date.parse("2030-01-01T00:00:00Z")
+  const deadline = base + 1000
+  vi.useFakeTimers({ toFake: ["Date"] })
+  const { store } = openTestRelay()
+  try {
+    const device = worker()
+    const run = Effect.runSync
+    run(store.upsertDevice(device))
+    for (const cause of ["requester", "relay deadline", "worker deadline"] as const) {
+      for (const acknowledgement of [deadline - 1, deadline, deadline + 1]) {
+        for (const recover of [false, true]) {
+          vi.setSystemTime(base)
+          const task = run(
+            store.createDelegation(
+              { prompt: "Run tests", expiresAt: Timestamp.make(new Date(deadline).toISOString()) },
+              device.id,
+              "owner",
+            ),
+          )
+          const { work } = run(store.assignTask(task.id))
+          run(store.acceptTask(task.id, device.id, work.runId))
+          if (cause === "relay deadline") {
+            vi.setSystemTime(deadline)
+            expect(run(store.expireTasks()).map((item) => item.status)).toEqual(["cancelling"])
+          }
+          if (cause === "requester") run(store.requestCancellation(task.id))
+          if (recover) run(store.recover())
+          vi.setSystemTime(acknowledgement)
+          const saved = run(store.acknowledgeCancellation(task.id, device.id, work.runId))
+          const expected = cause === "requester" ? "cancelled" : "failed"
+          expect(saved.status, JSON.stringify({ cause, acknowledgement, recover })).toBe(expected)
+          expect(saved.error).toBe(cause === "requester" ? undefined : taskDeadlineError)
+          expect(run(store.finishTask(task.id, device.id, "delayed result"))).toEqual(saved)
+          expect(run(store.acknowledgeCompletion(task.id, "owner")).status).toBe(expected)
+        }
+      }
+    }
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+it("assigns at most one coding turn or same-name Bot turn per device until it settles", () => {
+  const { store } = openTestRelay()
+  const run = Effect.runSync
+  const bots = [BotId.make("one"), BotId.make("two")] as const
+  const input = fc.oneof(
+    fc.constantFrom("codex", "opencode", "claude-code").map((provider) => ({ provider }) as const),
+    fc.constantFrom(...bots).map((botId) => ({ provider: "grok-bot", botId }) as const),
+  )
+  fc.assert(
+    fc.property(fc.array(input, { minLength: 1, maxLength: 12 }), (turns) => {
+      const device = worker()
+      run(store.upsertDevice(device))
+      const slots = new Set<string>()
+      const tasks = turns.map((turn) => {
+        const task = run(store.createDelegation({ prompt: "Inspect", ...turn }, device.id, "owner"))
+        const slot = "botId" in turn ? turn.botId : "coding"
+        const free = !slots.has(slot)
+        expect(run(store.assignTask(task.id)).claimed).toBe(free)
+        slots.add(slot)
+        return task
+      })
+      for (const task of tasks) {
+        const current = run(store.getTask(task.id))
+        if (current.status === "queued") expect(run(store.assignTask(task.id)).claimed).toBe(true)
+        run(store.finishTask(task.id, device.id, "Done"))
+      }
+    }),
+    { numRuns: 40, seed: 371 },
+  )
+})
+
+it("routes a follow-up to the latest top-level turn of its provider, including timestamp ties", () => {
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date("2030-01-01T00:00:00Z") })
+  const { runtime, store } = openTestRelay()
+  try {
+    const devices = [worker(), worker()]
+    for (const device of devices) Effect.runSync(store.upsertDevice(device))
+    const providers = ["codex", "claude-code", "opencode"] as const
+    const turn = fc.record({
+      provider: fc.constantFrom(...providers),
+      device: fc.constantFrom(...devices),
+      child: fc.boolean(),
+    })
+    fc.assert(
+      fc.property(fc.array(turn, { minLength: 1, maxLength: 8 }), (turns) => {
+        let previous: Task | undefined
+        const roots = new Map<Provider, Device>()
+        let latest: Provider | undefined
+        for (const { provider, device, child } of turns) {
+          // A root opens the thread. Later turns can delegate without moving the caller's session.
+          const parent = child ? previous : undefined
+          const task: Task = Effect.runSync(
+            store.createDelegation(
+              {
+                prompt: "Inspect",
+                provider,
+                ...(previous ? { threadId: previous.threadId } : {}),
+                ...(parent ? { parentTaskId: parent.id } : {}),
+              },
+              device.id,
+              "owner",
+            ),
+          )
+          previous = task
+          if (!parent) {
+            roots.set(provider, device)
+            latest = provider
+          }
+          Effect.runSync(store.finishTask(task.id, device.id, "Done"))
+        }
+        if (!previous) throw new Error("Missing initial turn")
+        const { threadId } = previous
+        for (const [provider, device] of roots) {
+          const input = { prompt: "Continue", threadId, provider }
+          expect(runtime.runSync(resolveDelegation(input)).targetDeviceId).toBe(device.id)
+          if (provider === latest) {
+            const followup = runtime.runSync(resolveDelegation({ prompt: input.prompt, threadId }))
+            expect(followup.targetDeviceId).toBe(device.id)
+            expect(followup.input.provider).toBe(provider)
+          }
+          Effect.runSync(store.upsertDevice({ ...device, status: "offline" }))
+          try {
+            expect(runtime.runSync(Effect.flip(resolveDelegation(input)))).toMatchObject({
+              status: 409,
+            })
+            expect(
+              runtime.runSync(resolveDelegation({ ...input, targetDeviceId: device.id }))
+                .targetDeviceId,
+            ).toBe(device.id)
+          } finally {
+            Effect.runSync(store.upsertDevice(device))
+          }
+        }
+      }),
+      { seed: 328, numRuns: 32 },
+    )
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+it.each(["codex", "opencode", "claude-code"] as const)(
+  "a keyed retry can only return work for its original %s provider",
+  (inherited) => {
+    const { runtime, store } = openTestRelay()
+    const device = worker()
+    const run = Effect.runSync
+    run(store.upsertDevice(device))
+    const parent = run(
+      store.createDelegation({ prompt: "Start", provider: inherited }, device.id, "owner"),
+    )
+    const request = {
+      prompt: "Continue",
+      targetDeviceId: device.id,
+      threadId: parent.threadId,
+      requestId: TaskRequestId.make(crypto.randomUUID()),
+    }
+    const route = runtime.runSync(resolveDelegation(request))
+    const original = run(
+      store.createDelegation(route.input, device.id, "owner", undefined, request),
+    )
+    for (const provider of ["codex", "opencode", "claude-code"] as const) {
+      const retry = store.findDelegation({ ...request, provider }, "owner")
+      if (provider === inherited && provider === "codex") expect(run(retry)?.id).toBe(original.id)
+      else expect(run(Effect.flip(retry))).toMatchObject({ status: 409 })
+    }
+    expect(run(store.findDelegation(request, "owner"))?.id).toBe(original.id)
+  },
+)
+
+it("shows only each requester's retained, unacknowledged results after settlement and recovery", async () => {
+  const step = fc.record({
+    client: fc.boolean(),
+    status: fc.constantFrom("completed", "failed", "cancelled"),
+    acknowledge: fc.option(fc.nat({ max: 10 }), { nil: undefined }),
+    recover: fc.boolean(),
+  })
+  const epoch = Date.parse("2030-01-01T00:00:00Z")
+  vi.useFakeTimers({ toFake: ["Date"] })
+  try {
+    await fc.assert(
+      fc.asyncProperty(fc.array(step, { minLength: 5, maxLength: 10 }), async (steps) => {
+        const limit = 3
+        const runtime = ManagedRuntime.make(RelayStore.layer(":memory:", limit))
+        try {
+          vi.setSystemTime(epoch)
+          const run = Effect.runSync
+          const store = runtime.runSync(RelayStore.Service)
+          const device = worker()
+          run(store.upsertDevice(device))
+          const invite = run(store.createPairing({ label: "Requester", roles: ["client"] }))
+          const client = run(store.exchangePairing(invite.token)).credentials[0]?.session
+          if (!client) throw new Error("Expected a paired client")
+          const pending = run(store.createDelegation({ prompt: "Pending" }, device.id, client))
+          expect(run(Effect.flip(store.acknowledgeCompletion(pending.id, client)))).toMatchObject({
+            status: 409,
+          })
+          const recent: { id: TaskId; client: boolean; seen: boolean; status: string }[] = []
+          for (const [index, action] of steps.entries()) {
+            vi.setSystemTime(epoch + index + 1)
+            const requester = action.client ? client : "owner"
+            const task = run(store.createDelegation({ prompt: "Test" }, device.id, requester))
+            if (action.status === "cancelled") run(store.requestCancellation(task.id))
+            else {
+              const { work } = run(store.assignTask(task.id))
+              run(store.acceptTask(task.id, device.id, work.runId))
+              if (action.status === "completed") run(store.finishTask(task.id, device.id, "Done"))
+              else run(store.failTask(task.id, device.id, "Provider failed"))
+            }
+            recent.push({ id: task.id, client: action.client, seen: false, status: action.status })
+            if (recent.length > limit) recent.shift()
+            if (action.acknowledge !== undefined) {
+              const target = recent[action.acknowledge % recent.length]
+              if (!target) throw new Error("Missing retained result")
+              run(store.acknowledgeCompletion(target.id, target.client ? client : "owner"))
+              target.seen = true
+            }
+            if (action.recover) run(store.recover())
+            for (const own of [false, true]) {
+              const items = run(store.inboxFor(own ? client : "owner")).items
+              expect(items.map(({ id, status }) => [id, status])).toEqual(
+                recent
+                  .filter((item) => item.client === own && !item.seen)
+                  .map(({ id, status }) => [id, status]),
+              )
+            }
+          }
+        } finally {
+          await runtime.dispose()
+        }
+      }),
+      { seed: 241, numRuns: 24 },
+    )
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+it("cancels only unfinished descendants and lets in-flight Bot turns finish", async () => {
+  const branch = fc.record({
+    parent: fc.nat({ max: 30 }),
+    state: fc.constantFrom("queued", "running", "completed", "bot"),
+  })
+  await fc.assert(
+    fc.asyncProperty(fc.array(branch, { minLength: 3, maxLength: 12 }), async (steps) => {
+      const runtime = ManagedRuntime.make(RelayStore.layer(":memory:"))
+      try {
+        const store = runtime.runSync(RelayStore.Service)
+        const run = Effect.runSync
+        const host = worker()
+        run(store.upsertDevice(host))
+        const root = () => run(store.createDelegation({ prompt: "Parent" }, host.id, "owner"))
+        const stopped = root()
+        const other = root()
+        const parents = [
+          { task: stopped, affected: true },
+          { task: other, affected: false },
+        ]
+        const children: { task: Task; expected: Task["status"] }[] = []
+        for (const { parent, state } of steps) {
+          const entry = parents[parent % parents.length]
+          if (!entry) throw new Error("Missing parent")
+          const target = worker()
+          run(store.upsertDevice(target))
+          let task = run(
+            store.createDelegation(
+              {
+                prompt: "Child",
+                threadId: entry.task.threadId,
+                parentTaskId: entry.task.id,
+                ...(state === "bot" ? { botId: BotId.make("research") } : {}),
+              },
+              target.id,
+              "owner",
+            ),
+          )
+          if (state !== "queued") {
+            const { work } = run(store.assignTask(task.id))
+            run(store.markTaskDispatched(task.id))
+            task = run(store.acceptTask(task.id, target.id, work.runId))
+            if (state === "completed") task = run(store.finishTask(task.id, target.id, "Done"))
+          }
+          const expected =
+            entry.affected && state === "queued"
+              ? "cancelled"
+              : entry.affected && state === "running"
+                ? "cancelling"
+                : task.status
+          children.push({ task, expected })
+          parents.push({ task, affected: entry.affected })
+        }
+        run(store.requestCancellation(stopped.id))
+        run(store.cancelDescendants(stopped.id))
+        run(store.cancelDescendants(stopped.id))
+        expect(run(store.getTask(other.id)).status).toBe("queued")
+        for (const { task, expected } of children)
+          expect(run(store.getTask(task.id)).status).toBe(expected)
+      } finally {
+        await runtime.dispose()
+      }
+    }),
+    {
+      seed: 288,
+      numRuns: 24,
+      examples: [
+        [
+          [
+            { parent: 0, state: "running" },
+            { parent: 2, state: "queued" },
+            { parent: 0, state: "bot" },
+            { parent: 1, state: "running" },
+          ],
+        ],
+      ],
+    },
+  )
+})
+
+it("rejects a child on its ancestor's worker only when the two turns need the same slot", () => {
+  const { runtime, store } = openTestRelay()
+  const run = Effect.runSync
+  const botIds = [BotId.make("research"), BotId.make("review")]
+  const slots = [
+    ...(["codex", "claude-code", "opencode"] as const).map((provider) => ({ provider })),
+    ...botIds.map((botId) => ({ provider: "grok-bot" as const, botId })),
+  ]
+  const target = { ...worker(), bots: botIds.map((id) => ({ id, name: id })) }
+  run(store.upsertDevice(target))
+  for (const parent of slots) {
+    const task = run(store.createDelegation({ prompt: "Parent", ...parent }, target.id, "owner"))
+    const { work } = run(store.assignTask(task.id))
+    run(store.acceptTask(task.id, target.id, work.runId))
+    for (const child of slots) {
+      const input = { prompt: "Child", parentTaskId: task.id, targetDeviceId: target.id, ...child }
+      const distinct =
+        ("botId" in child ? child.botId : undefined) !==
+        ("botId" in parent ? parent.botId : undefined)
+      if (distinct) expect(runtime.runSync(resolveDelegation(input)).targetDeviceId).toBe(target.id)
+      else
+        expect(runtime.runSync(Effect.flip(resolveDelegation(input)))).toMatchObject({
+          status: 409,
+        })
+    }
+    run(store.finishTask(task.id, target.id, "Done"))
+    expect(
+      runtime.runSync(resolveDelegation({ prompt: "Follow-up", parentTaskId: task.id, ...parent }))
+        .targetDeviceId,
+    ).toBe(target.id)
+  }
+})
+
+const liveRelay = async () => {
+  const directory = await mkdtemp(join(tmpdir(), "cohall-relay-property-"))
+  const runtime = ManagedRuntime.make(RelayStore.layer(join(directory, "cohall.db"), 1))
+  const token = crypto.randomUUID().repeat(2)
+  let relay: ReturnType<typeof startRelay> | undefined
+  onTestFinished(async () => {
+    try {
+      await stop(relay)
+    } finally {
+      await runtime.dispose()
+      await rm(directory, { recursive: true, force: true })
+    }
+  })
+  const store = await runtime.runPromise(RelayStore.Service)
+  const port = await availablePort()
+  const url = `http://127.0.0.1:${port}`
+  relay = startRelay(directory, port, token)
+  await vi.waitFor(async () => expect((await fetch(url + "/api/health")).ok).toBe(true), {
+    timeout: 10_000,
+  })
+  const post = (path: string, body: unknown) =>
+    fetch(url + path, {
+      method: "POST",
+      headers: { authorization: "Bearer " + token, "content-type": "application/json" },
+      body: JSON.stringify(body),
+    })
+  return { store, url, token, post }
+}
+
+it("returns the field error without an exception wrapper for invalid relay requests", async () => {
+  const { post } = await liveRelay()
+  for (const [path, field, valid] of [
+    ["/api/tasks", "prompt", {}],
+    ["/api/auth/pairings", "label", { roles: ["client"] }],
+    ["/api/operations/upgrades", "target", { restart: false }],
+  ] as const) {
+    for (const value of [null, 42, false]) {
+      const response = await post(path, { ...valid, [field]: value })
+      expect(response.status).toBe(400)
+      const { error } = Schema.decodeUnknownSync(ErrorResponse)(await response.json())
+      expect(error).toContain(field)
+      expect(error).not.toContain("SchemaError")
+    }
+  }
+})
+
+it("names exactly the incompatible devices and returns a conflict for every blocked upgrade fleet", async () => {
+  const { post, store } = await liveRelay()
+  const devices = [
+    testDevice({ name: "first-host" }),
+    testDevice({ name: "second-host" }),
+    testDevice({ name: "third-host" }),
+  ]
+  for (const blockers of subsets(devices).sort((a, b) => b.length - a.length)) {
+    for (const device of devices)
+      Effect.runSync(
+        store.upsertDevice({ ...device, version: blockers.includes(device) ? "0.4.10" : "0.5.0" }),
+      )
+    const response = await post("/api/operations/upgrades", { target: "latest", restart: false })
+    if (!blockers.length) {
+      expect(response.status).toBe(201)
+      continue
+    }
+    expect(response.status).toBe(409)
+    const { error } = Schema.decodeUnknownSync(ErrorResponse)(await response.json())
+    for (const device of devices)
+      expect(error.includes(device.name)).toBe(blockers.includes(device))
+    expect(Effect.runSync(store.listOperations())).toEqual([])
+  }
+})
+
+it("acknowledges every kind of replayed terminal message after the original history is pruned", async () => {
+  const { store, url, token } = await liveRelay()
+  const run = Effect.runSync
+  const target = worker()
+  run(store.upsertDevice(target))
+  const finish = () => {
+    const task = run(store.createDelegation({ prompt: "Run" }, target.id, "owner"))
+    const { work } = run(store.assignTask(task.id))
+    return run(store.finishTask(task.id, target.id, "Done", undefined, undefined, work.runId))
+  }
+  const task = finish()
+  finish()
+  const operation = () => {
+    const item = run(store.createUpgradeOperations({ target: "latest", restart: false }))[0]
+    if (!item) throw new Error("Missing operation")
+    return run(store.finishOperation(item.id, target.id, "Done"))
+  }
+  const pruned = operation()
+  operation()
+  expect(run(Effect.flip(store.getTask(task.id)))).toMatchObject({ missingRecord: "task" })
+  expect(run(store.listOperations()).some((item) => item.id === pruned.id)).toBe(false)
+  const ws = new WebSocket(url.replace("http", "ws") + "/ws/device")
+  try {
+    await once(ws, "open")
+    const send = (event: SocketEvent) => ws.send(JSON.stringify(event))
+    const event = async () =>
+      Schema.decodeUnknownSync(SocketEvent)(JSON.parse(String((await once(ws, "message"))[0])))
+    const connected = event()
+    send({ _tag: "Authenticate", token })
+    expect((await connected)._tag).toBe("Connected")
+    send({ _tag: "DeviceHello", device: target })
+    const taskId = task.id
+    const runId = task.runId
+    if (!runId) throw new Error("Missing run")
+    const operationId = pruned.id
+    const events = [
+      { _tag: "TaskFinished", taskId, runId, result: "Done" },
+      { _tag: "TaskFailed", taskId, runId, error: "Failed" },
+      {
+        _tag: "TaskInputRequested",
+        taskId,
+        runId,
+        question: Schema.decodeUnknownSync(TaskClarification.fields.question)("Which branch?"),
+      },
+      { _tag: "TaskCancelled", taskId, runId },
+      { _tag: "OperationFinished", operationId, result: "Done" },
+      { _tag: "OperationFailed", operationId, error: "Failed" },
+    ] satisfies SocketEvent[]
+    for (const replay of events) {
+      const ack = event()
+      send(replay)
+      expect(await ack).toEqual(
+        "taskId" in replay
+          ? { _tag: "TaskSettled", taskId, runId }
+          : { _tag: "OperationSettled", operationId },
+      )
+    }
+    expect(run(Effect.flip(store.getTask(taskId)))).toMatchObject({ missingRecord: "task" })
+  } finally {
+    ws.terminate()
+  }
+})

@@ -1,10 +1,9 @@
+import { openTestRelay, testDevice } from "./test-fixtures.ts"
 import {
   AnswerTaskInput,
   RequestTaskInput,
-  Device,
   BotId,
   makeDeviceId,
-  now,
   Timestamp,
   taskDeadlineError,
 } from "@cohall/protocol"
@@ -19,21 +18,13 @@ import { RelayStore } from "./store.ts"
 afterEach(() => vi.useRealTimers())
 
 const worker = () =>
-  Device.make({
-    id: makeDeviceId(),
+  testDevice({
     name: "deadline-worker",
-    hostname: "localhost",
-    platform: "linux",
-    architecture: "x64",
-    status: "online",
-    providers: ["codex"],
     capabilities: [
       { id: "task-deadlines", label: "Deadlines" },
       { id: "task-clarification", label: "Clarification" },
     ],
-    workspaces: [],
     version: "test",
-    lastSeenAt: now(),
   })
 
 it.each(["assigned", "running"] as const)(
@@ -204,98 +195,83 @@ it.each(["queued", "running"] as const)(
   async (status) => {
     vi.useFakeTimers({ toFake: ["Date"] })
     vi.setSystemTime("2030-01-01T00:00:00Z")
-    const runtime = ManagedRuntime.make(RelayStore.layer(":memory:"))
-    try {
-      const store = await runtime.runPromise(RelayStore.Service)
-      const target = worker()
-      await Effect.runPromise(store.upsertDevice(target))
-      const task = await Effect.runPromise(
-        store.createDelegation(
-          {
-            prompt: "Work",
-            expiresAt: Timestamp.make("2030-01-01T00:00:01.000Z"),
-          },
-          target.id,
-          "owner",
-        ),
-      )
-      const assigned =
-        status === "running" ? (await Effect.runPromise(store.assignTask(task.id))).work : task
-      if (status === "running")
-        await Effect.runPromise(store.acceptTask(task.id, target.id, assigned.runId))
-      vi.setSystemTime("2030-01-01T00:00:01.001Z")
-      const cancelled = await Effect.runPromise(store.requestCancellation(task.id))
-      expect(cancelled).toMatchObject({
-        status: status === "running" ? "cancelling" : "failed",
-        error: taskDeadlineError,
-      })
-      expect(
-        await Effect.runPromise(store.acknowledgeCancellation(task.id, target.id, assigned.runId)),
-      ).toMatchObject({
-        status: "failed",
-        error: taskDeadlineError,
-      })
-    } finally {
-      await runtime.dispose()
-    }
+    const { store } = openTestRelay()
+    const target = worker()
+    await Effect.runPromise(store.upsertDevice(target))
+    const task = await Effect.runPromise(
+      store.createDelegation(
+        {
+          prompt: "Work",
+          expiresAt: Timestamp.make("2030-01-01T00:00:01.000Z"),
+        },
+        target.id,
+        "owner",
+      ),
+    )
+    const assigned =
+      status === "running" ? (await Effect.runPromise(store.assignTask(task.id))).work : task
+    if (status === "running")
+      await Effect.runPromise(store.acceptTask(task.id, target.id, assigned.runId))
+    vi.setSystemTime("2030-01-01T00:00:01.001Z")
+    const cancelled = await Effect.runPromise(store.requestCancellation(task.id))
+    expect(cancelled).toMatchObject({
+      status: status === "running" ? "cancelling" : "failed",
+      error: taskDeadlineError,
+    })
+    expect(
+      await Effect.runPromise(store.acknowledgeCancellation(task.id, target.id, assigned.runId)),
+    ).toMatchObject({
+      status: "failed",
+      error: taskDeadlineError,
+    })
   },
 )
 
 it("records a worker's own deadline stop as a deadline failure when its clock runs ahead", async () => {
   vi.useFakeTimers({ toFake: ["Date"] })
   vi.setSystemTime("2030-01-01T00:00:00Z")
-  const runtime = ManagedRuntime.make(RelayStore.layer(":memory:"))
-  try {
-    const store = await runtime.runPromise(RelayStore.Service)
-    const target = worker()
-    await Effect.runPromise(store.upsertDevice(target))
-    const task = await Effect.runPromise(
-      store.createDelegation(
-        { prompt: "Work", expiresAt: Timestamp.make("2030-01-01T00:00:03.000Z") },
-        target.id,
-        "owner",
-      ),
-    )
-    const assigned = (await Effect.runPromise(store.assignTask(task.id))).work
-    await Effect.runPromise(store.acceptTask(task.id, target.id, assigned.runId))
-    // Nobody asked to cancel; the worker's deadline timer fired a second early by the relay's clock.
-    vi.setSystemTime("2030-01-01T00:00:02.000Z")
-    expect(
-      await Effect.runPromise(store.acknowledgeCancellation(task.id, target.id, assigned.runId)),
-    ).toMatchObject({ status: "failed", error: taskDeadlineError })
-  } finally {
-    await runtime.dispose()
-  }
+  const { store } = openTestRelay()
+  const target = worker()
+  await Effect.runPromise(store.upsertDevice(target))
+  const task = await Effect.runPromise(
+    store.createDelegation(
+      { prompt: "Work", expiresAt: Timestamp.make("2030-01-01T00:00:03.000Z") },
+      target.id,
+      "owner",
+    ),
+  )
+  const assigned = (await Effect.runPromise(store.assignTask(task.id))).work
+  await Effect.runPromise(store.acceptTask(task.id, target.id, assigned.runId))
+  // Nobody asked to cancel; the worker's deadline timer fired a second early by the relay's clock.
+  vi.setSystemTime("2030-01-01T00:00:02.000Z")
+  expect(
+    await Effect.runPromise(store.acknowledgeCancellation(task.id, target.id, assigned.runId)),
+  ).toMatchObject({ status: "failed", error: taskDeadlineError })
 })
 
 it("rejects past deadlines and Bot deadlines before creating work", async () => {
-  const runtime = ManagedRuntime.make(RelayStore.layer(":memory:"))
-  try {
-    const store = await runtime.runPromise(RelayStore.Service)
-    await expect(
-      Effect.runPromise(
-        store.createDelegation(
-          { prompt: "Old", expiresAt: Timestamp.make("2000-01-01T00:00:00Z") },
-          makeDeviceId(),
-          "owner",
-        ),
+  const { store } = openTestRelay()
+  await expect(
+    Effect.runPromise(
+      store.createDelegation(
+        { prompt: "Old", expiresAt: Timestamp.make("2000-01-01T00:00:00Z") },
+        makeDeviceId(),
+        "owner",
       ),
-    ).rejects.toMatchObject({ status: 400, message: "Task deadline must be in the future" })
-    await expect(
-      Effect.runPromise(
-        store.createDelegation(
-          {
-            prompt: "Bot",
-            provider: "grok-bot",
-            botId: BotId.make("test-bot"),
-            expiresAt: Timestamp.make("2100-01-01T00:00:00Z"),
-          },
-          makeDeviceId(),
-          "owner",
-        ),
+    ),
+  ).rejects.toMatchObject({ status: 400, message: "Task deadline must be in the future" })
+  await expect(
+    Effect.runPromise(
+      store.createDelegation(
+        {
+          prompt: "Bot",
+          provider: "grok-bot",
+          botId: BotId.make("test-bot"),
+          expiresAt: Timestamp.make("2100-01-01T00:00:00Z"),
+        },
+        makeDeviceId(),
+        "owner",
       ),
-    ).rejects.toMatchObject({ status: 400, message: "Task deadlines require a coding provider" })
-  } finally {
-    await runtime.dispose()
-  }
+    ),
+  ).rejects.toMatchObject({ status: 400, message: "Task deadlines require a coding provider" })
 })

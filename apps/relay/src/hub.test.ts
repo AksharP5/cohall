@@ -45,6 +45,34 @@ it("rejects a revoked socket before its close handshake finishes", () => {
   expect(hub.detach(connection)).toBe(deviceId)
 })
 
+it.each([WebSocket.OPEN, WebSocket.CLOSING, WebSocket.CLOSED])(
+  "dispatches to the affected socket only while open and keeps its peer available (state %i)",
+  (state) => {
+    const hub = new Hub()
+    const affected = socket()
+    const peer = socket()
+    const first = DeviceId.make(crypto.randomUUID())
+    const second = DeviceId.make(crypto.randomUUID())
+    const event = SocketEvent.make({ _tag: "CancelTask", taskId: makeTaskId() })
+    for (const [id, connection] of [
+      [first, affected],
+      [second, peer],
+    ] as const) {
+      hub.attach(connection, {})
+      hub.registerDevice(id, connection)
+      connection.send = vi.fn()
+    }
+    Object.defineProperty(affected, "readyState", { value: state })
+    expect(hub.isAuthorized(affected)).toBe(state === WebSocket.OPEN)
+    expect(hub.sendToDevice(first, event)).toBe(state === WebSocket.OPEN)
+    if (state === WebSocket.OPEN) expect(affected.send).toHaveBeenCalledOnce()
+    else expect(affected.send).not.toHaveBeenCalled()
+    hub.detach(affected)
+    expect(hub.sendToDevice(second, event)).toBe(true)
+    expect(peer.send).toHaveBeenCalledOnce()
+  },
+)
+
 it("keeps a renewed socket authorized beyond its original expiry and enforces the new deadline", () => {
   vi.useFakeTimers({ toFake: ["Date"] })
   try {

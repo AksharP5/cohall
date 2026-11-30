@@ -1,33 +1,17 @@
+import { openTestRelay, testDevice } from "./test-fixtures.ts"
 import {
   AttachmentName,
-  Device,
   TaskRequestId,
   Timestamp,
   taskDeadlineError,
   decodeCreateTaskInput,
-  makeDeviceId,
-  now,
-  version,
 } from "@cohall/protocol"
 import { Effect, ManagedRuntime } from "effect"
 import { expect, it, vi } from "vitest"
 import { RelayStore } from "./store.ts"
 import { Database } from "./database.ts"
 
-const worker = () =>
-  Device.make({
-    id: makeDeviceId(),
-    name: "retry-target",
-    hostname: "localhost",
-    platform: "linux",
-    architecture: "x64",
-    status: "offline",
-    providers: ["codex"],
-    capabilities: [],
-    workspaces: [],
-    version,
-    lastSeenAt: now(),
-  })
+const worker = () => testDevice({ name: "retry-target", status: "offline" })
 
 it("atomically reuses a request across concurrent creation and checks all decoded input", async () => {
   const database = new Database(":memory:")
@@ -108,9 +92,8 @@ it("atomically reuses a request across concurrent creation and checks all decode
 it("recovers an expired keyed task and rejects changed deadlines", async () => {
   vi.useFakeTimers({ toFake: ["Date"] })
   vi.setSystemTime("2030-01-01T00:00:00Z")
-  const runtime = ManagedRuntime.make(RelayStore.layer(":memory:"))
+  const { store } = openTestRelay()
   try {
-    const store = await runtime.runPromise(RelayStore.Service)
     const target = worker()
     await Effect.runPromise(store.upsertDevice(target))
     const input = {
@@ -150,7 +133,6 @@ it("recovers an expired keyed task and rejects changed deadlines", async () => {
       ),
     ).rejects.toMatchObject({ status: 400 })
   } finally {
-    await runtime.dispose()
     vi.useRealTimers()
   }
 })

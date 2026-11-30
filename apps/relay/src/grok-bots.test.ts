@@ -1,4 +1,5 @@
-import { BotId, Device, makeDeviceId, now, version } from "@cohall/protocol"
+import { testDevice } from "./test-fixtures.ts"
+import { BotId, Device } from "@cohall/protocol"
 import { Effect, ManagedRuntime } from "effect"
 import { expect, it } from "vitest"
 import { Database } from "./database.ts"
@@ -8,19 +9,11 @@ import { RelayStore } from "./store.ts"
 const reacher = { id: BotId.make("bot-reacher"), name: "Reacher" }
 const scout = { id: BotId.make("bot-scout"), name: "X Scout" }
 const grokComputer = () =>
-  Device.make({
-    id: makeDeviceId(),
+  testDevice({
     name: "grok-computer",
     hostname: "grok.local",
-    platform: "linux",
-    architecture: "x64",
-    status: "online",
     providers: ["codex", "claude-code", "grok-bot"],
     bots: [reacher, scout],
-    capabilities: [],
-    workspaces: [],
-    version,
-    lastSeenAt: now(),
   })
 
 const withStore = async (test: (store: RelayStore.Interface) => Promise<void>) => {

@@ -69,8 +69,9 @@ for a Bot follow-up. Cohall does not retry network failures automatically.
 IDs belong to the original requester credential. Another pairing or the relay
 owner has a separate ID namespace. Keep all task input unchanged, including
 context, thread and parent IDs, workspace, target, provider, deadline, and attachment
-names and bytes. Reusing an ID with changed input returns HTTP 409. Default Codex and
-an empty attachment list normalize to their omitted forms.
+names and bytes. Reusing an ID with changed input returns HTTP 409. An empty attachment
+list can be omitted. A retry can spell out Codex when the original request used
+Codex. A follow-up that inherited another provider keeps that provider.
 
 Used IDs and input hashes remain in the relay database and its backups after
 terminal task history is pruned. They have no expiry. The retained record has no
