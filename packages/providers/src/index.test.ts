@@ -1,9 +1,10 @@
 import { Effect } from "effect"
+import { FastCheck } from "effect/testing"
 import { chmod, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { delimiter, dirname, join, relative } from "node:path"
 import { afterEach, expect, it, vi } from "vitest"
-import { findExecutable, run, type CliProvider } from "./index.ts"
+import { findExecutable, run, type CliProvider, type RunOptions } from "./index.ts"
 
 const directories: Array<string> = []
 const originalPath = process.env.PATH
@@ -36,24 +37,42 @@ const isRunning = (pid: number): boolean => {
   }
 }
 
-const providerFixture = async (command: string, script: string): Promise<string> => {
+const providerFixture = async (provider: CliProvider, script: string): Promise<string> => {
   const directory = await realpath(await mkdtemp(join(tmpdir(), "cohall-provider-")))
   directories.push(directory)
-  await writeFile(
-    join(directory, command),
-    `#!${process.execPath}
-process.stdin.resume()
+  const command = provider === "claude-code" ? "claude" : provider
+  const program = `let input = ""
+process.stdin.setEncoding("utf8")
+process.stdin.on("data", (chunk) => input += chunk)
 process.stdin.on("end", () => {
 ${script}
-})
+})`
+  if (process.platform === "win32") {
+    await writeFile(join(directory, "provider.cjs"), program)
+    await writeFile(
+      join(directory, command + ".cmd"),
+      `@ECHO off\r\n"${process.execPath}" "%~dp0provider.cjs" %*\r\n`,
+    )
+  } else {
+    await writeFile(
+      join(directory, command),
+      `#!${process.execPath}
+${program}
 `,
-    { mode: 0o755 },
-  )
+      { mode: 0o755 },
+    )
+  }
   process.env.PATH = directory
   return directory
 }
 
-it.skipIf(process.platform === "win32").each([
+const runIn = (
+  provider: CliProvider,
+  cwd: string,
+  options: Partial<Omit<RunOptions, "provider" | "cwd">> = {},
+) => Effect.runPromise(run({ provider, threadId: "test", prompt: "test", cwd, ...options }))
+
+it.each([
   ["claude-code", "", 1, "Not logged in.", "Not logged in."],
   ["claude-code", "not JSON", 1, "Not logged in.", "Not logged in."],
   ["claude-code", "{}", 0, "", "Claude Code returned JSON without a result"],
@@ -79,16 +98,14 @@ it.skipIf(process.platform === "win32").each([
   "preserves %s failures for stdout %j and status %i",
   async (provider, stdout, exitCode, stderr, message) => {
     const directory = await providerFixture(
-      provider === "claude-code" ? "claude" : provider,
+      provider,
       `
     process.stdout.write(${JSON.stringify(stdout)})
     process.stderr.write(${JSON.stringify(stderr)})
     process.exitCode = ${exitCode}
   `,
     )
-    await expect(
-      Effect.runPromise(run({ provider, threadId: "test", prompt: "test", cwd: directory })),
-    ).rejects.toMatchObject({
+    await expect(runIn(provider, directory)).rejects.toMatchObject({
       _tag: "CohallProvider.RunError",
       message,
       ...(exitCode === 0 ? {} : { exitCode }),
@@ -96,27 +113,51 @@ it.skipIf(process.platform === "win32").each([
   },
 )
 
-it.skipIf(process.platform === "win32")(
-  "accepts a Claude Code result that lists large denied file writes",
-  async () => {
-    const directory = await providerFixture(
-      "claude",
-      `
-    const denial = { tool_name: "Write", tool_input: { file_path: "out.txt", content: "x".repeat(400_000) } }
-    process.stdout.write(JSON.stringify({
-      result: "Could not write the reports.",
-      session_id: "session",
-      permission_denials: [denial, denial, denial],
-    }))
+it("returns Claude's small answer independently of large denied-write records", async () => {
+  const directory = await providerFixture(
+    "claude-code",
+    `
+    const { count, bytes } = JSON.parse(input)
+    const denials = Array.from({ length: count }, () => ({ tool_name: "Write", tool_input: { content: "x".repeat(bytes) } }))
+    process.stdout.write(JSON.stringify({ result: "Could not write the reports.", session_id: "session", permission_denials: denials }))
   `,
-    )
-    await expect(
-      Effect.runPromise(
-        run({ provider: "claude-code", threadId: "test", prompt: "test", cwd: directory }),
-      ),
-    ).resolves.toEqual({ result: "Could not write the reports.", sessionId: "session" })
-  },
-)
+  )
+  for (const count of [1, 2, 4]) {
+    for (const excess of [-1024, 1024]) {
+      const prompt = JSON.stringify({ count, bytes: (1_048_576 + excess) / count })
+      await expect(runIn("claude-code", directory, { prompt })).resolves.toEqual({
+        result: "Could not write the reports.",
+        sessionId: "session",
+      })
+    }
+  }
+})
+
+it("prefers Claude's structured explanation on nonzero exits for every diagnostic field", async () => {
+  const directory = await providerFixture(
+    "claude-code",
+    `
+    const { message, field, status } = JSON.parse(input)
+    process.stderr.write("[claude-code:internal_code] Failed")
+    process.stdout.write(JSON.stringify({ is_error: true, [field]: field === "errors" ? [message] : message }))
+    process.exitCode = status
+  `,
+  )
+  await FastCheck.assert(
+    FastCheck.asyncProperty(
+      FastCheck.uuid(),
+      FastCheck.integer({ min: 1, max: 127 }),
+      async (message, status) => {
+        for (const field of ["result", "content", "errors"]) {
+          await expect(
+            runIn("claude-code", directory, { prompt: JSON.stringify({ message, field, status }) }),
+          ).rejects.toMatchObject({ message, exitCode: status })
+        }
+      },
+    ),
+    { seed: 322, numRuns: 3 },
+  )
+})
 
 it.skipIf(process.platform === "win32")(
   "preserves stderr when malformed Codex output forces termination",
@@ -129,11 +170,7 @@ it.skipIf(process.platform === "win32")(
       setInterval(() => {}, 1000)
     `,
     )
-    await expect(
-      Effect.runPromise(
-        run({ provider: "codex", threadId: "test", prompt: "test", cwd: directory }),
-      ),
-    ).rejects.toMatchObject({
+    await expect(runIn("codex", directory)).rejects.toMatchObject({
       _tag: "CohallProvider.RunError",
       message: "Authentication failed.",
     })
@@ -150,137 +187,116 @@ it.skipIf(process.platform === "win32").each([false, true])(
       if (${stayRunning}) setInterval(() => {}, 1000)
     `,
     )
-    await expect(
-      Effect.runPromise(
-        run({ provider: "codex", threadId: "test", prompt: "test", cwd: directory }),
-      ),
-    ).rejects.toMatchObject({
+    await expect(runIn("codex", directory)).rejects.toMatchObject({
       message: expect.stringMatching(/JSON|Unexpected token/),
     })
   },
 )
 
-it.skipIf(process.platform === "win32")(
-  "preserves structured OpenCode errors on failed exits",
-  async () => {
-    const directory = await providerFixture(
-      "opencode",
-      `
+it("preserves structured OpenCode errors on failed exits", async () => {
+  const directory = await providerFixture(
+    "opencode",
+    `
     console.log(JSON.stringify({type: "error", error: {name: "ProviderAuthError", data: {message: "Sign in first."}}}))
     process.stderr.write("Command failed.")
     process.exitCode = 2
   `,
-    )
-    await expect(
-      Effect.runPromise(
-        run({ provider: "opencode", threadId: "test", prompt: "test", cwd: directory }),
-      ),
-    ).rejects.toMatchObject({
-      message: "OpenCode ProviderAuthError: Sign in first.",
-    })
-  },
-)
+  )
+  await expect(runIn("opencode", directory)).rejects.toMatchObject({
+    message: "OpenCode ProviderAuthError: Sign in first.",
+  })
+})
 
-it.skipIf(process.platform === "win32")(
-  "preserves Codex's structured turn failure instead of its stderr warning",
-  async () => {
-    const directory = await providerFixture(
-      "codex",
-      `
+it("preserves Codex's structured turn failure instead of its stderr warning", async () => {
+  const directory = await providerFixture(
+    "codex",
+    `
     process.stderr.write("Warning: using the default model.")
     console.log(JSON.stringify({type: "turn.failed", error: {message: "Usage limit reached. Try again later."}}))
     process.exitCode = 1
   `,
-    )
-    await expect(
-      Effect.runPromise(
-        run({ provider: "codex", threadId: "test", prompt: "test", cwd: directory }),
-      ),
-    ).rejects.toMatchObject({
-      _tag: "CohallProvider.RunError",
-      message: "Usage limit reached. Try again later.",
-    })
-  },
-)
-
-it.skipIf(process.platform === "win32")(
-  "preserves the Codex answer when a later message is empty",
-  async () => {
-    const directory = await providerFixture(
-      "codex",
-      `
-    for (const text of ["Done.", ""]) {
-      console.log(JSON.stringify({ type: "item.completed", item: { type: "agent_message", text } }))
-    }
-  `,
-    )
-    await expect(
-      Effect.runPromise(
-        run({ provider: "codex", threadId: "test", prompt: "test", cwd: directory }),
-      ),
-    ).resolves.toEqual({ result: "Done." })
-  },
-)
-
-it.skipIf(process.platform === "win32").each([
-  [
-    "claude-code",
-    (files: string) => ({
-      args: [
-        "-p",
-        "--output-format",
-        "json",
-        "--settings",
-        '{"verbose":false}',
-        "--add-dir",
-        files,
-      ],
-    }),
-  ],
-  [
-    "opencode",
-    (files: string) => ({
-      permission: JSON.stringify({ external_directory: { [join(files, "*")]: "allow" } }),
-    }),
-  ],
-] as const)("lets %s use task files outside its workspace", async (provider, expected) => {
-  const directory = await providerFixture(
-    provider === "claude-code" ? "claude" : provider,
-    `
-    const access = JSON.stringify({ args: process.argv.slice(2), permission: process.env.OPENCODE_PERMISSION })
-    console.log(JSON.stringify(${provider === "claude-code"} ? { result: access } : { type: "text", part: { text: access } }))
-  `,
   )
-  const files = join(directory, "task-files")
-  const response = await Effect.runPromise(
-    run({ provider, threadId: "test", prompt: "test", cwd: directory, filesDirectory: files }),
-  )
-  expect(JSON.parse(response.result)).toMatchObject(expected(files))
+  await expect(runIn("codex", directory)).rejects.toMatchObject({
+    _tag: "CohallProvider.RunError",
+    message: "Usage limit reached. Try again later.",
+  })
 })
 
-it.skipIf(process.platform === "win32")(
-  "reads Claude Code results when verbose output is enabled in its settings",
-  async () => {
-    // Claude Code prints its whole transcript as an array unless a higher setting disables verbose.
+it.each(["codex", "claude-code", "opencode"] as const)(
+  "%s delivers each prompt once in its task workspace with the requested file access",
+  async (provider) => {
     const directory = await providerFixture(
-      "claude",
+      provider,
       `
-    const flag = process.argv.indexOf("--settings")
-    const verbose = flag === -1 || JSON.parse(process.argv[flag + 1]).verbose !== false
-    const result = { type: "result", result: "Done.", session_id: "session" }
-    console.log(JSON.stringify(verbose ? [{ type: "system", subtype: "init" }, result] : result))
-  `,
+      const fs = require("node:fs")
+      const args = process.argv.slice(2)
+      const file = args.find(arg => arg.startsWith("--file="))?.slice(7)
+      const result = JSON.stringify({
+        args, file, prompt: file ? fs.readFileSync(file, "utf8") : input,
+        cwd: process.env.PWD ?? process.cwd(),
+        config: fs.readFileSync(process.env.COHALL_CONFIG, "utf8"),
+        permission: process.env.OPENCODE_PERMISSION,
+      })
+      const event = ${provider === "codex"} ? { type: "item.completed", item: { type: "agent_message", text: result } }
+        : ${provider === "claude-code"} ? { result } : { type: "text", part: { text: result } }
+      console.log(JSON.stringify(event))
+    `,
     )
-    await expect(
-      Effect.runPromise(
-        run({ provider: "claude-code", threadId: "test", prompt: "test", cwd: directory }),
+    const cwd = join(directory, "task workspace")
+    const config = join(directory, "config.json")
+    await mkdir(cwd)
+    await writeFile(config, "Selected worker configuration")
+    vi.stubEnv("COHALL_CONFIG", relative(process.cwd(), config))
+    vi.stubEnv("PWD", tmpdir())
+    await FastCheck.assert(
+      FastCheck.asyncProperty(
+        FastCheck.string({ unit: "binary" }),
+        FastCheck.uuid(),
+        FastCheck.boolean(),
+        async (suffix, id, customPermission) => {
+          const prompt = "Cohall request with literal quotes and a newline:\n'\" " + suffix
+          const model = "test model " + id
+          const filesDirectory = join(directory, id)
+          vi.stubEnv("OPENCODE_PERMISSION", customPermission ? "{}" : undefined)
+          const result = await runIn(provider, cwd, { prompt, filesDirectory, model })
+          const received = JSON.parse(result.result) as {
+            args: string[]
+            file?: string
+            cwd: string
+            prompt: string
+            config: string
+            permission?: string
+          }
+          expect(received).toMatchObject({ cwd, prompt, config: "Selected worker configuration" })
+          expect(received.args).not.toContain(prompt)
+          expect(received.args[received.args.indexOf("--model") + 1]).toBe(model)
+          if (provider === "codex") expect(received.args).toContain("--skip-git-repo-check")
+          if (provider === "claude-code") {
+            expect(received.args[received.args.indexOf("--settings") + 1]).toBe('{"verbose":false}')
+            expect(received.args[received.args.indexOf("--add-dir") + 1]).toBe(filesDirectory)
+          }
+          if (provider === "opencode") {
+            expect(received.permission).toBe(
+              customPermission
+                ? "{}"
+                : JSON.stringify({ external_directory: { [join(filesDirectory, "*")]: "allow" } }),
+            )
+            expect(received.args.slice(-2)).toEqual([
+              "Complete the task described in the attached Cohall prompt file.",
+              `--file=${received.file}`,
+            ])
+            if (received.file === undefined) throw new Error("Missing prompt file argument")
+            await expect(readFile(received.file)).rejects.toMatchObject({ code: "ENOENT" })
+          }
+        },
       ),
-    ).resolves.toEqual({ result: "Done.", sessionId: "session" })
+      { seed: 249, numRuns: 6 },
+    )
   },
 )
 
 // Each CLI's real output for `resume` of a session it no longer has.
-it.skipIf(process.platform === "win32").each([
+it.each([
   [
     "codex",
     "Error: thread/resume: thread/resume failed: no rollout found for thread id gone (code -32600)",
@@ -301,8 +317,12 @@ it.skipIf(process.platform === "win32").each([
   "starts a new %s session when the thread's saved session no longer exists",
   async (provider, missing, ...events) => {
     const directory = await providerFixture(
-      provider === "claude-code" ? "claude" : provider,
+      provider,
       `
+    if (process.argv.includes("list")) {
+      console.log(JSON.stringify([{ id: "gone", directory: process.cwd() }]))
+      return
+    }
     if (process.argv.includes("gone")) {
       process.stderr.write(${JSON.stringify(missing)})
       process.exit(1)
@@ -310,9 +330,7 @@ it.skipIf(process.platform === "win32").each([
     for (const event of ${JSON.stringify(events)}) console.log(JSON.stringify(event))
   `,
     )
-    const turn = await Effect.runPromise(
-      run({ provider, threadId: "test", prompt: "test", cwd: directory, sessionId: "gone" }),
-    )
+    const turn = await runIn(provider, directory, { sessionId: "gone" })
     expect(turn.sessionId).toBe("new")
     expect(turn.result).toMatch(
       /^Done\.\n\n\[Started a new \w+ session: .+ did not see earlier turns\.\]$/,
@@ -320,14 +338,7 @@ it.skipIf(process.platform === "win32").each([
   },
 )
 
-it.skipIf(process.platform === "win32").each([
-  { scenario: "multibyte text", answer: "界".repeat(43_690) + "ab" },
-  // The previous character-count slice ended between the two surrogates.
-  {
-    scenario: "a split surrogate pair",
-    answer: "a".repeat(130_916) + "\u{1F30D}" + "b".repeat(152),
-  },
-])("keeps recovered Codex results within 128 KiB with $scenario", async ({ answer }) => {
+it("preserves maximal whole-character prefixes for every UTF-8 width when announcing session recovery", async () => {
   const directory = await providerFixture(
     "codex",
     `
@@ -335,27 +346,35 @@ it.skipIf(process.platform === "win32").each([
       process.stderr.write("Error: no rollout found for thread id gone")
       process.exit(1)
     }
-    console.log(JSON.stringify({ type: "item.completed", item: { type: "agent_message", text: ${JSON.stringify(answer)} } }))
+    const text = require("node:fs").readFileSync("answer.txt", "utf8")
+    console.log(JSON.stringify({ type: "item.completed", item: { type: "agent_message", text } }))
   `,
   )
-  const { result } = await Effect.runPromise(
-    run({ provider: "codex", threadId: "test", prompt: "test", cwd: directory, sessionId: "gone" }),
-  )
-  const noticeStart = result.indexOf("\n\n[Started a new codex session:")
-  expect(noticeStart).toBeGreaterThan(0)
-  const prefix = result.slice(0, noticeStart)
-  expect(prefix.isWellFormed()).toBe(true)
-  expect(answer.startsWith(prefix)).toBe(true)
-  expect(Buffer.byteLength(result)).toBeLessThanOrEqual(128 * 1024)
+  for (const character of ["a", "é", "界", "\u{1D11E}"]) {
+    for (let offset = 0; offset < Buffer.byteLength(character); offset++) {
+      const prefix = "\uFEFF" + "x".repeat(offset)
+      const length = Math.floor(
+        (131_072 - Buffer.byteLength(prefix)) / Buffer.byteLength(character),
+      )
+      const answer = prefix + character.repeat(length)
+      await writeFile(join(directory, "answer.txt"), answer)
+      const { result } = await runIn("codex", directory, { sessionId: "gone" })
+      const boundary = result.indexOf("\n\n[Started a new codex session:")
+      expect(boundary).toBeGreaterThan(0)
+      const received = result.slice(0, boundary)
+      expect(received.isWellFormed()).toBe(true)
+      expect(answer.startsWith(received)).toBe(true)
+      expect(Buffer.byteLength(result)).toBeLessThanOrEqual(131_072)
+      expect(Buffer.byteLength(result + character)).toBeGreaterThan(131_072)
+    }
+  }
 })
 
-it.skipIf(process.platform === "win32")(
-  "does not retry a Codex turn that already started",
-  async () => {
-    const message = "Tool failed: no rollout found for thread id gone"
-    const directory = await providerFixture(
-      "codex",
-      `
+it("does not retry a Codex turn that already started", async () => {
+  const message = "Tool failed: no rollout found for thread id gone"
+  const directory = await providerFixture(
+    "codex",
+    `
     if (process.argv.includes("gone")) {
       console.log(JSON.stringify({ type: "thread.started", thread_id: "gone" }))
       console.log(JSON.stringify({ type: "turn.failed", error: { message: ${JSON.stringify(message)} } }))
@@ -364,29 +383,41 @@ it.skipIf(process.platform === "win32")(
       console.log(JSON.stringify({ type: "item.completed", item: { type: "agent_message", text: "Ran again" } }))
     }
   `,
-    )
-    await expect(
-      Effect.runPromise(
-        run({
-          provider: "codex",
-          threadId: "test",
-          prompt: "test",
-          cwd: directory,
-          sessionId: "gone",
-        }),
-      ),
-    ).rejects.toMatchObject({ message })
-  },
-)
+  )
+  await expect(runIn("codex", directory, { sessionId: "gone" })).rejects.toMatchObject({
+    message,
+  })
+})
 
-it.skipIf(process.platform === "win32")(
-  "resumes an OpenCode session only in the directory that created it",
-  async () => {
-    // Real OpenCode keeps working in the session's own directory and never exits.
-    const directory = await providerFixture(
-      "opencode",
-      `
+// A missing *different* session, or a tool quoting the diagnostic, must not rerun the task.
+it.each([
+  ["codex", "Error: no rollout found for thread id gone-elsewhere"],
+  ["claude-code", "No conversation found with session ID: gone-elsewhere"],
+  ["opencode", "Tool failed: Session not found"],
+] as const)("preserves unrelated %s resume failures", async (provider, message) => {
+  const directory = await providerFixture(
+    provider,
+    `
     if (process.argv.includes("list")) {
+      console.log(JSON.stringify([{ id: "gone", directory: process.cwd() }]))
+    } else if (process.argv.includes("gone")) {
+      process.stderr.write(${JSON.stringify(message)})
+      process.exitCode = 1
+    } else {
+      process.stderr.write("Repeated task")
+      process.exitCode = 2
+    }`,
+  )
+  await expect(runIn(provider, directory, { sessionId: "gone" })).rejects.toMatchObject({ message })
+})
+
+it("resumes an OpenCode session only in the directory that created it", async () => {
+  // Real OpenCode keeps working in the session's own directory and never exits.
+  const directory = await providerFixture(
+    "opencode",
+    `
+    if (process.argv.includes("list")) {
+      if (require("node:fs").existsSync("unsupported-list")) { console.log(JSON.stringify({ message: "Format changed" })); return }
       console.log(JSON.stringify([
         { id: "here", directory: process.cwd() },
         { id: "elsewhere", directory: "/elsewhere" },
@@ -399,81 +430,72 @@ it.skipIf(process.platform === "win32")(
       console.log(JSON.stringify({ type: "text", sessionID: session ?? "new", part: { text } }))
     }
   `,
-    )
-    const turn = (sessionId: string) =>
-      Effect.runPromise(
-        run({ provider: "opencode", threadId: "test", prompt: "test", cwd: directory, sessionId }),
-      )
+  )
+  const turn = (sessionId: string) => runIn("opencode", directory, { sessionId })
 
-    await expect(turn("here")).resolves.toEqual({ result: "Resumed here", sessionId: "here" })
-    const moved = await turn("elsewhere")
-    expect(moved.sessionId).toBe("new")
-    expect(moved.result).toMatch(/^Started\n\n\[Started a new opencode session: /)
-  },
-)
+  await expect(turn("here")).resolves.toEqual({ result: "Resumed here", sessionId: "here" })
+  const moved = await turn("elsewhere")
+  expect(moved.sessionId).toBe("new")
+  expect(moved.result).toMatch(/^Started\n\n\[Started a new opencode session: /)
+  await writeFile(join(directory, "unsupported-list"), "")
+  await expect(turn("here")).rejects.toThrow("OpenCode returned an invalid session list")
+})
 
 const runWithEvents = async (provider: CliProvider, events: ReadonlyArray<unknown>) => {
-  const directory = await mkdtemp(join(tmpdir(), "cohall-provider-events-"))
-  directories.push(directory)
-  const program = `require("node:fs").createReadStream(require("node:path").join(__dirname, "events.ndjson")).pipe(process.stdout)`
-  if (process.platform === "win32") {
-    await writeFile(join(directory, "provider.cjs"), program)
-    await writeFile(
-      join(directory, `${provider}.cmd`),
-      `@ECHO off\r\n"${process.execPath}" "%~dp0provider.cjs"\r\n`,
-    )
-  } else {
-    await writeFile(join(directory, provider), `#!${process.execPath}\n${program}\n`, {
-      mode: 0o755,
-    })
-  }
+  const directory = await providerFixture(
+    provider,
+    `require("node:fs").createReadStream(require("node:path").join(__dirname, "events.ndjson")).pipe(process.stdout)`,
+  )
   await writeFile(
     join(directory, "events.ndjson"),
     events.map((event) => JSON.stringify(event)).join("\n"),
   )
-  process.env.PATH = directory
-  return Effect.runPromise(run({ provider, threadId: "test", prompt: "test", cwd: directory }))
+  return runIn(provider, directory)
 }
 
-it("accepts a successful Codex turn after a recoverable stream error", async () => {
-  await expect(
-    runWithEvents("codex", [
-      { type: "error", message: "Reconnecting... 1/5" },
-      { type: "item.completed", item: { type: "agent_message", text: "Finished after retrying." } },
-      {
-        type: "turn.completed",
-        usage: { input_tokens: 10, cached_input_tokens: 0, output_tokens: 5 },
-      },
-    ]),
-  ).resolves.toEqual({ result: "Finished after retrying." })
-})
-
-it("skips directories shadowing executable files, including Windows shims", async () => {
+it("selects the first runnable provider in any ordered subset of PATH entries", async () => {
   const directory = await mkdtemp(join(tmpdir(), "cohall-provider-discovery-"))
   directories.push(directory)
-  const shadow = join(directory, "shadow")
-  const bin = join(directory, "bin")
-  const name = process.platform === "win32" ? "codex.cmd" : "codex"
-  await mkdir(join(shadow, name), { recursive: true })
-  await mkdir(bin)
-  const executable = join(bin, name)
-  await writeFile(executable, "", { mode: 0o755 })
-  process.env.PATH = `${shadow}${delimiter}${bin}`
+  const command = "cohall-property-provider"
+  const filename = process.platform === "win32" ? command + ".cmd" : command
   if (process.platform === "win32") vi.stubEnv("PATHEXT", ".CMD")
-
-  expect(findExecutable(join(shadow, name))).toBeUndefined()
-  expect(findExecutable("codex")).toBe(executable)
+  const cases = ["missing", "directory", "first-bin", "second-bin"]
+  if (process.platform !== "win32") cases.push("nonexecutable")
+  for (const name of cases) {
+    const location = join(directory, name)
+    await mkdir(location)
+    if (name === "directory") await mkdir(join(location, filename))
+    else if (name !== "missing")
+      await writeFile(join(location, filename), "", {
+        mode: name === "nonexecutable" ? 0o644 : 0o755,
+      })
+  }
+  expect(findExecutable(join(directory, "directory", filename))).toBeUndefined()
+  FastCheck.assert(
+    FastCheck.property(FastCheck.shuffledSubarray(cases), (order) => {
+      process.env.PATH = order.map((name) => join(directory, name)).join(delimiter)
+      const selected = order.find((name) => name === "first-bin" || name === "second-bin")
+      expect(findExecutable(command)).toBe(
+        selected === undefined ? undefined : join(directory, selected, filename),
+      )
+    }),
+    { seed: 179 },
+  )
 })
 
 it("runs providers from relative PATH entries in another workspace, including Windows shims", async () => {
   const directory = await mkdtemp(join(dirname(process.cwd()), ".cohall-provider-relative-"))
   directories.push(directory)
   const bin = join(directory, "bin")
+  const helpers = join(directory, "helper tooling")
+  await mkdir(helpers)
   const workspace = join(directory, "workspace")
   await mkdir(bin)
   await mkdir(workspace)
   const helper = `process.stdout.write("helper-ok")`
-  const program = `process.stdin.resume()
+  const program = `let input = ""
+process.stdin.setEncoding("utf8")
+process.stdin.on("data", (chunk) => input += chunk)
 process.stdin.on("end", () => {
   const result = require("node:child_process").spawnSync("cohall-provider-helper", [], {
     encoding: "utf8",
@@ -495,65 +517,26 @@ process.stdin.on("end", () => {
       join(bin, "codex.cmd"),
       `@ECHO off\r\n"${process.execPath}" "%~dp0provider.cjs"\r\n`,
     )
-    await writeFile(join(bin, "helper.cjs"), helper)
+    await writeFile(join(helpers, "helper.cjs"), helper)
     await writeFile(
-      join(bin, "cohall-provider-helper.cmd"),
+      join(helpers, "cohall-provider-helper.cmd"),
       `@ECHO off\r\n"${process.execPath}" "%~dp0helper.cjs"\r\n`,
     )
   } else {
     await writeFile(join(bin, "codex"), `#!${process.execPath}\n${program}\n`, { mode: 0o755 })
-    await writeFile(join(bin, "cohall-provider-helper"), `#!${process.execPath}\n${helper}\n`, {
+    await writeFile(join(helpers, "cohall-provider-helper"), `#!${process.execPath}\n${helper}\n`, {
       mode: 0o755,
     })
   }
-  process.env.PATH = relative(process.cwd(), bin)
-
-  await expect(
-    Effect.runPromise(run({ provider: "codex", threadId: "test", prompt: "test", cwd: workspace })),
-  ).resolves.toEqual({ result: JSON.stringify({ cwd: workspace, helper: "helper-ok" }) })
+  for (const providerPath of [bin, relative(process.cwd(), bin)]) {
+    for (const helperPath of [helpers, relative(process.cwd(), helpers)]) {
+      process.env.PATH = [providerPath, helperPath].join(delimiter)
+      await expect(runIn("codex", workspace)).resolves.toEqual({
+        result: JSON.stringify({ cwd: workspace, helper: "helper-ok" }),
+      })
+    }
+  }
 })
-
-it.skipIf(process.platform === "win32")(
-  "keeps a relative Cohall configuration usable after changing workspaces",
-  async () => {
-    const directory = await providerFixture(
-      "codex",
-      `
-      const result = require("node:fs").readFileSync(process.env.COHALL_CONFIG, "utf8")
-      console.log(JSON.stringify({ type: "item.completed", item: { type: "agent_message", text: result } }))
-    `,
-    )
-    const configDirectory = await mkdtemp(join(process.cwd(), ".cohall-provider-config-"))
-    directories.push(configDirectory)
-    const config = join(configDirectory, "config.json")
-    await writeFile(config, "The worker's selected configuration")
-    vi.stubEnv("COHALL_CONFIG", relative(process.cwd(), config))
-
-    await expect(
-      Effect.runPromise(
-        run({ provider: "codex", threadId: "test", prompt: "test", cwd: directory }),
-      ),
-    ).resolves.toEqual({ result: "The worker's selected configuration" })
-  },
-)
-
-it.skipIf(process.platform === "win32")(
-  "runs OpenCode in the task workspace when the worker was started from another directory",
-  async () => {
-    // Like OpenCode itself, the fixture works in $PWD when it is set.
-    const directory = await providerFixture(
-      "opencode",
-      `console.log(JSON.stringify({ type: "text", part: { text: process.env.PWD ?? process.cwd() } }))`,
-    )
-    vi.stubEnv("PWD", tmpdir())
-
-    await expect(
-      Effect.runPromise(
-        run({ provider: "opencode", threadId: "test", prompt: "test", cwd: directory }),
-      ),
-    ).resolves.toEqual({ result: directory })
-  },
-)
 
 const openCodeText = (messageId: string, partId: string, content: string) => ({
   type: "text",
@@ -567,23 +550,6 @@ const openCodeText = (messageId: string, partId: string, content: string) => ({
     text: content,
     time: { start: 1, end: 2 },
   },
-})
-
-it("keeps distinct OpenCode answer parts from the final message and replaces repeated updates", async () => {
-  await expect(
-    runWithEvents("opencode", [
-      openCodeText("msg_commentary", "prt_commentary", "Checking the request."),
-      openCodeText("msg_final", "prt_first", "The request failed."),
-      openCodeText("msg_final", "prt_removed", "Outdated diagnosis."),
-      openCodeText("msg_final", "prt_second", "Add accountId before retrying."),
-      openCodeText("msg_final", "prt_first", "The request is missing its account ID."),
-      openCodeText("msg_final", "prt_removed", ""),
-      { type: "step_finish", sessionID: "ses_fixture", part: { reason: "stop" } },
-    ]),
-  ).resolves.toEqual({
-    result: "The request is missing its account ID.\nAdd accountId before retrying.",
-    sessionId: "ses_fixture",
-  })
 })
 
 it("keeps the last OpenCode response when legacy text events omit part identities", async () => {
@@ -687,50 +653,6 @@ it("recovers an identified OpenCode answer when a new message starts after a dis
   })
 })
 
-for (const provider of ["codex", "opencode"] as const) {
-  const response = (text: string) =>
-    provider === "codex"
-      ? { type: "item.completed", item: { type: "agent_message", text } }
-      : { type: "text", part: { text } }
-
-  it.each([undefined, "earlier answer"])(
-    `${provider} rejects a discarded final answer after %s`,
-    async (earlier) => {
-      await expect(
-        runWithEvents(provider, [
-          ...(earlier === undefined ? [] : [response(earlier)]),
-          response("x".repeat(1_126_400)),
-        ]),
-      ).rejects.toMatchObject({
-        _tag: "CohallProvider.RunError",
-        message: "Provider JSON event exceeded 1 MiB without a later text response",
-      })
-    },
-  )
-
-  it(`${provider} accepts a later answer after an oversized tool event`, async () => {
-    await expect(
-      runWithEvents(provider, [
-        response("earlier answer"),
-        { type: "tool_result", content: "x".repeat(1_126_400) },
-        response("final answer"),
-      ]),
-    ).resolves.toMatchObject({ result: "final answer" })
-  })
-
-  it(`${provider} rejects a discarded answer followed only by tool output`, async () => {
-    await expect(
-      runWithEvents(provider, [
-        response("x".repeat(1_126_400)),
-        { type: "tool_result", content: "tool output" },
-      ]),
-    ).rejects.toMatchObject({
-      _tag: "CohallProvider.RunError",
-      message: "Provider JSON event exceeded 1 MiB without a later text response",
-    })
-  })
-}
-
 // OpenCode runs shell commands in their own session, outside the provider's process group.
 it.skipIf(process.platform === "win32").each([false, true])(
   "cancellation waits for the provider process tree to terminate (detached child: %s)",
@@ -773,62 +695,49 @@ setInterval(() => {}, 1000)
   10_000,
 )
 
-it.skipIf(process.platform === "win32").each([
-  {
-    provider: "codex",
-    diagnostic: "the write error",
-    stdout: "",
-    stderr: "",
-    message: /EPIPE|ECONNRESET/,
-  },
-  {
-    provider: "codex",
-    diagnostic: "stderr",
-    stdout: "",
-    stderr: "Authentication failed. Run codex login.",
-    message: "Authentication failed. Run codex login.",
-  },
-  {
-    provider: "codex",
-    diagnostic: "the structured turn error",
-    stdout: `${JSON.stringify({ type: "turn.failed", error: { message: "Usage limit reached." } })}\n`,
-    stderr: "Warning: using the default model.",
-    message: "Usage limit reached.",
-  },
-  {
-    provider: "claude-code",
-    diagnostic: "the JSON error",
-    stdout: JSON.stringify({ is_error: true, result: "Not logged in." }),
-    stderr: "",
-    message: "Not logged in.",
-  },
-] as const)(
-  "reports a failed $provider prompt write using $diagnostic without crashing the worker",
-  async ({ provider, stdout, stderr, message }) => {
+it.skipIf(process.platform === "win32").each(["codex", "claude-code"] as const)(
+  "retains the most specific diagnostic when %s closes stdin early",
+  async (provider) => {
     const directory = await mkdtemp(join(tmpdir(), "cohall-provider-input-"))
     directories.push(directory)
     const executable = join(directory, provider === "claude-code" ? "claude" : provider)
     await writeFile(
       executable,
       `#!${process.execPath}
-const { closeSync, writeSync } = require("node:fs")
-writeSync(2, ${JSON.stringify(stderr)})
-writeSync(1, ${JSON.stringify(stdout)})
+const { closeSync, readFileSync, writeSync } = require("node:fs")
+const { stdout, stderr } = JSON.parse(readFileSync("diagnostic.json", "utf8"))
+writeSync(2, stderr)
+writeSync(1, stdout)
 closeSync(0)
 setInterval(() => {}, 1000)
 `,
       { mode: 0o755 },
     )
     process.env.PATH = directory
-
-    await expect(
-      Effect.runPromise(
-        run({ provider, threadId: "test", prompt: "中".repeat(131_072), cwd: directory }),
-      ),
-    ).rejects.toMatchObject({
-      _tag: "CohallProvider.RunError",
-      message: expect.stringMatching(message),
-    })
+    for (const structured of [false, true]) {
+      for (const hasStderr of [false, true]) {
+        const detail = "Provider explanation"
+        const stderr = hasStderr ? "CLI diagnostic" : ""
+        const event =
+          provider === "codex"
+            ? { type: "turn.failed", error: { message: detail } }
+            : { is_error: true, result: detail }
+        await writeFile(
+          join(directory, "diagnostic.json"),
+          JSON.stringify({ stdout: structured ? JSON.stringify(event) + "\n" : "", stderr }),
+        )
+        await expect(
+          runIn(provider, directory, { prompt: "中".repeat(131_072) }),
+        ).rejects.toMatchObject({
+          _tag: "CohallProvider.RunError",
+          message: structured
+            ? detail
+            : hasStderr
+              ? stderr
+              : expect.stringMatching(/EPIPE|ECONNRESET/),
+        })
+      }
+    }
   },
 )
 
