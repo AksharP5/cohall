@@ -5,7 +5,7 @@ import { constants } from "node:fs"
 import { mkdtemp, open, rm, symlink, writeFile } from "node:fs/promises"
 import { createServer, type Server, type ServerResponse } from "node:http"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { discoverGrokBots, runGrokBot } from "./grok-bot.ts"
 
@@ -107,6 +107,15 @@ afterEach(async () => {
 })
 
 describe("Grok Bot gateway", () => {
+  it("discovers bots only from an available discovery file", async () => {
+    const fixture = await gateway(() => [bot])
+    for (const path of [dirname(fixture.path), `${fixture.path}.missing`]) {
+      await expect(discoverGrokBots(path)).rejects.toThrow("Cannot read Grok Bot gateway discovery")
+    }
+    expect(fixture.calls).toHaveLength(0)
+    await expect(discoverGrokBots(fixture.path)).resolves.toEqual([{ id: bot.id, name: bot.name }])
+  })
+
   it.skipIf(process.platform === "win32")(
     "rejects a discovery FIFO without waiting for a writer",
     async () => {
@@ -240,19 +249,22 @@ describe("Grok Bot gateway", () => {
     expect(fixture.calls.some((call) => call.method.includes("Transcript"))).toBe(false)
   })
 
-  it("fails at once when the gateway refuses the prompt, without resending it", async () => {
-    const task = makeTask()
-    const fixture = await gateway(({ method }, response) => {
-      if (method === "promptAcceptanceStatus") return { outcome: "not-found" }
-      if (method === "listAgents") return [bot]
-      response.statusCode = 404
-      return { error: "No such agent" }
-    })
-    await expect(runGrokBot(fixture.path, task, new AbortController().signal)).rejects.toThrow(
-      "Grok Bot refused this task (HTTP 404); the prompt was not delivered",
-    )
-    expect(fixture.calls.filter((call) => call.method === "sendPrompt")).toHaveLength(1)
-  })
+  it.each([400, 401, 403, 404, 410, 422])(
+    "fails immediately on a definitive sendPrompt refusal (HTTP %s)",
+    async (status) => {
+      const task = makeTask()
+      const fixture = await gateway(({ method }, response) => {
+        if (method === "promptAcceptanceStatus") return { outcome: "not-found" }
+        if (method === "listAgents") return [bot]
+        response.statusCode = status
+        return { error: "No such agent" }
+      })
+      await expect(runGrokBot(fixture.path, task, new AbortController().signal)).rejects.toThrow(
+        `Grok Bot refused this task (HTTP ${status}); the prompt was not delivered`,
+      )
+      expect(fixture.calls.filter((call) => call.method === "sendPrompt")).toHaveLength(1)
+    },
+  )
 
   it("recovers a durable receipt without needing the gateway, even after its original deadline", async () => {
     const task = makeTask()

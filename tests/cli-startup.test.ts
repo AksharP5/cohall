@@ -77,13 +77,21 @@ it("prints version and help without loading runtime dependencies", async () => {
     const help = await execute(process.execPath, [entrypoint, "--help"])
     expect(help.stdout).toContain("Usage:")
     expect(help.stdout).toContain("cohall delegate")
-    // Client-only setup is how requesters without a worker join; help must show it.
     expect(help.stdout).toContain("[--client-only | --service]")
     expect(help.stdout).toContain("(--workspace <path> | --client-only)")
-    // The README and skill pass prompts and answers through these options.
-    expect(help.stdout).toContain("--prompt-file path")
-    expect(help.stdout).toContain("--context-file path")
-    expect(help.stdout).toContain("--message-file <path>")
+    const forms = [
+      ["init", ["--name", "--client-only", "--token-file", "--workspace", "--service"]],
+      ["join", ["--name", "--client-only", "--token-file", "--workspace"]],
+      ["delegate", ["--prompt", "--prompt-file", "--context", "--context-file"]],
+      ["answer", ["--message", "--message-file"]],
+      ["reply", ["--message", "--message-file"]],
+    ] as const
+    const usages = help.stdout.split(/\n  cohall /)
+    for (const [command, options] of forms) {
+      const usage = usages.find((line) => line.startsWith(command + " "))
+      const shown = usage?.match(/--[a-z-]+/g) ?? []
+      for (const option of options) expect(shown, command).toContain(option)
+    }
     for (const args of [[], ["help"], ["-h"], ["device", "--help"], ["mcp", "help"]]) {
       const result = await execute(process.execPath, [entrypoint, ...args])
       expect(result.stdout).toBe(help.stdout)

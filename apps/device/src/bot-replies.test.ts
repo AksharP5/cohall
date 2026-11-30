@@ -167,20 +167,32 @@ describe("local bot replies", () => {
     expect((await readdir(records)).sort()).toEqual([`${task.id}.delivered.json`, "keep.txt"])
   })
 
-  it("lets a Bot repeat its delivered reply after the task settles, until the reply lifetime ends", async () => {
+  it("accepts exactly the settled reply until its six-hour retention expires", async () => {
     const clock = vi.spyOn(Date, "now").mockReturnValue(1_000)
-    await prepareBotReply(task)
-    await writeBotReply(task.id, { result: "Three projects" })
-    await cleanupBotReply(task.id)
-    await expect(writeBotReply(task.id, { result: "Three projects" })).resolves.toBeUndefined()
-    await expect(writeBotReply(task.id, { result: "Four projects" })).rejects.toThrow(
-      "This task already finished with a different reply",
-    )
-    const other = TaskId.make("44444444-4444-4444-8444-444444444444")
-    await prepareBotReply(Task.make({ ...task, id: other }))
-    clock.mockReturnValue(1_000 + 6 * 60 * 60 * 1_000)
-    await cleanupBotReply(other)
-    await expect(writeBotReply(task.id, { result: "Three projects" })).rejects.toThrow("No pending")
+    const replies = [
+      { result: "Three projects" },
+      { error: "Three projects" },
+      { question: Schema.decodeUnknownSync(RequestTaskInput.fields.question)("Three projects") },
+    ] as const
+    const lifetime = 6 * 60 * 60 * 1_000
+    for (const reply of replies) {
+      clock.mockReturnValue(1_000)
+      const id = TaskId.make(crypto.randomUUID())
+      await prepareBotReply(Task.make({ ...task, id }))
+      await writeBotReply(id, reply)
+      await cleanupBotReply(id)
+      for (const age of [0, lifetime - 1, lifetime, lifetime + 1]) {
+        clock.mockReturnValue(1_000 + age)
+        for (const retry of replies) {
+          const attempt = writeBotReply(id, retry)
+          if (age >= lifetime) await expect(attempt).rejects.toThrow("No pending")
+          else if (retry === reply) await expect(attempt).resolves.toBeUndefined()
+          else await expect(attempt).rejects.toThrow("already finished with a different reply")
+        }
+      }
+      await cleanupBotReply(id)
+      expect(await readdir(records)).not.toContain(`${id}.delivered.json`)
+    }
   })
 
   it("quotes callback commands and lets the CLI reply without relay credentials", async () => {

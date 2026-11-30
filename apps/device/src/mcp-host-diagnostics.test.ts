@@ -178,9 +178,9 @@ it("records real initialization, discovery, received calls and shutdown without 
   })
 })
 
-it.each(["transient", "persistent"] as const)(
-  "handles %s Windows-style storage contention while serving MCP tools",
-  async (failure) => {
+it.each([1, 5, 6])(
+  "continues serving tools across %i consecutive record replacement failures",
+  async (failures) => {
     const directory = await mkdtemp(join(tmpdir(), "cohall-mcp-storage-fault-"))
     const preload = join(directory, "storage-fault.mjs")
     await writeFile(
@@ -188,13 +188,13 @@ it.each(["transient", "persistent"] as const)(
       `import filesystem from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 const rename = filesystem.rename;
-let rejected = false;
+let rejected = 0;
 filesystem.rename = async (source, target) => {
   if (String(source).includes(".mcp-hosts")) {
     const snapshot = JSON.parse(await filesystem.readFile(source, "utf8"));
-    if (snapshot.tools_call_count > 0 && (${JSON.stringify(failure)} === "persistent" || !rejected)) {
-      rejected = true;
-      throw Object.assign(new Error("Synthetic file contention"), { code: "EPERM" });
+    if (snapshot.tools_call_count > 0 && rejected < ${failures}) {
+      const code = ["EPERM", "EACCES", "EBUSY"][rejected++ % 3];
+      throw Object.assign(new Error("Synthetic file contention"), { code });
     }
   }
   return rename(source, target);
@@ -213,7 +213,7 @@ syncBuiltinESMExports();`,
           { timeout: 5_000 },
         )
         await client.callTool({ name: "list_devices", arguments: {} })
-        if (failure === "transient") {
+        if (failures < 6) {
           await vi.waitFor(
             async () =>
               expect(
@@ -225,7 +225,7 @@ syncBuiltinESMExports();`,
           expect(stderr()).not.toContain("Cohall MCP host diagnostics are unavailable")
         } else {
           await vi.waitFor(
-            () => expect(stderr()).toContain("Cohall MCP host diagnostics are unavailable (EPERM)"),
+            () => expect(stderr()).toContain("Cohall MCP host diagnostics are unavailable (EBUSY)"),
             { timeout: 5_000 },
           )
           await client.callTool({ name: "list_devices", arguments: {} })
