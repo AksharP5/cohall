@@ -10,6 +10,7 @@ import { Effect } from "effect"
 import { FastCheck } from "effect/testing"
 import * as z from "zod/v4"
 import { DeviceId } from "@cohall/protocol"
+import * as Providers from "@cohall/providers"
 import * as BotReplies from "./bot-replies.ts"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
@@ -204,13 +205,19 @@ it("lets Codex wait out a default Cohall MCP wait", async () => {
   }
 })
 
-it.each([200, 401, 403])(
-  "reports independent provider, workspace and HTTP %s device-credential health",
-  async (status) => {
+it.each(
+  [200, 401, 403].flatMap((status) => [false, true].map((installed) => ({ status, installed }))),
+)(
+  "reports HTTP $status device health and a missing workspace with provider availability $installed",
+  async ({ status, installed }) => {
     const directory = await temporary()
     vi.stubEnv("COHALL_CLIENT_TOKEN", undefined)
     vi.stubEnv("COHALL_RELAY_URL", undefined)
-    vi.stubEnv("PATH", directory)
+    vi.stubEnv("COHALL_DEVICE_PROVIDERS", "auto")
+    vi.stubEnv("COHALL_GROK_GATEWAY", undefined)
+    vi.spyOn(Providers, "findExecutable").mockImplementation((command) =>
+      installed && command === "codex" ? join(directory, "codex") : undefined,
+    )
     const workspace = join(directory, "removed-workspace")
     await writeStoredConfiguration(
       StoredConfiguration.make({
@@ -244,10 +251,10 @@ it.each([200, 401, 403])(
           : [
               "Device credential was rejected by the relay; pair this device again with a new pairing token",
             ]),
-        "No provider executable is installed or on PATH",
         `Workspace root ${workspace} does not exist`,
       ]),
     })
+    expect(report.includes("No provider executable is installed or on PATH")).toBe(!installed)
     expect(report.includes("Device status cannot be checked")).toBe(status === 200)
     expect(report.includes("Device credential was rejected")).toBe(status !== 200)
   },
