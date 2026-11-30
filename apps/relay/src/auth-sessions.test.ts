@@ -1,84 +1,85 @@
-import { Effect, ManagedRuntime } from "effect"
-import { afterEach, expect, it, onTestFinished, vi } from "vitest"
-import { RelayStore } from "./store.ts"
+import { Effect } from "effect"
+import { afterEach, expect, it, vi } from "vitest"
+import { openTestRelay } from "./test-fixtures.ts"
 
 afterEach(() => vi.useRealTimers())
 
-const pairedStore = async () => {
-  vi.useFakeTimers({ toFake: ["Date"] })
-  vi.setSystemTime("2030-01-01T00:00:00.000Z")
-  const runtime = ManagedRuntime.make(RelayStore.layer(":memory:"))
-  onTestFinished(() => runtime.dispose())
-  const store = await runtime.runPromise(RelayStore.Service)
-  const invite = await Effect.runPromise(
+const day = 24 * 60 * 60 * 1_000
+const lifetime = 90 * day
+const pair = (store: ReturnType<typeof openTestRelay>["store"]) => {
+  const invite = Effect.runSync(
     store.createPairing({ label: "Worker", roles: ["client", "device"] }),
   )
-  const paired = await Effect.runPromise(store.exchangePairing(invite.token))
-  const client = paired.credentials.find(({ session }) => session.role === "client")
-  const device = paired.credentials.find(({ session }) => session.role === "device")
+  const result = Effect.runSync(store.exchangePairing(invite.token))
+  const client = result.credentials.find(({ session }) => session.role === "client")
+  const device = result.credentials.find(({ session }) => session.role === "device")
   if (client === undefined || device === undefined) throw new Error("Expected paired credentials")
-  return { store, client, device }
+  return { client, device }
 }
 
-it("keeps active client credentials valid beyond their original expiry without changing identity", async () => {
-  const { store, client, device } = await pairedStore()
-  expect(client.session.expiresAt).toBe("2030-04-01T00:00:00.000Z")
-
-  vi.setSystemTime("2030-03-31T00:00:00.000Z")
-  const renewed = await Effect.runPromise(store.authenticateSession(client.token, "client"))
-  expect(renewed).toMatchObject({
-    id: client.session.id,
-    deviceId: client.session.deviceId,
-    createdAt: client.session.createdAt,
-    lastSeenAt: "2030-03-31T00:00:00.000Z",
-    expiresAt: "2030-06-29T00:00:00.000Z",
-  })
-
-  vi.setSystemTime("2030-04-02T00:00:00.000Z")
-  expect(await Effect.runPromise(store.authenticateSession(client.token, "client"))).toMatchObject({
-    id: client.session.id,
-    expiresAt: "2030-07-01T00:00:00.000Z",
-  })
-  expect(await Effect.runPromise(store.authenticateSession(device.token, "device"))).toBeUndefined()
-})
-
-it("renews an authenticated worker session without changing its device binding", async () => {
-  const { store, device } = await pairedStore()
-  vi.setSystemTime("2030-03-31T00:00:00.000Z")
-  expect(await Effect.runPromise(store.renewAuthSession(device.session.id))).toMatchObject({
-    id: device.session.id,
-    deviceId: device.session.deviceId,
-    expiresAt: "2030-06-29T00:00:00.000Z",
-  })
-  vi.setSystemTime("2030-04-02T00:00:00.000Z")
-  expect(await Effect.runPromise(store.authenticateSession(device.token, "device"))).toMatchObject({
-    id: device.session.id,
-    deviceId: device.session.deviceId,
-  })
-})
-
-it.each(["expired", "revoked"] as const)("never renews %s credentials", async (state) => {
-  const { store, client, device } = await pairedStore()
-  if (state === "expired") vi.setSystemTime("2030-04-01T00:00:00.000Z")
-  for (const credential of [client, device]) {
-    if (state === "revoked") {
-      await Effect.runPromise(store.revokeAuthSession(credential.session.id))
+it.each(["2030-01-01T00:00:00.000Z", "2032-02-29T23:59:59.999Z"])(
+  "renews only the active credential at each expiry boundary for sessions issued on %s",
+  (issuedAt) => {
+    vi.useFakeTimers({ toFake: ["Date"] })
+    const { store } = openTestRelay()
+    const expiry = Date.parse(issuedAt) + lifetime
+    const iso = (millis: number) => new Date(millis).toISOString()
+    for (const offset of [-day, -1, 0, 1]) {
+      for (const method of ["authenticate", "renew"] as const) {
+        for (const role of ["client", "device"] as const) {
+          vi.setSystemTime(issuedAt)
+          const credentials = pair(store)
+          const { session, token } = credentials[role]
+          expect(session.expiresAt).toBe(iso(expiry))
+          const time = expiry + offset
+          vi.setSystemTime(time)
+          const renewed = Effect.runSync(
+            method === "authenticate"
+              ? store.authenticateSession(token, role)
+              : store.renewAuthSession(session.id),
+          )
+          const expected = { ...session, lastSeenAt: iso(time), expiresAt: iso(time + lifetime) }
+          expect(renewed, `${role} ${method} at expiry ${offset}ms`).toEqual(
+            offset < 0 ? expected : undefined,
+          )
+          const sessions = Effect.runSync(store.listAuthSessions())
+          expect(sessions).toContainEqual(offset < 0 ? expected : session)
+          vi.setSystemTime(expiry + day)
+          expect(Effect.runSync(store.authenticateSession(token, role))).toEqual(
+            offset < 0
+              ? {
+                  ...session,
+                  lastSeenAt: iso(expiry + day),
+                  expiresAt: iso(expiry + day + lifetime),
+                }
+              : undefined,
+          )
+          const idle = role === "client" ? credentials.device : credentials.client
+          expect(
+            Effect.runSync(store.authenticateSession(idle.token, idle.session.role)),
+          ).toBeUndefined()
+        }
+      }
     }
-    expect(
-      await Effect.runPromise(store.authenticateSession(credential.token, credential.session.role)),
-    ).toBeUndefined()
-    expect(await Effect.runPromise(store.renewAuthSession(credential.session.id))).toBeUndefined()
-  }
-  for (const session of await Effect.runPromise(store.listAuthSessions())) {
-    expect(session.expiresAt).toBe("2030-04-01T00:00:00.000Z")
-    expect(session.lastSeenAt).toBe("2030-01-01T00:00:00.000Z")
-  }
-})
+  },
+)
 
-it("does not renew credentials used with the wrong role", async () => {
-  const { store, client } = await pairedStore()
+it("leaves last-seen and expiry intact for wrong-role and revoked credentials of either role", () => {
+  vi.useFakeTimers({ toFake: ["Date"] })
+  vi.setSystemTime("2030-01-01T00:00:00.000Z")
+  const { store } = openTestRelay()
+  const { client, device } = pair(store)
   vi.setSystemTime("2030-03-31T00:00:00.000Z")
-  expect(await Effect.runPromise(store.authenticateSession(client.token, "device"))).toBeUndefined()
-  vi.setSystemTime("2030-04-01T00:00:00.000Z")
-  expect(await Effect.runPromise(store.authenticateSession(client.token, "client"))).toBeUndefined()
+  for (const { session, token } of [client, device]) {
+    const wrongRole = session.role === "client" ? "device" : "client"
+    expect(Effect.runSync(store.authenticateSession(token, wrongRole))).toBeUndefined()
+    expect(Effect.runSync(store.listAuthSessions())).toContainEqual(session)
+    Effect.runSync(store.revokeAuthSession(session.id))
+    expect(Effect.runSync(store.authenticateSession(token, session.role))).toBeUndefined()
+    expect(Effect.runSync(store.renewAuthSession(session.id))).toBeUndefined()
+    expect(Effect.runSync(store.listAuthSessions())).toContainEqual({
+      ...session,
+      revokedAt: "2030-03-31T00:00:00.000Z",
+    })
+  }
 })

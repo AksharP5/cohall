@@ -1,0 +1,174 @@
+import { FastCheck } from "effect/testing"
+import { Readable } from "node:stream"
+import { expect, it } from "vitest"
+import { captureText, missingSession, parseClaude, readOutput } from "./output.ts"
+
+const answer = FastCheck.string({ minLength: 1, unit: "binary" })
+const chunkWidth = FastCheck.integer({ min: 1, max: 127 })
+
+function chunks(bytes: Buffer, width: number) {
+  function* split() {
+    for (let start = 0; start < bytes.length; start += width) {
+      yield bytes.subarray(start, start + width)
+    }
+  }
+  return Readable.from(split())
+}
+
+const events = (values: readonly unknown[], width: number) =>
+  chunks(Buffer.from(values.map((value) => JSON.stringify(value)).join("\n")), width)
+
+it("Codex preserves the last answer across empty messages, retries, and UTF-8 pipe boundaries", () =>
+  FastCheck.assert(
+    FastCheck.asyncProperty(
+      FastCheck.array(answer, { minLength: 1 }),
+      chunkWidth,
+      FastCheck.uuid(),
+      async (answers, width, id) => {
+        const response = (text: string) => ({
+          type: "item.completed",
+          item: { type: "agent_message", text },
+        })
+        const transcript = [
+          { type: "thread.started", thread_id: id },
+          ...answers.flatMap((text) => [
+            response(text),
+            { type: "error", message: "Reconnecting..." },
+            response(""),
+          ]),
+          { type: "turn.completed" },
+        ]
+        await expect(readOutput("codex", events(transcript, width))).resolves.toEqual({
+          result: answers.at(-1),
+          sessionId: id,
+        })
+        const failed = [...transcript, { type: "turn.failed", error: { message: "Limit reached" } }]
+        await expect(readOutput("codex", events(failed, width))).rejects.toMatchObject({
+          message: "Limit reached",
+        })
+      },
+    ),
+    { seed: 374 },
+  ))
+
+it("OpenCode replaces part updates without reordering the surviving answer", () =>
+  FastCheck.assert(
+    FastCheck.asyncProperty(
+      FastCheck.array(
+        FastCheck.record({
+          initial: answer,
+          final: FastCheck.oneof(answer, FastCheck.constant("")),
+        }),
+        { minLength: 1 },
+      ),
+      chunkWidth,
+      async (parts, width) => {
+        const part = (id: number, text: string) => ({
+          type: "text",
+          part: { messageID: "final", id: String(id), text },
+        })
+        const transcript = [
+          { type: "text", part: { messageID: "previous", id: "0", text: "Earlier message" } },
+          ...parts.map(({ initial }, i) => part(i, initial)),
+          ...parts.map(({ final }, i) => part(i, final)).reverse(),
+        ]
+        const expected = parts
+          .map(({ final }) => final)
+          .filter(Boolean)
+          .join("\n")
+        const result = readOutput("opencode", events(transcript, width))
+        if (expected) await expect(result).resolves.toEqual({ result: expected })
+        else await expect(result).rejects.toThrow(/no result/)
+      },
+    ),
+    { seed: 161 },
+  ))
+
+it("Claude reports the same explanation for structured failures across output fields", () =>
+  FastCheck.assert(
+    FastCheck.property(
+      answer.filter((text) => !!text.trim()),
+      FastCheck.constantFrom("result", "content", "errors"),
+      (message, field) => {
+        const document = JSON.stringify({
+          is_error: true,
+          [field]: field === "errors" ? [message] : message,
+        })
+        expect(() => parseClaude(document)).toThrow(expect.objectContaining({ message }))
+      },
+    ),
+    { seed: 322 },
+  ))
+
+it("stdout and stderr enforce byte budgets independently of the size of each read", () =>
+  FastCheck.assert(
+    FastCheck.asyncProperty(
+      answer,
+      chunkWidth,
+      FastCheck.integer({ min: 0, max: 64 }),
+      async (value, width, limit) => {
+        const bytes = Buffer.from(value)
+        const expected = {
+          text: bytes.subarray(0, limit).toString("utf8"),
+          truncated: bytes.length > limit,
+        }
+        await expect(captureText(chunks(bytes, width), limit, "truncate")).resolves.toEqual(
+          expected,
+        )
+        const bounded = captureText(chunks(bytes, width), limit, "reject")
+        if (expected.truncated) await expect(bounded).rejects.toThrow(/exceeded/)
+        else await expect(bounded).resolves.toEqual(expected)
+      },
+    ),
+    { seed: 320 },
+  ))
+
+it("only a provider diagnostic for the requested session authorizes replay", () =>
+  FastCheck.assert(
+    FastCheck.property(FastCheck.uuid(), FastCheck.uuid(), (id, suffix) => {
+      const diagnostics = {
+        codex: `Error: thread/resume: thread/resume failed: no rollout found for thread id ${id} (code -32600)`,
+        "claude-code": `No conversation found with session ID: ${id}`,
+        opencode: "\u001b[91mError: \u001b[0mSession not found",
+      }
+      for (const provider of ["codex", "claude-code", "opencode"] as const) {
+        const message = diagnostics[provider]
+        expect(missingSession(provider, message, id)).toBe(true)
+        expect(missingSession(provider, `Tool failed: ${message}`, id)).toBe(false)
+        if (provider !== "opencode") {
+          expect(missingSession(provider, message.replace(id, id + suffix), id)).toBe(false)
+        }
+      }
+    }),
+    { seed: 292 },
+  ))
+
+it("requires a complete response after the last lost event in every two-event suffix", async () => {
+  const alphabet = ["answer", "empty", "discarded", "tool"] as const
+  for (const provider of ["codex", "opencode"] as const) {
+    const response = (text: string) =>
+      provider === "codex"
+        ? { type: "item.completed", item: { type: "agent_message", text } }
+        : { type: "text", part: { text } }
+    const event = {
+      answer: response("new answer"),
+      empty: response(""),
+      discarded: response("x".repeat(1_048_577)),
+      tool: { type: "tool_result", content: "tool output" },
+    }
+    for (const first of alphabet) {
+      for (const second of alphabet) {
+        const suffix = [first, second]
+        const stream = events([response("old answer"), ...suffix.map((kind) => event[kind])], 4093)
+        const result = readOutput(provider, stream)
+        const lastAnswer = suffix.lastIndexOf("answer")
+        if (suffix.lastIndexOf("discarded") > lastAnswer)
+          await expect(result).rejects.toThrow(/exceeded 1 MiB/)
+        else
+          await expect(result).resolves.toEqual({
+            result: lastAnswer < 0 ? "old answer" : "new answer",
+          })
+      }
+    }
+  }
+})

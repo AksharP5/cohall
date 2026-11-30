@@ -29,12 +29,7 @@ export interface JoinResult {
 }
 
 export const joinRelay = async (options: JoinOptions): Promise<JoinResult> => {
-  const draft = await makeStoredConfiguration({
-    relayUrl: options.relayUrl,
-    ...(options.deviceName === undefined ? {} : { deviceName: options.deviceName }),
-    ...(options.workspaces === undefined ? {} : { workspaces: options.workspaces }),
-    ...(options.providers === undefined ? {} : { providers: options.providers }),
-  })
+  const draft = await makeStoredConfiguration(options)
   if (!options.clientOnly && draft.workspaces.length === 0) {
     throw new Error("At least one workspace is required when joining a device")
   }
@@ -126,14 +121,15 @@ export interface GuidedSetupOptions {
   readonly cwd?: string
 }
 
-export interface GuidedSetupInput {
+export type GuidedSetupInput = {
   readonly relayUrl: string
-  readonly token?: string
   readonly deviceName?: string
   readonly workspaces: ReadonlyArray<string>
   readonly providers: NonNullable<JoinOptions["providers"]>
-  readonly reusedConfiguration: boolean
-}
+} & (
+  | { readonly reusedConfiguration: true; readonly token?: never }
+  | { readonly reusedConfiguration: false; readonly token: string }
+)
 
 export const setupRelayUrl = (input: string | undefined): string => {
   if (input === undefined || input.trim().length === 0) {
@@ -184,7 +180,7 @@ export const guidedSetupInput = async (
         ? undefined
         : await prompter.secret("Pairing token")
       : await options.readToken()
-  if (!hasRequiredCredentials && (token === undefined || token.length === 0)) {
+  if (token === "") {
     throw new Error("A pairing token is required")
   }
   if (token !== undefined && new TextEncoder().encode(token).byteLength > 256) {
@@ -192,10 +188,11 @@ export const guidedSetupInput = async (
   }
   return {
     relayUrl,
-    ...(token === undefined ? {} : { token }),
+    ...(token === undefined
+      ? { reusedConfiguration: true }
+      : { reusedConfiguration: false, token }),
     ...(deviceName === undefined ? {} : { deviceName }),
     workspaces,
     providers,
-    reusedConfiguration: hasRequiredCredentials && token === undefined,
   }
 }

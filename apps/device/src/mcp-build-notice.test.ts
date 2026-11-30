@@ -6,6 +6,7 @@ import { createServer } from "node:http"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
+import { FastCheck } from "effect/testing"
 import { describe, expect, it } from "vitest"
 import * as z from "zod/v4"
 import { createMcpBuildNotice } from "./mcp-build-notice.ts"
@@ -28,32 +29,37 @@ describe("MCP build notices", () => {
     }
     try {
       await replace("0.8.0")
-      const notice = await createMcpBuildNotice(entrypoint, "0.8.0", { now: () => now })
-      expect(await notice(result)).toBe(result)
-
-      await replace("0.9.0")
-      expect(await notice(result)).toBe(result)
-      now = 60_000
-      const warned = await notice(result)
-      expect(warned).toEqual({
-        ...result,
-        content: [...result.content, { type: "text", text: expect.stringContaining("now 0.9.0") }],
-      })
-      expect(warned.content[1]).toMatchObject({ text: expect.stringContaining("Restart") })
-      now += 60_000
-      expect(await notice(result)).toBe(result)
-
-      await replace("0.10.0-rc.1")
-      now += 60_000
-      expect((await notice(result)).content[1]).toMatchObject({
-        text: expect.stringContaining("now 0.10.0-rc.1"),
-      })
-      await replace("0.9.0")
-      now += 60_000
-      expect(await notice(result)).toBe(result)
-      await replace("0.8.0")
-      now += 60_000
-      expect(await notice(result)).toBe(result)
+      await FastCheck.assert(
+        FastCheck.asyncProperty(
+          FastCheck.uniqueArray(FastCheck.integer({ min: 1, max: 1_000 }), {
+            minLength: 2,
+            maxLength: 2,
+          }),
+          async ([first, second]) => {
+            const versions = [`1.${first}.0`, `1.${second}.0-rc.1`]
+            const fresh = await createMcpBuildNotice(entrypoint, "0.8.0", { now: () => now })
+            expect(await fresh(result)).toBe(result)
+            const seen = new Set(["0.8.0", "invalid"])
+            for (const version of [...versions, ...versions, "0.8.0", "invalid"]) {
+              await replace(version)
+              expect(await fresh(result)).toBe(result)
+              now += 60_000
+              const output = await fresh(result)
+              if (seen.has(version)) expect(output).toBe(result)
+              else
+                expect(output).toEqual({
+                  ...result,
+                  content: [
+                    ...result.content,
+                    { type: "text", text: expect.stringContaining(`now ${version}. Restart`) },
+                  ],
+                })
+              seen.add(version)
+            }
+          },
+        ),
+        { seed: 99, numRuns: 3 },
+      )
     } finally {
       await rm(directory, { recursive: true, force: true })
     }

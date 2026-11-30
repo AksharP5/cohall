@@ -1,11 +1,10 @@
+import { testDevice } from "../apps/relay/src/test-fixtures.ts"
+import { availablePort, startRelay, stop } from "./relay-fixture.ts"
 import { Database } from "../apps/relay/src/database.ts"
 import { RelayClient, exchangePairing } from "../packages/client/src/index.ts"
-import { Device, now, version } from "../packages/protocol/src/index.ts"
 import { Effect } from "effect"
-import { spawn } from "node:child_process"
 import { once } from "node:events"
 import { mkdtemp, rm } from "node:fs/promises"
-import { createServer } from "node:net"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { expect, it, vi } from "vitest"
@@ -13,29 +12,14 @@ import { WebSocket } from "ws"
 
 it("renews HTTP clients and connected workers while retaining expiry and revocation guards", async () => {
   const directory = await mkdtemp(join(tmpdir(), "cohall-session-renewal-"))
-  const reservation = createServer()
   const sockets: Array<WebSocket> = []
-  let relay: ReturnType<typeof spawn> | undefined
+  let relay: ReturnType<typeof startRelay> | undefined
   let database: Database | undefined
   try {
-    reservation.listen(0, "127.0.0.1")
-    await once(reservation, "listening")
-    const address = reservation.address()
-    if (address === null || typeof address === "string") throw new Error("Expected test port")
-    await new Promise<void>((resolve) => reservation.close(() => resolve()))
+    const relayPort = await availablePort()
     const token = "session-renewal-owner-token".padEnd(64, "0")
-    const baseUrl = `http://127.0.0.1:${address.port}`
-    relay = spawn(process.execPath, ["apps/relay/src/main.ts"], {
-      cwd: process.cwd(),
-      env: {
-        ...process.env,
-        COHALL_RELAY_HOST: "127.0.0.1",
-        COHALL_RELAY_PORT: String(address.port),
-        COHALL_DATA_DIR: directory,
-        COHALL_TOKEN: token,
-      },
-      stdio: "ignore",
-    })
+    const baseUrl = `http://127.0.0.1:${relayPort}`
+    relay = startRelay(directory, relayPort, token)
     await vi.waitFor(async () => expect((await fetch(`${baseUrl}/api/health`)).ok).toBe(true), {
       timeout: 10_000,
     })
@@ -66,18 +50,9 @@ it("renews HTTP clients and connected workers while retaining expiry and revocat
     })
     expect(Date.parse(renewedClient?.expiresAt ?? "")).toBeGreaterThan(Date.parse(nearExpiry))
 
-    const device = Device.make({
+    const device = testDevice({
       id: worker.session.deviceId,
       name: "renewal-worker",
-      hostname: "localhost",
-      platform: "linux",
-      architecture: "x64",
-      status: "online",
-      providers: ["codex"],
-      capabilities: [],
-      workspaces: [],
-      version,
-      lastSeenAt: now(),
     })
     const socket = new WebSocket(`${baseUrl.replace("http", "ws")}/ws/device`)
     sockets.push(socket)
@@ -122,11 +97,7 @@ it("renews HTTP clients and connected workers while retaining expiry and revocat
   } finally {
     for (const socket of sockets) socket.terminate()
     database?.close()
-    if (relay !== undefined && relay.exitCode === null) {
-      const exited = once(relay, "exit")
-      relay.kill("SIGTERM")
-      await exited
-    }
+    await stop(relay)
     await rm(directory, { recursive: true, force: true })
   }
 })

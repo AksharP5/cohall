@@ -1,0 +1,14 @@
+{
+  "extends": "../tsconfig.base.json",
+  "compilerOptions": {
+    "outDir": "dist",
+    "rootDir": "."
+  },
+  "include": ["*.ts"],
+  "references": [
+    { "path": "../packages/protocol" },
+    { "path": "../packages/client" },
+    { "path": "../apps/relay" },
+    { "path": "../apps/device" }
+  ]
+}

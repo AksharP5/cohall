@@ -1,0 +1,336 @@
+import { Provider } from "@cohall/protocol"
+import { Schema } from "effect"
+import type { Readable } from "node:stream"
+import { stripVTControlCharacters } from "node:util"
+import type { CliProvider } from "./index.ts"
+
+export class ProviderRunError extends Schema.TaggedErrorClass<ProviderRunError>()(
+  "CohallProvider.RunError",
+  {
+    provider: Provider,
+    message: Schema.String,
+    exitCode: Schema.optionalKey(Schema.Number),
+  },
+) {}
+
+export interface RunResult {
+  readonly result: string
+  readonly sessionId?: string
+}
+
+type JsonRecord = Readonly<Record<string, unknown>>
+export const maxResultBytes = 131_072
+const maxJsonBytes = 1024 * 1024
+// Claude Code prints one JSON document that repeats the full input of every denied tool call.
+const maxClaudeDocumentBytes = 32 * 1024 * 1024
+
+const isRecord = (value: unknown): value is JsonRecord =>
+  typeof value === "object" && value !== null && !Array.isArray(value)
+export const record = (value: unknown): JsonRecord | undefined =>
+  isRecord(value) ? value : undefined
+const text = (value: unknown): string | undefined => (typeof value === "string" ? value : undefined)
+
+export interface CapturedText {
+  readonly text: string
+  readonly truncated: boolean
+}
+
+export const captureText = async (
+  stream: Readable,
+  limit: number,
+  overflow: "truncate" | "reject",
+): Promise<CapturedText> => {
+  const chunks: Buffer[] = []
+  let captured = 0
+  let truncated = false
+  for await (const chunk of stream) {
+    const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk))
+    const remaining = limit - captured
+    if (bytes.length > remaining) {
+      if (overflow === "reject") throw new Error(`Provider output exceeded ${limit / 1024} KiB`)
+      truncated = true
+    }
+    if (remaining > 0) {
+      const prefix = bytes.subarray(0, remaining)
+      chunks.push(prefix)
+      captured += prefix.length
+    }
+  }
+  return { text: Buffer.concat(chunks, captured).toString("utf8"), truncated }
+}
+
+export const failureMessage = (
+  command: string,
+  stderr: CapturedText,
+  exitCode: number | undefined,
+): string => {
+  const fallback =
+    exitCode === undefined ? `${command} failed` : `${command} exited with status ${exitCode}`
+  const suffix = stderr.truncated ? "\n[stderr truncated after 64 KiB]" : ""
+  const available = 16_384 - suffix.length
+  return `${(stderr.text.trim() || fallback).slice(0, available)}${suffix}`
+}
+
+const forEachJsonEvent = async (
+  stdout: Readable,
+  onEvent: (event: JsonRecord) => void,
+  onOversized: () => void,
+): Promise<void> => {
+  let chunks: Array<Buffer> = []
+  let size = 0
+  const append = (chunk: Buffer): void => {
+    if (!chunk.length || size > maxJsonBytes) return
+    size += chunk.length
+    if (size <= maxJsonBytes) chunks.push(chunk)
+    else chunks = []
+  }
+  const emit = (): void => {
+    if (size > maxJsonBytes) {
+      size = 0
+      onOversized()
+      return
+    }
+    const line = Buffer.concat(chunks, size).toString("utf8")
+    chunks = []
+    size = 0
+    if (line.trim().length === 0) {
+      return
+    }
+    const event = record(JSON.parse(line) as unknown)
+    if (event !== undefined) {
+      onEvent(event)
+    }
+  }
+
+  for await (const chunk of stdout) {
+    const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk))
+    let start = 0
+    for (let newline = bytes.indexOf(0x0a, start); newline !== -1; ) {
+      append(bytes.subarray(start, newline))
+      emit()
+      start = newline + 1
+      newline = bytes.indexOf(0x0a, start)
+    }
+    append(bytes.subarray(start))
+  }
+  if (size > 0) {
+    emit()
+  }
+}
+
+const parseCodex = async (stdout: Readable, existingSession?: string): Promise<RunResult> => {
+  let result = ""
+  let sessionId = existingSession
+  let discardedEvent = false
+  await forEachJsonEvent(
+    stdout,
+    (event) => {
+      if (event.type === "turn.failed") {
+        throw new ProviderRunError({
+          provider: "codex",
+          message: (text(record(event.error)?.message) || "Codex turn failed").slice(0, 16_384),
+        })
+      }
+      if (event.type === "thread.started") {
+        sessionId = text(event.thread_id) ?? sessionId
+      }
+      if (event.type !== "item.completed") {
+        return
+      }
+      const item = record(event.item)
+      if (item?.type === "agent_message") {
+        const content = text(item?.text) ?? text(item?.content)
+        if (content !== undefined && content.length > 0) {
+          result = content
+          discardedEvent = false
+        }
+      }
+    },
+    () => {
+      discardedEvent = true
+    },
+  )
+  if (discardedEvent) {
+    throw new Error("Provider JSON event exceeded 1 MiB without a later text response")
+  }
+  return {
+    result: result || "Codex completed the task without a text response.",
+    ...(sessionId === undefined ? {} : { sessionId }),
+  }
+}
+
+export const parseClaude = (stdout: string, existingSession?: string): RunResult => {
+  const value = record(JSON.parse(stdout) as unknown)
+  if (value?.is_error === true) {
+    throw new ProviderRunError({
+      provider: "claude-code",
+      message: (claudeResultError(value) ?? "Claude Code reported an error").slice(0, 16_384),
+    })
+  }
+  const result = text(value?.result) ?? text(value?.content)
+  if (result === undefined) {
+    throw new Error("Claude Code returned JSON without a result")
+  }
+  const sessionId = text(value?.session_id) ?? text(value?.sessionId) ?? existingSession
+  return { result, ...(sessionId === undefined ? {} : { sessionId }) }
+}
+
+const claudeResultError = (value: JsonRecord | undefined): string | undefined => {
+  const result = text(value?.result) ?? text(value?.content)
+  if (result?.trim()) return result
+  const errors = value?.errors
+  const detail = Array.isArray(errors)
+    ? errors
+        .map(text)
+        .filter((error) => error !== undefined)
+        .join("\n")
+    : text(errors)
+  return detail?.trim() ? detail : undefined
+}
+
+export const claudeFailureMessage = (stdout: string): string | undefined => {
+  try {
+    return claudeResultError(record(JSON.parse(stdout) as unknown))
+  } catch {
+    return undefined
+  }
+}
+
+const textFromPart = (part: JsonRecord | undefined): string | undefined =>
+  text(part?.text) ?? text(part?.content) ?? text(record(part?.part)?.text)
+
+const openCodeError = (event: JsonRecord): string | undefined => {
+  if (event.type !== "error") {
+    return undefined
+  }
+  const error = record(event.error)
+  const name = text(error?.name)
+  const message =
+    text(record(error?.data)?.message) ??
+    text(error?.message) ??
+    text(event.message) ??
+    text(event.error)
+  if (name !== undefined && message !== undefined) {
+    return `OpenCode ${name}: ${message}`
+  }
+  return message === undefined ? "OpenCode reported an error" : `OpenCode: ${message}`
+}
+
+const parseOpenCode = async (stdout: Readable, existingSession?: string): Promise<RunResult> => {
+  let result = ""
+  let sessionId = existingSession
+  let discardedEvent = false
+  let messageId: string | undefined
+  const parts = new Map<string, string>()
+  let partBytes = 0
+  let oversizedMessage = false
+  const selectMessage = (id: string | undefined): void => {
+    messageId = id
+    parts.clear()
+    partBytes = 0
+    oversizedMessage = false
+    result = ""
+  }
+  await forEachJsonEvent(
+    stdout,
+    (event) => {
+      const failure = openCodeError(event)
+      if (failure !== undefined) {
+        throw new ProviderRunError({ provider: "opencode", message: failure })
+      }
+      sessionId =
+        text(event.sessionID) ??
+        text(event.sessionId) ??
+        text(event.session_id) ??
+        text(record(event.info)?.sessionID) ??
+        sessionId
+      const part = record(event.part)
+      const nextMessageId = text(part?.messageID)
+      // After a discarded event, only a visible new-message boundary proves its parts are complete.
+      if (
+        event.type === "step_start" &&
+        nextMessageId !== undefined &&
+        nextMessageId !== messageId
+      ) {
+        selectMessage(nextMessageId)
+        discardedEvent = false
+        return
+      }
+      if (event.type !== "text") return
+      const content = textFromPart(part) ?? textFromPart(event) ?? text(event.result)
+      if (content === undefined) return
+      const partId = text(part?.id)
+      if (nextMessageId !== undefined && partId !== undefined) {
+        if (nextMessageId !== messageId) selectMessage(nextMessageId)
+        if (oversizedMessage) return
+        const previous = parts.get(partId)
+        if (content.length === 0 && previous === undefined) return
+        partBytes +=
+          Buffer.byteLength(content) -
+          Buffer.byteLength(previous ?? "") +
+          (previous === undefined ? Buffer.byteLength(partId) : 0)
+        if (partBytes > maxJsonBytes) {
+          oversizedMessage = true
+          parts.clear()
+          return
+        }
+        parts.set(partId, content)
+        return
+      }
+      if (content.length === 0) return
+      selectMessage(undefined)
+      result = content
+      discardedEvent = false
+    },
+    () => {
+      discardedEvent = true
+    },
+  )
+  if (discardedEvent) {
+    throw new Error("Provider JSON event exceeded 1 MiB without a later text response")
+  }
+  if (oversizedMessage) throw new Error("OpenCode message exceeded 1 MiB")
+  if (parts.size > 0)
+    result = [...parts.values()].filter((content) => content.length > 0).join("\n")
+  if (result.length === 0) {
+    throw new Error(
+      "OpenCode produced no result; verify its authentication and use a supported project workspace",
+    )
+  }
+  return { result, ...(sessionId === undefined ? {} : { sessionId }) }
+}
+
+export const readOutput = (
+  provider: CliProvider,
+  stdout: Readable,
+  sessionId?: string,
+): Promise<RunResult | string> => {
+  switch (provider) {
+    case "codex":
+      return parseCodex(stdout, sessionId)
+    case "claude-code":
+      return captureText(stdout, maxClaudeDocumentBytes, "reject").then(({ text }) => text)
+    case "opencode":
+      return parseOpenCode(stdout, sessionId)
+  }
+}
+
+// What each CLI prints, before doing any work, when asked to resume a session it no longer has.
+// OpenCode's message names no session, so it must be the whole error rather than part of one.
+export const missingSession = (provider: CliProvider, diagnostic: string, id: string): boolean => {
+  const message = stripVTControlCharacters(diagnostic).trim()
+  switch (provider) {
+    case "codex": {
+      const missing = `no rollout found for thread id ${id}`
+      return (
+        message === missing ||
+        message === `Error: ${missing}` ||
+        message === `Error: thread/resume: thread/resume failed: ${missing} (code -32600)`
+      )
+    }
+    case "claude-code":
+      return message === `No conversation found with session ID: ${id}`
+    case "opencode":
+      return message === "Session not found" || message === "Error: Session not found"
+  }
+}

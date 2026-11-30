@@ -290,25 +290,18 @@ const omitOutputFiles = (event: TaskTerminalEvent, note: string): TaskTerminalEv
   if (event._tag !== "TaskFinished" || (event.attachments?.length ?? 0) === 0) {
     return event
   }
-  return SocketEvent.cases.TaskFinished.make({
-    _tag: "TaskFinished",
-    taskId: event.taskId,
-    ...(event.runId === undefined ? {} : { runId: event.runId }),
-    result: withOmittedFilesNote(event.result, note),
-    ...(event.providerSessionId === undefined
-      ? {}
-      : { providerSessionId: event.providerSessionId }),
-  })
+  const { attachments: _attachments, ...completion } = event
+  return { ...completion, result: withOmittedFilesNote(event.result, note) }
 }
 
 const sendTerminal = (state: State, event: TaskTerminalEvent): void => {
   const safeEvent = state.supportsAttachments
     ? event
     : omitOutputFiles(event, "the relay does not support attachments. Upgrade the relay and retry.")
-  state.terminal.set(taskRunKey(event.taskId, event.runId), safeEvent)
-  if (state.socket?.readyState === WebSocket.OPEN) {
-    state.socket.send(JSON.stringify(safeEvent))
-  }
+  const key = taskRunKey(event.taskId, event.runId)
+  remember(state.completed, state.terminal, key, 1_000)
+  state.terminal.set(key, safeEvent)
+  send(state, safeEvent)
 }
 
 const sendOperationTerminal = (
@@ -317,33 +310,21 @@ const sendOperationTerminal = (
   event: SocketEvent,
 ): void => {
   const payload = JSON.stringify(event)
+  remember(state.completedOperations, state.operationTerminal, operationId, 100)
   state.operationTerminal.set(operationId, payload)
   if (state.socket?.readyState === WebSocket.OPEN) {
     state.socket.send(payload)
   }
 }
 
-const remember = (state: State, task: Pick<Task, "id" | "runId">): void => {
-  state.completed.add(taskRunKey(task.id, task.runId))
-  if (state.completed.size <= 1_000) {
-    return
-  }
-  const oldest = state.completed.keys().next()
-  if (!oldest.done) {
-    state.completed.delete(oldest.value)
-    state.terminal.delete(oldest.value)
-  }
-}
-
-const rememberOperation = (state: State, operationId: OperationId): void => {
-  state.completedOperations.add(operationId)
-  if (state.completedOperations.size <= 100) {
-    return
-  }
-  const oldest = state.completedOperations.values().next()
-  if (!oldest.done) {
-    state.completedOperations.delete(oldest.value)
-    state.operationTerminal.delete(oldest.value)
+const remember = <K>(completed: Set<K>, terminal: Map<K, unknown>, key: K, limit: number): void => {
+  completed.add(key)
+  if (completed.size > limit) {
+    const oldest = completed.values().next()
+    if (!oldest.done) {
+      completed.delete(oldest.value)
+      terminal.delete(oldest.value)
+    }
   }
 }
 
@@ -409,6 +390,12 @@ const execute = (configuration: DeviceConfiguration, state: State, task: Task): 
     Providers.ProviderError
   > = Effect.scoped(
     Effect.gen(function* () {
+      const provider = task.provider
+      const runError = (cause: unknown) =>
+        new Providers.ProviderRunError({
+          provider,
+          message: cause instanceof Error ? cause.message : String(cause),
+        })
       if (
         configuration.providers !== undefined &&
         !configuration.providers.includes(task.provider)
@@ -418,18 +405,13 @@ const execute = (configuration: DeviceConfiguration, state: State, task: Task): 
           message: `${task.provider} is not enabled on this device. Update its configured providers and restart the worker before retrying.`,
         })
       }
-      if (task.provider === "grok-bot") {
+      if (provider === "grok-bot") {
         return yield* Effect.tryPromise({
           try: (signal) =>
             runGrokBot(configuration.grokGateway, task, signal, state.supportsClarification),
-          catch: (cause) =>
-            new Providers.ProviderRunError({
-              provider: task.provider,
-              message: cause instanceof Error ? cause.message : String(cause),
-            }),
+          catch: runError,
         })
       }
-      const provider = task.provider
       if (!state.supportsAttachments && (task.inputAttachmentNames?.length ?? 0) > 0) {
         return yield* new Providers.ProviderRunError({
           provider,
@@ -439,23 +421,13 @@ const execute = (configuration: DeviceConfiguration, state: State, task: Task): 
       const workspace = yield* Effect.acquireRelease(
         Effect.tryPromise({
           try: () => openAllowedWorkspace(configuration, task.workspace),
-          catch: (cause) =>
-            new Providers.ProviderRunError({
-              provider,
-              message: cause instanceof Error ? cause.message : String(cause),
-            }),
+          catch: runError,
         }),
         (workspace) => Effect.promise(() => workspace.close().catch(() => undefined)),
       )
       const files = state.supportsAttachments
         ? yield* prepareTaskFiles(configuration, task.id, task.inputAttachmentNames ?? []).pipe(
-            Effect.mapError(
-              (cause) =>
-                new Providers.ProviderRunError({
-                  provider,
-                  message: cause instanceof Error ? cause.message : String(cause),
-                }),
-            ),
+            Effect.mapError(runError),
           )
         : undefined
       const sessionId = task.providerSessionId ?? state.sessions.get(sessionKey(task))
@@ -532,11 +504,9 @@ const execute = (configuration: DeviceConfiguration, state: State, task: Task): 
       if (result.sessionId !== undefined) {
         state.sessions.set(sessionKey(task), result.sessionId)
       }
-      remember(state, task)
       sendTerminal(state, bounded)
     })
     .catch((cause: unknown) => {
-      remember(state, task)
       sendTerminal(
         state,
         controller.signal.aborted
@@ -573,7 +543,6 @@ const executeOperation = (
   send(state, SocketEvent.make({ _tag: "OperationAccepted", operationId: operation.id }))
   void performDeviceOperation(operation, version)
     .then((result) => {
-      rememberOperation(state, operation.id)
       sendOperationTerminal(
         state,
         operation.id,
@@ -585,7 +554,6 @@ const executeOperation = (
       )
     })
     .catch((cause: unknown) => {
-      rememberOperation(state, operation.id)
       sendOperationTerminal(
         state,
         operation.id,
@@ -690,7 +658,6 @@ const cancel = (state: State, taskId: TaskId, runId?: TaskRunId): void => {
   if (index !== -1) {
     state.queue.splice(index, 1)
   }
-  remember(state, { id: taskId, ...(runId === undefined ? {} : { runId }) })
   sendTerminal(
     state,
     SocketEvent.cases.TaskCancelled.make({
@@ -841,16 +808,7 @@ const connect = (
                     }),
                   ),
                 )
-                for (const [key, pending] of state.terminal) {
-                  const safeEvent = state.supportsAttachments
-                    ? pending
-                    : omitOutputFiles(
-                        pending,
-                        "the relay does not support attachments. Upgrade the relay and retry.",
-                      )
-                  state.terminal.set(key, safeEvent)
-                  socket.send(JSON.stringify(safeEvent))
-                }
+                for (const pending of state.terminal.values()) sendTerminal(state, pending)
                 for (const payload of state.operationTerminal.values()) {
                   socket.send(payload)
                 }
@@ -878,7 +836,7 @@ const connect = (
               }
               if (event._tag === "OperationSettled") {
                 state.operationTerminal.delete(event.operationId)
-                rememberOperation(state, event.operationId)
+                remember(state.completedOperations, state.operationTerminal, event.operationId, 100)
                 const index = state.operationQueue.findIndex(
                   (operation) => operation.id === event.operationId,
                 )

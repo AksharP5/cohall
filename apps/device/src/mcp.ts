@@ -38,6 +38,32 @@ import { readInputAttachments } from "./task-attachments.ts"
 import { createMcpBuildNotice } from "./mcp-build-notice.ts"
 import { createMcpHostDiagnostics } from "./mcp-host-diagnostics.ts"
 
+// MCP SDK hosts renew a waiting tool call's timeout when its progress token receives a heartbeat.
+export const reportWaitProgress = <A>(
+  waiting: Promise<A>,
+  taskId: TaskId,
+  {
+    _meta,
+    sendNotification,
+  }: Pick<RequestHandlerExtra<ServerRequest, ServerNotification>, "_meta" | "sendNotification">,
+) => {
+  const progressToken = _meta?.progressToken
+  if (progressToken === undefined) return waiting
+  const message = `Waiting for task ${taskId}`
+  let progress = 0
+  const report = () => {
+    progress += 1
+    // A closed host connection ends the wait separately; a lost heartbeat changes nothing.
+    sendNotification({
+      method: "notifications/progress",
+      params: { progressToken, progress, message },
+    }).catch(() => undefined)
+  }
+  report()
+  const heartbeat = setInterval(report, 20_000)
+  return waiting.finally(() => clearInterval(heartbeat))
+}
+
 export const runMcp = async (configuration: ClientConfiguration): Promise<void> => {
   const buildNotice = await createMcpBuildNotice(process.argv[1], version)
   const output = (value: unknown, indent = 2) =>
@@ -48,29 +74,16 @@ export const runMcp = async (configuration: ClientConfiguration): Promise<void> 
   })
   const server = new McpServer({ name: "cohall", version })
 
-  // MCP SDK hosts such as OpenCode end a request after 60 seconds unless progress arrives.
   const waitReportingProgress = (
     task: Task | TaskId,
     timeoutSeconds: number,
-    { signal, _meta, sendNotification }: RequestHandlerExtra<ServerRequest, ServerNotification>,
-  ) => {
-    const waiting = Effect.runPromise(waitForTask(client, task, timeoutSeconds), { signal })
-    const progressToken = _meta?.progressToken
-    if (progressToken === undefined) return waiting
-    const message = `Waiting for task ${typeof task === "string" ? task : task.id}`
-    let progress = 0
-    const report = () => {
-      progress += 1
-      // A closed host connection ends the wait separately; a lost heartbeat changes nothing.
-      sendNotification({
-        method: "notifications/progress",
-        params: { progressToken, progress, message },
-      }).catch(() => undefined)
-    }
-    report()
-    const heartbeat = setInterval(report, 20_000)
-    return waiting.finally(() => clearInterval(heartbeat))
-  }
+    extra: RequestHandlerExtra<ServerRequest, ServerNotification>,
+  ) =>
+    reportWaitProgress(
+      Effect.runPromise(waitForTask(client, task, timeoutSeconds), { signal: extra.signal }),
+      typeof task === "string" ? task : task.id,
+      extra,
+    )
 
   server.registerTool(
     "task_request_input",

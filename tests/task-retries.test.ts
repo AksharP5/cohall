@@ -1,14 +1,7 @@
+import { testDevice } from "../apps/relay/src/test-fixtures.ts"
+import { availablePort } from "./relay-fixture.ts"
 import { RelayClient, exchangePairing } from "../packages/client/src/index.ts"
-import {
-  BotId,
-  Device,
-  Task,
-  TaskRequestId,
-  Timestamp,
-  makeDeviceId,
-  now,
-  version,
-} from "../packages/protocol/src/index.ts"
+import { BotId, Task, TaskRequestId, Timestamp } from "../packages/protocol/src/index.ts"
 import { ClientConfiguration } from "../apps/device/src/config.ts"
 import { createDelegation } from "../apps/device/src/delegation.ts"
 import { RelayStore } from "../apps/relay/src/store.ts"
@@ -27,19 +20,12 @@ import { expect, it, vi } from "vitest"
 it("recovers an accepted task after a lost HTTP response and restart with its original requester", async () => {
   const directory = await mkdtemp(join(tmpdir(), "cohall-retry-"))
   const token = "retry-owner-token-that-is-at-least-thirty-two-characters"
-  const target = Device.make({
-    id: makeDeviceId(),
+  const target = testDevice({
     name: "retry-target",
-    hostname: "localhost",
-    platform: "linux",
-    architecture: "x64",
     status: "offline",
     providers: ["codex", "grok-bot"],
     bots: [{ id: BotId.make("research-id"), name: "Research" }],
     capabilities: [{ id: "task-deadlines", label: "Deadlines" }],
-    workspaces: [],
-    version,
-    lastSeenAt: now(),
   })
   const seed = ManagedRuntime.make(RelayStore.layer(join(directory, "cohall.db")))
   await seed.runPromise(
@@ -47,13 +33,8 @@ it("recovers an accepted task after a lost HTTP response and restart with its or
   )
   await seed.dispose()
 
-  const reservation = createServer()
-  reservation.listen(0, "127.0.0.1")
-  await once(reservation, "listening")
-  const address = reservation.address()
-  if (address === null || typeof address === "string") throw new Error("Missing test port")
-  await new Promise<void>((resolve) => reservation.close(() => resolve()))
-  const relayUrl = `http://127.0.0.1:${address.port}`
+  const relayPort = await availablePort()
+  const relayUrl = `http://127.0.0.1:${relayPort}`
   const start = () =>
     spawn("node", ["bin/cohall.js", "relay"], {
       cwd: process.cwd(),
@@ -62,7 +43,7 @@ it("recovers an accepted task after a lost HTTP response and restart with its or
         ...process.env,
         COHALL_DATA_DIR: directory,
         COHALL_TOKEN: token,
-        COHALL_RELAY_PORT: String(address.port),
+        COHALL_RELAY_PORT: String(relayPort),
         COHALL_RELAY_HOST: "127.0.0.1",
       },
     })

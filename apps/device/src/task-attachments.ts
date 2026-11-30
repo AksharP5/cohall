@@ -7,12 +7,45 @@ import {
   type TaskId,
 } from "@cohall/protocol"
 import { Effect, Schedule, Schema } from "effect"
-import { constants } from "node:fs"
+import { constants, type Stats } from "node:fs"
 import { lstat, mkdtemp, mkdir, open, readdir, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { basename, join } from "node:path"
 import type { DeviceConfiguration } from "./config.ts"
 import { readBoundedFile } from "./bounded-file.ts"
+
+const readAttachment = async (
+  path: string,
+  name: AttachmentName,
+  label: string,
+  original?: Stats,
+): Promise<InputAttachment> => {
+  const handle = await open(
+    path,
+    constants.O_RDONLY |
+      (process.platform === "win32" ? 0 : constants.O_NOFOLLOW | constants.O_NONBLOCK),
+  )
+  try {
+    const metadata = await handle.stat()
+    const source = original ?? (await lstat(path))
+    if (
+      !metadata.isFile() ||
+      !source.isFile() ||
+      metadata.dev !== source.dev ||
+      metadata.ino !== source.ino ||
+      metadata.size < 1 ||
+      metadata.size > maxAttachmentBytes
+    ) {
+      throw new Error(`${label} ${name} must be a regular file of 1 to ${maxAttachmentBytes} bytes`)
+    }
+    const data = await readBoundedFile(handle, metadata.size)
+    if (data.length !== metadata.size)
+      throw new Error(`${label} ${name} changed size while reading`)
+    return { name, data: data.toString("base64") }
+  } finally {
+    await handle.close()
+  }
+}
 
 export const readInputAttachments = async (
   paths: ReadonlyArray<string>,
@@ -25,40 +58,11 @@ export const readInputAttachments = async (
     paths.map(async (path) => {
       const name = Schema.decodeUnknownSync(AttachmentName)(basename(path))
       const key = name.normalize("NFC").toLocaleLowerCase("en-US")
-      if (names.has(key)) {
-        throw new Error(`Attachment name ${name} is repeated`)
-      }
+      if (names.has(key)) throw new Error(`Attachment name ${name} is repeated`)
       names.add(key)
       const source = await lstat(path)
-      if (!source.isFile()) {
-        throw new Error(`Attachment ${name} must be a regular file`)
-      }
-      const handle = await open(
-        path,
-        constants.O_RDONLY |
-          (process.platform === "win32" ? 0 : constants.O_NOFOLLOW | constants.O_NONBLOCK),
-      )
-      try {
-        const metadata = await handle.stat()
-        if (
-          !metadata.isFile() ||
-          metadata.dev !== source.dev ||
-          metadata.ino !== source.ino ||
-          metadata.size < 1 ||
-          metadata.size > maxAttachmentBytes
-        ) {
-          throw new Error(
-            `Attachment ${name} must be a regular file of 1 to ${maxAttachmentBytes} bytes`,
-          )
-        }
-        const data = await readBoundedFile(handle, maxAttachmentBytes)
-        if (data.length !== metadata.size) {
-          throw new Error(`Attachment ${name} changed size while reading`)
-        }
-        return { name, data: data.toString("base64") }
-      } finally {
-        await handle.close()
-      }
+      if (!source.isFile()) throw new Error(`Attachment ${name} must be a regular file`)
+      return readAttachment(path, name, "Attachment", source)
     }),
   )
 }
@@ -133,32 +137,7 @@ const collectOutputs = async (directory: string): Promise<ReadonlyArray<InputAtt
       throw new Error(`Output ${name} repeats another file name`)
     }
     names.add(key)
-    const handle = await open(
-      join(directory, name),
-      constants.O_RDONLY |
-        (process.platform === "win32" ? 0 : constants.O_NOFOLLOW | constants.O_NONBLOCK),
-    )
-    try {
-      const metadata = await handle.stat()
-      const pathMetadata = await lstat(join(directory, name))
-      if (
-        !metadata.isFile() ||
-        !pathMetadata.isFile() ||
-        metadata.dev !== pathMetadata.dev ||
-        metadata.ino !== pathMetadata.ino ||
-        metadata.size < 1 ||
-        metadata.size > maxAttachmentBytes
-      ) {
-        throw new Error(`Output ${name} must be a regular file of 1 to ${maxAttachmentBytes} bytes`)
-      }
-      const data = await readBoundedFile(handle, maxAttachmentBytes)
-      if (data.length !== metadata.size) {
-        throw new Error(`Output ${name} changed size while reading`)
-      }
-      files.push({ name, data: data.toString("base64") })
-    } finally {
-      await handle.close()
-    }
+    files.push(await readAttachment(join(directory, name), name, "Output"))
   }
   return files
 }

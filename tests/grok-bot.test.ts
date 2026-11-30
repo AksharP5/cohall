@@ -1,3 +1,4 @@
+import { availablePort, stop } from "./relay-fixture.ts"
 import { TaskResult } from "../apps/device/src/delegation.ts"
 import { StoredConfiguration } from "../apps/device/src/config.ts"
 import { RelayClient, exchangePairing } from "../packages/client/src/index.ts"
@@ -6,7 +7,6 @@ import { Effect, Schedule, Schema } from "effect"
 import { execFile, spawn, type ChildProcess } from "node:child_process"
 import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { createServer } from "node:http"
-import { createServer as createTcpServer } from "node:net"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { promisify } from "node:util"
@@ -19,26 +19,6 @@ const Prompt = Schema.Struct({
   clientNonce: TaskRunId,
   directAddressedAcceptance: Schema.Literal(true),
 })
-
-const stop = async (child: ChildProcess): Promise<void> => {
-  if (child.exitCode !== null || child.signalCode !== null) return
-  const exited = new Promise<void>((resolve) => child.once("exit", () => resolve()))
-  const timeout = setTimeout(() => child.kill("SIGKILL"), 2_000)
-  child.kill("SIGTERM")
-  await exited.finally(() => clearTimeout(timeout))
-}
-
-const availablePort = async (): Promise<number> => {
-  const server = createTcpServer()
-  await new Promise<void>((resolve, reject) => {
-    server.once("error", reject)
-    server.listen(0, "127.0.0.1", resolve)
-  })
-  const address = server.address()
-  await new Promise<void>((resolve) => server.close(() => resolve()))
-  if (address === null || typeof address === "string") throw new Error("Missing test port")
-  return address.port
-}
 
 it("routes native bot replies, child delegation, follow-ups, and clarification through the real CLI", async () => {
   const root = process.cwd()

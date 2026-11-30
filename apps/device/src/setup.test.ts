@@ -9,21 +9,16 @@ import { guidedSetupInput, joinRelay, type Prompter } from "./setup.ts"
 
 const directories: Array<string> = []
 const servers: Array<Server> = []
-const previousConfig = process.env.COHALL_CONFIG
 
 const temporary = async (): Promise<string> => {
   const directory = await realpath(await mkdtemp(join(tmpdir(), "cohall-setup-")))
   directories.push(directory)
-  process.env.COHALL_CONFIG = join(directory, "config.json")
+  vi.stubEnv("COHALL_CONFIG", join(directory, "config.json"))
   return directory
 }
 
 afterEach(async () => {
-  if (previousConfig === undefined) {
-    delete process.env.COHALL_CONFIG
-  } else {
-    process.env.COHALL_CONFIG = previousConfig
-  }
+  vi.unstubAllEnvs()
   await Promise.all(
     servers
       .splice(0)
@@ -64,6 +59,35 @@ describe("guided setup", () => {
       expect(readToken).not.toHaveBeenCalled()
     },
   )
+
+  it("uses only explicitly selected or interactively confirmed workspaces for a new worker", async () => {
+    const directory = await temporary()
+    const explicitRoot = join(directory, "project")
+    for (const clientOnly of [false, true]) {
+      for (const interactive of [false, true]) {
+        for (const explicit of [false, true]) {
+          const readToken = vi.fn(async () => "pairing-secret")
+          const setup = guidedSetupInput(
+            {
+              clientOnly,
+              relayUrl: "https://relay.example",
+              readToken,
+              workspaces: explicit ? [explicitRoot] : [],
+              ...(interactive ? { cwd: directory } : {}),
+            },
+            prompter({}),
+          )
+          if (!clientOnly && !interactive && !explicit) {
+            await expect(setup).rejects.toThrow("At least one --workspace is required")
+            expect(readToken).not.toHaveBeenCalled()
+          } else {
+            const expected = clientOnly ? [] : [explicit ? explicitRoot : directory]
+            await expect(setup).resolves.toMatchObject({ workspaces: expected })
+          }
+        }
+      }
+    }
+  })
 
   it("requires a relay address before collecting first-run credentials", async () => {
     const workspace = await temporary()
@@ -196,37 +220,42 @@ describe("guided setup", () => {
     })
   })
 
-  it("reuses credentials already issued by the selected relay", async () => {
+  it("reuses saved access exactly when it covers the requested roles on the selected relay", async () => {
     const workspace = await temporary()
-    await writeStoredConfiguration(
-      StoredConfiguration.make({
-        version: 1,
-        relayUrl: "https://relay.example",
-        deviceId: DeviceId.make("11111111-1111-4111-8111-111111111111"),
-        deviceName: "workstation",
-        workspaces: [workspace],
-        clientToken: "client-secret",
-        deviceToken: "device-secret",
-      }),
-    )
-    const input = await guidedSetupInput(
-      {
-        relayUrl: "https://relay.example",
-        clientOnly: false,
-        deviceName: "workstation",
-        workspaces: [workspace],
-        providers: "auto",
-        cwd: workspace,
-      },
-      {
-        answer: (_label, fallback) => Promise.resolve(fallback),
-        secret: () => Promise.reject(new Error("secret prompt should not run")),
-        close: () => undefined,
-      },
-    )
-
-    expect(input.reusedConfiguration).toBe(true)
-    expect(input.token).toBeUndefined()
+    const relayUrl = "https://relay.example"
+    for (const hasClient of [false, true]) {
+      for (const hasDevice of [false, true]) {
+        await writeStoredConfiguration(
+          StoredConfiguration.make({
+            version: 1,
+            relayUrl,
+            deviceId: DeviceId.make("11111111-1111-4111-8111-111111111111"),
+            deviceName: "workstation",
+            workspaces: [workspace],
+            ...(hasClient ? { clientToken: "client-secret" } : {}),
+            ...(hasDevice ? { deviceToken: "device-secret" } : {}),
+          }),
+        )
+        for (const clientOnly of [false, true]) {
+          for (const sameRelay of [false, true]) {
+            const options = {
+              relayUrl: sameRelay ? "https://RELAY.example:443/" : "https://other.example",
+              clientOnly,
+              workspaces: [workspace],
+            }
+            const secret = vi.fn<Prompter["secret"]>().mockResolvedValue("new-token")
+            const input = await guidedSetupInput(options, { ...prompter({}), secret })
+            const reusable = sameRelay && hasClient && (clientOnly || hasDevice)
+            expect(input.reusedConfiguration).toBe(reusable)
+            expect(input.token).toBe(reusable ? undefined : "new-token")
+            expect(secret).toHaveBeenCalledTimes(reusable ? 0 : 1)
+            await expect(
+              guidedSetupInput({ ...options, readToken: async () => "" }, prompter({})),
+            ).rejects.toThrow("A pairing token is required")
+          }
+        }
+      }
+    }
   })
 })
 

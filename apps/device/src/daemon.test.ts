@@ -19,6 +19,8 @@ import {
 import { Effect, ManagedRuntime, Schema } from "effect"
 import { RelayClient } from "@cohall/client"
 import * as Providers from "@cohall/providers"
+import { execFile } from "node:child_process"
+import { promisify } from "node:util"
 import { type AddressInfo } from "node:net"
 import Filesystem from "node:fs/promises"
 import { writeFile } from "node:fs/promises"
@@ -52,6 +54,33 @@ const startServer = async (): Promise<{
   const address = server.address() as AddressInfo
   return { server, relayUrl: `http://127.0.0.1:${address.port}` }
 }
+
+const sendConnected = (
+  socket: WebSocket,
+  features: Partial<
+    Pick<
+      Extract<SocketEvent, { _tag: "Connected" }>,
+      "serverVersion" | "taskAttachments" | "taskClarification"
+    >
+  > = {},
+) => {
+  socket.send(
+    JSON.stringify({ _tag: "Connected", serverVersion: "test", connectedAt: now(), ...features }),
+  )
+}
+
+const assignedTask = (prompt: string, turn: Pick<Task, "runId" | "inputAttachmentNames"> = {}) =>
+  Task.make({
+    id: makeTaskId(),
+    threadId: makeThreadId(),
+    targetDeviceId: DeviceId.make("11111111-1111-4111-8111-111111111111"),
+    prompt,
+    provider: "codex",
+    status: "assigned",
+    createdAt: now(),
+    updatedAt: now(),
+    ...turn,
+  })
 
 const run = (
   relayUrl: string,
@@ -99,9 +128,7 @@ describe("device relay connection", () => {
       socket.on("message", (raw) => {
         const event = Schema.decodeUnknownSync(SocketEvent)(JSON.parse(String(raw)))
         if (event._tag === "Authenticate") {
-          socket.send(
-            JSON.stringify({ _tag: "Connected", serverVersion: "test", connectedAt: now() }),
-          )
+          sendConnected(socket)
         }
         if (event._tag === "DeviceHello") hello.resolve(event)
       })
@@ -127,50 +154,16 @@ describe("device relay connection", () => {
     await running
   })
 
-  it("allows two-dot child names while rejecting parent directory escapes", async () => {
-    const directory = await Filesystem.mkdtemp(join(tmpdir(), "cohall-workspace-boundary-"))
-    const root = join(directory, "workspace")
-    const child = join(root, "..project")
-    const outside = join(directory, "outside")
-    try {
-      await Filesystem.mkdir(child, { recursive: true })
-      await Filesystem.mkdir(outside)
-      const canonicalRoot = await Filesystem.realpath(root)
-      const canonicalChild = await Filesystem.realpath(child)
-      const configuration = DeviceConfiguration.make({
-        relayUrl: "http://127.0.0.1:1",
-        token: "unused-test-token",
-        id: DeviceId.make("11111111-1111-4111-8111-111111111111"),
-        name: "worker",
-        workspaces: [canonicalRoot],
-      })
-      await expect(allowedWorkspace(configuration, root)).resolves.toBe(canonicalRoot)
-      await expect(allowedWorkspace(configuration, child)).resolves.toBe(canonicalChild)
-      for (const path of [root, child]) {
-        const authorized = await openAllowedWorkspace(configuration, path)
-        try {
-          await authorized.validate()
-        } finally {
-          await authorized.close()
-        }
-      }
-      await expect(allowedWorkspace(configuration, directory)).rejects.toThrow(
-        "outside this device's configured workspace roots",
-      )
-      await expect(allowedWorkspace(configuration, outside)).rejects.toThrow(
-        "outside this device's configured workspace roots",
-      )
-    } finally {
-      await Filesystem.rm(directory, { recursive: true, force: true })
-    }
-  })
-
-  it("rejects a relative workspace instead of resolving it from the worker's directory", async () => {
-    const root = await Filesystem.realpath(
-      await Filesystem.mkdtemp(join(tmpdir(), "cohall-workspace-relative-")),
+  it("runs a child in authorized workspaces including two-dot child names and rejects relative paths", async () => {
+    const directory = await Filesystem.realpath(
+      await Filesystem.mkdtemp(join(tmpdir(), "cohall-workspace-boundary-")),
     )
+    const root = join(directory, "workspace")
+    const outside = join(directory, "outside")
     const original = process.cwd()
     try {
+      await Filesystem.mkdir(root)
+      await Filesystem.mkdir(outside)
       process.chdir(root)
       const configuration = DeviceConfiguration.make({
         relayUrl: "http://127.0.0.1:1",
@@ -179,12 +172,46 @@ describe("device relay connection", () => {
         name: "worker",
         workspaces: [root],
       })
-      await expect(allowedWorkspace(configuration, ".")).rejects.toThrow(
-        "Workspace . must be an absolute path on this device",
-      )
+      for (const name of [
+        ".",
+        "..project",
+        "...draft",
+        "..two words",
+        "..café",
+        "nested/project",
+      ]) {
+        const child = join(root, name)
+        await Filesystem.mkdir(child, { recursive: true })
+        await writeFile(join(child, "marker"), name)
+        await expect(allowedWorkspace(configuration, name)).rejects.toThrow(
+          "must be an absolute path",
+        )
+        await expect(allowedWorkspace(configuration, child)).resolves.toBe(
+          await Filesystem.realpath(child),
+        )
+        const authorized = await openAllowedWorkspace(
+          configuration,
+          name === "." ? undefined : child,
+        )
+        try {
+          await authorized.validate()
+          const { stdout } = await promisify(execFile)(
+            process.execPath,
+            ["-e", 'process.stdout.write(require("node:fs").readFileSync("marker", "utf8"))'],
+            { cwd: authorized.cwd },
+          )
+          expect(stdout).toBe(name)
+        } finally {
+          await authorized.close()
+        }
+      }
+      for (const path of [directory, outside])
+        await expect(allowedWorkspace(configuration, path)).rejects.toThrow(
+          "outside this device's configured workspace roots",
+        )
     } finally {
       process.chdir(original)
-      await Filesystem.rm(root, { recursive: true, force: true })
+      await Filesystem.rm(directory, { recursive: true, force: true })
     }
   })
 
@@ -275,9 +302,7 @@ describe("device relay connection", () => {
           const event = Schema.decodeUnknownSync(SocketEvent)(JSON.parse(message.toString()))
           events.push(event)
           if (event._tag === "Authenticate") {
-            socket.send(
-              JSON.stringify({ _tag: "Connected", serverVersion: "test", connectedAt: now() }),
-            )
+            sendConnected(socket)
           }
           if (event._tag === "DeviceHello") {
             socket.send(JSON.stringify({ _tag: "TaskAssigned", task }))
@@ -370,22 +395,15 @@ describe("device relay connection", () => {
               .then(async () => {
                 const event = Schema.decodeUnknownSync(SocketEvent)(JSON.parse(message.toString()))
                 if (event._tag === "Authenticate") {
-                  socket.send(
-                    JSON.stringify({
-                      _tag: "Connected",
-                      serverVersion: "test",
-                      connectedAt: now(),
-                      taskClarification: true,
-                    }),
-                  )
+                  sendConnected(socket, { taskClarification: true })
                 }
                 if (event._tag === "DeviceHello") {
                   const { work: assigned } = await Effect.runPromise(store.assignTask(task.id))
                   socket.send(JSON.stringify({ _tag: "TaskAssigned", task: assigned }))
                 }
                 if (event._tag === "TaskAccepted") {
-                  accepted.push(event)
                   await Effect.runPromise(store.acceptTask(task.id, target.id, event.runId))
+                  accepted.push(event)
                 }
                 if (event._tag === "TaskInputRequested") {
                   await Effect.runPromise(
@@ -407,8 +425,7 @@ describe("device relay connection", () => {
           })
         })
         void run(relayUrl, provider === "grok-bot" ? "/fake/gateway.json" : undefined)
-        await vi.waitFor(() => expect(runner).toHaveBeenCalledOnce())
-        await processing
+        await vi.waitFor(() => expect(accepted).toHaveLength(1))
         const original = await Effect.runPromise(store.getTask(task.id))
         expect(original.status).toBe("running")
         expect(original.startedAt).toBeDefined()
@@ -419,7 +436,6 @@ describe("device relay connection", () => {
         await closed
         await Effect.runPromise(store.requeueTasksFor(target.id))
         await vi.waitFor(() => expect(accepted).toHaveLength(2), { timeout: 8_000 })
-        await processing
         const resumed = await Effect.runPromise(store.getTask(task.id))
         expect(resumed.status).toBe("running")
         expect(resumed.startedAt).toBe(original.startedAt)
@@ -507,14 +523,7 @@ describe("device relay connection", () => {
           .then(async () => {
             const event = Schema.decodeUnknownSync(SocketEvent)(JSON.parse(message.toString()))
             if (event._tag === "Authenticate") {
-              socket.send(
-                JSON.stringify({
-                  _tag: "Connected",
-                  serverVersion: "test",
-                  connectedAt: now(),
-                  taskClarification: true,
-                }),
-              )
+              sendConnected(socket, { taskClarification: true })
             }
             if (event._tag === "DeviceHello") {
               const current = await Effect.runPromise(store.getTask(task.id))
@@ -635,31 +644,14 @@ describe("device relay connection", () => {
       vi.spyOn(console, "error").mockImplementation((message) => {
         if (message === "Relay error: Cancellation processed") processed.resolve()
       })
-      const task = Task.make({
-        id: makeTaskId(),
-        threadId: makeThreadId(),
-        targetDeviceId: DeviceId.make("11111111-1111-4111-8111-111111111111"),
-        prompt: "Prepare files",
-        provider: "codex",
-        status: "assigned",
+      const task = assignedTask("Prepare files", {
         runId: TaskRunId.make(crypto.randomUUID()),
         inputAttachmentNames: [AttachmentName.make("input.txt")],
-        createdAt: now(),
-        updatedAt: now(),
       })
       server.once("connection", (socket) => {
         connected.resolve(socket)
         socket.once("close", () => disconnected.resolve())
-        socket.once("message", () =>
-          socket.send(
-            JSON.stringify({
-              _tag: "Connected",
-              serverVersion: "test",
-              connectedAt: now(),
-              taskAttachments: true,
-            }),
-          ),
-        )
+        socket.once("message", () => sendConnected(socket, { taskAttachments: true }))
         socket.on("message", (message) => {
           const event = Schema.decodeUnknownSync(SocketEvent)(JSON.parse(message.toString()))
           if (event._tag === "DeviceHello")
@@ -726,24 +718,10 @@ describe("device relay connection", () => {
       ),
     )
     const upgrade = vi.spyOn(Upgrades, "upgrade").mockRejectedValue(new Error("test upgrade"))
-    const task = Task.make({
-      id: makeTaskId(),
-      threadId: makeThreadId(),
-      targetDeviceId: DeviceId.make("11111111-1111-4111-8111-111111111111"),
-      prompt: "Active work",
-      provider: "codex",
-      status: "assigned",
-      runId: TaskRunId.make(crypto.randomUUID()),
-      createdAt: now(),
-      updatedAt: now(),
-    })
+    const task = assignedTask("Active work", { runId: TaskRunId.make(crypto.randomUUID()) })
     server.once("connection", (socket) => {
       socket.once("close", () => disconnected.resolve())
-      socket.once("message", () =>
-        socket.send(
-          JSON.stringify({ _tag: "Connected", serverVersion: "test", connectedAt: now() }),
-        ),
-      )
+      socket.once("message", () => sendConnected(socket))
       socket.on("message", (message) => {
         const event = Schema.decodeUnknownSync(SocketEvent)(JSON.parse(message.toString()))
         if (event._tag !== "DeviceHello") return
@@ -792,139 +770,139 @@ describe("device relay connection", () => {
     expect(upgrade).not.toHaveBeenCalled()
   })
 
-  it("replays each run's terminal event without restarting a cancelled turn", async () => {
-    const { server, relayUrl } = await startServer()
-    const old = Task.make({
-      id: makeTaskId(),
-      threadId: makeThreadId(),
-      targetDeviceId: DeviceId.make("11111111-1111-4111-8111-111111111111"),
-      prompt: "Old turn",
-      provider: "codex",
-      status: "assigned",
-      runId: TaskRunId.make(crypto.randomUUID()),
-      createdAt: now(),
-      updatedAt: now(),
-    })
-    const resumedRunId = TaskRunId.make(crypto.randomUUID())
-    const resumed = Task.make({
-      ...old,
-      runId: resumedRunId,
-      prompt: "Resumed turn",
-    })
-    const other = Task.make({
-      ...old,
-      id: makeTaskId(),
-      runId: TaskRunId.make(crypto.randomUUID()),
-      prompt: "Other task",
-    })
-    const first = Promise.withResolvers<Providers.RunResult>()
-    const provider = vi
-      .spyOn(Providers, "run")
-      .mockImplementation((options) =>
-        options.prompt.includes("Old turn")
-          ? Effect.promise(() => first.promise)
-          : Effect.succeed({ result: "Other done" }),
-      )
-    const events: Array<SocketEvent> = []
-    const connections: Array<Array<SocketEvent>> = []
-    const reconnected = Promise.withResolvers<WebSocket>()
-    server.on("connection", (socket) => {
-      const received: Array<SocketEvent> = []
-      connections.push(received)
-      const firstConnection = connections.length === 1
-      if (connections.length === 2) reconnected.resolve(socket)
-      const send = (event: SocketEvent) => socket.send(JSON.stringify(event))
-      socket.once("message", () =>
-        send({
-          _tag: "Connected",
-          serverVersion: "test",
-          connectedAt: now(),
-          taskClarification: true,
-        }),
-      )
-      socket.on("close", () => {
-        if (firstConnection) first.resolve({ result: "Old done" })
-      })
-      socket.on("message", (message) => {
-        const event = Schema.decodeUnknownSync(SocketEvent)(JSON.parse(message.toString()))
-        events.push(event)
-        received.push(event)
-        if (!firstConnection) return
-        if (event._tag === "DeviceHello") send({ _tag: "TaskAssigned", task: old })
-        if (event._tag === "TaskAccepted" && event.taskId === old.id && event.runId === old.runId) {
-          send({ _tag: "TaskAssigned", task: resumed })
-          send({ _tag: "CancelTask", taskId: old.id, runId: resumedRunId })
-        }
-        if (event._tag === "TaskCancelled" && event.runId === resumedRunId) {
-          socket.close()
-        }
-      })
-    })
-    void run(relayUrl)
-    await vi.waitFor(() =>
-      expect(events).toContainEqual({
-        _tag: "TaskCancelled",
-        taskId: old.id,
+  it.each(["finished", "cancelled"] as const)(
+    "replays only unsettled runs after acknowledging the %s turn",
+    async (settled) => {
+      const { server, relayUrl } = await startServer()
+      const old = assignedTask("Old turn", { runId: TaskRunId.make(crypto.randomUUID()) })
+      const resumedRunId = TaskRunId.make(crypto.randomUUID())
+      const resumed = Task.make({
+        ...old,
         runId: resumedRunId,
-      }),
-    )
-    await vi.waitFor(() => expect(provider).toHaveBeenCalledOnce())
-    await vi.waitFor(
-      () => {
-        expect(connections[1]).toContainEqual({
+        prompt: "Resumed turn",
+      })
+      const other = Task.make({
+        ...old,
+        id: makeTaskId(),
+        runId: TaskRunId.make(crypto.randomUUID()),
+        prompt: "Other task",
+      })
+      const first = Promise.withResolvers<Providers.RunResult>()
+      const provider = vi
+        .spyOn(Providers, "run")
+        .mockImplementation((options) =>
+          options.prompt.includes("Old turn")
+            ? Effect.promise(() => first.promise)
+            : Effect.succeed({ result: "Other done" }),
+        )
+      const events: Array<SocketEvent> = []
+      const connections: Array<Array<SocketEvent>> = []
+      const reconnected = Promise.withResolvers<WebSocket>()
+      server.on("connection", (socket) => {
+        const received: Array<SocketEvent> = []
+        connections.push(received)
+        const firstConnection = connections.length === 1
+        if (connections.length === 2) reconnected.resolve(socket)
+        const send = (event: SocketEvent) => socket.send(JSON.stringify(event))
+        socket.once("message", () =>
+          send({
+            _tag: "Connected",
+            serverVersion: "test",
+            connectedAt: now(),
+            taskClarification: true,
+          }),
+        )
+        socket.on("close", () => {
+          if (firstConnection) first.resolve({ result: "Old done" })
+        })
+        socket.on("message", (message) => {
+          const event = Schema.decodeUnknownSync(SocketEvent)(JSON.parse(message.toString()))
+          events.push(event)
+          received.push(event)
+          if (!firstConnection) return
+          if (event._tag === "DeviceHello") send({ _tag: "TaskAssigned", task: old })
+          if (
+            event._tag === "TaskAccepted" &&
+            event.taskId === old.id &&
+            event.runId === old.runId
+          ) {
+            send({ _tag: "TaskAssigned", task: resumed })
+            send({ _tag: "CancelTask", taskId: old.id, runId: resumedRunId })
+          }
+          if (event._tag === "TaskCancelled" && event.runId === resumedRunId) {
+            socket.close()
+          }
+        })
+      })
+      void run(relayUrl)
+      await vi.waitFor(() =>
+        expect(events).toContainEqual({
           _tag: "TaskCancelled",
           taskId: old.id,
           runId: resumedRunId,
-        })
-        expect(connections[1]).toContainEqual({
-          _tag: "TaskFinished",
-          taskId: old.id,
-          runId: old.runId,
-          result: "Old done",
-        })
-      },
-      { timeout: 8_000 },
-    )
-    const socket = await reconnected.promise
-    socket.send(JSON.stringify({ _tag: "TaskSettled", taskId: old.id, runId: old.runId }))
-    socket.send(JSON.stringify({ _tag: "TaskAssigned", task: resumed }))
-    socket.send(JSON.stringify({ _tag: "TaskAssigned", task: other }))
-    await vi.waitFor(() =>
-      expect(
-        events.some((event) => event._tag === "TaskFinished" && event.taskId === other.id),
-      ).toBe(true),
-    )
-    expect(provider).toHaveBeenCalledTimes(2)
-    expect(provider.mock.calls[1]?.[0].prompt).toContain("Other task")
-    socket.close()
-    await vi.waitFor(
-      () =>
-        expect(connections[2]).toContainEqual({
-          _tag: "TaskFinished",
-          taskId: other.id,
-          runId: other.runId,
-          result: "Other done",
         }),
-      { timeout: 8_000 },
-    )
-    expect(connections[2]?.filter((event) => "taskId" in event && event.taskId === old.id)).toEqual(
-      [{ _tag: "TaskCancelled", taskId: old.id, runId: resumedRunId }],
-    )
-    expect(provider).toHaveBeenCalledTimes(2)
-  })
+      )
+      await vi.waitFor(() => expect(provider).toHaveBeenCalledOnce())
+      await vi.waitFor(
+        () => {
+          expect(connections[1]).toContainEqual({
+            _tag: "TaskCancelled",
+            taskId: old.id,
+            runId: resumedRunId,
+          })
+          expect(connections[1]).toContainEqual({
+            _tag: "TaskFinished",
+            taskId: old.id,
+            runId: old.runId,
+            result: "Old done",
+          })
+        },
+        { timeout: 8_000 },
+      )
+      const socket = await reconnected.promise
+      socket.send(
+        JSON.stringify({
+          _tag: "TaskSettled",
+          taskId: old.id,
+          runId: settled === "finished" ? old.runId : resumedRunId,
+        }),
+      )
+      // Redelivery before settlement must never run a turn twice.
+      if (settled === "finished")
+        socket.send(JSON.stringify({ _tag: "TaskAssigned", task: resumed }))
+      socket.send(JSON.stringify({ _tag: "TaskAssigned", task: other }))
+      await vi.waitFor(() =>
+        expect(
+          events.some((event) => event._tag === "TaskFinished" && event.taskId === other.id),
+        ).toBe(true),
+      )
+      expect(provider).toHaveBeenCalledTimes(2)
+      expect(provider.mock.calls[1]?.[0].prompt).toContain("Other task")
+      socket.close()
+      await vi.waitFor(
+        () =>
+          expect(connections[2]).toContainEqual({
+            _tag: "TaskFinished",
+            taskId: other.id,
+            runId: other.runId,
+            result: "Other done",
+          }),
+        { timeout: 8_000 },
+      )
+      expect(
+        connections[2]?.filter((event) => "taskId" in event && event.taskId === old.id),
+      ).toEqual([
+        settled === "finished"
+          ? { _tag: "TaskCancelled", taskId: old.id, runId: resumedRunId }
+          : { _tag: "TaskFinished", taskId: old.id, runId: old.runId, result: "Old done" },
+      ])
+      expect(provider).toHaveBeenCalledTimes(2)
+    },
+  )
 
   it("replays the completed result and file after reconnecting", async () => {
     const { server, relayUrl } = await startServer()
-    const task = Task.make({
-      id: makeTaskId(),
-      threadId: makeThreadId(),
-      targetDeviceId: DeviceId.make("11111111-1111-4111-8111-111111111111"),
-      prompt: "Return a report file",
-      provider: "codex",
-      status: "assigned",
-      createdAt: now(),
-      updatedAt: now(),
-    })
+    const task = assignedTask("Return a report file")
     let disconnected = false
     let finishProvider: (() => void) | undefined
     vi.spyOn(Providers, "run").mockImplementation((options) =>
@@ -949,16 +927,7 @@ describe("device relay connection", () => {
     server.on("connection", (socket) => {
       connections += 1
       const first = connections === 1
-      socket.once("message", () =>
-        socket.send(
-          JSON.stringify({
-            _tag: "Connected",
-            serverVersion: "test",
-            connectedAt: now(),
-            taskAttachments: true,
-          }),
-        ),
-      )
+      socket.once("message", () => sendConnected(socket, { taskAttachments: true }))
       socket.on("close", () => {
         if (first) {
           disconnected = true
@@ -996,16 +965,7 @@ describe("device relay connection", () => {
 
   it("preserves the text result when maximum files exceed the socket budget", async () => {
     const { server, relayUrl } = await startServer()
-    const task = Task.make({
-      id: makeTaskId(),
-      threadId: makeThreadId(),
-      targetDeviceId: DeviceId.make("11111111-1111-4111-8111-111111111111"),
-      prompt: "Return files",
-      provider: "codex",
-      status: "assigned",
-      createdAt: now(),
-      updatedAt: now(),
-    })
+    const task = assignedTask("Return files")
     vi.spyOn(Providers, "run").mockImplementation((options) =>
       Effect.promise(async () => {
         const output = options.prompt.match(/^Output directory: (.+)$/m)?.[1]
@@ -1023,16 +983,7 @@ describe("device relay connection", () => {
       readonly bytes: number
     }> = []
     server.once("connection", (socket) => {
-      socket.once("message", () =>
-        socket.send(
-          JSON.stringify({
-            _tag: "Connected",
-            serverVersion: "test",
-            connectedAt: now(),
-            taskAttachments: true,
-          }),
-        ),
-      )
+      socket.once("message", () => sendConnected(socket, { taskAttachments: true }))
       socket.on("message", (message) => {
         const event = JSON.parse(message.toString()) as {
           readonly _tag: string
@@ -1058,38 +1009,30 @@ describe("device relay connection", () => {
     expect(finished[0]?.bytes).toBeLessThan(maxSocketPayloadBytes)
   })
 
-  it("keeps the answer and session when the provider leaves too many output files", async () => {
+  it.each([
+    ["too many files", "A task can return at most 2 files"],
+    ["empty file", "must be a regular file of 1 to"],
+    ["directory", "must be a regular file"],
+  ] as const)("keeps the answer and session when outputs include %s", async (problem, reason) => {
     const { server, relayUrl } = await startServer()
-    const task = Task.make({
-      id: makeTaskId(),
-      threadId: makeThreadId(),
-      targetDeviceId: DeviceId.make("11111111-1111-4111-8111-111111111111"),
-      prompt: "Return files",
-      provider: "codex",
-      status: "assigned",
-      createdAt: now(),
-      updatedAt: now(),
-    })
+    const task = assignedTask("Return files")
     vi.spyOn(Providers, "run").mockImplementation((options) =>
       Effect.promise(async () => {
         const output = options.prompt.match(/^Output directory: (.+)$/m)?.[1]
         if (output === undefined) throw new Error("Missing output directory")
-        for (const name of ["a.txt", "b.txt", "c.txt"]) await writeFile(join(output, name), name)
+        if (problem === "too many files") {
+          for (const name of ["a.txt", "b.txt", "c.txt"]) await writeFile(join(output, name), name)
+        } else if (problem === "empty file") {
+          await writeFile(join(output, "empty.txt"), "")
+        } else {
+          await Filesystem.mkdir(join(output, "reports"))
+        }
         return { result: "Done", sessionId: "provider-session" }
       }),
     )
     const terminal: Array<Record<string, unknown>> = []
     server.once("connection", (socket) => {
-      socket.once("message", () =>
-        socket.send(
-          JSON.stringify({
-            _tag: "Connected",
-            serverVersion: "test",
-            connectedAt: now(),
-            taskAttachments: true,
-          }),
-        ),
-      )
+      socket.once("message", () => sendConnected(socket, { taskAttachments: true }))
       socket.on("message", (message) => {
         const event = JSON.parse(message.toString()) as Record<string, unknown>
         if (event._tag === "DeviceHello")
@@ -1101,23 +1044,16 @@ describe("device relay connection", () => {
     await vi.waitFor(() => expect(terminal).toHaveLength(1), { timeout: 8_000 })
     expect(terminal[0]).toMatchObject({
       _tag: "TaskFinished",
-      result: "Done\n\n[Output files omitted: A task can return at most 2 files]",
+      result: expect.stringContaining("Done\n\n[Output files omitted:"),
       providerSessionId: "provider-session",
     })
+    expect(terminal[0]?.result).toContain(reason)
+    expect(terminal[0]?.attachments).toBeUndefined()
   })
 
   it("does not invite file output when an older relay omits attachment support", async () => {
     const { server, relayUrl } = await startServer()
-    const task = Task.make({
-      id: makeTaskId(),
-      threadId: makeThreadId(),
-      targetDeviceId: DeviceId.make("11111111-1111-4111-8111-111111111111"),
-      prompt: "Answer",
-      provider: "codex",
-      status: "assigned",
-      createdAt: now(),
-      updatedAt: now(),
-    })
+    const task = assignedTask("Answer")
     let prompt = ""
     vi.spyOn(Providers, "run").mockImplementation((options) =>
       Effect.sync(() => {
@@ -1127,11 +1063,7 @@ describe("device relay connection", () => {
     )
     const finished: Array<{ readonly result?: string; readonly attachments?: unknown }> = []
     server.once("connection", (socket) => {
-      socket.once("message", () =>
-        socket.send(
-          JSON.stringify({ _tag: "Connected", serverVersion: "old", connectedAt: now() }),
-        ),
-      )
+      socket.once("message", () => sendConnected(socket, { serverVersion: "old" }))
       socket.on("message", (message) => {
         const event = JSON.parse(message.toString()) as {
           readonly _tag: string
@@ -1162,15 +1094,7 @@ describe("device relay connection", () => {
     )
     const events: Array<{ _tag: string; device?: { bots: unknown }; bots?: unknown }> = []
     server.once("connection", (socket) => {
-      socket.once("message", () =>
-        socket.send(
-          JSON.stringify({
-            _tag: "Connected",
-            serverVersion: "test",
-            connectedAt: now(),
-          }),
-        ),
-      )
+      socket.once("message", () => sendConnected(socket))
       socket.on("message", (message) => {
         events.push(JSON.parse(message.toString()))
       })
@@ -1189,11 +1113,7 @@ describe("device relay connection", () => {
     vi.spyOn(Grok, "discoverGrokBots").mockRejectedValue(new Error("Cannot read gateway"))
     const events: Array<{ _tag: string; bots?: unknown; botsUnavailable?: unknown }> = []
     server.once("connection", (socket) => {
-      socket.once("message", () =>
-        socket.send(
-          JSON.stringify({ _tag: "Connected", serverVersion: "test", connectedAt: now() }),
-        ),
-      )
+      socket.once("message", () => sendConnected(socket))
       socket.on("message", (message) => {
         events.push(JSON.parse(message.toString()))
       })
@@ -1249,11 +1169,7 @@ describe("device relay connection", () => {
       makeTask("cli-two"),
     ]
     server.once("connection", (socket) => {
-      socket.once("message", () =>
-        socket.send(
-          JSON.stringify({ _tag: "Connected", serverVersion: "test", connectedAt: now() }),
-        ),
-      )
+      socket.once("message", () => sendConnected(socket))
       socket.on("message", (message) => {
         const event = JSON.parse(message.toString()) as {
           _tag: string
@@ -1328,10 +1244,7 @@ describe("device relay connection", () => {
         const event = Schema.decodeUnknownSync(SocketEvent)(JSON.parse(message.toString()))
         const assign = (operation: DeviceOperation) =>
           socket.send(JSON.stringify({ _tag: "OperationAssigned", operation }))
-        if (event._tag === "Authenticate")
-          socket.send(
-            JSON.stringify({ _tag: "Connected", serverVersion: "test", connectedAt: now() }),
-          )
+        if (event._tag === "Authenticate") sendConnected(socket)
         if (event._tag === "DeviceHello") assign(active)
         if (event._tag !== "OperationAccepted" || event.operationId !== active.id) return
         assign(abandoned)
@@ -1348,61 +1261,60 @@ describe("device relay connection", () => {
     expect(upgrade).toHaveBeenLastCalledWith(expect.objectContaining({ target: "1.0.2" }))
   })
 
-  it("accepts a reconnect burst of distinct bots without closing the connection", async () => {
-    const { server, relayUrl } = await startServer()
-    const bots = Array.from({ length: 12 }, (_, index) => ({
-      id: BotId.make(`bot-${index}`),
-      name: `Bot ${index}`,
-    }))
-    vi.spyOn(Grok, "discoverGrokBots").mockResolvedValue(bots)
-    vi.spyOn(Grok, "runGrokBot").mockResolvedValue({ result: "ready" })
-    const finished: Array<string> = []
-    let disconnected = false
-    server.once("connection", (socket) => {
-      socket.once("close", () => {
-        disconnected = true
-      })
-      socket.once("message", () =>
-        socket.send(
-          JSON.stringify({
-            _tag: "Connected",
-            serverVersion: "test",
-            connectedAt: now(),
-          }),
-        ),
-      )
-      socket.on("message", (message) => {
-        const event = JSON.parse(message.toString()) as { _tag: string; taskId?: string }
-        if (event._tag === "TaskFinished" && event.taskId !== undefined) {
-          finished.push(event.taskId)
-        }
-        if (event._tag !== "DeviceHello") {
-          return
-        }
-        for (const bot of bots) {
-          socket.send(
-            JSON.stringify({
-              _tag: "TaskAssigned",
-              task: Task.make({
-                id: makeTaskId(),
-                threadId: makeThreadId(),
-                targetDeviceId: DeviceId.make("11111111-1111-4111-8111-111111111111"),
-                prompt: "hello",
-                provider: "grok-bot",
-                botId: bot.id,
-                status: "assigned",
-                createdAt: now(),
-                updatedAt: now(),
+  it.each([1, 8, 12])(
+    "finishes each of %i ordinary Bot assignments exactly once without disconnecting",
+    async (count) => {
+      const { server, relayUrl } = await startServer()
+      const bots = Array.from({ length: count }, (_, index) => ({
+        id: BotId.make(`bot-${index}`),
+        name: `Bot ${index}`,
+      }))
+      vi.spyOn(Grok, "discoverGrokBots").mockResolvedValue(bots)
+      vi.spyOn(Grok, "runGrokBot").mockResolvedValue({ result: "ready" })
+      const finished: Array<string> = []
+      const assigned: Array<string> = []
+      let disconnected = false
+      server.once("connection", (socket) => {
+        socket.once("close", () => {
+          disconnected = true
+        })
+        socket.once("message", () => sendConnected(socket))
+        socket.on("message", (message) => {
+          const event = JSON.parse(message.toString()) as { _tag: string; taskId?: string }
+          if (event._tag === "TaskFinished" && event.taskId !== undefined) {
+            finished.push(event.taskId)
+          }
+          if (event._tag !== "DeviceHello") {
+            return
+          }
+          for (const bot of bots) {
+            const id = makeTaskId()
+            assigned.push(id)
+            socket.send(
+              JSON.stringify({
+                _tag: "TaskAssigned",
+                task: Task.make({
+                  id,
+                  threadId: makeThreadId(),
+                  targetDeviceId: DeviceId.make("11111111-1111-4111-8111-111111111111"),
+                  prompt: "hello",
+                  provider: "grok-bot",
+                  botId: bot.id,
+                  status: "assigned",
+                  createdAt: now(),
+                  updatedAt: now(),
+                }),
               }),
-            }),
-          )
-        }
+            )
+          }
+        })
       })
-    })
-    void run(relayUrl, "/fake/gateway.json")
-    await vi.waitFor(() => expect(finished).toHaveLength(bots.length))
-    expect(disconnected).toBe(false)
-  })
+      void run(relayUrl, "/fake/gateway.json")
+      await vi.waitFor(() => expect(finished).toHaveLength(bots.length))
+      expect(finished.toSorted()).toEqual(assigned.toSorted())
+      expect(disconnected).toBe(false)
+    },
+  )
 
   it("rejects relay frames larger than the shared socket budget", async () => {
     const { server, relayUrl } = await startServer()

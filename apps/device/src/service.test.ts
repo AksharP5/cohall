@@ -13,6 +13,7 @@ import { execFile, type ExecFileException } from "node:child_process"
 import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import { promisify } from "node:util"
+import { FastCheck as fc } from "effect/testing"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { deviceServicePlan, installDeviceService, restartDeviceService } from "./service.ts"
 import { serviceCandidates, type CommandRunner } from "./upgrade.ts"
@@ -48,10 +49,36 @@ describe("device service plans", () => {
     },
   )
 
-  it.skipIf(process.platform !== "win32")(
-    "installs a Windows task with the selected runtime, configuration, and battery operation",
-    async () => {
+  it("ignores relative XDG data directories in Linux service definitions", () => {
+    const plan = () =>
+      deviceServicePlan({
+        platform: "linux",
+        entrypoint: "/usr/bin/cohall",
+        home: "/home/user",
+        nodeExecutable: "/usr/bin/node",
+        configPath: "/home/user/.config/cohall/config.json",
+      })
+    const fallback = plan()
+    fc.assert(
+      fc.property(fc.stringMatching(/^[a-z][a-z0-9/.-]{0,40}$/), (directory) => {
+        vi.stubEnv("XDG_DATA_HOME", directory)
+        expect(plan()).toEqual(fallback)
+      }),
+    )
+  })
+
+  it.skipIf(process.platform !== "win32").each([false, true])(
+    "installs a Windows task with the selected runtime, configuration and battery operation (custom pnpm: %s)",
+    async (customPnpm) => {
       const directory = await mkdtemp(join(tmpdir(), "cohall Windows ' & 100%-"))
+      for (const variable of [
+        "PNPM_HOME",
+        "COHALL_PNPM_EXECUTABLE",
+        "COHALL_PNPM_STORE_DIR",
+        "COHALL_PNPM_GLOBAL_DIR",
+        "COHALL_PNPM_GLOBAL_BIN_DIR",
+      ])
+        vi.stubEnv(variable, undefined)
       const entrypoint = join(directory, "cohall.cjs")
       const config = join(directory, "chosen config.json")
       const pnpmHome = join(directory, "custom tools")
@@ -108,16 +135,20 @@ Invoke-Expression $Inspection
             entrypoint,
             "-Config",
             config,
-            "-PnpmHome",
-            pnpmHome,
-            "-PnpmExecutable",
-            pnpmExecutable,
-            "-PnpmStoreDir",
-            pnpmStoreDir,
-            "-PnpmGlobalDir",
-            pnpmGlobalDir,
-            "-PnpmGlobalBinDir",
-            pnpmGlobalBinDir,
+            ...(customPnpm
+              ? [
+                  "-PnpmHome",
+                  pnpmHome,
+                  "-PnpmExecutable",
+                  pnpmExecutable,
+                  "-PnpmStoreDir",
+                  pnpmStoreDir,
+                  "-PnpmGlobalDir",
+                  pnpmGlobalDir,
+                  "-PnpmGlobalBinDir",
+                  pnpmGlobalBinDir,
+                ]
+              : []),
             "-Inspection",
             inspection.inspect.arguments.at(-1) ?? "",
             "-SettingsFile",
@@ -167,14 +198,21 @@ Invoke-Expression $Inspection
           config,
           args: ["device"],
           node: process.execPath,
-          pnpmHome,
-          pnpmExecutable,
-          pnpmStoreDir,
-          pnpmGlobalDir,
-          pnpmGlobalBinDir,
-          path: expect.stringContaining(`${join(pnpmHome, "bin")};${pnpmHome};`),
+          ...(customPnpm && {
+            pnpmHome,
+            pnpmExecutable,
+            pnpmStoreDir,
+            pnpmGlobalDir,
+            pnpmGlobalBinDir,
+          }),
+          path: expect.stringContaining(dirname(process.execPath) + ";"),
         })
-        expect(JSON.parse(executed.stdout).path).toContain(`${pnpmGlobalBinDir};`)
+        if (customPnpm) {
+          expect(JSON.parse(executed.stdout).path).toContain(`${pnpmGlobalBinDir};`)
+          expect(JSON.parse(executed.stdout).path).toContain(
+            `${join(pnpmHome, "bin")};${pnpmHome};`,
+          )
+        }
       } finally {
         await rm(directory, { recursive: true, force: true })
       }
@@ -204,13 +242,16 @@ Invoke-Expression $Inspection
         await writeFile(entrypoint, "#!/usr/bin/env node\n")
         await mkdir(join(directory, "bin"), { recursive: true })
         await symlink(entrypoint, join(directory, "bin", "cohall"), "file")
-        const result = await installDeviceService({
-          platform,
-          entrypoint,
-          home: directory,
-          uid: 501,
-          runner: { run: () => Promise.resolve({ exitCode: 0, stdout: "", stderr: "" }) },
-        })
+        const install = () =>
+          installDeviceService({
+            platform,
+            entrypoint,
+            home: directory,
+            uid: 501,
+            runner: { run: () => Promise.resolve({ exitCode: 0, stdout: "", stderr: "" }) },
+          })
+        const [result, ...others] = await Promise.all([install(), install(), install()])
+        expect(others).toEqual([result, result])
         const content = await readFile(result.installed, "utf8")
         expect.soft(content).toContain("COHALL_CONFIG")
         expect.soft(content).toContain(config)
@@ -478,83 +519,42 @@ Invoke-Expression $Inspection
     ).toThrow("supports Linux and macOS")
   })
 
-  it("restarts an active Linux device service", async () => {
-    const invocations: Array<string> = []
-    const runner: CommandRunner = {
-      run: (command, arguments_) => {
-        invocations.push([command, ...arguments_].join(" "))
-        return Promise.resolve({ exitCode: 0, stdout: "", stderr: "" })
-      },
-    }
-
-    await expect(restartDeviceService({ platform: "linux", runner })).resolves.toEqual({
-      running: true,
-      restarted: true,
-      service: "cohall-device.service",
-    })
-    expect(invocations).toEqual([
-      "systemctl --user is-active --quiet cohall-device.service",
-      "systemctl --user restart cohall-device.service",
-    ])
-  })
-
-  it("does not start a stopped device service while changing relays", async () => {
-    const runner: CommandRunner = {
-      run: () => Promise.resolve({ exitCode: 3, stdout: "", stderr: "" }),
-    }
-
-    await expect(restartDeviceService({ platform: "linux", runner })).resolves.toEqual({
-      running: false,
-      restarted: false,
-    })
-  })
-
-  it.each(["running", "waiting"])(
-    "restarts a macOS worker only when its state is running (%s)",
-    async (state) => {
-      const commands: Array<ReadonlyArray<string>> = []
-      const runner: CommandRunner = {
-        run: async (_command, arguments_) => {
-          commands.push(arguments_)
-          return { exitCode: 0, stdout: `state = ${state}`, stderr: "" }
-        },
-      }
-      const result = await restartDeviceService({ platform: "darwin", uid: 501, runner })
-      expect(result.running).toBe(state === "running")
-      expect(result.restarted).toBe(state === "running")
-      expect(commands).toEqual(
-        state === "running"
-          ? [
-              ["print", "gui/501/com.cohall.device"],
-              ["kickstart", "-k", "gui/501/com.cohall.device"],
-            ]
-          : [["print", "gui/501/com.cohall.device"]],
-      )
-    },
-  )
-
-  it.each(["Ready", "Disabled", "missing"])(
-    "does not start a Windows task that is %s while changing relays",
-    async (state) => {
-      const commands: Array<string> = []
-      const runner: CommandRunner = {
-        run: async (command, arguments_) => {
-          commands.push([command, ...arguments_].join(" "))
-          return {
-            exitCode: command === "powershell.exe" || state === "missing" ? 1 : 0,
-            stdout: `Status: ${state}`,
-            stderr: "",
+  for (const platform of ["linux", "darwin", "win32"] as const) {
+    it(`only restarts an active ${platform} worker when the relay changes`, async () => {
+      for (const active of [false, true]) {
+        for (const probeFailed of [false, true]) {
+          const commands: string[][] = []
+          const runner: CommandRunner = {
+            run: async (command, args) => {
+              commands.push([command, ...args])
+              const success =
+                commands.length > 1 || (!probeFailed && (platform === "darwin" || active))
+              return {
+                exitCode: success ? 0 : 3,
+                stdout: `state = ${active ? "running" : "waiting"}`,
+                stderr: "",
+              }
+            },
           }
-        },
+          const result = await restartDeviceService({ platform, uid: 501, runner })
+          const expected = active && !probeFailed
+          expect(result).toMatchObject({ running: expected, restarted: expected })
+          const restarts = {
+            linux: [["systemctl", "--user", "restart", "cohall-device.service"]],
+            darwin: [["launchctl", "kickstart", "-k", "gui/501/com.cohall.device"]],
+            win32: [
+              ["schtasks.exe", "/End", "/TN", "Cohall Device"],
+              ["schtasks.exe", "/Run", "/TN", "Cohall Device"],
+            ],
+          }
+          expect(commands.slice(1)).toEqual(expected ? restarts[platform] : [])
+          expect(commands[0]?.[0]).toBe(
+            { linux: "systemctl", darwin: "launchctl", win32: "powershell.exe" }[platform],
+          )
+        }
       }
-
-      await expect(restartDeviceService({ platform: "win32", runner })).resolves.toEqual({
-        running: false,
-        restarted: false,
-      })
-      expect(commands).toHaveLength(1)
-    },
-  )
+    })
+  }
 
   it("restarts a running Windows task even if it stops before the end command", async () => {
     const commands: Array<ReadonlyArray<string>> = []
@@ -642,11 +642,13 @@ Invoke-Expression $Check
       try {
         await writeFile(executable, "#!/bin/sh\nexit 0\n")
         await chmod(executable, 0o755)
-        await chmod(directory, 0o777)
         process.env.PATH = directory
-        await expect(restartDeviceService({ platform: "linux" })).rejects.toThrow(
-          "group- or world-writable",
-        )
+        for (const additionalWrite of [0o020, 0o002, 0o022]) {
+          await chmod(directory, 0o755 | additionalWrite)
+          await expect(restartDeviceService({ platform: "linux" })).rejects.toThrow(
+            "group- or world-writable",
+          )
+        }
       } finally {
         process.env.PATH = previousPath
         await rm(directory, { recursive: true, force: true })

@@ -4,6 +4,7 @@ import { createHash, randomUUID } from "node:crypto"
 import { chmod, link, mkdir, open, readdir, unlink } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import { platform } from "node:os"
+import { readBoundedFile } from "./bounded-file.ts"
 import { configurationPath } from "./config.ts"
 
 const replyLifetimeMs = 6 * 60 * 60 * 1_000
@@ -71,20 +72,21 @@ const readJson = async (path: string, limit: number): Promise<unknown | undefine
   })
   if (file === undefined) return undefined
   try {
-    const buffer = Buffer.alloc(limit + 1)
-    let size = 0
-    while (size < buffer.length) {
-      const { bytesRead } = await file.read(buffer, size, buffer.length - size, size)
-      if (bytesRead === 0) break
-      size += bytesRead
-    }
-    if (size > limit) throw new Error("Bot reply record exceeds its size limit")
-    return JSON.parse(buffer.subarray(0, size).toString("utf8"))
+    const buffer = await readBoundedFile(file, limit)
+    if (buffer.length > limit) throw new Error("Bot reply record exceeds its size limit")
+    return JSON.parse(buffer.toString("utf8"))
   } catch {
     throw new Error("Invalid local bot reply record")
   } finally {
     await file.close()
   }
+}
+
+const retainedDelivery = async (path: string) => {
+  const decoded = Schema.decodeUnknownOption(Delivered)(await readJson(path, 4096))
+  if (decoded._tag === "Some" && Date.now() - decoded.value.settledAt < replyLifetimeMs)
+    return decoded.value
+  return undefined
 }
 
 const pendingReply = async (taskId: TaskId, runId?: TaskRunId) => {
@@ -199,10 +201,9 @@ export const writeBotReply = async (
   }
   const pending = await pendingReply(taskId, runId)
   if (pending === undefined) {
-    const value = await readJson(paths(taskId, runId).delivered, 4096)
-    const delivered = value === undefined ? undefined : Schema.decodeUnknownOption(Delivered)(value)
-    if (delivered?._tag === "Some" && delivered.value.taskId === taskId) {
-      if (delivered.value.digest === replyDigest(decoded.success)) return
+    const delivered = await retainedDelivery(paths(taskId, runId).delivered)
+    if (delivered?.taskId === taskId) {
+      if (delivered.digest === replyDigest(decoded.success)) return
       throw new Error("This task already finished with a different reply")
     }
     throw new Error("No pending bot reply for this task")
@@ -236,11 +237,7 @@ export const cleanupBotReply = async (taskId: TaskId, runId?: TaskRunId): Promis
   const names = await readdir(files.directory).catch(() => [])
   for (const name of names.filter((entry) => entry.endsWith(".delivered.json"))) {
     const path = join(files.directory, name)
-    const delivered = Schema.decodeUnknownOption(Delivered)(
-      await readJson(path, 4096).catch(() => undefined),
-    )
-    if (delivered._tag === "Some" && Date.now() - delivered.value.settledAt < replyLifetimeMs)
-      continue
+    if (await retainedDelivery(path).catch(() => undefined)) continue
     await unlink(path).catch(() => undefined)
   }
 }

@@ -1,17 +1,11 @@
+import { testDevice } from "../apps/relay/src/test-fixtures.ts"
+import { availablePort, startRelay, stop } from "./relay-fixture.ts"
 import { RelayClient } from "../packages/client/src/index.ts"
-import {
-  Device,
-  SocketEvent,
-  TaskRunId,
-  makeDeviceId,
-  now,
-} from "../packages/protocol/src/index.ts"
+import { Device, SocketEvent, TaskRunId, makeDeviceId } from "../packages/protocol/src/index.ts"
 import { RelayStore } from "../apps/relay/src/store.ts"
 import { Effect, ManagedRuntime, Schema } from "effect"
-import { spawn } from "node:child_process"
 import { once } from "node:events"
 import { mkdtemp, rm } from "node:fs/promises"
-import { createServer } from "node:net"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { expect, it, vi } from "vitest"
@@ -20,23 +14,13 @@ import { WebSocket } from "ws"
 it("settles replayed terminal replies after history pruning while retaining device and run guards", async () => {
   const directory = await mkdtemp(join(tmpdir(), "cohall-terminal-replay-"))
   const runtime = ManagedRuntime.make(RelayStore.layer(join(directory, "cohall.db"), 1))
-  const reservation = createServer()
-  let relay: ReturnType<typeof spawn> | undefined
+  let relay: ReturnType<typeof startRelay> | undefined
   let socket: WebSocket | undefined
   try {
     const store = await runtime.runPromise(RelayStore.Service)
-    const device = Device.make({
-      id: makeDeviceId(),
+    const device = testDevice({
       name: "replay-worker",
-      hostname: "localhost",
-      platform: "linux",
-      architecture: "x64",
-      status: "online",
-      providers: ["codex"],
-      capabilities: [],
-      workspaces: [],
       version: "0.9.0",
-      lastSeenAt: now(),
     })
     await Effect.runPromise(store.upsertDevice(device))
     const completeTask = async () => {
@@ -77,24 +61,10 @@ it("settles replayed terminal replies after history pruning while retaining devi
     )
     await runtime.dispose()
 
-    reservation.listen(0, "127.0.0.1")
-    await once(reservation, "listening")
-    const address = reservation.address()
-    if (address === null || typeof address === "string") throw new Error("Expected test port")
-    await new Promise<void>((resolve) => reservation.close(() => resolve()))
+    const relayPort = await availablePort()
     const token = "terminal-replay-owned-test-token".padEnd(64, "0")
-    const baseUrl = `http://127.0.0.1:${address.port}`
-    relay = spawn(process.execPath, ["apps/relay/src/main.ts"], {
-      cwd: process.cwd(),
-      env: {
-        ...process.env,
-        COHALL_RELAY_HOST: "127.0.0.1",
-        COHALL_RELAY_PORT: String(address.port),
-        COHALL_DATA_DIR: directory,
-        COHALL_TOKEN: token,
-      },
-      stdio: "ignore",
-    })
+    const baseUrl = `http://127.0.0.1:${relayPort}`
+    relay = startRelay(directory, relayPort, token)
     await vi.waitFor(async () => expect((await fetch(`${baseUrl}/api/health`)).ok).toBe(true), {
       timeout: 10_000,
     })
@@ -115,18 +85,17 @@ it("settles replayed terminal replies after history pruning while retaining devi
     })
 
     // These replies stayed pending on the worker when their original settlement was lost.
+    const turn = { taskId: prunedTask.id, ...(prunedTask.runId && { runId: prunedTask.runId }) }
     send({
       _tag: "TaskFinished",
-      taskId: prunedTask.id,
-      runId: prunedTask.runId,
+      ...turn,
       result: "Done",
     })
     send({ _tag: "OperationFinished", operationId: prunedOperation.id, result: "Updated" })
     await vi.waitFor(() => {
       expect(events).toContainEqual({
         _tag: "TaskSettled",
-        taskId: prunedTask.id,
-        runId: prunedTask.runId,
+        ...turn,
       })
       expect(events).toContainEqual({
         _tag: "OperationSettled",
@@ -139,7 +108,7 @@ it("settles replayed terminal replies after history pruning while retaining devi
     })
 
     send({ _tag: "TaskFinished", taskId: otherTask.id, result: "Wrong worker" })
-    send({ _tag: "TaskAccepted", taskId: prunedTask.id, runId: prunedTask.runId })
+    send({ _tag: "TaskAccepted", ...turn })
     await vi.waitFor(() => {
       expect(events.filter((event) => event._tag === "Error")).toHaveLength(2)
     })
@@ -165,12 +134,7 @@ it("settles replayed terminal replies after history pruning while retaining devi
     expect(unchanged.result).toBeUndefined()
   } finally {
     socket?.terminate()
-    if (relay !== undefined && relay.exitCode === null) {
-      const exited = once(relay, "exit")
-      relay.kill("SIGKILL")
-      await exited
-    }
-    reservation.close()
+    await stop(relay)
     await runtime.dispose()
     await rm(directory, { recursive: true, force: true })
   }

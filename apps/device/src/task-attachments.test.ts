@@ -1,5 +1,6 @@
 import { AttachmentName, maxAttachmentBytes, makeTaskId, makeDeviceId } from "@cohall/protocol"
 import { Effect } from "effect"
+import { FastCheck } from "effect/testing"
 import { execFileSync } from "node:child_process"
 import { constants } from "node:fs"
 import Filesystem from "node:fs/promises"
@@ -35,10 +36,18 @@ it("reads explicit local files within the size bound", async () => {
   const directory = await mkdtemp(join(tmpdir(), "cohall-input-file-"))
   try {
     const path = join(directory, "screen.png")
-    await writeFile(path, "image")
-    expect(await readInputAttachments([path])).toEqual([
-      { name: "screen.png", data: Buffer.from("image").toString("base64") },
-    ])
+    await FastCheck.assert(
+      FastCheck.asyncProperty(
+        FastCheck.uint8Array({ minLength: 1, maxLength: 1024 }),
+        async (bytes) => {
+          await writeFile(path, bytes)
+          expect(await readInputAttachments([path])).toEqual([
+            { name: "screen.png", data: Buffer.from(bytes).toString("base64") },
+          ])
+        },
+      ),
+      { seed: 117, numRuns: 40, examples: [[Buffer.alloc(maxAttachmentBytes, 255)]] },
+    )
     await expect(readInputAttachments([path, path])).rejects.toThrow("repeated")
     await writeFile(path, Buffer.alloc(maxAttachmentBytes + 1))
     await expect(readInputAttachments([path])).rejects.toThrow("regular file")
@@ -163,40 +172,43 @@ it.skipIf(process.platform === "win32").each(["input", "output"] as const)(
   },
 )
 
-it("waits out a relay restart while downloading input files, but not a rejected request", async () => {
-  const requests: Array<string> = []
-  const server = createServer((request, response) => {
-    requests.push(request.url ?? "")
-    if (request.url?.includes("missing.txt")) return void response.writeHead(404).end()
-    response.writeHead(requests.length === 1 ? 503 : 200).end("notes")
-  })
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve))
-  const configuration = DeviceConfiguration.make({
-    relayUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
-    token: "device-token",
-    id: makeDeviceId(),
-    name: "worker",
-    workspaces: [process.cwd()],
-  })
-  const stage = (name: string) =>
-    Effect.runPromise(
-      Effect.scoped(
-        prepareTaskFiles(configuration, makeTaskId(), [AttachmentName.make(name)]).pipe(
-          Effect.flatMap((files) =>
-            Effect.promise(() => readFile(join(files.input, name), "utf8")),
+it.each([502, 503, 504])(
+  "recovers attachment bytes after HTTP %s, and stops on permanent failure",
+  async (outage) => {
+    const requests: Array<string> = []
+    const server = createServer((request, response) => {
+      requests.push(request.url ?? "")
+      if (request.url?.includes("missing.txt")) return void response.writeHead(404).end()
+      response.writeHead(requests.length === 1 ? outage : 200).end("notes")
+    })
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve))
+    const configuration = DeviceConfiguration.make({
+      relayUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+      token: "device-token",
+      id: makeDeviceId(),
+      name: "worker",
+      workspaces: [process.cwd()],
+    })
+    const stage = (name: string) =>
+      Effect.runPromise(
+        Effect.scoped(
+          prepareTaskFiles(configuration, makeTaskId(), [AttachmentName.make(name)]).pipe(
+            Effect.flatMap((files) =>
+              Effect.promise(() => readFile(join(files.input, name), "utf8")),
+            ),
           ),
         ),
-      ),
-    )
-  try {
-    await expect(stage("notes.txt")).resolves.toBe("notes")
-    expect(requests).toHaveLength(2)
-    await expect(stage("missing.txt")).rejects.toMatchObject({ status: 404 })
-    expect(requests).toHaveLength(3)
-  } finally {
-    await new Promise<void>((resolve) => server.close(() => resolve()))
-  }
-})
+      )
+    try {
+      await expect(stage("notes.txt")).resolves.toBe("notes")
+      expect(requests).toHaveLength(2)
+      await expect(stage("missing.txt")).rejects.toMatchObject({ status: 404 })
+      expect(requests).toHaveLength(3)
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()))
+    }
+  },
+)
 
 it("stages input bytes and collects selected output before removing temporary files", async () => {
   const server = createServer(async (request, response) => {

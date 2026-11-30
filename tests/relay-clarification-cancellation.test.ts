@@ -1,60 +1,34 @@
+import { testDevice } from "../apps/relay/src/test-fixtures.ts"
+import { availablePort, startRelay, stop } from "./relay-fixture.ts"
 import { RelayClient } from "../packages/client/src/index.ts"
 import {
-  Device,
+  AnswerTaskInput,
+  RequestTaskInput,
   SocketEvent,
   Timestamp,
-  makeDeviceId,
-  now,
   taskDeadlineError,
-  version,
 } from "../packages/protocol/src/index.ts"
 import { Effect, Schema } from "effect"
-import { spawn } from "node:child_process"
 import { once } from "node:events"
 import { mkdtemp, rm } from "node:fs/promises"
-import { createServer } from "node:net"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { expect, it, vi } from "vitest"
 import { WebSocket } from "ws"
 
 it("settles cancellation and deadlines for paused and queued clarification turns offline", async () => {
-  const reservation = createServer()
-  reservation.listen(0, "127.0.0.1")
-  await once(reservation, "listening")
-  const address = reservation.address()
-  if (address === null || typeof address === "string") throw new Error("Expected test port")
-  await new Promise<void>((resolve) => reservation.close(() => resolve()))
+  const relayPort = await availablePort()
   const directory = await mkdtemp(join(tmpdir(), "cohall-clarification-cancellation-"))
   const token = "clarification-cancellation-owner-token".padEnd(64, "0")
-  const baseUrl = `http://127.0.0.1:${address.port}`
-  const relay = spawn(process.execPath, ["apps/relay/src/main.ts"], {
-    env: {
-      ...process.env,
-      COHALL_RELAY_HOST: "127.0.0.1",
-      COHALL_RELAY_PORT: String(address.port),
-      COHALL_DATA_DIR: directory,
-      COHALL_TOKEN: token,
-    },
-    stdio: "ignore",
-  })
-  const exited = once(relay, "exit")
+  const baseUrl = `http://127.0.0.1:${relayPort}`
+  const relay = startRelay(directory, relayPort, token)
   const client = RelayClient.make({ baseUrl, token })
-  const device = Device.make({
-    id: makeDeviceId(),
+  const device = testDevice({
     name: "clarification-worker",
-    hostname: "localhost",
-    platform: "linux",
-    architecture: "x64",
-    status: "online",
-    providers: ["codex"],
     capabilities: [
       { id: "task-clarification", label: "Clarification" },
       { id: "task-deadlines", label: "Deadlines" },
     ],
-    workspaces: [],
-    version,
-    lastSeenAt: now(),
   })
   let worker: WebSocket | undefined
   try {
@@ -73,7 +47,7 @@ it("settles cancellation and deadlines for paused and queued clarification turns
           _tag: "TaskInputRequested",
           taskId: event.task.id,
           runId: event.task.runId,
-          question: "Which branch?",
+          question: RequestTaskInput.fields.question.make("Which branch?"),
         })
       }
     })
@@ -114,7 +88,10 @@ it("settles cancellation and deadlines for paused and queued clarification turns
       const question = paused.clarifications?.at(-1)
       if (question === undefined) throw new Error("Expected a clarification question")
       const answered = await Effect.runPromise(
-        client.answerTaskInput(task.id, { requestId: question.id, answer: "main" }),
+        client.answerTaskInput(task.id, {
+          requestId: question.id,
+          answer: AnswerTaskInput.fields.answer.make("main"),
+        }),
       )
       expect(answered.status).toBe("queued")
     }
@@ -147,8 +124,7 @@ it("settles cancellation and deadlines for paused and queued clarification turns
     )
   } finally {
     worker?.terminate()
-    if (relay.exitCode === null) relay.kill("SIGKILL")
-    await exited
+    await stop(relay)
     await rm(directory, { recursive: true, force: true })
   }
 })

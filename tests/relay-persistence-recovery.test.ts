@@ -1,3 +1,5 @@
+import { testDevice } from "../apps/relay/src/test-fixtures.ts"
+import { availablePort, startRelay, stop } from "./relay-fixture.ts"
 import { RelayClient } from "../packages/client/src/index.ts"
 import { Device, SocketEvent, makeDeviceId, now, version } from "../packages/protocol/src/index.ts"
 import { Database } from "../apps/relay/src/database.ts"
@@ -5,7 +7,6 @@ import { Effect, Schema } from "effect"
 import { spawn } from "node:child_process"
 import { once } from "node:events"
 import { mkdtemp, rm } from "node:fs/promises"
-import { createServer } from "node:net"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { expect, it, vi } from "vitest"
@@ -13,45 +14,21 @@ import { WebSocket } from "ws"
 
 it("reconnects to replay terminal replies after temporary persistence failures", async () => {
   const directory = await mkdtemp(join(tmpdir(), "cohall-persistence-recovery-"))
-  const reservation = createServer()
   const sockets: Array<WebSocket> = []
   let relay: ReturnType<typeof spawn> | undefined
   let database: Database | undefined
   try {
-    reservation.listen(0, "127.0.0.1")
-    await once(reservation, "listening")
-    const address = reservation.address()
-    if (address === null || typeof address === "string") throw new Error("Expected test port")
-    await new Promise<void>((resolve) => reservation.close(() => resolve()))
+    const relayPort = await availablePort()
     const token = "persistence-recovery-owned-test-token".padEnd(64, "0")
-    const baseUrl = `http://127.0.0.1:${address.port}`
-    relay = spawn(process.execPath, ["apps/relay/src/main.ts"], {
-      cwd: process.cwd(),
-      env: {
-        ...process.env,
-        COHALL_RELAY_HOST: "127.0.0.1",
-        COHALL_RELAY_PORT: String(address.port),
-        COHALL_DATA_DIR: directory,
-        COHALL_TOKEN: token,
-      },
-      stdio: "ignore",
-    })
+    const baseUrl = `http://127.0.0.1:${relayPort}`
+    relay = startRelay(directory, relayPort, token)
     await vi.waitFor(async () => expect((await fetch(`${baseUrl}/api/health`)).ok).toBe(true), {
       timeout: 10_000,
     })
     const client = RelayClient.make({ baseUrl, token })
-    const device = Device.make({
-      id: makeDeviceId(),
+    const device = testDevice({
       name: "persistence-worker",
-      hostname: "localhost",
-      platform: "linux",
-      architecture: "x64",
-      status: "online",
-      providers: ["codex"],
       capabilities: [{ id: "task-clarification", label: "Clarification" }],
-      workspaces: [],
-      version,
-      lastSeenAt: now(),
     })
     const events: Array<SocketEvent> = []
     const connectWorker = async () => {
@@ -229,37 +206,27 @@ it("reconnects to replay terminal replies after temporary persistence failures",
     })
   } finally {
     for (const socket of sockets) socket.terminate()
-    if (relay !== undefined && relay.exitCode === null) {
-      const exited = once(relay, "exit")
-      relay.kill("SIGKILL")
-      await exited
-    }
+    await stop(relay)
     database?.close()
-    reservation.close()
     await rm(directory, { recursive: true, force: true })
   }
 })
 
 it("replays work after task or operation disconnect cleanup could not persist", async () => {
   const directory = await mkdtemp(join(tmpdir(), "cohall-disconnect-recovery-"))
-  const reservation = createServer()
   const sockets: Array<WebSocket> = []
   let relay: ReturnType<typeof spawn> | undefined
   let database: Database | undefined
   try {
-    reservation.listen(0, "127.0.0.1")
-    await once(reservation, "listening")
-    const address = reservation.address()
-    if (address === null || typeof address === "string") throw new Error("Expected test port")
-    await new Promise<void>((resolve) => reservation.close(() => resolve()))
+    const relayPort = await availablePort()
     const token = "disconnect-recovery-owned-test-token".padEnd(64, "0")
-    const baseUrl = `http://127.0.0.1:${address.port}`
+    const baseUrl = `http://127.0.0.1:${relayPort}`
     relay = spawn(process.execPath, ["apps/relay/src/main.ts"], {
       cwd: process.cwd(),
       env: {
         ...process.env,
         COHALL_RELAY_HOST: "127.0.0.1",
-        COHALL_RELAY_PORT: String(address.port),
+        COHALL_RELAY_PORT: String(relayPort),
         COHALL_DATA_DIR: directory,
         COHALL_TOKEN: token,
       },
@@ -406,13 +373,8 @@ it("replays work after task or operation disconnect cleanup could not persist", 
     expect((await Effect.runPromise(client.getTask(followup.id))).status).toBe("cancelled")
   } finally {
     for (const socket of sockets) socket.terminate()
-    if (relay !== undefined && relay.exitCode === null) {
-      const exited = once(relay, "exit")
-      relay.kill("SIGKILL")
-      await exited
-    }
+    await stop(relay)
     database?.close()
-    reservation.close()
     await rm(directory, { recursive: true, force: true })
   }
 })

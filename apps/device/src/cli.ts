@@ -20,7 +20,7 @@ import {
 } from "@cohall/protocol"
 import * as Providers from "@cohall/providers"
 import { Effect, Option, Schema } from "effect"
-import { access, mkdir, open, stat, writeFile } from "node:fs/promises"
+import { mkdir, open, stat, writeFile } from "node:fs/promises"
 import { homedir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import skill from "../../../skills/cohall/SKILL.md" with { type: "text" }
@@ -220,8 +220,18 @@ const identifier = (arguments_: Arguments, label: string): string => {
 const print = (value: unknown): void => console.log(JSON.stringify(value, null, 2))
 const printLine = (value: unknown): void => console.log(JSON.stringify(value))
 
-const readTextFile = async (path: string, limit: number, exceeded: string): Promise<string> => {
-  if ((await stat(path)).size > limit) throw new Error(exceeded)
+const readTextFile = async (
+  path: string,
+  limit: number,
+  exceeded: string,
+  label = "File",
+): Promise<string> => {
+  const metadata = await stat(path).catch((cause: unknown) => {
+    if (cause instanceof Error && "code" in cause && cause.code === "ENOENT")
+      throw new Error(`${label} does not exist: ${path}`)
+    throw cause
+  })
+  if (metadata.size > limit) throw new Error(exceeded)
   const file = await open(path, "r")
   try {
     const data = await readBoundedFile(file, limit)
@@ -242,15 +252,6 @@ const readInput = async (
   if (direct !== undefined && path !== undefined) {
     throw new Error(`Use either --${name} or --${name}-file, not both`)
   }
-  if (path !== undefined) {
-    if (
-      !(await access(path)
-        .then(() => true)
-        .catch(() => false))
-    ) {
-      throw new Error(`File does not exist: ${path}`)
-    }
-  }
   const result =
     path === undefined
       ? direct === "-"
@@ -267,10 +268,10 @@ const readStdin = async (limit: number, label: string): Promise<string> => {
   const chunks: Array<Buffer> = []
   let size = 0
   for await (const chunk of process.stdin) {
-    const bytes = typeof chunk === "string" ? Buffer.from(chunk) : Buffer.from(chunk)
+    const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
     size += bytes.byteLength
     if (size > limit) {
-      throw new Error(`${label} exceeds ${Math.floor(limit / 1024)} KiB`)
+      throw new Error(`${label} exceeds ${limit < 1024 ? `${limit} bytes` : `${limit / 1024} KiB`}`)
     }
     chunks.push(bytes)
   }
@@ -287,18 +288,10 @@ const timeout = (arguments_: Arguments): number => {
 
 const pairingToken = async (arguments_: Arguments): Promise<string> => {
   const path = option(arguments_, "token-file")
-  if (
-    path !== undefined &&
-    !(await access(path)
-      .then(() => true)
-      .catch(() => false))
-  ) {
-    throw new Error(`Pairing token file does not exist: ${path}`)
-  }
   const token = (
     path === undefined
       ? await readStdin(512, "Pairing token")
-      : await readTextFile(path, 512, "Pairing token file exceeds 512 bytes")
+      : await readTextFile(path, 512, "Pairing token file exceeds 512 bytes", "Pairing token file")
   ).trim()
   if (token.length === 0 || new TextEncoder().encode(token).byteLength > 256) {
     throw new Error("Provide a pairing token on stdin or with --token-file")
@@ -306,16 +299,8 @@ const pairingToken = async (arguments_: Arguments): Promise<string> => {
   return token
 }
 
-const client = async () => {
-  const configuration = await Effect.runPromise(loadClientConfiguration)
-  return {
-    configuration,
-    relay: RelayClient.make({ baseUrl: configuration.relayUrl, token: configuration.token }),
-  }
-}
-
-const ownerClient = async () => {
-  const configuration = await Effect.runPromise(loadOwnerConfiguration)
+const client = async (load = loadClientConfiguration) => {
+  const configuration = await Effect.runPromise(load)
   return {
     configuration,
     relay: RelayClient.make({ baseUrl: configuration.relayUrl, token: configuration.token }),
@@ -430,27 +415,21 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
         prompter,
       )
       const existing = await readStoredConfiguration()
+      const setup = {
+        relayUrl: input.relayUrl,
+        ...(input.deviceName === undefined ? {} : { deviceName: input.deviceName }),
+        ...(clientOnly ? {} : { workspaces: input.workspaces }),
+        providers: input.providers,
+      }
       const result = input.reusedConfiguration
         ? {
-            configuration: await makeStoredConfiguration({
-              relayUrl: input.relayUrl,
-              ...(input.deviceName === undefined ? {} : { deviceName: input.deviceName }),
-              ...(clientOnly ? {} : { workspaces: input.workspaces }),
-              providers: input.providers,
-            }),
+            configuration: await makeStoredConfiguration(setup),
             roles: [
               ...(existing?.clientToken === undefined ? [] : (["client"] as const)),
               ...(clientOnly || existing?.deviceToken === undefined ? [] : (["device"] as const)),
             ],
           }
-        : await joinRelay({
-            relayUrl: input.relayUrl,
-            token: input.token ?? "",
-            clientOnly,
-            ...(input.deviceName === undefined ? {} : { deviceName: input.deviceName }),
-            ...(clientOnly ? {} : { workspaces: input.workspaces }),
-            providers: input.providers,
-          })
+        : await joinRelay({ ...setup, token: input.token, clientOnly })
       if (input.reusedConfiguration) {
         await writeStoredConfiguration(result.configuration)
       }
@@ -488,20 +467,13 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
 
   if (command === "relay") {
     const action = arguments_.positionals[0]
-    if (action === "backup") {
+    if (action === "backup" || action === "restore") {
       allowOptions(arguments_, [])
-      if (arguments_.positionals.length !== 2) {
-        throw new Error("Usage: cohall relay backup <directory>")
+      const directory = arguments_.positionals[1]
+      if (directory === undefined || arguments_.positionals.length !== 2) {
+        throw new Error(`Usage: cohall relay ${action} <directory>`)
       }
-      print(await backupRelay(arguments_.positionals[1] ?? ""))
-      return
-    }
-    if (action === "restore") {
-      allowOptions(arguments_, [])
-      if (arguments_.positionals.length !== 2) {
-        throw new Error("Usage: cohall relay restore <directory>")
-      }
-      print(await restoreRelay(arguments_.positionals[1] ?? ""))
+      print(await (action === "backup" ? backupRelay(directory) : restoreRelay(directory)))
       return
     }
     if (action === "use") {
@@ -529,7 +501,7 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
     const target = option(arguments_, "to")
     if (arguments_.options.has("all")) {
       const normalizedTarget = normalizeUpgradeTarget(target)
-      const { relay } = await ownerClient()
+      const { relay } = await client(loadOwnerConfiguration)
       const restart = !arguments_.options.has("no-restart")
       if (arguments_.options.has("dry-run")) {
         const devices = await Effect.runPromise(relay.devices())
@@ -568,7 +540,7 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
 
   if (command === "upgrades") {
     allowOptions(arguments_, [])
-    const { relay } = await ownerClient()
+    const { relay } = await client(loadOwnerConfiguration)
     if (arguments_.positionals.length > 0) {
       if (arguments_.positionals.length !== 2 || arguments_.positionals[0] !== "abandon") {
         throw new Error("Usage: cohall upgrades [abandon <operation-id>]")
@@ -681,14 +653,20 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
       supplied.length === 0
         ? (existing?.workspaces ?? [])
         : await Effect.runPromise(parseWorkspaces("", JSON.stringify(supplied)))
-    const sandbox = option(arguments_, "sandbox")
-    const deviceDescription = (
-      option(arguments_, "description") ?? existing?.deviceDescription
-    )?.trim()
-    // An empty value clears the setting, like --description ''.
-    const model = (option(arguments_, "model") ?? existing?.model)?.trim() || undefined
-    const gatewayInput = (option(arguments_, "grok-gateway") ?? existing?.grokGateway)?.trim()
-    const grokGateway = gatewayInput ? resolve(gatewayInput) : undefined
+    const sandbox = option(arguments_, "sandbox") ?? existing?.sandbox
+    const textSetting = (
+      name: string,
+      saved: string | undefined,
+      normalize?: (value: string) => string,
+    ) => {
+      const input = option(arguments_, name)?.trim()
+      if (input === undefined) return saved
+      if (input === "") return undefined
+      return normalize ? normalize(input) : input
+    }
+    const deviceDescription = textSetting("description", existing?.deviceDescription)
+    const model = textSetting("model", existing?.model)
+    const grokGateway = textSetting("grok-gateway", existing?.grokGateway, resolve)
     const providerInput = option(arguments_, "providers")
     const providers =
       providerInput === undefined
@@ -701,21 +679,15 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
       relayUrl,
       deviceId: existing?.deviceId ?? makeDeviceId(),
       deviceName: option(arguments_, "name") ?? existing?.deviceName ?? "cohall-device",
-      ...(deviceDescription === undefined || deviceDescription.length === 0
-        ? {}
-        : { deviceDescription }),
+      ...(deviceDescription === undefined ? {} : { deviceDescription }),
       workspaces,
       ...credentialsForRelay(existing, relayUrl),
       ...(providers === undefined ? {} : { providers }),
       ...(model === undefined ? {} : { model }),
       ...(grokGateway === undefined ? {} : { grokGateway }),
-      ...((sandbox ?? existing?.sandbox) === undefined
+      ...(sandbox === undefined
         ? {}
-        : {
-            sandbox: Schema.decodeUnknownSync(
-              Schema.Literals(["read-only", "workspace-write", "danger-full-access"]),
-            )(sandbox ?? existing?.sandbox),
-          }),
+        : { sandbox: Schema.decodeUnknownSync(StoredConfiguration.fields.sandbox)(sandbox) }),
     })
     await writeStoredConfiguration(configuration)
     print({ configured: true, config_path: configurationPath() })
@@ -980,7 +952,7 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
     command === "revoke" ||
     command === "forget"
   ) {
-    const { configuration, relay } = await ownerClient()
+    const { configuration, relay } = await client(loadOwnerConfiguration)
     if (command === "pair") {
       allowOptions(arguments_, ["client-only", "label"])
       noPositionals(arguments_, command)

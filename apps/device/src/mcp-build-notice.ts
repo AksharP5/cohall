@@ -1,3 +1,4 @@
+import { parseVersion } from "@cohall/protocol"
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js"
 import { execFile } from "node:child_process"
 import { stat } from "node:fs/promises"
@@ -41,12 +42,8 @@ export const createMcpBuildNotice = async (
     })
       .then(({ stdout }) => stdout.trim())
       .catch(() => undefined)
-    if (
-      installedVersion === undefined ||
-      !/^\d+\.\d+\.\d+(?:-[\da-zA-Z.-]+)?(?:\+[\da-zA-Z.-]+)?$/.test(installedVersion)
-    ) {
+    if (installedVersion === undefined || parseVersion(installedVersion) === undefined)
       return result
-    }
     previous = current
     if (installedVersion === runningVersion || reported.has(installedVersion)) return result
     reported.add(installedVersion)

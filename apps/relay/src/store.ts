@@ -49,6 +49,8 @@ import {
   taskDeadlineError,
   now,
   taskSlot,
+  isTerminalTask,
+  terminalTaskStatuses,
   type AttachmentDirection,
   type AttachmentName as AttachmentNameType,
   type ConnectionRole as ConnectionRoleName,
@@ -224,182 +226,16 @@ interface AuthSessionRow {
   readonly revoked_at: string | null
 }
 
-export interface TaskUpdate {
-  readonly status?: TaskStatus
-  readonly providerSessionId?: string
-  readonly result?: string
-  readonly error?: string
-  readonly startedAt?: Timestamp
-  readonly completedAt?: Timestamp
-}
+export interface TaskUpdate extends Partial<
+  Pick<Task, "status" | "providerSessionId" | "result" | "error" | "startedAt" | "completedAt">
+> {}
 
 interface Assignment<A> {
   readonly work: A
   readonly claimed: boolean
 }
 
-export interface Interface {
-  readonly recover: () => Effect.Effect<void, PersistenceError>
-  readonly listDevices: () => Effect.Effect<ReadonlyArray<Device>, PersistenceError>
-  readonly deviceOverview: () => Effect.Effect<ReadonlyArray<DeviceOverview>, PersistenceError>
-  readonly listDevicePage: (after?: DeviceId) => Effect.Effect<DevicePage, PersistenceError>
-  readonly usage: () => Effect.Effect<UsageSummary, PersistenceError>
-  readonly forgetDevice: (deviceId: DeviceId) => Effect.Effect<Device, PersistenceError>
-  readonly upsertDevice: (device: Device) => Effect.Effect<Device, PersistenceError>
-  readonly heartbeat: (
-    deviceId: DeviceId,
-    status: "online" | "busy",
-    bots?: Device["bots"],
-    botsUnavailable?: boolean,
-  ) => Effect.Effect<Device, PersistenceError>
-  readonly markDeviceOffline: (deviceId: DeviceId) => Effect.Effect<Device, PersistenceError>
-  readonly createDelegation: (
-    input: CreateTaskInput,
-    targetDeviceId: DeviceId,
-    principal: AuthSession | "owner",
-    providerSessionId?: string,
-    requestedInput?: CreateTaskInput,
-  ) => Effect.Effect<Task, PersistenceError | TaskDeadlineError | TaskRequestError>
-  readonly expireTasks: () => Effect.Effect<ReadonlyArray<Task>, PersistenceError>
-  readonly findDelegation: (
-    input: CreateTaskInput,
-    principal: AuthSession | "owner",
-  ) => Effect.Effect<Task | undefined, PersistenceError | TaskRequestError>
-  readonly inboxFor: (
-    principal: AuthSession | "owner",
-  ) => Effect.Effect<TaskInbox, PersistenceError>
-  readonly acknowledgeCompletion: (
-    taskId: TaskId,
-    principal: AuthSession | "owner",
-  ) => Effect.Effect<TaskInboxItem, PersistenceError | TaskInputError>
-  readonly getTask: (taskId: TaskId) => Effect.Effect<Task, PersistenceError>
-  readonly reportTaskProgress: (
-    taskId: TaskId,
-    deviceId: DeviceId,
-    note: TaskProgressInput["note"],
-  ) => Effect.Effect<TaskProgress, PersistenceError | TaskProgressError>
-  readonly requestTaskInput: (
-    taskId: TaskId,
-    deviceId: DeviceId,
-    input: RequestTaskInput,
-  ) => Effect.Effect<TaskClarification, PersistenceError | TaskInputError>
-  readonly pauseTaskForInput: (
-    taskId: TaskId,
-    deviceId: DeviceId,
-    input: RequestTaskInput,
-  ) => Effect.Effect<Task, PersistenceError | TaskInputError>
-  readonly answerTaskInput: (
-    taskId: TaskId,
-    principal: AuthSession | "owner",
-    input: AnswerTaskInput,
-  ) => Effect.Effect<Task, PersistenceError | TaskInputError>
-  readonly listAttachments: (
-    taskId: TaskId,
-  ) => Effect.Effect<ReadonlyArray<TaskAttachment>, PersistenceError>
-  readonly readAttachment: (
-    taskId: TaskId,
-    name: AttachmentNameType,
-    direction?: AttachmentDirection,
-  ) => Effect.Effect<Uint8Array, PersistenceError>
-  readonly traceTask: (taskId: TaskId) => Effect.Effect<TaskTrace, PersistenceError>
-  readonly threadContext: (threadId: ThreadId) => Effect.Effect<ThreadContext, PersistenceError>
-  readonly pendingTasksFor: (
-    deviceId: DeviceId,
-  ) => Effect.Effect<ReadonlyArray<Task>, PersistenceError>
-  readonly assignTask: (taskId: TaskId) => Effect.Effect<Assignment<Task>, PersistenceError>
-  readonly markTaskDispatched: (taskId: TaskId) => Effect.Effect<void, PersistenceError>
-  readonly rollbackAssignment: (taskId: TaskId) => Effect.Effect<Task, PersistenceError>
-  readonly acceptTask: (
-    taskId: TaskId,
-    deviceId: DeviceId,
-    runId?: TaskRunId,
-  ) => Effect.Effect<Task, PersistenceError>
-  readonly finishTask: (
-    taskId: TaskId,
-    deviceId: DeviceId,
-    result: string,
-    providerSessionId?: string,
-    attachments?: ReadonlyArray<InputAttachment>,
-    runId?: TaskRunId,
-  ) => Effect.Effect<Task, PersistenceError>
-  readonly failTask: (
-    taskId: TaskId,
-    deviceId: DeviceId,
-    error: string,
-    runId?: TaskRunId,
-  ) => Effect.Effect<Task, PersistenceError>
-  readonly acknowledgeCancellation: (
-    taskId: TaskId,
-    deviceId: DeviceId,
-    runId?: TaskRunId,
-  ) => Effect.Effect<Task, PersistenceError>
-  readonly requestCancellation: (taskId: TaskId) => Effect.Effect<Task, PersistenceError>
-  readonly cancelDescendants: (
-    taskId: TaskId,
-  ) => Effect.Effect<ReadonlyArray<Task>, PersistenceError>
-  readonly requeueTasksFor: (deviceId: DeviceId) => Effect.Effect<void, PersistenceError>
-  readonly createUpgradeOperations: (
-    input: CreateUpgradeOperationsInput,
-  ) => Effect.Effect<ReadonlyArray<DeviceOperation>, PersistenceError>
-  readonly listOperations: () => Effect.Effect<ReadonlyArray<DeviceOperation>, PersistenceError>
-  readonly abandonOperation: (
-    operationId: OperationId,
-  ) => Effect.Effect<DeviceOperation, PersistenceError>
-  readonly pendingOperationsFor: (
-    deviceId: DeviceId,
-  ) => Effect.Effect<ReadonlyArray<DeviceOperation>, PersistenceError>
-  readonly assignOperation: (
-    operationId: OperationId,
-  ) => Effect.Effect<Assignment<DeviceOperation>, PersistenceError>
-  readonly rollbackOperation: (
-    operationId: OperationId,
-  ) => Effect.Effect<DeviceOperation, PersistenceError>
-  readonly acceptOperation: (
-    operationId: OperationId,
-    deviceId: DeviceId,
-  ) => Effect.Effect<DeviceOperation, PersistenceError>
-  readonly finishOperation: (
-    operationId: OperationId,
-    deviceId: DeviceId,
-    result: string,
-  ) => Effect.Effect<DeviceOperation, PersistenceError>
-  readonly failOperation: (
-    operationId: OperationId,
-    deviceId: DeviceId,
-    error: string,
-  ) => Effect.Effect<DeviceOperation, PersistenceError>
-  readonly requeueOperationsFor: (deviceId: DeviceId) => Effect.Effect<void, PersistenceError>
-  readonly sessionFor: (
-    threadId: ThreadId,
-    deviceId: DeviceId,
-    provider: Provider,
-  ) => Effect.Effect<string | undefined, PersistenceError>
-  /** The device and provider that ran the thread's latest top-level coding turn. */
-  /** The thread's latest top-level coding turn, limited to `provider` when given. */
-  readonly threadTurn: (
-    threadId: ThreadId,
-    provider?: Provider,
-  ) => Effect.Effect<
-    { readonly deviceId: DeviceId; readonly provider: Provider } | undefined,
-    PersistenceError
-  >
-  readonly createPairing: (
-    input: CreatePairingInput,
-  ) => Effect.Effect<PairingCredential, PersistenceError>
-  readonly exchangePairing: (token: string) => Effect.Effect<PairingResult, PersistenceError>
-  readonly authenticateSession: (
-    token: string,
-    role: ConnectionRoleName,
-  ) => Effect.Effect<AuthSession | undefined, PersistenceError>
-  /** Renew only sessions belonging to an already authenticated connection. */
-  readonly renewAuthSession: (
-    sessionId: AuthSessionId,
-  ) => Effect.Effect<AuthSession | undefined, PersistenceError>
-  readonly listAuthSessions: () => Effect.Effect<ReadonlyArray<AuthSession>, PersistenceError>
-  readonly revokeAuthSession: (
-    sessionId: AuthSessionId,
-  ) => Effect.Effect<AuthSession, PersistenceError>
-}
+export interface Interface extends Readonly<ReturnType<typeof makeService>> {}
 
 export class Service extends Context.Service<Service, Interface>()("@cohall/RelayStore") {}
 
@@ -410,6 +246,9 @@ const operationError =
       operation,
       message: cause instanceof Error ? cause.message : String(cause),
     })
+
+const persist = <A>(operation: string, action: () => A): Effect.Effect<A, PersistenceError> =>
+  Effect.try({ try: action, catch: operationError(operation) })
 
 const decode = <S extends Schema.Top & { readonly DecodingServices: never }>(
   operation: string,
@@ -469,15 +308,13 @@ const deviceFromRow = (row: DeviceRow): Effect.Effect<Device, PersistenceError> 
   })
 
 const taskFromRow = (db: Database, row: TaskRow): Effect.Effect<Task, PersistenceError> =>
-  Effect.try({
-    try: () =>
-      db
-        .query<{ readonly name: string }, [string]>(
-          "SELECT name FROM task_attachments WHERE task_id = ? AND direction = 'input' ORDER BY name",
-        )
-        .all(row.id),
-    catch: operationError("RelayStore.taskAttachments"),
-  }).pipe(
+  persist("RelayStore.taskAttachments", () =>
+    db
+      .query<{ readonly name: string }, [string]>(
+        "SELECT name FROM task_attachments WHERE task_id = ? AND direction = 'input' ORDER BY name",
+      )
+      .all(row.id),
+  ).pipe(
     Effect.flatMap((attachments) =>
       decode("RelayStore.decodeTask", Task, {
         id: row.id,
@@ -668,7 +505,7 @@ const interruptedTaskStatus = `CASE
     AND json_extract(clarifications_json, '$[#-1].answer') IS NULL THEN 'needs_input'
   ELSE 'queued' END`
 
-const makeService = (db: Database, retainedTerminalTasks = 1_000): Interface => {
+const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
   const requestHash = (input: CreateTaskInput): string => {
     const { requestId: _requestId, attachments, ...fields } = input
     const normalized = {
@@ -705,7 +542,12 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000): Interface => 
       )
       .get(principal === "owner" ? "owner" : principal.id, input.requestId.toLowerCase())
     if (saved === null) return null
-    if (saved.input_hash !== requestHash(input))
+    const task = saved.task_id === null ? null : queryTask(saved.task_id)
+    // The original hash normalizes an omitted provider to Codex, even for a thread that inherited another provider.
+    if (
+      saved.input_hash !== requestHash(input) ||
+      (task !== null && input.provider !== undefined && task.provider !== input.provider)
+    )
       throw new TaskRequestError({
         status: 409,
         message: "Request ID was already used with different task input",
@@ -715,7 +557,6 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000): Interface => 
         status: 410,
         message: "The original task is no longer retained; this request ID cannot be reused",
       })
-    const task = db.query<TaskRow, [string]>("SELECT * FROM tasks WHERE id = ?").get(saved.task_id)
     if (task === null) throw new Error(`Missing task ${saved.task_id} for retained request`)
     return task
   }
@@ -784,7 +625,7 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000): Interface => 
     ).run(...parameters)
   }
 
-  const queryTask = (taskId: TaskId): TaskRow | null =>
+  const queryTask = (taskId: string): TaskRow | null =>
     db.query<TaskRow, [string]>("SELECT * FROM tasks WHERE id = ?").get(taskId)
 
   const inboxColumns = `id, thread_id, target_device_id, provider, bot_id, status,
@@ -800,10 +641,7 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000): Interface => 
       .get(operationId)
 
   const getTask = Effect.fn("RelayStore.getTask")(function* (taskId: TaskId) {
-    const row = yield* Effect.try({
-      try: () => queryTask(taskId),
-      catch: operationError("RelayStore.getTask"),
-    })
+    const row = yield* persist("RelayStore.getTask", () => queryTask(taskId))
     if (row === null) {
       return yield* Effect.fail(
         new PersistenceError({
@@ -816,20 +654,20 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000): Interface => 
     return yield* taskFromRow(db, row)
   })
 
-  const listAttachments = Effect.fn("RelayStore.listAttachments")(function* (taskId: TaskId) {
+  const listAttachments = Effect.fn("RelayStore.listAttachments")(function* (
+    taskId: TaskId,
+  ): Effect.fn.Return<ReadonlyArray<TaskAttachment>, PersistenceError> {
     yield* getTask(taskId)
-    const rows = yield* Effect.try({
-      try: () =>
-        db
-          .query<
-            { readonly name: string; readonly direction: string; readonly bytes: number },
-            [string]
-          >(
-            "SELECT name, direction, length(data) AS bytes FROM task_attachments WHERE task_id = ? ORDER BY direction, name",
-          )
-          .all(taskId),
-      catch: operationError("RelayStore.listAttachments"),
-    })
+    const rows = yield* persist("RelayStore.listAttachments", () =>
+      db
+        .query<
+          { readonly name: string; readonly direction: string; readonly bytes: number },
+          [string]
+        >(
+          "SELECT name, direction, length(data) AS bytes FROM task_attachments WHERE task_id = ? ORDER BY direction, name",
+        )
+        .all(taskId),
+    )
     return yield* Effect.forEach(rows, (row) =>
       decode("RelayStore.decodeAttachment", TaskAttachment, row),
     )
@@ -841,21 +679,19 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000): Interface => 
     direction?: AttachmentDirection,
   ) {
     yield* getTask(taskId)
-    const row = yield* Effect.try({
-      try: () =>
-        direction === undefined
-          ? db
-              .query<{ readonly data: Uint8Array }, [string, string]>(
-                "SELECT data FROM task_attachments WHERE task_id = ? AND name = ? ORDER BY direction DESC LIMIT 1",
-              )
-              .get(taskId, name)
-          : db
-              .query<{ readonly data: Uint8Array }, [string, string, string]>(
-                "SELECT data FROM task_attachments WHERE task_id = ? AND name = ? AND direction = ?",
-              )
-              .get(taskId, name, direction),
-      catch: operationError("RelayStore.readAttachment"),
-    })
+    const row = yield* persist("RelayStore.readAttachment", () =>
+      direction === undefined
+        ? db
+            .query<{ readonly data: Uint8Array }, [string, string]>(
+              "SELECT data FROM task_attachments WHERE task_id = ? AND name = ? ORDER BY direction DESC LIMIT 1",
+            )
+            .get(taskId, name)
+        : db
+            .query<{ readonly data: Uint8Array }, [string, string, string]>(
+              "SELECT data FROM task_attachments WHERE task_id = ? AND name = ? AND direction = ?",
+            )
+            .get(taskId, name, direction),
+    )
     if (row === null) {
       return yield* new PersistenceError({
         operation: "RelayStore.readAttachment",
@@ -865,19 +701,19 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000): Interface => 
     return row.data
   })
 
-  const inboxFor = Effect.fn("RelayStore.inboxFor")(function* (principal: AuthSession | "owner") {
+  const inboxFor = Effect.fn("RelayStore.inboxFor")(function* (
+    principal: AuthSession | "owner",
+  ): Effect.fn.Return<TaskInbox, PersistenceError> {
     const requesterId = principal === "owner" ? "owner" : principal.id
-    const rows = yield* Effect.try({
-      try: () =>
-        db
-          .query<InboxRow, [string]>(
-            `SELECT ${inboxColumns} FROM tasks WHERE requester_id = ? AND completion_seen_at IS NULL
+    const rows = yield* persist("RelayStore.inboxFor", () =>
+      db
+        .query<InboxRow, [string]>(
+          `SELECT ${inboxColumns} FROM tasks WHERE requester_id = ? AND completion_seen_at IS NULL
              AND status IN ('needs_input', 'completed', 'failed', 'cancelled')
              ORDER BY COALESCE(completed_at, updated_at) ASC, id ASC LIMIT 21`,
-          )
-          .all(requesterId),
-      catch: operationError("RelayStore.inboxFor"),
-    })
+        )
+        .all(requesterId),
+    )
     return TaskInbox.make({
       items: yield* Effect.forEach(rows.slice(0, 20), inboxItemFromRow),
       hasMore: rows.length > 20,
@@ -889,15 +725,13 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000): Interface => 
     principal: AuthSession | "owner",
   ) {
     const requesterId = principal === "owner" ? "owner" : principal.id
-    const row = yield* Effect.try({
-      try: () =>
-        db
-          .query<InboxRow, [string, string]>(
-            `SELECT ${inboxColumns} FROM tasks WHERE id = ? AND requester_id = ?`,
-          )
-          .get(taskId, requesterId),
-      catch: operationError("RelayStore.acknowledgeCompletion.read"),
-    })
+    const row = yield* persist("RelayStore.acknowledgeCompletion.read", () =>
+      db
+        .query<InboxRow, [string, string]>(
+          `SELECT ${inboxColumns} FROM tasks WHERE id = ? AND requester_id = ?`,
+        )
+        .get(taskId, requesterId),
+    )
     if (row === null) {
       return yield* new PersistenceError({
         operation: "RelayStore.acknowledgeCompletion",
@@ -913,22 +747,21 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000): Interface => 
             : `Task ${taskId} has not finished; acknowledge it after it completes`,
       })
     }
-    yield* Effect.try({
-      try: () =>
-        db
-          .query(
-            "UPDATE tasks SET completion_seen_at = COALESCE(completion_seen_at, ?) WHERE id = ?",
-          )
-          .run(now(), taskId),
-      catch: operationError("RelayStore.acknowledgeCompletion.write"),
-    })
+    yield* persist("RelayStore.acknowledgeCompletion.write", () =>
+      db
+        .query("UPDATE tasks SET completion_seen_at = COALESCE(completion_seen_at, ?) WHERE id = ?")
+        .run(now(), taskId),
+    )
     return yield* inboxItemFromRow(row)
   })
 
-  const traceTask = Effect.fn("RelayStore.traceTask")(function* (taskId: TaskId) {
+  const traceTask = Effect.fn("RelayStore.traceTask")(function* (
+    taskId: TaskId,
+  ): Effect.fn.Return<TaskTrace, PersistenceError> {
     const task = yield* getTask(taskId)
-    const [deviceRow, eventRows] = yield* Effect.try({
-      try: () =>
+    const [deviceRow, eventRows] = yield* persist(
+      "RelayStore.traceTask",
+      () =>
         [
           db
             .query<DeviceRow, [string]>("SELECT * FROM devices WHERE id = ?")
@@ -942,8 +775,7 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000): Interface => 
             )
             .all(taskId),
         ] as const,
-      catch: operationError("RelayStore.traceTask"),
-    })
+    )
     if (deviceRow === null) {
       return yield* Effect.fail(
         new PersistenceError({
@@ -982,30 +814,33 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000): Interface => 
     })
   })
 
-  const listDevices = Effect.fn("RelayStore.listDevices")(function* () {
-    const rows = yield* Effect.try({
-      try: () =>
-        db
-          .query<DeviceRow, []>(
-            `SELECT devices.*, COUNT(tasks.id) AS queued_tasks,
+  const listDevices = Effect.fn("RelayStore.listDevices")(function* (): Effect.fn.Return<
+    ReadonlyArray<Device>,
+    PersistenceError
+  > {
+    const rows = yield* persist("RelayStore.listDevices", () =>
+      db
+        .query<DeviceRow, []>(
+          `SELECT devices.*, COUNT(tasks.id) AS queued_tasks,
                     MIN(tasks.created_at) AS oldest_queued_at
              FROM devices LEFT JOIN tasks
                ON tasks.target_device_id = devices.id AND tasks.status = 'queued'
              WHERE devices.forgotten_at IS NULL
              GROUP BY devices.id ORDER BY devices.name COLLATE NOCASE, devices.id`,
-          )
-          .all(),
-      catch: operationError("RelayStore.listDevices"),
-    })
+        )
+        .all(),
+    )
     return yield* Effect.forEach(rows, deviceFromRow)
   })
 
-  const deviceOverview = Effect.fn("RelayStore.deviceOverview")(function* () {
-    const rows = yield* Effect.try({
-      try: () =>
-        db
-          .query<Record<string, unknown>, []>(
-            `SELECT devices.id, devices.name, devices.description, devices.status, devices.version,
+  const deviceOverview = Effect.fn("RelayStore.deviceOverview")(function* (): Effect.fn.Return<
+    ReadonlyArray<DeviceOverview>,
+    PersistenceError
+  > {
+    const rows = yield* persist("RelayStore.deviceOverview", () =>
+      db
+        .query<Record<string, unknown>, []>(
+          `SELECT devices.id, devices.name, devices.description, devices.status, devices.version,
                   devices.last_seen_at AS lastSeenAt,
                   COUNT(CASE WHEN tasks.status = 'queued' THEN 1 END) AS queued,
                   COUNT(CASE WHEN tasks.status IN ('assigned', 'running') THEN 1 END) AS active,
@@ -1016,10 +851,9 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000): Interface => 
              AND tasks.status IN ('queued', 'assigned', 'running', 'needs_input', 'cancelling')
            WHERE devices.forgotten_at IS NULL
            GROUP BY devices.id ORDER BY devices.name COLLATE NOCASE, devices.id`,
-          )
-          .all(),
-      catch: operationError("RelayStore.deviceOverview"),
-    })
+        )
+        .all(),
+    )
     return yield* Effect.forEach(rows, ({ description, oldestQueuedAt, ...row }) =>
       decode("RelayStore.decodeDeviceOverview", DeviceOverview, {
         ...row,
@@ -1029,29 +863,26 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000): Interface => 
     )
   })
 
-  const listDevicePage = Effect.fn("RelayStore.listDevicePage")(function* (after?: DeviceId) {
-    const nextRow = yield* Effect.try({
-      try: () =>
-        db.query<DeviceRow, [string]>(
-          `SELECT devices.*,
+  const listDevicePage = Effect.fn("RelayStore.listDevicePage")(function* (
+    after?: DeviceId,
+  ): Effect.fn.Return<DevicePage, PersistenceError> {
+    const nextRow = yield* persist("RelayStore.listDevicePage.query", () =>
+      db.query<DeviceRow, [string]>(
+        `SELECT devices.*,
                   (SELECT COUNT(*) FROM tasks
                    WHERE target_device_id = devices.id AND status = 'queued') AS queued_tasks,
                   (SELECT MIN(created_at) FROM tasks
                    WHERE target_device_id = devices.id AND status = 'queued') AS oldest_queued_at
            FROM devices WHERE forgotten_at IS NULL AND devices.id > ?
            ORDER BY devices.id LIMIT 1`,
-        ),
-      catch: operationError("RelayStore.listDevicePage.query"),
-    })
+      ),
+    )
     const devices: Array<Device> = []
     const targetBytes = 2 * 1024 * 1024 - 1024
     let bytes = 0
     let cursor = after ?? ""
     while (devices.length < maxDevicePageDevices) {
-      const row = yield* Effect.try({
-        try: () => nextRow.get(cursor),
-        catch: operationError("RelayStore.listDevicePage.read"),
-      })
+      const row = yield* persist("RelayStore.listDevicePage.read", () => nextRow.get(cursor))
       if (row === null) break
       const device = yield* deviceFromRow(row)
       const size = Buffer.byteLength(JSON.stringify(device)) + (devices.length === 0 ? 0 : 1)
@@ -1064,15 +895,15 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000): Interface => 
     const last = devices.at(-1)
     const hasMore =
       last !== undefined &&
-      (yield* Effect.try({
-        try: () =>
+      (yield* persist(
+        "RelayStore.listDevicePage.hasMore",
+        () =>
           db
             .query<{ readonly found: number }, [string]>(
               "SELECT 1 AS found FROM devices WHERE forgotten_at IS NULL AND id > ? ORDER BY id LIMIT 1",
             )
             .get(last.id) !== null,
-        catch: operationError("RelayStore.listDevicePage.hasMore"),
-      }))
+      ))
     const page = DevicePage.make({
       devices,
       ...(hasMore && last !== undefined ? { nextCursor: last.id } : {}),
@@ -1085,21 +916,22 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000): Interface => 
     return page
   })
 
-  const usage = Effect.fn("RelayStore.usage")(function* () {
-    const rows = yield* Effect.try({
-      try: () =>
-        db
-          .query<UsageRow, []>(
-            `SELECT tasks.target_device_id AS device_id, devices.name AS device_name,
+  const usage = Effect.fn("RelayStore.usage")(function* (): Effect.fn.Return<
+    UsageSummary,
+    PersistenceError
+  > {
+    const rows = yield* persist("RelayStore.usage", () =>
+      db
+        .query<UsageRow, []>(
+          `SELECT tasks.target_device_id AS device_id, devices.name AS device_name,
                     tasks.status, tasks.provider, COUNT(*) AS tasks
              FROM tasks
              JOIN devices ON devices.id = tasks.target_device_id
              GROUP BY tasks.target_device_id, devices.name, tasks.status, tasks.provider
              ORDER BY devices.name COLLATE NOCASE, tasks.target_device_id, tasks.provider`,
-          )
-          .all(),
-      catch: operationError("RelayStore.usage"),
-    })
+        )
+        .all(),
+    )
     const totalStatus = emptyStatusCounts()
     const totalProviders = new Map<Provider, number>()
     const devices = new Map<
@@ -1149,10 +981,7 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000): Interface => 
   })
 
   const getOperation = Effect.fn("RelayStore.getOperation")(function* (operationId: OperationId) {
-    const row = yield* Effect.try({
-      try: () => queryOperation(operationId),
-      catch: operationError("RelayStore.getOperation"),
-    })
+    const row = yield* persist("RelayStore.getOperation", () => queryOperation(operationId))
     if (row === null) {
       return yield* Effect.fail(
         new PersistenceError({
@@ -1165,97 +994,94 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000): Interface => 
     return yield* operationFromRow(row)
   })
 
-  const listOperations = Effect.fn("RelayStore.listOperations")(function* () {
-    const rows = yield* Effect.try({
-      try: () =>
-        db
-          .query<DeviceOperationRow, []>(
-            "SELECT * FROM device_operations ORDER BY created_at DESC, id DESC LIMIT 50",
-          )
-          .all(),
-      catch: operationError("RelayStore.listOperations"),
-    })
+  const listOperations = Effect.fn("RelayStore.listOperations")(function* (): Effect.fn.Return<
+    ReadonlyArray<DeviceOperation>,
+    PersistenceError
+  > {
+    const rows = yield* persist("RelayStore.listOperations", () =>
+      db
+        .query<DeviceOperationRow, []>(
+          "SELECT * FROM device_operations ORDER BY created_at DESC, id DESC LIMIT 50",
+        )
+        .all(),
+    )
     return yield* Effect.forEach(rows, operationFromRow)
   })
 
   const createUpgradeOperations = Effect.fn("RelayStore.createUpgradeOperations")(function* (
     input: CreateUpgradeOperationsInput,
-  ) {
+  ): Effect.fn.Return<ReadonlyArray<DeviceOperation>, PersistenceError> {
     const timestamp = now()
-    const operations = yield* Effect.try({
-      try: () =>
-        db.transaction(() => {
-          const devices = db
-            .query<DeviceRow, []>(
-              "SELECT * FROM devices WHERE forgotten_at IS NULL ORDER BY name COLLATE NOCASE, id",
-            )
-            .all()
-          if (devices.length === 0) {
-            throw new Error("No Cohall devices are registered")
-          }
-          if (devices.length > 256) {
-            throw new Error("All-device operations support at most 256 registered devices")
-          }
-          assertDeviceOperationSupport(devices)
-          for (const device of devices) {
-            const outstanding = db
-              .query<{ readonly count: number }, [string]>(
-                `SELECT COUNT(*) AS count FROM device_operations
+    const operations = yield* persist("RelayStore.createUpgradeOperations", () =>
+      db.transaction(() => {
+        const devices = db
+          .query<DeviceRow, []>(
+            "SELECT * FROM devices WHERE forgotten_at IS NULL ORDER BY name COLLATE NOCASE, id",
+          )
+          .all()
+        if (devices.length === 0) {
+          throw new Error("No Cohall devices are registered")
+        }
+        if (devices.length > 256) {
+          throw new Error("All-device operations support at most 256 registered devices")
+        }
+        assertDeviceOperationSupport(devices)
+        for (const device of devices) {
+          const outstanding = db
+            .query<{ readonly count: number }, [string]>(
+              `SELECT COUNT(*) AS count FROM device_operations
                  WHERE target_device_id = ? AND status IN ('queued', 'assigned', 'running')`,
-              )
-              .get(device.id)
-            if ((outstanding?.count ?? 0) > 0) {
-              throw new Error(`${device.name} already has an upgrade operation in progress`)
-            }
+            )
+            .get(device.id)
+          if ((outstanding?.count ?? 0) > 0) {
+            throw new Error(`${device.name} already has an upgrade operation in progress`)
           }
-          pruneTerminalOperations()
-          return devices.map((device) => {
-            const operation = DeviceOperation.make({
-              id: makeOperationId(),
-              kind: "upgrade",
-              status: "queued",
-              targetDeviceId: DeviceId.make(device.id),
-              requestedVersion: input.target,
-              restart: input.restart,
-              createdAt: timestamp,
-              updatedAt: timestamp,
-            })
-            db.query(
-              `INSERT INTO device_operations (
+        }
+        pruneTerminalOperations()
+        return devices.map((device) => {
+          const operation = DeviceOperation.make({
+            id: makeOperationId(),
+            kind: "upgrade",
+            status: "queued",
+            targetDeviceId: DeviceId.make(device.id),
+            requestedVersion: input.target,
+            restart: input.restart,
+            createdAt: timestamp,
+            updatedAt: timestamp,
+          })
+          db.query(
+            `INSERT INTO device_operations (
                  id, kind, status, target_device_id, requested_version, restart,
                  created_at, updated_at
                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-            ).run(
-              operation.id,
-              operation.kind,
-              operation.status,
-              operation.targetDeviceId,
-              operation.requestedVersion,
-              operation.restart ? 1 : 0,
-              operation.createdAt,
-              operation.updatedAt,
-            )
-            return operation
-          })
-        })(),
-      catch: operationError("RelayStore.createUpgradeOperations"),
-    })
+          ).run(
+            operation.id,
+            operation.kind,
+            operation.status,
+            operation.targetDeviceId,
+            operation.requestedVersion,
+            operation.restart ? 1 : 0,
+            operation.createdAt,
+            operation.updatedAt,
+          )
+          return operation
+        })
+      })(),
+    )
     return operations
   })
 
   const pendingOperationsFor = Effect.fn("RelayStore.pendingOperationsFor")(function* (
     deviceId: DeviceId,
-  ) {
-    const rows = yield* Effect.try({
-      try: () =>
-        db
-          .query<DeviceOperationRow, [string]>(
-            `SELECT * FROM device_operations WHERE target_device_id = ? AND status = 'queued'
+  ): Effect.fn.Return<ReadonlyArray<DeviceOperation>, PersistenceError> {
+    const rows = yield* persist("RelayStore.pendingOperationsFor", () =>
+      db
+        .query<DeviceOperationRow, [string]>(
+          `SELECT * FROM device_operations WHERE target_device_id = ? AND status = 'queued'
              ORDER BY created_at, id LIMIT 10`,
-          )
-          .all(deviceId),
-      catch: operationError("RelayStore.pendingOperationsFor"),
-    })
+        )
+        .all(deviceId),
+    )
     return yield* Effect.forEach(rows, operationFromRow)
   })
 
@@ -1266,37 +1092,31 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000): Interface => 
     result?: string,
     error?: string,
   ) {
-    const current = yield* getOperation(operationId)
-    if (!expected.includes(current.status)) {
-      return current
-    }
     const timestamp = now()
     const completed = status === "completed" || status === "failed" ? timestamp : undefined
     const placeholders = expected.map(() => "?").join(", ")
-    yield* Effect.try({
-      try: () =>
-        db.transaction(() => {
-          const updated = db
-            .query(
-              `UPDATE device_operations
-               SET status = ?, result = ?, error = ?, updated_at = ?, completed_at = ?
+    yield* persist("RelayStore.transitionOperation", () =>
+      db.transaction(() => {
+        const updated = db
+          .query(
+            `UPDATE device_operations
+               SET status = ?, result = COALESCE(?, result), error = COALESCE(?, error), updated_at = ?, completed_at = COALESCE(?, completed_at)
                WHERE id = ? AND status IN (${placeholders})`,
-            )
-            .run(
-              status,
-              result ?? current.result ?? null,
-              error ?? current.error ?? null,
-              timestamp,
-              completed ?? current.completedAt ?? null,
-              operationId,
-              ...expected,
-            )
-          if (updated.changes === 1 && completed !== undefined) {
-            pruneTerminalOperations(operationId)
-          }
-        })(),
-      catch: operationError("RelayStore.transitionOperation"),
-    })
+          )
+          .run(
+            status,
+            result ?? null,
+            error ?? null,
+            timestamp,
+            completed ?? null,
+            operationId,
+            ...expected,
+          )
+        if (updated.changes === 1 && completed !== undefined) {
+          pruneTerminalOperations(operationId)
+        }
+      })(),
+    )
     return yield* getOperation(operationId)
   })
 
@@ -1318,17 +1138,16 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000): Interface => 
 
   const assignOperation = Effect.fn("RelayStore.assignOperation")(function* (
     operationId: OperationId,
-  ) {
+  ): Effect.fn.Return<Assignment<DeviceOperation>, PersistenceError> {
     const current = yield* getOperation(operationId)
     if (current.status !== "queued") {
       return { work: current, claimed: false }
     }
     const timestamp = now()
-    const updated = yield* Effect.try({
-      try: () =>
-        db
-          .query(
-            `UPDATE device_operations SET status = 'assigned', updated_at = ?
+    const updated = yield* persist("RelayStore.assignOperation", () =>
+      db
+        .query(
+          `UPDATE device_operations SET status = 'assigned', updated_at = ?
              WHERE id = ? AND status = 'queued'
                AND NOT EXISTS (
                  SELECT 1 FROM tasks WHERE target_device_id = ?
@@ -1339,10 +1158,9 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000): Interface => 
                  WHERE active.target_device_id = ? AND active.id <> ?
                    AND active.status IN ('assigned', 'running')
                )`,
-          )
-          .run(timestamp, operationId, current.targetDeviceId, current.targetDeviceId, operationId),
-      catch: operationError("RelayStore.assignOperation"),
-    })
+        )
+        .run(timestamp, operationId, current.targetDeviceId, current.targetDeviceId, operationId),
+    )
     return { work: yield* getOperation(operationId), claimed: updated.changes === 1 }
   })
 
@@ -1383,151 +1201,147 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000): Interface => 
   const requeueOperationsFor = Effect.fn("RelayStore.requeueOperationsFor")(function* (
     deviceId: DeviceId,
   ) {
-    yield* Effect.try({
-      try: () =>
-        db
-          .query(
-            `UPDATE device_operations SET status = 'queued', updated_at = ?
+    yield* persist("RelayStore.requeueOperationsFor", () =>
+      db
+        .query(
+          `UPDATE device_operations SET status = 'queued', updated_at = ?
              WHERE target_device_id = ? AND status IN ('assigned', 'running')`,
-          )
-          .run(now(), deviceId),
-      catch: operationError("RelayStore.requeueOperationsFor"),
-    })
+        )
+        .run(now(), deviceId),
+    )
   })
 
   const forgetDevice = Effect.fn("RelayStore.forgetDevice")(function* (deviceId: DeviceId) {
-    const row = yield* Effect.try({
-      try: () =>
-        db.transaction(() => {
-          const device = db
-            .query<DeviceRow, [string]>(
-              "SELECT * FROM devices WHERE id = ? AND forgotten_at IS NULL",
-            )
-            .get(deviceId)
-          if (device === null) {
-            throw new Error(`Unknown device ${deviceId}`)
-          }
-          if (device.status !== "offline") {
-            throw new Error(`Device ${deviceId} must be offline before it can be forgotten`)
-          }
-          const outstanding = db
-            .query<
-              {
-                readonly id: TaskId
-                readonly status: string
-                readonly error: string | null
-                readonly provider: string
-                readonly started: number
-                readonly dispatched: number
-              },
-              [string]
-            >(
-              `SELECT id, status, error, provider, started_at IS NOT NULL AS started,
+    const row = yield* persist("RelayStore.forgetDevice", () =>
+      db.transaction(() => {
+        const device = db
+          .query<DeviceRow, [string]>("SELECT * FROM devices WHERE id = ? AND forgotten_at IS NULL")
+          .get(deviceId)
+        if (device === null) {
+          throw new Error(`Unknown device ${deviceId}`)
+        }
+        if (device.status !== "offline") {
+          throw new Error(`Device ${deviceId} must be offline before it can be forgotten`)
+        }
+        const outstanding = db
+          .query<
+            {
+              readonly id: TaskId
+              readonly status: string
+              readonly error: string | null
+              readonly provider: string
+              readonly started: number
+              readonly dispatched: number
+            },
+            [string]
+          >(
+            `SELECT id, status, error, provider, started_at IS NOT NULL AS started,
                  dispatched_at IS NOT NULL AS dispatched FROM tasks
                WHERE target_device_id = ? AND status NOT IN ('completed', 'failed', 'cancelled')`,
-            )
-            .all(deviceId)
-          // Only the forgotten worker could have confirmed these cancellations or answered these Bot requests.
-          const unanswerable = outstanding.filter(
-            (task) =>
-              task.status === "cancelling" ||
-              botRequestInFlight(
-                task.provider,
-                task.status,
-                task.started === 1,
-                task.dispatched === 1,
-              ),
           )
-          const unsettled = outstanding.filter((task) => !unanswerable.includes(task))
-          if (unsettled.length > 0) {
-            throw new Error(
-              `Device ${deviceId} still has outstanding tasks; cancel them first: ${unsettled.map((task) => task.id).join(", ")}`,
-            )
-          }
-          const timestamp = now()
-          const forgotten = "Target device was forgotten by the relay owner"
-          for (const task of unanswerable) {
-            const status =
-              task.status !== "cancelling" || task.error === taskDeadlineError
-                ? "failed"
-                : "cancelled"
-            db.query(
-              `UPDATE tasks SET status = ?, error = ?, completed_at = ?, updated_at = ?,
-               progress_note = NULL, progress_at = NULL WHERE id = ?`,
-            ).run(
-              status,
-              task.status === "cancelling" ? task.error : forgotten,
-              timestamp,
-              timestamp,
-              task.id,
-            )
-            recordTaskTraceEvent(task.id, status, forgotten, timestamp)
-          }
-          if (unanswerable.length > 0) pruneTerminalHistory()
+          .all(deviceId)
+        // Only the forgotten worker could have confirmed these cancellations or answered these Bot requests.
+        const unanswerable = outstanding.filter(
+          (task) =>
+            task.status === "cancelling" ||
+            botRequestInFlight(
+              task.provider,
+              task.status,
+              task.started === 1,
+              task.dispatched === 1,
+            ),
+        )
+        const unsettled = outstanding.filter((task) => !unanswerable.includes(task))
+        if (unsettled.length > 0) {
+          throw new Error(
+            `Device ${deviceId} still has outstanding tasks; cancel them first: ${unsettled.map((task) => task.id).join(", ")}`,
+          )
+        }
+        const timestamp = now()
+        const forgotten = "Target device was forgotten by the relay owner"
+        for (const task of unanswerable) {
+          const status =
+            task.status !== "cancelling" || task.error === taskDeadlineError
+              ? "failed"
+              : "cancelled"
           db.query(
-            `UPDATE device_operations
+            `UPDATE tasks SET status = ?, error = ?, completed_at = ?, updated_at = ?,
+               progress_note = NULL, progress_at = NULL WHERE id = ?`,
+          ).run(
+            status,
+            task.status === "cancelling" ? task.error : forgotten,
+            timestamp,
+            timestamp,
+            task.id,
+          )
+          recordTaskTraceEvent(task.id, status, forgotten, timestamp)
+        }
+        if (unanswerable.length > 0) pruneTerminalHistory()
+        db.query(
+          `UPDATE device_operations
              SET status = 'failed', error = ?, updated_at = ?, completed_at = ?
              WHERE target_device_id = ? AND status IN ('queued', 'assigned', 'running')`,
-          ).run("Target device was forgotten by the relay owner", timestamp, timestamp, deviceId)
-          pruneTerminalOperations()
-          db.query("UPDATE devices SET forgotten_at = ? WHERE id = ?").run(timestamp, deviceId)
-          db.query(
-            "UPDATE auth_sessions SET revoked_at = ? WHERE bound_device_id = ? AND revoked_at IS NULL",
-          ).run(timestamp, deviceId)
-          return device
-        })(),
-      catch: operationError("RelayStore.forgetDevice"),
-    })
+        ).run("Target device was forgotten by the relay owner", timestamp, timestamp, deviceId)
+        pruneTerminalOperations()
+        db.query("UPDATE devices SET forgotten_at = ? WHERE id = ?").run(timestamp, deviceId)
+        db.query(
+          "UPDATE auth_sessions SET revoked_at = ? WHERE bound_device_id = ? AND revoked_at IS NULL",
+        ).run(timestamp, deviceId)
+        return device
+      })(),
+    )
     return yield* deviceFromRow(row)
   })
 
+  // Called inside the transaction that owns disconnect or restart recovery.
+  const requeueInterruptedTasks = (timestamp: Timestamp, detail: string, deviceId?: DeviceId) => {
+    const rows = db
+      .query<{ id: string; status: "queued" | "needs_input" }>(
+        `UPDATE tasks SET status = ${interruptedTaskStatus}, updated_at = ?, progress_note = NULL, progress_at = NULL,
+       dispatched_at = CASE WHEN provider = 'grok-bot' THEN dispatched_at
+         ELSE COALESCE(dispatched_at, started_at, updated_at) END
+       WHERE status IN ('assigned', 'running') ${deviceId === undefined ? "" : "AND target_device_id = ?"}
+       RETURNING id, status`,
+      )
+      .all(timestamp, ...(deviceId === undefined ? [] : [deviceId]))
+    for (const task of rows) {
+      recordTaskTraceEvent(
+        TaskId.make(task.id),
+        task.status === "needs_input" ? "needs_input" : "requeued",
+        detail,
+        timestamp,
+      )
+    }
+  }
+
   const recover = Effect.fn("RelayStore.recover")(function* () {
-    yield* Effect.try({
-      try: () =>
-        db.transaction(() => {
-          const timestamp = now()
-          const interrupted = db
-            .query<{ readonly id: string; readonly status: "queued" | "needs_input" }, []>(
-              `SELECT id, ${interruptedTaskStatus} AS status FROM tasks WHERE status IN ('assigned', 'running')`,
-            )
-            .all()
-          db.query("UPDATE devices SET status = 'offline'").run()
-          db.query(
-            `UPDATE tasks SET status = ${interruptedTaskStatus}, updated_at = ?, progress_note = NULL, progress_at = NULL,
-             dispatched_at = CASE WHEN provider = 'grok-bot' THEN dispatched_at
-               ELSE COALESCE(dispatched_at, started_at, updated_at) END
-             WHERE status IN ('assigned', 'running')`,
-          ).run(timestamp)
-          db.query(
-            "UPDATE device_operations SET status = 'queued', updated_at = ? WHERE status IN ('assigned', 'running')",
-          ).run(timestamp)
-          for (const task of interrupted) {
-            recordTaskTraceEvent(
-              TaskId.make(task.id),
-              task.status === "needs_input" ? "needs_input" : "requeued",
-              "Relay restarted before the task completed",
-              timestamp,
-            )
-          }
-          db.query("DELETE FROM auth_pairings WHERE expires_at <= ? OR used_at IS NOT NULL").run(
-            timestamp,
-          )
-          db.query(
-            "UPDATE auth_sessions SET revoked_at = ? WHERE revoked_at IS NULL AND roles_json LIKE '%,%'",
-          ).run(timestamp)
-          pruneTerminalHistory()
-          pruneTerminalOperations()
-        })(),
-      catch: operationError("RelayStore.recover"),
-    })
+    yield* persist("RelayStore.recover", () =>
+      db.transaction(() => {
+        const timestamp = now()
+        db.query("UPDATE devices SET status = 'offline'").run()
+        requeueInterruptedTasks(timestamp, "Relay restarted before the task completed")
+        db.query(
+          "UPDATE device_operations SET status = 'queued', updated_at = ? WHERE status IN ('assigned', 'running')",
+        ).run(timestamp)
+        db.query("DELETE FROM auth_pairings WHERE expires_at <= ? OR used_at IS NOT NULL").run(
+          timestamp,
+        )
+        db.query(
+          "UPDATE auth_sessions SET revoked_at = ? WHERE revoked_at IS NULL AND roles_json LIKE '%,%'",
+        ).run(timestamp)
+        pruneTerminalHistory()
+        pruneTerminalOperations()
+      })(),
+    )
   })
 
-  const upsertDevice = Effect.fn("RelayStore.upsertDevice")(function* (device: Device) {
-    yield* Effect.try({
-      try: () =>
-        db
-          .query(
-            `INSERT INTO devices (
+  const upsertDevice = Effect.fn("RelayStore.upsertDevice")(function* (
+    device: Device,
+  ): Effect.fn.Return<Device, PersistenceError> {
+    yield* persist("RelayStore.upsertDevice", () =>
+      db
+        .query(
+          `INSERT INTO devices (
             id, name, hostname, platform, architecture, status, providers_json,
             capabilities_json, workspaces_json, version, last_seen_at, connected_at, bots_json, description,
             bots_unavailable
@@ -1542,26 +1356,25 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000): Interface => 
             workspaces_json = excluded.workspaces_json, version = excluded.version,
             last_seen_at = excluded.last_seen_at, connected_at = excluded.connected_at,
             forgotten_at = NULL`,
-          )
-          .run(
-            device.id,
-            device.name,
-            device.hostname,
-            device.platform,
-            device.architecture,
-            device.status,
-            JSON.stringify(device.providers),
-            JSON.stringify(device.capabilities),
-            JSON.stringify(device.workspaces),
-            device.version,
-            device.lastSeenAt,
-            device.connectedAt ?? null,
-            device.bots === undefined ? null : JSON.stringify(device.bots),
-            device.description ?? null,
-            device.botsUnavailable === true ? 1 : 0,
-          ),
-      catch: operationError("RelayStore.upsertDevice"),
-    })
+        )
+        .run(
+          device.id,
+          device.name,
+          device.hostname,
+          device.platform,
+          device.architecture,
+          device.status,
+          JSON.stringify(device.providers),
+          JSON.stringify(device.capabilities),
+          JSON.stringify(device.workspaces),
+          device.version,
+          device.lastSeenAt,
+          device.connectedAt ?? null,
+          device.bots === undefined ? null : JSON.stringify(device.bots),
+          device.description ?? null,
+          device.botsUnavailable === true ? 1 : 0,
+        ),
+    )
     return device
   })
 
@@ -1572,23 +1385,21 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000): Interface => 
     botsUnavailable?: boolean,
   ) {
     const timestamp = now()
-    const result = yield* Effect.try({
-      try: () =>
-        db
-          .query(
-            `UPDATE devices SET status = ?, last_seen_at = ?, bots_json = COALESCE(?, bots_json),
+    const result = yield* persist("RelayStore.updateDeviceStatus", () =>
+      db
+        .query(
+          `UPDATE devices SET status = ?, last_seen_at = ?, bots_json = COALESCE(?, bots_json),
              bots_unavailable = COALESCE(?, bots_unavailable) WHERE id = ?`,
-          )
-          .run(
-            status,
-            timestamp,
-            bots === undefined ? null : JSON.stringify(bots),
-            // A heartbeat without a roster says nothing about the gateway.
-            bots === undefined ? null : botsUnavailable === true ? 1 : 0,
-            deviceId,
-          ),
-      catch: operationError("RelayStore.updateDeviceStatus"),
-    })
+        )
+        .run(
+          status,
+          timestamp,
+          bots === undefined ? null : JSON.stringify(bots),
+          // A heartbeat without a roster says nothing about the gateway.
+          bots === undefined ? null : botsUnavailable === true ? 1 : 0,
+          deviceId,
+        ),
+    )
     if (result.changes !== 1) {
       return yield* Effect.fail(
         new PersistenceError({
@@ -1615,19 +1426,17 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000): Interface => 
     principal: AuthSession | "owner",
     providerSessionId?: string,
     requestedInput: CreateTaskInput = input,
-  ) {
+  ): Effect.fn.Return<Task, PersistenceError | TaskDeadlineError | TaskRequestError> {
     const requesterId = principal === "owner" ? "owner" : principal.id
     const boundDeviceId = principal === "owner" ? undefined : principal.deviceId
-    const sourceDeviceId = yield* Effect.try({
-      try: () =>
-        boundDeviceId === undefined ||
-        db
-          .query("SELECT id FROM devices WHERE id = ? AND forgotten_at IS NULL")
-          .get(boundDeviceId) === null
-          ? undefined
-          : boundDeviceId,
-      catch: operationError("RelayStore.createDelegation.source"),
-    })
+    const sourceDeviceId = yield* persist("RelayStore.createDelegation.source", () =>
+      boundDeviceId === undefined ||
+      db
+        .query("SELECT id FROM devices WHERE id = ? AND forgotten_at IS NULL")
+        .get(boundDeviceId) === null
+        ? undefined
+        : boundDeviceId,
+    )
     const submission = yield* Effect.try({
       try: () =>
         db.transaction(() => {
@@ -1783,11 +1592,12 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000): Interface => 
       : submission.created
   })
 
-  const threadContext = Effect.fn("RelayStore.threadContext")(function* (threadId: ThreadId) {
-    const threadRow = yield* Effect.try({
-      try: () => db.query<ThreadRow, [string]>("SELECT * FROM threads WHERE id = ?").get(threadId),
-      catch: operationError("RelayStore.threadContext.thread"),
-    })
+  const threadContext = Effect.fn("RelayStore.threadContext")(function* (
+    threadId: ThreadId,
+  ): Effect.fn.Return<ThreadContext, PersistenceError> {
+    const threadRow = yield* persist("RelayStore.threadContext.thread", () =>
+      db.query<ThreadRow, [string]>("SELECT * FROM threads WHERE id = ?").get(threadId),
+    )
     if (threadRow === null) {
       return yield* Effect.fail(
         new PersistenceError({
@@ -1796,8 +1606,9 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000): Interface => 
         }),
       )
     }
-    const [messageRows, taskRows, latestRootRow] = yield* Effect.try({
-      try: () =>
+    const [messageRows, taskRows, latestRootRow] = yield* persist(
+      "RelayStore.threadContext.items",
+      () =>
         [
           db
             .query<MessageRow, [string]>(
@@ -1823,8 +1634,7 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000): Interface => 
             )
             .get(threadId),
         ] as const,
-      catch: operationError("RelayStore.threadContext.items"),
-    })
+    )
     const [thread, messages, tasks] = yield* Effect.all([
       threadFromRow(threadRow),
       Effect.forEach(messageRows.slice(-20), messageFromRow),
@@ -1853,76 +1663,61 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000): Interface => 
     })
   })
 
-  const pendingTasksFor = Effect.fn("RelayStore.pendingTasksFor")(function* (deviceId: DeviceId) {
-    const rows = yield* Effect.try({
-      try: () =>
-        db
-          .query<TaskRow, [string]>(
-            `SELECT * FROM tasks WHERE target_device_id = ?
+  const pendingTasksFor = Effect.fn("RelayStore.pendingTasksFor")(function* (
+    deviceId: DeviceId,
+  ): Effect.fn.Return<ReadonlyArray<Task>, PersistenceError> {
+    const rows = yield* persist("RelayStore.pendingTasksFor", () =>
+      db
+        .query<TaskRow, [string]>(
+          `SELECT * FROM tasks WHERE target_device_id = ?
            AND status IN ('queued', 'cancelling')
            ORDER BY dispatched_at IS NULL, created_at, rowid LIMIT 100`,
-          )
-          .all(deviceId),
-      catch: operationError("RelayStore.pendingTasksFor"),
-    })
+        )
+        .all(deviceId),
+    )
     return yield* Effect.forEach(rows, (row) => taskFromRow(db, row))
   })
 
   const transition = Effect.fn("RelayStore.transition")(function* (
     taskId: TaskId,
     expected: ReadonlyArray<TaskStatus>,
-    update: TaskUpdate,
-    event?: { readonly kind: TaskTraceEventKind; readonly detail: string },
+    update: Pick<Task, "status" | "error" | "startedAt" | "completedAt">,
+    event: { readonly kind: TaskTraceEventKind; readonly detail: string },
   ) {
-    const current = yield* getTask(taskId)
-    if (!expected.includes(current.status)) {
-      return current
-    }
     const placeholders = expected.map(() => "?").join(", ")
     const timestamp = now()
-    yield* Effect.try({
-      try: () =>
-        db.transaction(() => {
-          const result = db
-            .query(
-              `UPDATE tasks SET status = ?, provider_session_id = ?, result = ?, error = ?,
-             started_at = ?, completed_at = ?, updated_at = ?
+    yield* persist("RelayStore.transition", () =>
+      db.transaction(() => {
+        const result = db
+          .query(
+            `UPDATE tasks SET status = ?, error = COALESCE(?, error),
+             started_at = COALESCE(?, started_at), completed_at = COALESCE(?, completed_at), updated_at = ?
              WHERE id = ? AND status IN (${placeholders})`,
-            )
-            .run(
-              update.status ?? current.status,
-              update.providerSessionId ?? current.providerSessionId ?? null,
-              update.result ?? current.result ?? null,
-              update.error ?? current.error ?? null,
-              update.startedAt ?? current.startedAt ?? null,
-              update.completedAt ?? current.completedAt ?? null,
-              timestamp,
-              taskId,
-              ...expected,
-            )
-          if (result.changes === 1 && event !== undefined) {
-            recordTaskTraceEvent(taskId, event.kind, event.detail, timestamp)
-          }
-          if (
-            result.changes === 1 &&
-            update.status !== undefined &&
-            ["completed", "failed", "cancelled"].includes(update.status)
-          ) {
-            pruneTerminalHistory(taskId)
-          }
-        })(),
-      catch: operationError("RelayStore.transition"),
-    })
+          )
+          .run(
+            update.status,
+            update.error ?? null,
+            update.startedAt ?? null,
+            update.completedAt ?? null,
+            timestamp,
+            taskId,
+            ...expected,
+          )
+        if (result.changes === 0) return
+        recordTaskTraceEvent(taskId, event.kind, event.detail, timestamp)
+        if (terminalTaskStatuses.has(update.status)) pruneTerminalHistory(taskId)
+      })(),
+    )
     return yield* getTask(taskId)
   })
 
   const hasDispatchEvidence = Effect.fn("RelayStore.hasDispatchEvidence")((taskId: TaskId) =>
-    Effect.try({
-      try: () =>
+    persist(
+      "RelayStore.hasDispatchEvidence",
+      () =>
         db.query("SELECT 1 FROM tasks WHERE id = ? AND dispatched_at IS NOT NULL").get(taskId) !==
         null,
-      catch: operationError("RelayStore.hasDispatchEvidence"),
-    }),
+    ),
   )
 
   const isUndispatchedTurn = (task: Task, dispatched: boolean): boolean =>
@@ -1934,10 +1729,7 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000): Interface => 
       (task.runId === undefined && task.startedAt === undefined))
 
   const expireTask = Effect.fn("RelayStore.expireTask")(function* (task: Task) {
-    if (
-      !taskDeadlinePassed(task) ||
-      ["cancelling", "completed", "failed", "cancelled"].includes(task.status)
-    )
+    if (!taskDeadlinePassed(task) || task.status === "cancelling" || isTerminalTask(task))
       return task
     const stopped =
       task.status === "needs_input" ||
@@ -1954,34 +1746,36 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000): Interface => 
     )
   })
 
-  const expireTasks = Effect.fn("RelayStore.expireTasks")(function* () {
-    const rows = yield* Effect.try({
-      try: () =>
-        db
-          .query<TaskRow, [string]>(
-            `SELECT * FROM tasks WHERE expires_at <= ? AND status IN ('queued', 'assigned', 'running', 'needs_input')
+  const expireTasks = Effect.fn("RelayStore.expireTasks")(function* (): Effect.fn.Return<
+    ReadonlyArray<Task>,
+    PersistenceError
+  > {
+    const rows = yield* persist("RelayStore.expireTasks", () =>
+      db
+        .query<TaskRow, [string]>(
+          `SELECT * FROM tasks WHERE expires_at <= ? AND status IN ('queued', 'assigned', 'running', 'needs_input')
          ORDER BY expires_at, id LIMIT 100`,
-          )
-          .all(now()),
-      catch: operationError("RelayStore.expireTasks"),
-    })
+        )
+        .all(now()),
+    )
     return yield* Effect.forEach(rows, (row) =>
       taskFromRow(db, row).pipe(Effect.flatMap(expireTask)),
     )
   })
 
-  const assignTask = Effect.fn("RelayStore.assignTask")(function* (taskId: TaskId) {
+  const assignTask = Effect.fn("RelayStore.assignTask")(function* (
+    taskId: TaskId,
+  ): Effect.fn.Return<Assignment<Task>, PersistenceError> {
     const current = yield* getTask(taskId).pipe(Effect.flatMap(expireTask))
     if (current.status !== "queued") {
       return { work: current, claimed: false }
     }
     const timestamp = now()
-    const updated = yield* Effect.try({
-      try: () =>
-        db.transaction(() => {
-          const result = db
-            .query(
-              `UPDATE tasks SET status = 'assigned', updated_at = ?, run_id = CASE
+    const updated = yield* persist("RelayStore.assignTask", () =>
+      db.transaction(() => {
+        const result = db
+          .query(
+            `UPDATE tasks SET status = 'assigned', updated_at = ?, run_id = CASE
                  WHEN dispatched_at IS NOT NULL OR started_at IS NOT NULL OR (
                    provider = 'grok-bot' AND NOT EXISTS (
                      SELECT 1 FROM devices, json_each(devices.capabilities_json) capability
@@ -2009,28 +1803,27 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000): Interface => 
                  WHERE active.target_device_id = ?
                    AND active.status IN ('assigned', 'running')
                )`,
-            )
-            .run(
-              timestamp,
-              crypto.randomUUID(),
-              taskId,
-              current.targetDeviceId,
-              taskId,
-              taskSlot(current),
-              current.targetDeviceId,
-            )
-          if (result.changes === 1) {
-            recordTaskTraceEvent(
-              taskId,
-              "assigned",
-              "Relay dispatched the task over the device WebSocket",
-              timestamp,
-            )
-          }
-          return result
-        })(),
-      catch: operationError("RelayStore.assignTask"),
-    })
+          )
+          .run(
+            timestamp,
+            crypto.randomUUID(),
+            taskId,
+            current.targetDeviceId,
+            taskId,
+            taskSlot(current),
+            current.targetDeviceId,
+          )
+        if (result.changes === 1) {
+          recordTaskTraceEvent(
+            taskId,
+            "assigned",
+            "Relay dispatched the task over the device WebSocket",
+            timestamp,
+          )
+        }
+        return result
+      })(),
+    )
     return { work: yield* getTask(taskId), claimed: updated.changes === 1 }
   })
 
@@ -2054,7 +1847,7 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000): Interface => 
     taskId: TaskId,
     deviceId: DeviceId,
     note: TaskProgressInput["note"],
-  ) {
+  ): Effect.fn.Return<TaskProgress, PersistenceError | TaskProgressError> {
     const task = yield* getTask(taskId)
     if (task.targetDeviceId !== deviceId) {
       return yield* new TaskProgressError({
@@ -2063,16 +1856,16 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000): Interface => 
       })
     }
     const progress = TaskProgress.make({ note, at: now() })
-    const changed = yield* Effect.try({
-      try: () =>
+    const changed = yield* persist(
+      "RelayStore.reportTaskProgress",
+      () =>
         db
           .query(
             `UPDATE tasks SET progress_note = ?, progress_at = ?, updated_at = ?
          WHERE id = ? AND target_device_id = ? AND status = 'running'`,
           )
           .run(note, progress.at, progress.at, taskId, deviceId).changes,
-      catch: operationError("RelayStore.reportTaskProgress"),
-    })
+    )
     if (changed !== 1) {
       return yield* new TaskProgressError({
         status: 409,
@@ -2082,12 +1875,12 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000): Interface => 
     return progress
   })
 
-  const requestTaskInput = Effect.fn("RelayStore.requestTaskInput")(function* (
+  const recordQuestion = Effect.fn("RelayStore.requestTaskInput")(function* (
     taskId: TaskId,
     deviceId: DeviceId,
     input: RequestTaskInput,
     turnFinished = false,
-  ) {
+  ): Effect.fn.Return<TaskClarification, PersistenceError | TaskInputError> {
     const task = yield* getTask(taskId)
     if (task.targetDeviceId !== deviceId) {
       return yield* new TaskInputError({
@@ -2106,10 +1899,9 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000): Interface => 
         message: "Input can only be requested by the current running turn",
       })
     }
-    const row = yield* Effect.try({
-      try: () => db.query<DeviceRow, [string]>("SELECT * FROM devices WHERE id = ?").get(deviceId),
-      catch: operationError("RelayStore.requestTaskInput.device"),
-    })
+    const row = yield* persist("RelayStore.requestTaskInput.device", () =>
+      db.query<DeviceRow, [string]>("SELECT * FROM devices WHERE id = ?").get(deviceId),
+    )
     const device = row === null ? undefined : yield* deviceFromRow(row)
     if (!device?.capabilities.some((capability) => capability.id === "task-clarification")) {
       return yield* new TaskInputError({
@@ -2137,34 +1929,32 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000): Interface => 
       question: input.question,
       at: now(),
     })
-    const changed = yield* Effect.try({
-      try: () =>
-        db.transaction(() => {
-          const result = db
-            .query(
-              `UPDATE tasks SET clarifications_json = ?, updated_at = ?
+    const changed = yield* persist("RelayStore.requestTaskInput", () =>
+      db.transaction(() => {
+        const result = db
+          .query(
+            `UPDATE tasks SET clarifications_json = ?, updated_at = ?
            WHERE id = ? AND status = ? AND run_id = ?
              AND COALESCE(clarifications_json, '[]') = ?`,
-            )
-            .run(
-              JSON.stringify([...history, question]),
-              question.at,
-              taskId,
-              task.status,
-              input.runId,
-              JSON.stringify(history),
-            )
-          if (result.changes === 1)
-            recordTaskTraceEvent(
-              taskId,
-              "input_requested",
-              "Worker requested clarification and is ending its turn",
-              question.at,
-            )
-          return result.changes
-        })(),
-      catch: operationError("RelayStore.requestTaskInput"),
-    })
+          )
+          .run(
+            JSON.stringify([...history, question]),
+            question.at,
+            taskId,
+            task.status,
+            input.runId,
+            JSON.stringify(history),
+          )
+        if (result.changes === 1)
+          recordTaskTraceEvent(
+            taskId,
+            "input_requested",
+            "Worker requested clarification and is ending its turn",
+            question.at,
+          )
+        return result.changes
+      })(),
+    )
     if (changed !== 1)
       return yield* new TaskInputError({
         status: 409,
@@ -2179,10 +1969,10 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000): Interface => 
     input: AnswerTaskInput,
   ) {
     const task = yield* getTask(taskId)
-    const requester = yield* Effect.try({
-      try: () => queryTask(taskId)?.requester_id,
-      catch: operationError("RelayStore.answerTaskInput.requester"),
-    })
+    const requester = yield* persist(
+      "RelayStore.answerTaskInput.requester",
+      () => queryTask(taskId)?.requester_id,
+    )
     if (principal !== "owner" && (principal.role !== "client" || requester !== principal.id)) {
       return yield* new TaskInputError({
         status: 403,
@@ -2208,42 +1998,35 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000): Interface => 
       ...question,
       answer: { text: input.answer, at: timestamp },
     })
-    const changed = yield* Effect.try({
-      try: () =>
-        db.transaction(() => {
-          const result = db
-            .query(
-              `UPDATE tasks SET status = 'queued', run_id = ?, clarifications_json = ?, updated_at = ?,
+    const changed = yield* persist("RelayStore.answerTaskInput", () =>
+      db.transaction(() => {
+        const result = db
+          .query(
+            `UPDATE tasks SET status = 'queued', run_id = ?, clarifications_json = ?, updated_at = ?,
              result = NULL, error = NULL, completed_at = NULL, progress_note = NULL, progress_at = NULL,
              started_at = CASE WHEN provider = 'grok-bot' THEN NULL ELSE started_at END,
              dispatched_at = NULL
            WHERE id = ? AND status = 'needs_input' AND clarifications_json = ?`,
-            )
-            .run(
-              crypto.randomUUID(),
-              JSON.stringify([...history.slice(0, -1), answered]),
-              timestamp,
-              taskId,
-              JSON.stringify(history),
-            )
-          if (result.changes === 1) {
-            recordTaskTraceEvent(
-              taskId,
-              "input_answered",
-              "Requester answered the worker's question",
-              timestamp,
-            )
-            recordTaskTraceEvent(
-              taskId,
-              "queued",
-              "Task queued to resume with the answer",
-              timestamp,
-            )
-          }
-          return result.changes
-        })(),
-      catch: operationError("RelayStore.answerTaskInput"),
-    })
+          )
+          .run(
+            crypto.randomUUID(),
+            JSON.stringify([...history.slice(0, -1), answered]),
+            timestamp,
+            taskId,
+            JSON.stringify(history),
+          )
+        if (result.changes === 1) {
+          recordTaskTraceEvent(
+            taskId,
+            "input_answered",
+            "Requester answered the worker's question",
+            timestamp,
+          )
+          recordTaskTraceEvent(taskId, "queued", "Task queued to resume with the answer", timestamp)
+        }
+        return result.changes
+      })(),
+    )
     if (changed !== 1)
       return yield* new TaskInputError({
         status: 409,
@@ -2271,159 +2054,156 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000): Interface => 
     if (
       !matchesTaskRun(current, runId) ||
       (current.status === "cancelling" && status !== "cancelled") ||
-      ["completed", "failed", "cancelled"].includes(current.status)
+      isTerminalTask(current)
     ) {
       return current
     }
     if (taskDeadlinePassed(current) && status !== "cancelled") return yield* expireTask(current)
     // A worker stops a task unasked only at its deadline; its clock may run ahead of the relay's.
-    const workerDeadline =
-      status === "cancelled" && current.status !== "cancelling" && current.expiresAt !== undefined
-    const deadlineExpired =
-      workerDeadline ||
-      (taskDeadlinePassed(current) &&
-        (current.status !== "cancelling" || current.error === taskDeadlineError))
-    const finalStatus = status === "cancelled" && deadlineExpired ? "failed" : status
-    const finalError = finalStatus === "failed" && deadlineExpired ? taskDeadlineError : error
+    const stoppedAtDeadline =
+      status === "cancelled" &&
+      (current.status === "cancelling"
+        ? current.error === taskDeadlineError
+        : current.expiresAt !== undefined)
+    const finalStatus = stoppedAtDeadline ? "failed" : status
+    const finalError = stoppedAtDeadline ? taskDeadlineError : error
     const timestamp = now()
-    yield* Effect.try({
-      try: () =>
-        db.transaction(() => {
-          const saveProviderSession = () => {
-            if (current.provider === "grok-bot" || providerSessionId === undefined) return
-            db.query(
-              `INSERT INTO provider_sessions (thread_id, device_id, provider, session_id, updated_at)
+    yield* persist("RelayStore.terminal", () =>
+      db.transaction(() => {
+        const saveProviderSession = () => {
+          if (current.provider === "grok-bot" || providerSessionId === undefined) return
+          db.query(
+            `INSERT INTO provider_sessions (thread_id, device_id, provider, session_id, updated_at)
                VALUES (?, ?, ?, ?, ?)
                ON CONFLICT(thread_id, device_id, provider) DO UPDATE SET
                session_id = excluded.session_id, updated_at = excluded.updated_at`,
-            ).run(current.threadId, deviceId, current.provider, providerSessionId, timestamp)
-          }
-          if (current.status === "needs_input" && status !== "cancelled") {
-            if (current.provider === "grok-bot" || providerSessionId === undefined) return
-            const updated = db
-              .query(
-                `UPDATE tasks SET provider_session_id = ?, updated_at = ?
-                 WHERE id = ? AND status = 'needs_input' AND run_id IS ?`,
-              )
-              .run(providerSessionId, timestamp, taskId, current.runId ?? null)
-            if (updated.changes === 1) saveProviderSession()
-            return
-          }
-          if (
-            status !== "cancelled" &&
-            current.clarifications?.at(-1)?.answer === undefined &&
-            (current.clarifications?.length ?? 0) > 0
-          ) {
-            const changed = db
-              .query(
-                `UPDATE tasks SET status = 'needs_input', provider_session_id = ?, updated_at = ?,
-               progress_note = NULL, progress_at = NULL
-               WHERE id = ? AND status = ? AND run_id IS ?`,
-              )
-              .run(
-                current.provider === "grok-bot"
-                  ? null
-                  : (providerSessionId ?? current.providerSessionId ?? null),
-                timestamp,
-                taskId,
-                current.status,
-                current.runId ?? null,
-              )
-            if (changed.changes === 1) {
-              saveProviderSession()
-              recordTaskTraceEvent(
-                taskId,
-                "needs_input",
-                "Worker paused for clarification",
-                timestamp,
-              )
-            }
-            return
-          }
+          ).run(current.threadId, deviceId, current.provider, providerSessionId, timestamp)
+        }
+        if (current.status === "needs_input" && status !== "cancelled") {
+          if (current.provider === "grok-bot" || providerSessionId === undefined) return
           const updated = db
             .query(
-              `UPDATE tasks SET status = ?, result = ?, error = ?, provider_session_id = ?,
-             completed_at = ?, updated_at = ?, progress_note = NULL, progress_at = NULL WHERE id = ?
-             AND status NOT IN ('completed', 'failed', 'cancelled')
-             AND (status <> 'needs_input' OR ? = 'cancelled')
-             AND (status <> 'cancelling' OR ? = 'cancelled') AND run_id IS ?`,
+              `UPDATE tasks SET provider_session_id = ?, updated_at = ?
+                 WHERE id = ? AND status = 'needs_input' AND run_id IS ?`,
+            )
+            .run(providerSessionId, timestamp, taskId, current.runId ?? null)
+          if (updated.changes === 1) saveProviderSession()
+          return
+        }
+        if (
+          status !== "cancelled" &&
+          current.clarifications?.at(-1)?.answer === undefined &&
+          (current.clarifications?.length ?? 0) > 0
+        ) {
+          const changed = db
+            .query(
+              `UPDATE tasks SET status = 'needs_input', provider_session_id = ?, updated_at = ?,
+               progress_note = NULL, progress_at = NULL
+               WHERE id = ? AND status = ? AND run_id IS ?`,
             )
             .run(
-              finalStatus,
-              result ?? null,
-              finalError ?? null,
               current.provider === "grok-bot"
                 ? null
                 : (providerSessionId ?? current.providerSessionId ?? null),
               timestamp,
-              timestamp,
               taskId,
-              status,
-              status,
+              current.status,
               current.runId ?? null,
             )
-          if (updated.changes !== 1) {
-            return
+          if (changed.changes === 1) {
+            saveProviderSession()
+            recordTaskTraceEvent(
+              taskId,
+              "needs_input",
+              "Worker paused for clarification",
+              timestamp,
+            )
           }
-          db.query("DELETE FROM task_attachments WHERE task_id = ? AND direction = 'output'").run(
-            taskId,
+          return
+        }
+        const updated = db
+          .query(
+            `UPDATE tasks SET status = ?, result = ?, error = ?, provider_session_id = ?,
+             completed_at = ?, updated_at = ?, progress_note = NULL, progress_at = NULL WHERE id = ?
+             AND status NOT IN ('completed', 'failed', 'cancelled')
+             AND (status <> 'needs_input' OR ? = 'cancelled')
+             AND (status <> 'cancelling' OR ? = 'cancelled') AND run_id IS ?`,
           )
-          if (finalStatus === "completed") {
-            if ((attachments?.length ?? 0) > maxTaskAttachments) {
-              throw new Error(`A task supports at most ${maxTaskAttachments} output files`)
-            }
-            for (const attachment of attachments ?? []) {
-              const data = Buffer.from(attachment.data, "base64")
-              if (data.length < 1 || data.length > maxAttachmentBytes) {
-                throw new Error(
-                  `Attachment ${attachment.name} must be 1 to ${maxAttachmentBytes} bytes`,
-                )
-              }
-              db.query(
-                "INSERT INTO task_attachments (task_id, name, direction, data) VALUES (?, ?, 'output', ?)",
-              ).run(taskId, attachment.name, data)
-            }
-          }
-          recordTaskTraceEvent(
-            taskId,
+          .run(
             finalStatus,
-            finalStatus === "completed"
-              ? "Target device completed the task"
-              : finalStatus === "failed"
-                ? "Target device reported a task failure"
-                : "Target device acknowledged cancellation",
+            result ?? null,
+            finalError ?? null,
+            current.provider === "grok-bot"
+              ? null
+              : (providerSessionId ?? current.providerSessionId ?? null),
             timestamp,
+            timestamp,
+            taskId,
+            status,
+            status,
+            current.runId ?? null,
           )
-          saveProviderSession()
-          const content = result ?? finalError
-          if (content !== undefined) {
-            const role = finalStatus === "completed" ? "agent" : "system"
+        if (updated.changes !== 1) {
+          return
+        }
+        db.query("DELETE FROM task_attachments WHERE task_id = ? AND direction = 'output'").run(
+          taskId,
+        )
+        if (finalStatus === "completed") {
+          if ((attachments?.length ?? 0) > maxTaskAttachments) {
+            throw new Error(`A task supports at most ${maxTaskAttachments} output files`)
+          }
+          for (const attachment of attachments ?? []) {
+            const data = Buffer.from(attachment.data, "base64")
+            if (data.length < 1 || data.length > maxAttachmentBytes) {
+              throw new Error(
+                `Attachment ${attachment.name} must be 1 to ${maxAttachmentBytes} bytes`,
+              )
+            }
             db.query(
-              `INSERT INTO messages (
+              "INSERT INTO task_attachments (task_id, name, direction, data) VALUES (?, ?, 'output', ?)",
+            ).run(taskId, attachment.name, data)
+          }
+        }
+        recordTaskTraceEvent(
+          taskId,
+          finalStatus,
+          finalStatus === "completed"
+            ? "Target device completed the task"
+            : finalStatus === "failed"
+              ? "Target device reported a task failure"
+              : "Target device acknowledged cancellation",
+          timestamp,
+        )
+        saveProviderSession()
+        const content = result ?? finalError
+        if (content !== undefined) {
+          const role = finalStatus === "completed" ? "agent" : "system"
+          db.query(
+            `INSERT INTO messages (
                 id, thread_id, role, kind, author_id, author_name, content, created_at,
                 task_id, device_id
               ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-            ).run(
-              makeMessageId(),
-              current.threadId,
-              role,
-              finalStatus === "failed" ? "error" : "chat",
-              deviceId,
-              finalStatus === "completed" ? providerName(current.provider) : "Cohall",
-              content,
-              timestamp,
-              taskId,
-              deviceId,
-            )
-            db.query("UPDATE threads SET updated_at = ? WHERE id = ?").run(
-              timestamp,
-              current.threadId,
-            )
-          }
-          pruneTerminalHistory(taskId)
-        })(),
-      catch: operationError("RelayStore.terminal"),
-    })
+          ).run(
+            makeMessageId(),
+            current.threadId,
+            role,
+            finalStatus === "failed" ? "error" : "chat",
+            deviceId,
+            finalStatus === "completed" ? providerName(current.provider) : "Cohall",
+            content,
+            timestamp,
+            taskId,
+            deviceId,
+          )
+          db.query("UPDATE threads SET updated_at = ? WHERE id = ?").run(
+            timestamp,
+            current.threadId,
+          )
+        }
+        pruneTerminalHistory(taskId)
+      })(),
+    )
     return yield* getTask(taskId)
   })
 
@@ -2431,7 +2211,7 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000): Interface => 
     taskId: TaskId,
     deviceId: DeviceId,
     input: RequestTaskInput,
-  ) {
+  ): Effect.fn.Return<Task, PersistenceError | TaskInputError> {
     const task = yield* requireTarget(taskId, deviceId)
     if (
       task.runId !== input.runId ||
@@ -2439,7 +2219,7 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000): Interface => 
     )
       return task
     // A terminal reply can arrive before the reconnect assignment is accepted.
-    return yield* requestTaskInput(taskId, deviceId, input, true).pipe(
+    return yield* recordQuestion(taskId, deviceId, input, true).pipe(
       Effect.andThen(
         terminal(taskId, deviceId, "completed", "", undefined, undefined, undefined, input.runId),
       ),
@@ -2463,7 +2243,7 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000): Interface => 
     taskId: TaskId,
   ) {
     const current = yield* getTask(taskId).pipe(Effect.flatMap(expireTask))
-    if (["completed", "failed", "cancelled"].includes(current.status)) {
+    if (isTerminalTask(current)) {
       return current
     }
     const dispatched = yield* hasDispatchEvidence(taskId)
@@ -2509,21 +2289,21 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000): Interface => 
         )
   })
 
-  const cancelDescendants = Effect.fn("RelayStore.cancelDescendants")(function* (taskId: TaskId) {
-    const rows = yield* Effect.try({
-      try: () =>
-        db
-          .query<TaskRow, [string]>(
-            `WITH RECURSIVE descendants(id) AS (
+  const cancelDescendants = Effect.fn("RelayStore.cancelDescendants")(function* (
+    taskId: TaskId,
+  ): Effect.fn.Return<ReadonlyArray<Task>, PersistenceError> {
+    const rows = yield* persist("RelayStore.cancelDescendants", () =>
+      db
+        .query<TaskRow, [string]>(
+          `WITH RECURSIVE descendants(id) AS (
                SELECT id FROM tasks WHERE parent_task_id = ?
                UNION SELECT tasks.id FROM tasks JOIN descendants ON tasks.parent_task_id = descendants.id
              )
              SELECT tasks.* FROM tasks JOIN descendants USING (id)
              WHERE tasks.status IN ('queued', 'assigned', 'running', 'needs_input')`,
-          )
-          .all(taskId),
-      catch: operationError("RelayStore.cancelDescendants"),
-    })
+        )
+        .all(taskId),
+    )
     return yield* Effect.forEach(rows, (row) =>
       taskFromRow(db, row).pipe(
         Effect.flatMap((task) =>
@@ -2543,32 +2323,15 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000): Interface => 
 
   const requeueTasksFor = Effect.fn("RelayStore.requeueTasksFor")(function* (deviceId: DeviceId) {
     const timestamp = now()
-    yield* Effect.try({
-      try: () =>
-        db.transaction(() => {
-          const interrupted = db
-            .query<{ readonly id: string; readonly status: "queued" | "needs_input" }, [string]>(
-              `SELECT id, ${interruptedTaskStatus} AS status FROM tasks WHERE target_device_id = ?
-               AND status IN ('assigned', 'running')`,
-            )
-            .all(deviceId)
-          db.query(
-            `UPDATE tasks SET status = ${interruptedTaskStatus}, updated_at = ?, progress_note = NULL, progress_at = NULL,
-             dispatched_at = CASE WHEN provider = 'grok-bot' THEN dispatched_at
-               ELSE COALESCE(dispatched_at, started_at, updated_at) END
-             WHERE target_device_id = ? AND status IN ('assigned', 'running')`,
-          ).run(timestamp, deviceId)
-          for (const task of interrupted) {
-            recordTaskTraceEvent(
-              TaskId.make(task.id),
-              task.status === "needs_input" ? "needs_input" : "requeued",
-              "Target device disconnected before task completion",
-              timestamp,
-            )
-          }
-        })(),
-      catch: operationError("RelayStore.requeueTasksFor"),
-    })
+    yield* persist("RelayStore.requeueTasksFor", () =>
+      db.transaction(() => {
+        requeueInterruptedTasks(
+          timestamp,
+          "Target device disconnected before task completion",
+          deviceId,
+        )
+      })(),
+    )
   })
 
   const sessionFor = Effect.fn("RelayStore.sessionFor")(function* (
@@ -2576,50 +2339,46 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000): Interface => 
     deviceId: DeviceId,
     provider: Provider,
   ) {
-    const row = yield* Effect.try({
-      try: () =>
-        db
-          .query<{ readonly session_id: string }, [string, string, string]>(
-            `SELECT session_id FROM provider_sessions
+    const row = yield* persist("RelayStore.sessionFor", () =>
+      db
+        .query<{ readonly session_id: string }, [string, string, string]>(
+          `SELECT session_id FROM provider_sessions
            WHERE thread_id = ? AND device_id = ? AND provider = ?`,
-          )
-          .get(threadId, deviceId, provider),
-      catch: operationError("RelayStore.sessionFor"),
-    })
+        )
+        .get(threadId, deviceId, provider),
+    )
     return row?.session_id
   })
 
+  /** The thread's latest top-level coding turn, limited to `provider` when given. */
   const threadTurn = Effect.fn("RelayStore.threadTurn")(function* (
     threadId: ThreadId,
     provider?: Provider,
   ) {
-    return yield* Effect.try({
-      try: () => {
-        const row = db
-          .query<
-            { readonly target_device_id: DeviceId; readonly provider: string },
-            [string, string | null]
-          >(
-            `SELECT target_device_id, provider FROM tasks
+    return yield* persist("RelayStore.threadTurn", () => {
+      const row = db
+        .query<
+          { readonly target_device_id: DeviceId; readonly provider: string },
+          [string, string | null]
+        >(
+          `SELECT target_device_id, provider FROM tasks
              WHERE thread_id = ?1 AND parent_task_id IS NULL AND provider <> 'grok-bot'
                AND (?2 IS NULL OR provider = ?2)
              ORDER BY created_at DESC, rowid DESC LIMIT 1`,
-          )
-          .get(threadId, provider ?? null)
-        return row === null
-          ? undefined
-          : {
-              deviceId: row.target_device_id,
-              provider: Schema.decodeUnknownSync(Provider)(row.provider),
-            }
-      },
-      catch: operationError("RelayStore.threadTurn"),
+        )
+        .get(threadId, provider ?? null)
+      return row === null
+        ? undefined
+        : {
+            deviceId: row.target_device_id,
+            provider: Schema.decodeUnknownSync(Provider)(row.provider),
+          }
     })
   })
 
   const createPairing = Effect.fn("RelayStore.createPairing")(function* (
     input: CreatePairingInput,
-  ) {
+  ): Effect.fn.Return<PairingCredential, PersistenceError> {
     const roles = [...new Set(input.roles)]
     if (roles.length === 0) {
       return yield* Effect.fail(
@@ -2631,101 +2390,98 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000): Interface => 
     }
     const token = secret("pair")
     const expiresAt = new Date(Date.now() + 10 * 60 * 1_000).toISOString()
-    yield* Effect.try({
-      try: () =>
-        db
-          .query(
-            `INSERT INTO auth_pairings (token_hash, label, roles_json, expires_at, created_at)
+    yield* persist("RelayStore.createPairing", () =>
+      db
+        .query(
+          `INSERT INTO auth_pairings (token_hash, label, roles_json, expires_at, created_at)
            VALUES (?, ?, ?, ?, ?)`,
-          )
-          .run(tokenHash(token), input.label, JSON.stringify(roles), expiresAt, now()),
-      catch: operationError("RelayStore.createPairing"),
-    })
+        )
+        .run(tokenHash(token), input.label, JSON.stringify(roles), expiresAt, now()),
+    )
     return PairingCredential.make({ token, expiresAt: Timestamp.make(expiresAt) })
   })
 
   const sessionLifetimeMs = 90 * 24 * 60 * 60 * 1_000
 
-  const exchangePairing = Effect.fn("RelayStore.exchangePairing")(function* (token: string) {
+  const exchangePairing = Effect.fn("RelayStore.exchangePairing")(function* (
+    token: string,
+  ): Effect.fn.Return<PairingResult, PersistenceError> {
     const timestamp = now()
     const expiresAt = new Date(Date.parse(timestamp) + sessionLifetimeMs).toISOString()
-    const created = yield* Effect.try({
-      try: () =>
-        db.transaction(() => {
-          const pairing = db
-            .query<PairingRow, [string, string]>(
-              `SELECT * FROM auth_pairings
+    const created = yield* persist("RelayStore.exchangePairing", () =>
+      db.transaction(() => {
+        const pairing = db
+          .query<PairingRow, [string, string]>(
+            `SELECT * FROM auth_pairings
              WHERE token_hash = ? AND used_at IS NULL AND expires_at > ?`,
-            )
-            .get(tokenHash(token), timestamp)
-          if (pairing === null) {
-            throw new Error("Pairing credential is invalid, expired, or already used")
-          }
-          const roles = Schema.decodeUnknownSync(Schema.Array(ConnectionRole))(
-            JSON.parse(pairing.roles_json),
           )
-          const deviceId = roles.includes("device") ? makeDeviceId() : undefined
-          const consumed = db
-            .query("UPDATE auth_pairings SET used_at = ? WHERE token_hash = ? AND used_at IS NULL")
-            .run(timestamp, pairing.token_hash)
-          if (consumed.changes !== 1) {
-            throw new Error("Pairing credential was already used")
-          }
-          return [...new Set(roles)].map((role) => {
-            const sessionToken = secret("session")
-            const row = {
-              id: makeAuthSessionId(),
-              token_hash: tokenHash(sessionToken),
-              label: pairing.label,
-              roles_json: JSON.stringify([role]),
-              created_at: timestamp,
-              expires_at: expiresAt,
-              last_seen_at: timestamp,
-              bound_device_id: deviceId ?? null,
-              revoked_at: null,
-            } satisfies AuthSessionRow
-            db.query(
-              `INSERT INTO auth_sessions (
+          .get(tokenHash(token), timestamp)
+        if (pairing === null) {
+          throw new Error("Pairing credential is invalid, expired, or already used")
+        }
+        const roles = Schema.decodeUnknownSync(Schema.Array(ConnectionRole))(
+          JSON.parse(pairing.roles_json),
+        )
+        const deviceId = roles.includes("device") ? makeDeviceId() : undefined
+        const consumed = db
+          .query("UPDATE auth_pairings SET used_at = ? WHERE token_hash = ? AND used_at IS NULL")
+          .run(timestamp, pairing.token_hash)
+        if (consumed.changes !== 1) {
+          throw new Error("Pairing credential was already used")
+        }
+        return [...new Set(roles)].map((role) => {
+          const sessionToken = secret("session")
+          const row = {
+            id: makeAuthSessionId(),
+            token_hash: tokenHash(sessionToken),
+            label: pairing.label,
+            roles_json: JSON.stringify([role]),
+            created_at: timestamp,
+            expires_at: expiresAt,
+            last_seen_at: timestamp,
+            bound_device_id: deviceId ?? null,
+            revoked_at: null,
+          } satisfies AuthSessionRow
+          db.query(
+            `INSERT INTO auth_sessions (
                 id, token_hash, label, roles_json, created_at, expires_at, last_seen_at,
                 bound_device_id
               ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-            ).run(
-              row.id,
-              row.token_hash,
-              row.label,
-              row.roles_json,
-              row.created_at,
-              row.expires_at,
-              row.last_seen_at,
-              row.bound_device_id,
-            )
-            return { token: sessionToken, row }
-          })
-        })(),
-      catch: operationError("RelayStore.exchangePairing"),
-    })
+          ).run(
+            row.id,
+            row.token_hash,
+            row.label,
+            row.roles_json,
+            row.created_at,
+            row.expires_at,
+            row.last_seen_at,
+            row.bound_device_id,
+          )
+          return { token: sessionToken, row }
+        })
+      })(),
+    )
     const credentials = yield* Effect.forEach(created, ({ token: sessionToken, row }) =>
       authSessionFromRow(row).pipe(Effect.map((session) => ({ token: sessionToken, session }))),
     )
     return PairingResult.make({ credentials })
   })
 
+  /** Renew only sessions belonging to an already authenticated connection. */
   const renewAuthSession = Effect.fn("RelayStore.renewAuthSession")(function* (
     sessionId: AuthSessionId,
   ) {
     const timestamp = now()
     const expiresAt = new Date(Date.parse(timestamp) + sessionLifetimeMs).toISOString()
-    const row = yield* Effect.try({
-      try: () =>
-        db
-          .query<AuthSessionRow, [string, string, string, string]>(
-            `UPDATE auth_sessions SET last_seen_at = ?, expires_at = ?
+    const row = yield* persist("RelayStore.renewAuthSession", () =>
+      db
+        .query<AuthSessionRow, [string, string, string, string]>(
+          `UPDATE auth_sessions SET last_seen_at = ?, expires_at = ?
              WHERE id = ? AND revoked_at IS NULL AND expires_at > ?
              RETURNING *`,
-          )
-          .get(timestamp, expiresAt, sessionId, timestamp),
-      catch: operationError("RelayStore.renewAuthSession"),
-    })
+        )
+        .get(timestamp, expiresAt, sessionId, timestamp),
+    )
     return row === null ? undefined : yield* authSessionFromRow(row)
   })
 
@@ -2733,32 +2489,31 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000): Interface => 
     token: string,
     role: ConnectionRoleName,
   ) {
-    const row = yield* Effect.try({
-      try: () =>
-        db
-          .query<AuthSessionRow, [string, string]>(
-            `SELECT * FROM auth_sessions
+    const row = yield* persist("RelayStore.authenticateSession", () =>
+      db
+        .query<AuthSessionRow, [string, string]>(
+          `SELECT * FROM auth_sessions
            WHERE token_hash = ? AND revoked_at IS NULL AND expires_at > ?`,
-          )
-          .get(tokenHash(token), now()),
-      catch: operationError("RelayStore.authenticateSession"),
-    })
+        )
+        .get(tokenHash(token), now()),
+    )
     if (row === null || !rolesFromRow(row).includes(role)) {
       return undefined
     }
     return yield* renewAuthSession(AuthSessionId.make(row.id))
   })
 
-  const listAuthSessions = Effect.fn("RelayStore.listAuthSessions")(function* () {
-    const rows = yield* Effect.try({
-      try: () =>
-        db
-          .query<AuthSessionRow, []>(
-            "SELECT * FROM auth_sessions ORDER BY created_at DESC, id LIMIT 1000",
-          )
-          .all(),
-      catch: operationError("RelayStore.listAuthSessions"),
-    })
+  const listAuthSessions = Effect.fn("RelayStore.listAuthSessions")(function* (): Effect.fn.Return<
+    ReadonlyArray<AuthSession>,
+    PersistenceError
+  > {
+    const rows = yield* persist("RelayStore.listAuthSessions", () =>
+      db
+        .query<AuthSessionRow, []>(
+          "SELECT * FROM auth_sessions ORDER BY created_at DESC, id LIMIT 1000",
+        )
+        .all(),
+    )
     return yield* Effect.forEach(rows, authSessionFromRow)
   })
 
@@ -2766,13 +2521,11 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000): Interface => 
     sessionId: AuthSessionId,
   ) {
     const revokedAt = now()
-    const result = yield* Effect.try({
-      try: () =>
-        db
-          .query("UPDATE auth_sessions SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL")
-          .run(revokedAt, sessionId),
-      catch: operationError("RelayStore.revokeAuthSession"),
-    })
+    const result = yield* persist("RelayStore.revokeAuthSession", () =>
+      db
+        .query("UPDATE auth_sessions SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL")
+        .run(revokedAt, sessionId),
+    )
     if (result.changes !== 1) {
       return yield* Effect.fail(
         new PersistenceError({
@@ -2795,7 +2548,7 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000): Interface => 
     return yield* authSessionFromRow(row)
   })
 
-  return Service.of({
+  return {
     recover,
     listDevices,
     deviceOverview,
@@ -2803,15 +2556,20 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000): Interface => 
     usage,
     forgetDevice,
     upsertDevice,
-    heartbeat: (deviceId, status, bots, botsUnavailable) =>
-      updateDeviceStatus(deviceId, status, bots, botsUnavailable),
-    markDeviceOffline: (deviceId) => updateDeviceStatus(deviceId, "offline"),
+    heartbeat: (
+      deviceId: DeviceId,
+      status: "online" | "busy",
+      bots?: Device["bots"],
+      botsUnavailable?: boolean,
+    ) => updateDeviceStatus(deviceId, status, bots, botsUnavailable),
+    markDeviceOffline: (deviceId: DeviceId) => updateDeviceStatus(deviceId, "offline"),
     createDelegation,
     expireTasks,
     findDelegation,
     getTask,
     reportTaskProgress,
-    requestTaskInput,
+    requestTaskInput: (taskId: TaskId, deviceId: DeviceId, input: RequestTaskInput) =>
+      recordQuestion(taskId, deviceId, input),
     pauseTaskForInput,
     answerTaskInput,
     listAttachments,
@@ -2822,23 +2580,20 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000): Interface => 
     threadContext,
     pendingTasksFor,
     assignTask,
-    markTaskDispatched: (taskId) =>
-      Effect.try({
-        try: () => {
-          db.query(
-            "UPDATE tasks SET dispatched_at = COALESCE(dispatched_at, ?) WHERE id = ? AND status = 'assigned'",
-          ).run(now(), taskId)
-        },
-        catch: operationError("RelayStore.markTaskDispatched"),
+    markTaskDispatched: (taskId: TaskId) =>
+      persist("RelayStore.markTaskDispatched", () => {
+        db.query(
+          "UPDATE tasks SET dispatched_at = COALESCE(dispatched_at, ?) WHERE id = ? AND status = 'assigned'",
+        ).run(now(), taskId)
       }),
-    rollbackAssignment: (taskId) =>
+    rollbackAssignment: (taskId: TaskId) =>
       transition(
         taskId,
         ["assigned"],
         { status: "queued" },
         { kind: "requeued", detail: "Target device was unavailable during dispatch" },
       ),
-    acceptTask: (taskId, deviceId, runId) =>
+    acceptTask: (taskId: TaskId, deviceId: DeviceId, runId?: TaskRunId) =>
       requireTarget(taskId, deviceId).pipe(
         Effect.flatMap((task) =>
           matchesTaskRun(task, runId)
@@ -2857,7 +2612,14 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000): Interface => 
             : Effect.succeed(task),
         ),
       ),
-    finishTask: (taskId, deviceId, result, providerSessionId, attachments, runId) =>
+    finishTask: (
+      taskId: TaskId,
+      deviceId: DeviceId,
+      result: string,
+      providerSessionId?: string,
+      attachments?: ReadonlyArray<InputAttachment>,
+      runId?: TaskRunId,
+    ) =>
       terminal(
         taskId,
         deviceId,
@@ -2868,9 +2630,9 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000): Interface => 
         attachments,
         runId,
       ),
-    failTask: (taskId, deviceId, error, runId) =>
+    failTask: (taskId: TaskId, deviceId: DeviceId, error: string, runId?: TaskRunId) =>
       terminal(taskId, deviceId, "failed", undefined, error, undefined, undefined, runId),
-    acknowledgeCancellation: (taskId, deviceId, runId) =>
+    acknowledgeCancellation: (taskId: TaskId, deviceId: DeviceId, runId?: TaskRunId) =>
       terminal(taskId, deviceId, "cancelled", undefined, undefined, undefined, undefined, runId),
     requestCancellation,
     cancelDescendants,
@@ -2880,7 +2642,8 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000): Interface => 
     abandonOperation,
     pendingOperationsFor,
     assignOperation,
-    rollbackOperation: (operationId) => transitionOperation(operationId, ["assigned"], "queued"),
+    rollbackOperation: (operationId: OperationId) =>
+      transitionOperation(operationId, ["assigned"], "queued"),
     acceptOperation,
     finishOperation,
     failOperation,
@@ -2893,16 +2656,15 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000): Interface => 
     renewAuthSession,
     listAuthSessions,
     revokeAuthSession,
-  })
+  }
 }
 
 const migrate = (db: Database): Effect.Effect<void, PersistenceError> =>
-  Effect.try({
-    try: () => {
-      db.exec("PRAGMA journal_mode = WAL")
-      db.exec("PRAGMA foreign_keys = ON")
-      db.exec("PRAGMA busy_timeout = 5000")
-      db.exec(`
+  persist("RelayStore.migrate", () => {
+    db.exec("PRAGMA journal_mode = WAL")
+    db.exec("PRAGMA foreign_keys = ON")
+    db.exec("PRAGMA busy_timeout = 5000")
+    db.exec(`
         CREATE TABLE IF NOT EXISTS devices (
           id TEXT PRIMARY KEY, name TEXT NOT NULL, hostname TEXT NOT NULL,
           platform TEXT NOT NULL, architecture TEXT NOT NULL, status TEXT NOT NULL,
@@ -2985,81 +2747,79 @@ const migrate = (db: Database): Effect.Effect<void, PersistenceError> =>
         );
         CREATE INDEX IF NOT EXISTS auth_sessions_token ON auth_sessions(token_hash);
       `)
-      const deviceColumns = db
-        .query<{ readonly name: string }, []>("PRAGMA table_info(devices)")
-        .all()
-      if (!deviceColumns.some((column) => column.name === "forgotten_at")) {
-        db.exec("ALTER TABLE devices ADD COLUMN forgotten_at TEXT")
-      }
-      if (!deviceColumns.some((column) => column.name === "bots_json")) {
-        db.exec("ALTER TABLE devices ADD COLUMN bots_json TEXT")
-      }
-      if (!deviceColumns.some((column) => column.name === "bots_unavailable")) {
-        db.exec("ALTER TABLE devices ADD COLUMN bots_unavailable INTEGER")
-      }
-      if (!deviceColumns.some((column) => column.name === "description")) {
-        db.exec("ALTER TABLE devices ADD COLUMN description TEXT")
-      }
-      const taskColumns = db.query<{ readonly name: string }, []>("PRAGMA table_info(tasks)").all()
-      if (!taskColumns.some((column) => column.name === "expires_at"))
-        db.exec("ALTER TABLE tasks ADD COLUMN expires_at TEXT")
-      db.exec(
-        "CREATE INDEX IF NOT EXISTS tasks_pending_deadline ON tasks(expires_at) WHERE status IN ('queued', 'assigned', 'running', 'needs_input')",
-      )
-      if (!taskColumns.some((column) => column.name === "run_id"))
-        db.exec("ALTER TABLE tasks ADD COLUMN run_id TEXT")
-      if (!taskColumns.some((column) => column.name === "clarifications_json"))
-        db.exec("ALTER TABLE tasks ADD COLUMN clarifications_json TEXT")
-      if (!taskColumns.some((column) => column.name === "progress_note")) {
-        db.exec("ALTER TABLE tasks ADD COLUMN progress_note TEXT")
-      }
-      if (!taskColumns.some((column) => column.name === "progress_at")) {
-        db.exec("ALTER TABLE tasks ADD COLUMN progress_at TEXT")
-      }
-      if (!taskColumns.some((column) => column.name === "bot_id")) {
-        db.exec("ALTER TABLE tasks ADD COLUMN bot_id TEXT")
-      }
-      if (!taskColumns.some((column) => column.name === "requester_id")) {
-        db.exec("ALTER TABLE tasks ADD COLUMN requester_id TEXT")
-      }
-      if (!taskColumns.some((column) => column.name === "completion_seen_at")) {
-        db.exec("ALTER TABLE tasks ADD COLUMN completion_seen_at TEXT")
-      }
-      db.exec(`CREATE INDEX IF NOT EXISTS tasks_unseen_inbox
+    const deviceColumns = db
+      .query<{ readonly name: string }, []>("PRAGMA table_info(devices)")
+      .all()
+    if (!deviceColumns.some((column) => column.name === "forgotten_at")) {
+      db.exec("ALTER TABLE devices ADD COLUMN forgotten_at TEXT")
+    }
+    if (!deviceColumns.some((column) => column.name === "bots_json")) {
+      db.exec("ALTER TABLE devices ADD COLUMN bots_json TEXT")
+    }
+    if (!deviceColumns.some((column) => column.name === "bots_unavailable")) {
+      db.exec("ALTER TABLE devices ADD COLUMN bots_unavailable INTEGER")
+    }
+    if (!deviceColumns.some((column) => column.name === "description")) {
+      db.exec("ALTER TABLE devices ADD COLUMN description TEXT")
+    }
+    const taskColumns = db.query<{ readonly name: string }, []>("PRAGMA table_info(tasks)").all()
+    if (!taskColumns.some((column) => column.name === "expires_at"))
+      db.exec("ALTER TABLE tasks ADD COLUMN expires_at TEXT")
+    db.exec(
+      "CREATE INDEX IF NOT EXISTS tasks_pending_deadline ON tasks(expires_at) WHERE status IN ('queued', 'assigned', 'running', 'needs_input')",
+    )
+    if (!taskColumns.some((column) => column.name === "run_id"))
+      db.exec("ALTER TABLE tasks ADD COLUMN run_id TEXT")
+    if (!taskColumns.some((column) => column.name === "clarifications_json"))
+      db.exec("ALTER TABLE tasks ADD COLUMN clarifications_json TEXT")
+    if (!taskColumns.some((column) => column.name === "progress_note")) {
+      db.exec("ALTER TABLE tasks ADD COLUMN progress_note TEXT")
+    }
+    if (!taskColumns.some((column) => column.name === "progress_at")) {
+      db.exec("ALTER TABLE tasks ADD COLUMN progress_at TEXT")
+    }
+    if (!taskColumns.some((column) => column.name === "bot_id")) {
+      db.exec("ALTER TABLE tasks ADD COLUMN bot_id TEXT")
+    }
+    if (!taskColumns.some((column) => column.name === "requester_id")) {
+      db.exec("ALTER TABLE tasks ADD COLUMN requester_id TEXT")
+    }
+    if (!taskColumns.some((column) => column.name === "completion_seen_at")) {
+      db.exec("ALTER TABLE tasks ADD COLUMN completion_seen_at TEXT")
+    }
+    db.exec(`CREATE INDEX IF NOT EXISTS tasks_unseen_inbox
         ON tasks(requester_id, COALESCE(completed_at, updated_at), id)
         WHERE completion_seen_at IS NULL
           AND status IN ('needs_input', 'completed', 'failed', 'cancelled')`)
-      db.exec("DROP INDEX IF EXISTS tasks_inbox")
-      if (!taskColumns.some((column) => column.name === "dispatched_at")) {
-        db.transaction(() => {
-          db.exec("ALTER TABLE tasks ADD COLUMN dispatched_at TEXT")
-          // Older queued Bot tasks may already be running with a lost acceptance event.
-          db.exec(`UPDATE tasks SET dispatched_at = COALESCE(started_at, updated_at)
+    db.exec("DROP INDEX IF EXISTS tasks_inbox")
+    if (!taskColumns.some((column) => column.name === "dispatched_at")) {
+      db.transaction(() => {
+        db.exec("ALTER TABLE tasks ADD COLUMN dispatched_at TEXT")
+        // Older queued Bot tasks may already be running with a lost acceptance event.
+        db.exec(`UPDATE tasks SET dispatched_at = COALESCE(started_at, updated_at)
             WHERE provider = 'grok-bot' AND status NOT IN ('completed', 'failed', 'cancelled')`)
-        })()
-      }
-      // Legacy coding assignments may be running even when their acceptance event was lost.
-      db.exec(`UPDATE tasks SET dispatched_at = COALESCE(started_at, updated_at)
+      })()
+    }
+    // Legacy coding assignments may be running even when their acceptance event was lost.
+    db.exec(`UPDATE tasks SET dispatched_at = COALESCE(started_at, updated_at)
         WHERE provider <> 'grok-bot' AND dispatched_at IS NULL AND run_id IS NULL
           AND status NOT IN ('completed', 'failed', 'cancelled')
           AND (status IN ('assigned', 'running') OR started_at IS NOT NULL OR EXISTS (
             SELECT 1 FROM task_trace_events
             WHERE task_id = tasks.id AND kind IN ('assigned', 'running')
           ))`)
-    },
-    catch: operationError("RelayStore.migrate"),
   })
 
 export const layer = (path: string, retainedTerminalTasks = 1_000) =>
   Layer.effect(
     Service,
     Effect.acquireRelease(
-      Effect.try({
-        try: () => new Database(path),
-        catch: operationError("RelayStore.open"),
-      }).pipe(Effect.tap(migrate)),
+      persist("RelayStore.open", () => new Database(path)),
       (db) => Effect.sync(() => db.close()),
-    ).pipe(Effect.map((db) => makeService(db, retainedTerminalTasks))),
+    ).pipe(
+      Effect.tap(migrate),
+      Effect.map((db) => makeService(db, retainedTerminalTasks)),
+    ),
   )
 
 export const layerFromDatabase = (db: Database) =>

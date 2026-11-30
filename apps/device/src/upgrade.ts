@@ -1,3 +1,5 @@
+import { compareVersions, parseVersion } from "@cohall/protocol"
+export { compareVersions } from "@cohall/protocol"
 import { Schema } from "effect"
 import { execa } from "execa"
 import { constants } from "node:fs"
@@ -8,47 +10,6 @@ import { configurationPath, writePrivateConfigurationFile } from "./config.ts"
 
 const packageName = "@akshar5/cohall"
 const minimumBunLookupVersion = "1.2.15"
-const semanticVersion =
-  /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/
-
-const parseVersion = (value: string) => {
-  const [, major, minor, patch, prerelease] = semanticVersion.exec(value) ?? []
-  if (major === undefined || minor === undefined || patch === undefined) return undefined
-  const identifiers = prerelease?.split(".") ?? []
-  if (identifiers.some((part) => /^0\d+$/.test(part))) return undefined
-  return {
-    core: [BigInt(major), BigInt(minor), BigInt(patch)],
-    prerelease: identifiers,
-  }
-}
-
-export const compareVersions = (left: string, right: string): number => {
-  const a = parseVersion(left)
-  const b = parseVersion(right)
-  if (a === undefined || b === undefined) {
-    throw new Error(`Could not safely compare Cohall versions ${left} and ${right}`)
-  }
-  for (const [index, part] of a.core.entries()) {
-    const other = b.core[index]
-    if (other !== undefined && part !== other) return part > other ? 1 : -1
-  }
-  if (a.prerelease.length === 0 || b.prerelease.length === 0) {
-    return Number(b.prerelease.length > 0) - Number(a.prerelease.length > 0)
-  }
-  for (let index = 0; index < Math.max(a.prerelease.length, b.prerelease.length); index += 1) {
-    const part = a.prerelease[index]
-    const other = b.prerelease[index]
-    if (part === undefined) return -1
-    if (other === undefined) return 1
-    if (part === other) continue
-    const numeric = /^\d+$/.test(part)
-    const otherNumeric = /^\d+$/.test(other)
-    if (numeric !== otherNumeric) return numeric ? -1 : 1
-    return numeric ? (BigInt(part) > BigInt(other) ? 1 : -1) : part > other ? 1 : -1
-  }
-  return 0
-}
-
 export const PackageManager = Schema.Literals(["npm", "bun", "pnpm"])
 export type PackageManager = typeof PackageManager.Type
 export type ServiceManager = "launchd" | "scheduled-task" | "systemd-system" | "systemd-user"
@@ -833,9 +794,6 @@ const readReceipt = async (path: string): Promise<RestartReceipt | undefined> =>
     .then((decoded) => (decoded._tag === "Some" ? decoded.value : undefined))
     .catch(() => undefined)
 
-const writeReceipt = (path: string, value: RestartReceipt): Promise<void> =>
-  writePrivateConfigurationFile(path, value)
-
 const installedVersion = async (entrypoint: string): Promise<string> => {
   const canonicalEntrypoint = await realpath(entrypoint)
   const metadata: unknown = JSON.parse(
@@ -865,39 +823,26 @@ const restartServices = async (
 ): Promise<RestartReceipt> => {
   let current = state
   for (const service of services) {
-    current = { ...current, restartingService: service.id }
-    await writeReceipt(statePath, current)
+    const restarting = { ...current, restartingService: service.id }
+    await writePrivateConfigurationFile(statePath, restarting)
     try {
       for (const invocation of service.restart) {
         await checked(runner, invocation, 60_000)
       }
     } catch (cause) {
-      // systemd stops this worker's own restart command along with the worker. Keep the marker so
-      // the replacement worker confirms the restart instead of restarting itself again.
+      // A replacement worker confirms its own restart if systemd stops the command along with it.
       if (!(service.device && preserveDeviceReceipt)) {
-        current = {
-          version: current.version,
-          fromVersion: current.fromVersion,
-          packageManager: current.packageManager,
-          pendingServices: current.pendingServices,
-          restartedServices: current.restartedServices,
-        }
-        await writeReceipt(statePath, current)
+        await writePrivateConfigurationFile(statePath, current)
       }
       throw cause
     }
-    if (service.device && preserveDeviceReceipt) {
-      // Some service managers return before terminating this process. The replacement task consumes the marker.
-      return current
-    }
+    if (service.device && preserveDeviceReceipt) return restarting
     current = {
-      version: current.version,
-      fromVersion: current.fromVersion,
-      packageManager: current.packageManager,
+      ...current,
       pendingServices: current.pendingServices.filter((id) => id !== service.id),
       restartedServices: [...current.restartedServices, service.id],
     }
-    await writeReceipt(statePath, current)
+    await writePrivateConfigurationFile(statePath, current)
   }
   return current
 }
@@ -975,7 +920,7 @@ export const upgrade = async (options: UpgradeOptions): Promise<UpgradeResult> =
       ],
     }
     if (remaining.length > 0) {
-      await writeReceipt(statePath, resumed)
+      await writePrivateConfigurationFile(statePath, resumed)
       resumed = await restartServices(
         runner,
         remaining,
@@ -984,7 +929,7 @@ export const upgrade = async (options: UpgradeOptions): Promise<UpgradeResult> =
         options.delegated === true,
       )
     } else if (completedIds.size > 0) {
-      await writeReceipt(statePath, resumed)
+      await writePrivateConfigurationFile(statePath, resumed)
     }
     if (resumed.pendingServices.length === 0) {
       await rm(statePath, { force: true })
@@ -1010,13 +955,8 @@ export const upgrade = async (options: UpgradeOptions): Promise<UpgradeResult> =
     ...new Set([...(previous?.pendingServices ?? []), ...services.map((service) => service.id)]),
   ]
 
-  const resolvePackageManager = (): Promise<string> => {
-    if (installation.pnpmExecutable !== undefined)
-      return Promise.resolve(installation.pnpmExecutable)
-    return options.resolveExecutable === undefined
-      ? trustedExecutable(installation.manager)
-      : resolveExecutable(installation.manager)
-  }
+  const resolvePackageManager = async () =>
+    installation.pnpmExecutable ?? resolveExecutable(installation.manager)
   let packageManagerExecutable: string | undefined
   let resolvedTarget = target
   if (target === "latest") {
@@ -1136,7 +1076,7 @@ export const upgrade = async (options: UpgradeOptions): Promise<UpgradeResult> =
     restartedServices: [],
   }
   if (initial.pendingServices.length > 0) {
-    await writeReceipt(statePath, initial)
+    await writePrivateConfigurationFile(statePath, initial)
   }
   const completed = options.restart
     ? await restartServices(runner, services, statePath, initial, options.delegated === true)

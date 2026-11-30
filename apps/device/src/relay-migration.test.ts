@@ -18,46 +18,49 @@ const directories: Array<string> = []
 const temporary = async (): Promise<string> => {
   const directory = await mkdtemp(join(tmpdir(), "cohall-relay-migration-"))
   directories.push(directory)
+  vi.stubEnv("COHALL_CONFIG", join(directory, "config.json"))
+  for (const name of ["COHALL_RELAY_URL", "COHALL_CLIENT_TOKEN", "COHALL_DEVICE_TOKEN"])
+    vi.stubEnv(name, undefined)
   return directory
 }
 
-const restoreEnvironment = (name: string, value: string | undefined): void => {
-  if (value === undefined) {
-    delete process.env[name]
-    return
-  }
-  process.env[name] = value
-}
-
 afterEach(async () => {
+  vi.unstubAllEnvs()
   await Promise.all(directories.splice(0).map((directory) => rm(directory, { recursive: true })))
 })
 
 describe("relay migration", () => {
-  it("backs up and restores relay state with its owner credential", async () => {
-    const root = await temporary()
-    const source = join(root, "source")
-    const backup = join(root, "backup")
-    const target = join(root, "target")
-    await mkdir(source)
-    const database = new DatabaseSync(join(source, "cohall.db"))
-    // The relay keeps its database in WAL mode.
-    database.exec("PRAGMA journal_mode = WAL")
-    database.exec("CREATE TABLE sample (value TEXT NOT NULL); INSERT INTO sample VALUES ('kept')")
-    database.close()
-    const token = "\\".repeat(512)
-    await writeFile(join(source, "owner-token"), `${token}\n`, { mode: 0o600 })
-    const previousDataDirectory = process.env.COHALL_DATA_DIR
-    const previousOwnerToken = process.env.COHALL_TOKEN
-    delete process.env.COHALL_TOKEN
+  it.each(
+    ["wal", "delete"].flatMap((journal) =>
+      ["environment", "file-lf", "file-crlf"].map((source) => ({ journal, source })),
+    ),
+  )(
+    "round-trips a $journal relay with a maximum-length $source credential",
+    async ({ journal, source: credentialSource }) => {
+      const root = await temporary()
+      const source = join(root, "source")
+      const backup = join(root, "backup")
+      const target = join(root, "target")
+      await mkdir(source)
+      const database = new DatabaseSync(join(source, "cohall.db"))
+      database.exec(`PRAGMA journal_mode = ${journal}`)
+      database.exec("CREATE TABLE sample (value TEXT NOT NULL); INSERT INTO sample VALUES ('kept')")
+      database.close()
+      const token = credentialSource === "file-lf" ? "\\".repeat(512) : "é".repeat(256)
+      const newline = credentialSource === "file-crlf" ? "\r\n" : "\n"
+      await writeFile(
+        join(source, "owner-token"),
+        `${credentialSource === "environment" ? "unused".repeat(8) : token}${newline}`,
+        { mode: 0o600 },
+      )
+      vi.stubEnv("COHALL_TOKEN", credentialSource === "environment" ? token : undefined)
 
-    try {
-      process.env.COHALL_DATA_DIR = source
+      vi.stubEnv("COHALL_DATA_DIR", source)
       const backedUp = await backupRelay(backup)
       expect(backedUp.warning).toContain("credentials")
       expect((await readdir(backup)).sort()).toEqual(["cohall.db", "manifest.json", "owner-token"])
 
-      process.env.COHALL_DATA_DIR = target
+      vi.stubEnv("COHALL_DATA_DIR", target)
       const restored = await restoreRelay(backup)
       expect(restored.data_directory).toBe(target)
       expect(await readFile(join(target, "owner-token"), "utf8")).toBe(`${token}\n`)
@@ -67,11 +70,8 @@ describe("relay migration", () => {
       const restoredDatabase = new DatabaseSync(join(target, "cohall.db"), { readOnly: true })
       expect(restoredDatabase.prepare("SELECT value FROM sample").get()).toEqual({ value: "kept" })
       restoredDatabase.close()
-    } finally {
-      restoreEnvironment("COHALL_DATA_DIR", previousDataDirectory)
-      restoreEnvironment("COHALL_TOKEN", previousOwnerToken)
-    }
-  })
+    },
+  )
 
   it("refuses to overwrite an existing relay data directory", async () => {
     const root = await temporary()
@@ -83,17 +83,12 @@ describe("relay migration", () => {
     database.exec("CREATE TABLE sample (value TEXT NOT NULL)")
     database.close()
     await writeFile(join(source, "owner-token"), `${"x".repeat(64)}\n`)
-    const previousDataDirectory = process.env.COHALL_DATA_DIR
 
-    try {
-      process.env.COHALL_DATA_DIR = source
-      await backupRelay(backup)
-      await mkdir(target)
-      process.env.COHALL_DATA_DIR = target
-      await expect(restoreRelay(backup)).rejects.toThrow("already exists")
-    } finally {
-      restoreEnvironment("COHALL_DATA_DIR", previousDataDirectory)
-    }
+    vi.stubEnv("COHALL_DATA_DIR", source)
+    await backupRelay(backup)
+    await mkdir(target)
+    vi.stubEnv("COHALL_DATA_DIR", target)
+    await expect(restoreRelay(backup)).rejects.toThrow("already exists")
   })
 
   it.skipIf(process.platform === "win32")(
@@ -108,17 +103,12 @@ describe("relay migration", () => {
       database.exec("CREATE TABLE sample (value TEXT NOT NULL)")
       database.close()
       await writeFile(join(source, "owner-token"), `${"x".repeat(64)}\n`)
-      const previousDataDirectory = process.env.COHALL_DATA_DIR
 
-      try {
-        process.env.COHALL_DATA_DIR = source
-        await expect(backupRelay(join(shared, "backup"))).rejects.toThrow(
-          "must not be group- or world-writable",
-        )
-        await expect(readFile(join(shared, "backup", "owner-token"), "utf8")).rejects.toThrow()
-      } finally {
-        restoreEnvironment("COHALL_DATA_DIR", previousDataDirectory)
-      }
+      vi.stubEnv("COHALL_DATA_DIR", source)
+      await expect(backupRelay(join(shared, "backup"))).rejects.toThrow(
+        "must not be group- or world-writable",
+      )
+      await expect(readFile(join(shared, "backup", "owner-token"), "utf8")).rejects.toThrow()
     },
   )
 
@@ -132,35 +122,69 @@ describe("relay migration", () => {
     database.exec("CREATE TABLE sample (value TEXT NOT NULL)")
     database.close()
     await writeFile(join(source, "owner-token"), `${"x".repeat(64)}\n`)
-    const previousDataDirectory = process.env.COHALL_DATA_DIR
 
-    try {
-      process.env.COHALL_DATA_DIR = source
-      await backupRelay(backup)
-      await rm(join(backup, "owner-token"))
-      await symlink(join(source, "owner-token"), join(backup, "owner-token"))
-      process.env.COHALL_DATA_DIR = target
-      await expect(restoreRelay(backup)).rejects.toThrow("must be a regular file")
-    } finally {
-      restoreEnvironment("COHALL_DATA_DIR", previousDataDirectory)
-    }
+    vi.stubEnv("COHALL_DATA_DIR", source)
+    await backupRelay(backup)
+    await rm(join(backup, "owner-token"))
+    await symlink(join(source, "owner-token"), join(backup, "owner-token"))
+    vi.stubEnv("COHALL_DATA_DIR", target)
+    await expect(restoreRelay(backup)).rejects.toThrow("must be a regular file")
   })
 
   it("verifies both credentials before switching and restarting a device", async () => {
     const root = await temporary()
-    const previous = {
-      config: process.env.COHALL_CONFIG,
-      relay: process.env.COHALL_RELAY_URL,
-      clientToken: process.env.COHALL_CLIENT_TOKEN,
-      deviceToken: process.env.COHALL_DEVICE_TOKEN,
-    }
-    process.env.COHALL_CONFIG = join(root, "config.json")
-    delete process.env.COHALL_RELAY_URL
-    delete process.env.COHALL_CLIENT_TOKEN
-    delete process.env.COHALL_DEVICE_TOKEN
     const verified: Array<string> = []
 
-    try {
+    await writeStoredConfiguration(
+      StoredConfiguration.make({
+        version: 1,
+        relayUrl: "https://old.example",
+        deviceId: DeviceId.make("11111111-1111-4111-8111-111111111111"),
+        deviceName: "workstation",
+        workspaces: [root],
+        clientToken: "client-token",
+        deviceToken: "device-token",
+      }),
+    )
+    const result = await switchRelay({
+      relayUrl: "https://new.example/",
+      restart: true,
+      verifyClient: (relayUrl, token) => {
+        verified.push(`client:${relayUrl}:${token}`)
+        return Promise.resolve()
+      },
+      verifyDevice: (relayUrl, token) => {
+        verified.push(`device:${relayUrl}:${token}`)
+        return Promise.resolve()
+      },
+      restartService: () =>
+        Promise.resolve({ running: true, restarted: true, service: "cohall-device.service" }),
+    })
+
+    expect(result).toMatchObject({
+      updated: true,
+      relay_url: "https://new.example",
+      verified_roles: ["client", "device"],
+      service: { running: true, restarted: true },
+    })
+    expect(verified).toEqual([
+      "client:https://new.example:client-token",
+      "device:https://new.example:device-token",
+    ])
+    await expect(readStoredConfiguration()).resolves.toMatchObject({
+      relayUrl: "https://new.example",
+      clientToken: "client-token",
+      deviceToken: "device-token",
+    })
+  })
+
+  it.each(["restart failure", "--no-restart"])(
+    "restarts a worker on the saved relay after %s",
+    async (firstAttempt) => {
+      const root = await temporary()
+      const events: Array<string> = []
+      let attempts = 0
+
       await writeStoredConfiguration(
         StoredConfiguration.make({
           version: 1,
@@ -172,113 +196,44 @@ describe("relay migration", () => {
           deviceToken: "device-token",
         }),
       )
-      const result = await switchRelay({
-        relayUrl: "https://new.example/",
-        restart: true,
-        verifyClient: (relayUrl, token) => {
-          verified.push(`client:${relayUrl}:${token}`)
-          return Promise.resolve()
-        },
-        verifyDevice: (relayUrl, token) => {
-          verified.push(`device:${relayUrl}:${token}`)
-          return Promise.resolve()
-        },
-        restartService: () =>
-          Promise.resolve({ running: true, restarted: true, service: "cohall-device.service" }),
-      })
-
-      expect(result).toMatchObject({
-        updated: true,
-        relay_url: "https://new.example",
-        verified_roles: ["client", "device"],
-        service: { running: true, restarted: true },
-      })
-      expect(verified).toEqual([
-        "client:https://new.example:client-token",
-        "device:https://new.example:device-token",
-      ])
-      await expect(readStoredConfiguration()).resolves.toMatchObject({
+      const options = {
         relayUrl: "https://new.example",
-        clientToken: "client-token",
-        deviceToken: "device-token",
-      })
-    } finally {
-      restoreEnvironment("COHALL_CONFIG", previous.config)
-      restoreEnvironment("COHALL_RELAY_URL", previous.relay)
-      restoreEnvironment("COHALL_CLIENT_TOKEN", previous.clientToken)
-      restoreEnvironment("COHALL_DEVICE_TOKEN", previous.deviceToken)
-    }
-  })
-
-  it.each(["restart failure", "--no-restart"])(
-    "restarts a worker on the saved relay after %s",
-    async (firstAttempt) => {
-      const root = await temporary()
-      const names = [
-        "COHALL_CONFIG",
-        "COHALL_RELAY_URL",
-        "COHALL_CLIENT_TOKEN",
-        "COHALL_DEVICE_TOKEN",
-      ] as const
-      const previous = new Map(names.map((name) => [name, process.env[name]]))
-      for (const name of names) delete process.env[name]
-      process.env.COHALL_CONFIG = join(root, "config.json")
-      const events: Array<string> = []
-      let attempts = 0
-
-      try {
-        await writeStoredConfiguration(
-          StoredConfiguration.make({
-            version: 1,
-            relayUrl: "https://old.example",
-            deviceId: DeviceId.make("11111111-1111-4111-8111-111111111111"),
-            deviceName: "workstation",
-            workspaces: [root],
-            clientToken: "client-token",
-            deviceToken: "device-token",
-          }),
-        )
-        const options = {
-          relayUrl: "https://new.example",
-          restart: true,
-          verifyClient: async () => {
-            events.push("client verified")
-          },
-          verifyDevice: async () => {
-            events.push("device verified")
-          },
-          restartService: async () => {
-            events.push("restart")
-            attempts += 1
-            if (firstAttempt === "restart failure" && attempts === 1) {
-              throw new Error("transient restart failure")
-            }
-            return { running: true, restarted: true, service: "cohall-device.service" }
-          },
-        }
-        const first = await switchRelay({ ...options, restart: firstAttempt !== "--no-restart" })
-        expect(first.updated).toBe(true)
-        expect(first.service.restarted).toBe(false)
-        if (firstAttempt === "restart failure") {
-          expect(first.warning).toContain("transient restart failure")
-        }
-        await expect(readStoredConfiguration()).resolves.toMatchObject({
-          relayUrl: options.relayUrl,
-        })
-        events.length = 0
-
-        const retry = await switchRelay(options)
-        expect(retry).toMatchObject({ updated: false, service: { running: true, restarted: true } })
-        expect(retry.warning).toBeUndefined()
-        expect(events).toEqual(["client verified", "device verified", "restart"])
-        expect(attempts).toBe(firstAttempt === "restart failure" ? 2 : 1)
-        events.length = 0
-
-        await switchRelay({ ...options, restart: false })
-        expect(events).toEqual(["client verified", "device verified"])
-      } finally {
-        for (const name of names) restoreEnvironment(name, previous.get(name))
+        restart: true,
+        verifyClient: async () => {
+          events.push("client verified")
+        },
+        verifyDevice: async () => {
+          events.push("device verified")
+        },
+        restartService: async () => {
+          events.push("restart")
+          attempts += 1
+          if (firstAttempt === "restart failure" && attempts === 1) {
+            throw new Error("transient restart failure")
+          }
+          return { running: true, restarted: true, service: "cohall-device.service" }
+        },
       }
+      const first = await switchRelay({ ...options, restart: firstAttempt !== "--no-restart" })
+      expect(first.updated).toBe(true)
+      expect(first.service.restarted).toBe(false)
+      if (firstAttempt === "restart failure") {
+        expect(first.warning).toContain("transient restart failure")
+      }
+      await expect(readStoredConfiguration()).resolves.toMatchObject({
+        relayUrl: options.relayUrl,
+      })
+      events.length = 0
+
+      const retry = await switchRelay(options)
+      expect(retry).toMatchObject({ updated: false, service: { running: true, restarted: true } })
+      expect(retry.warning).toBeUndefined()
+      expect(events).toEqual(["client verified", "device verified", "restart"])
+      expect(attempts).toBe(firstAttempt === "restart failure" ? 2 : 1)
+      events.length = 0
+
+      await switchRelay({ ...options, restart: false })
+      expect(events).toEqual(["client verified", "device verified"])
     },
   )
 
@@ -286,15 +241,6 @@ describe("relay migration", () => {
     "rejects a relay switch when %s change during verification",
     async (change) => {
       const root = await temporary()
-      const names = [
-        "COHALL_CONFIG",
-        "COHALL_RELAY_URL",
-        "COHALL_CLIENT_TOKEN",
-        "COHALL_DEVICE_TOKEN",
-      ] as const
-      const previous = new Map(names.map((name) => [name, process.env[name]]))
-      for (const name of names) delete process.env[name]
-      process.env.COHALL_CONFIG = join(root, "config.json")
       const configuration = StoredConfiguration.make({
         version: 1,
         relayUrl: "https://old.example",
@@ -313,117 +259,91 @@ describe("relay migration", () => {
       })
       const restartService = vi.fn().mockResolvedValue({ running: true, restarted: true })
 
-      try {
-        await writeStoredConfiguration(configuration)
-        await expect(
-          switchRelay({
-            relayUrl: "https://new.example",
-            restart: true,
-            verifyClient: async () => undefined,
-            verifyDevice: async () => writeStoredConfiguration(changed),
-            restartService,
-          }),
-        ).rejects.toThrow("configuration changed")
-        await expect(readStoredConfiguration()).resolves.toEqual(changed)
-        expect(restartService).not.toHaveBeenCalled()
-      } finally {
-        for (const name of names) restoreEnvironment(name, previous.get(name))
-      }
+      await writeStoredConfiguration(configuration)
+      await expect(
+        switchRelay({
+          relayUrl: "https://new.example",
+          restart: true,
+          verifyClient: async () => undefined,
+          verifyDevice: async () => writeStoredConfiguration(changed),
+          restartService,
+        }),
+      ).rejects.toThrow("configuration changed")
+      await expect(readStoredConfiguration()).resolves.toEqual(changed)
+      expect(restartService).not.toHaveBeenCalled()
     },
   )
 
   it("leaves the current relay untouched when verification fails", async () => {
-    const root = await temporary()
-    const previousConfig = process.env.COHALL_CONFIG
-    const previousRelay = process.env.COHALL_RELAY_URL
-    process.env.COHALL_CONFIG = join(root, "config.json")
-    delete process.env.COHALL_RELAY_URL
+    await temporary()
 
-    try {
-      await writeStoredConfiguration(
-        StoredConfiguration.make({
-          version: 1,
-          relayUrl: "https://old.example",
-          deviceId: DeviceId.make("11111111-1111-4111-8111-111111111111"),
-          deviceName: "client",
-          workspaces: [],
-          clientToken: "client-token",
-        }),
-      )
-      await expect(
-        switchRelay({
-          relayUrl: "https://broken.example",
-          restart: true,
-          verifyClient: () => Promise.reject(new Error("unauthorized")),
-        }),
-      ).rejects.toThrow("unauthorized")
-      await expect(readStoredConfiguration()).resolves.toMatchObject({
+    await writeStoredConfiguration(
+      StoredConfiguration.make({
+        version: 1,
         relayUrl: "https://old.example",
-      })
-    } finally {
-      restoreEnvironment("COHALL_CONFIG", previousConfig)
-      restoreEnvironment("COHALL_RELAY_URL", previousRelay)
-    }
+        deviceId: DeviceId.make("11111111-1111-4111-8111-111111111111"),
+        deviceName: "client",
+        workspaces: [],
+        clientToken: "client-token",
+      }),
+    )
+    await expect(
+      switchRelay({
+        relayUrl: "https://broken.example",
+        restart: true,
+        verifyClient: () => Promise.reject(new Error("unauthorized")),
+      }),
+    ).rejects.toThrow("unauthorized")
+    await expect(readStoredConfiguration()).resolves.toMatchObject({
+      relayUrl: "https://old.example",
+    })
   })
 
   it("refuses remote HTTP before forwarding a stored credential", async () => {
-    const root = await temporary()
-    const previousConfig = process.env.COHALL_CONFIG
-    const previousRelay = process.env.COHALL_RELAY_URL
-    process.env.COHALL_CONFIG = join(root, "config.json")
-    delete process.env.COHALL_RELAY_URL
+    await temporary()
     let verified = false
 
-    try {
-      await writeStoredConfiguration(
-        StoredConfiguration.make({
-          version: 1,
-          relayUrl: "https://old.example",
-          deviceId: DeviceId.make("11111111-1111-4111-8111-111111111111"),
-          deviceName: "client",
-          workspaces: [],
-          clientToken: "client-token",
-        }),
-      )
-      await expect(
-        switchRelay({
-          relayUrl: "http://relay.example",
-          restart: false,
-          verifyClient: () => {
-            verified = true
-            return Promise.resolve()
-          },
-        }),
-      ).rejects.toThrow("Refusing to send stored credentials over remote HTTP")
-      expect(verified).toBe(false)
-      await expect(readStoredConfiguration()).resolves.toMatchObject({
+    await writeStoredConfiguration(
+      StoredConfiguration.make({
+        version: 1,
         relayUrl: "https://old.example",
-      })
+        deviceId: DeviceId.make("11111111-1111-4111-8111-111111111111"),
+        deviceName: "client",
+        workspaces: [],
+        clientToken: "client-token",
+      }),
+    )
+    await expect(
+      switchRelay({
+        relayUrl: "http://relay.example",
+        restart: false,
+        verifyClient: () => {
+          verified = true
+          return Promise.resolve()
+        },
+      }),
+    ).rejects.toThrow("Refusing to send stored credentials over remote HTTP")
+    expect(verified).toBe(false)
+    await expect(readStoredConfiguration()).resolves.toMatchObject({
+      relayUrl: "https://old.example",
+    })
 
-      await expect(
-        switchRelay({
-          relayUrl: "http://relay.example",
-          restart: false,
-          allowHttp: true,
-          verifyClient: () => {
-            verified = true
-            return Promise.resolve()
-          },
-        }),
-      ).resolves.toMatchObject({ updated: true, relay_url: "http://relay.example" })
-      expect(verified).toBe(true)
-    } finally {
-      restoreEnvironment("COHALL_CONFIG", previousConfig)
-      restoreEnvironment("COHALL_RELAY_URL", previousRelay)
-    }
+    await expect(
+      switchRelay({
+        relayUrl: "http://relay.example",
+        restart: false,
+        allowHttp: true,
+        verifyClient: () => {
+          verified = true
+          return Promise.resolve()
+        },
+      }),
+    ).resolves.toMatchObject({ updated: true, relay_url: "http://relay.example" })
+    expect(verified).toBe(true)
   })
 
   it.each([401, 404])("verifies legacy device credentials after HTTP %s", async (status) => {
     const root = await temporary()
-    const previousConfig = process.env.COHALL_CONFIG
-    const previousRelay = process.env.COHALL_RELAY_URL
-    process.env.COHALL_CONFIG = join(root, "config.json")
-    delete process.env.COHALL_RELAY_URL
     const server = createServer((_request, response) => {
       response.writeHead(status, { "content-type": "application/json" })
       response.end(JSON.stringify({ error: "Legacy relay has no credential probe" }))
@@ -472,8 +392,6 @@ describe("relay migration", () => {
       }
       await new Promise<void>((resolve) => server.close(() => resolve()))
       sockets.close()
-      restoreEnvironment("COHALL_CONFIG", previousConfig)
-      restoreEnvironment("COHALL_RELAY_URL", previousRelay)
     }
   })
 
@@ -500,17 +418,8 @@ describe("relay migration", () => {
     })
     const exited = once(relay, "exit")
     const owner = RelayClient.make({ baseUrl: relayUrl, token: ownerToken })
-    const names = [
-      "COHALL_CONFIG",
-      "COHALL_RELAY_URL",
-      "COHALL_CLIENT_TOKEN",
-      "COHALL_DEVICE_TOKEN",
-    ] as const
-    const previous = new Map(names.map((name) => [name, process.env[name]]))
     let worker: WebSocket | undefined
     try {
-      for (const name of names) delete process.env[name]
-      process.env.COHALL_CONFIG = join(root, "config.json")
       await vi.waitFor(async () => expect((await fetch(`${relayUrl}/api/health`)).ok).toBe(true), {
         timeout: 10_000,
       })
@@ -607,7 +516,6 @@ describe("relay migration", () => {
       worker?.terminate()
       if (relay.exitCode === null) relay.kill("SIGKILL")
       await exited
-      for (const name of names) restoreEnvironment(name, previous.get(name))
     }
   })
 })

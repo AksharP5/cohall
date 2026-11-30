@@ -11,11 +11,27 @@ import {
   version,
 } from "../packages/protocol/src/index.ts"
 import { once } from "node:events"
-import { access, mkdtemp, rm } from "node:fs/promises"
+import { access, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { createServer, type ServerResponse } from "node:http"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { expect, it, vi } from "vitest"
+
+const connect = (client: McpClient, directory: string, port: number) =>
+  client.connect(
+    new StdioClientTransport({
+      command: process.execPath,
+      args: ["bin/cohall.js", "mcp"],
+      cwd: process.cwd(),
+      env: {
+        PATH: process.env.PATH ?? "",
+        COHALL_CONFIG: join(directory, "client.json"),
+        COHALL_RELAY_URL: `http://127.0.0.1:${port}`,
+        COHALL_CLIENT_TOKEN: "mcp-cancellation-test-token",
+      },
+      stderr: "ignore",
+    }),
+  )
 
 const withRelay = async (
   tool: "delegate" | "wait_task" | "task_status",
@@ -101,20 +117,7 @@ const withRelay = async (
   if (address === null || typeof address === "string") throw new Error("Expected relay port")
   const client = new McpClient({ name: "cancellation-test", version: "1.0.0" })
   try {
-    await client.connect(
-      new StdioClientTransport({
-        command: process.execPath,
-        args: ["bin/cohall.js", "mcp"],
-        cwd: process.cwd(),
-        env: {
-          PATH: process.env.PATH ?? "",
-          COHALL_CONFIG: join(directory, "client.json"),
-          COHALL_RELAY_URL: `http://127.0.0.1:${address.port}`,
-          COHALL_CLIENT_TOKEN: "mcp-cancellation-test-token",
-        },
-        stderr: "ignore",
-      }),
-    )
+    await connect(client, directory, address.port)
     await test({
       client,
       task,
@@ -134,128 +137,112 @@ const withRelay = async (
   }
 }
 
-it.each(["delegate", "wait_task", "task_status"] as const)(
-  "interrupts %s when its MCP caller cancels, preserving the completion inbox",
-  async (tool) => {
-    await withRelay(tool, async ({ client, task, poll, complete, acknowledged, cancellations }) => {
-      const controller = new AbortController()
-      const call = client.callTool(
-        {
-          name: tool,
-          arguments:
-            tool === "delegate"
-              ? { target: "@cancel-worker", prompt: task.prompt, timeout_seconds: 5 }
-              : tool === "wait_task"
-                ? { task_id: task.id, timeout_seconds: 5 }
-                : { task_id: task.id },
+for (const tool of ["delegate", "wait_task", "task_status"] as const) {
+  it.each(["cancel", "complete"] as const)(
+    `preserves the completion inbox until ${tool} delivers a waited-for result (%s)`,
+    async (outcome) => {
+      await withRelay(
+        tool,
+        async ({ client, task, poll, complete, acknowledged, cancellations }) => {
+          const controller = new AbortController()
+          const progress = Promise.withResolvers<Progress>()
+          const waits = tool !== "task_status"
+          const call = client.callTool(
+            {
+              name: tool,
+              arguments:
+                tool === "delegate"
+                  ? { target: "@cancel-worker", prompt: task.prompt, timeout_seconds: 5 }
+                  : { task_id: task.id, ...(waits && { timeout_seconds: 5 }) },
+            },
+            undefined,
+            {
+              signal: controller.signal,
+              ...(waits && outcome === "complete" && { onprogress: progress.resolve }),
+            },
+          )
+          const pending = await poll
+          if (outcome === "cancel") {
+            const rejected = expect(call).rejects.toThrow("Caller cancelled")
+            controller.abort(new Error("Caller cancelled"))
+            await rejected
+            await vi.waitFor(() => expect(pending.destroyed).toBe(true))
+            expect(pending.writableEnded).toBe(false)
+            complete()
+          } else {
+            if (waits)
+              expect(await progress.promise).toMatchObject({
+                message: `Waiting for task ${task.id}`,
+              })
+            complete()
+            expect(await call).toMatchObject({
+              content: [{ type: "text", text: expect.stringContaining("Finished") }],
+            })
+          }
+          const delivered = waits && outcome === "complete"
+          expect(acknowledged()).toBe(delivered)
+          expect(cancellations()).toBe(0)
+          expect(await client.callTool({ name: "completion_inbox", arguments: {} })).toMatchObject({
+            content: [
+              {
+                type: "text",
+                text: delivered
+                  ? expect.not.stringContaining(task.id)
+                  : expect.stringContaining(task.id),
+              },
+            ],
+          })
         },
-        undefined,
-        { signal: controller.signal },
       )
-      const rejected = expect(call).rejects.toThrow("Caller cancelled")
-      const pending = await poll
-      controller.abort(new Error("Caller cancelled"))
-      await rejected
-      await vi.waitFor(() => expect(pending.destroyed).toBe(true))
-      expect(pending.writableEnded).toBe(false)
-      complete()
-      expect(acknowledged()).toBe(false)
-      expect(cancellations()).toBe(0)
-      expect(await client.callTool({ name: "completion_inbox", arguments: {} })).toMatchObject({
-        content: [{ type: "text", text: expect.stringContaining(task.id) }],
-      })
-    })
-  },
-)
+    },
+  )
+}
 
-it("reports progress during an MCP wait so SDK host timeouts can reset", async () => {
-  await withRelay("wait_task", async ({ client, task, poll, complete }) => {
-    const progress = Promise.withResolvers<Progress>()
-    const call = client.callTool(
-      { name: "wait_task", arguments: { task_id: task.id, timeout_seconds: 5 } },
-      undefined,
-      { onprogress: progress.resolve },
-    )
-    expect(await progress.promise).toMatchObject({ message: `Waiting for task ${task.id}` })
-    await poll
-    complete()
-    expect(await call).toMatchObject({
-      content: [{ type: "text", text: expect.stringContaining("Finished") }],
-    })
-  })
-})
-
-it.each(["delegate", "wait_task"] as const)(
-  "clears the inbox entry of a result %s returns",
-  async (tool) => {
-    await withRelay(tool, async ({ client, task, poll, complete, acknowledged }) => {
-      const call = client.callTool({
-        name: tool,
-        arguments:
-          tool === "delegate"
-            ? { target: "@cancel-worker", prompt: task.prompt, timeout_seconds: 5 }
-            : { task_id: task.id, timeout_seconds: 5 },
+for (const partial of [false, true]) {
+  it.each([false, true])(
+    `cancelled downloads preserve the destination after ${partial ? "partial data" : "headers"} (existing: %s)`,
+    async (existing) => {
+      const directory = await mkdtemp(join(tmpdir(), "cohall-mcp-download-cancel-"))
+      const outputPath = join(directory, "result.txt")
+      if (existing) await writeFile(outputPath, "Previous file")
+      const pending = Promise.withResolvers<ServerResponse>()
+      const relay = createServer((_request, response) => {
+        response.writeHead(200, { "content-type": "application/octet-stream" })
+        response.flushHeaders()
+        if (partial) response.write("before-cancel:")
+        pending.resolve(response)
       })
-      await poll
-      complete()
-      expect(await call).toMatchObject({
-        content: [{ type: "text", text: expect.stringContaining("Finished") }],
-      })
-      expect(acknowledged()).toBe(true)
-    })
-  },
-)
-
-it("cancels an MCP attachment download before creating its output file", async () => {
-  const directory = await mkdtemp(join(tmpdir(), "cohall-mcp-download-cancel-"))
-  const outputPath = join(directory, "result.txt")
-  const pending = Promise.withResolvers<ServerResponse>()
-  const relay = createServer((_request, response) => {
-    response.writeHead(200, { "content-type": "application/octet-stream" })
-    response.write("before-cancel:")
-    pending.resolve(response)
-  })
-  relay.listen(0, "127.0.0.1")
-  await once(relay, "listening")
-  const client = new McpClient({ name: "download-cancellation-test", version: "1.0.0" })
-  try {
-    const address = relay.address()
-    if (address === null || typeof address === "string") throw new Error("Expected relay port")
-    await client.connect(
-      new StdioClientTransport({
-        command: process.execPath,
-        args: ["bin/cohall.js", "mcp"],
-        cwd: process.cwd(),
-        env: {
-          PATH: process.env.PATH ?? "",
-          COHALL_CONFIG: join(directory, "client.json"),
-          COHALL_RELAY_URL: `http://127.0.0.1:${address.port}`,
-          COHALL_CLIENT_TOKEN: "mcp-cancellation-test-token",
-        },
-        stderr: "ignore",
-      }),
-    )
-    const controller = new AbortController()
-    const call = client.callTool(
-      {
-        name: "download_task_attachment",
-        arguments: { task_id: makeTaskId(), name: "result.txt", output_path: outputPath },
-      },
-      undefined,
-      { signal: controller.signal },
-    )
-    const rejected = expect(call).rejects.toThrow("Caller cancelled")
-    const response = await pending.promise
-    controller.abort(new Error("Caller cancelled"))
-    await rejected
-    await client.ping()
-    await vi.waitFor(() => expect(response.destroyed).toBe(true))
-    expect(response.writableEnded).toBe(false)
-    await expect(access(outputPath)).rejects.toMatchObject({ code: "ENOENT" })
-  } finally {
-    await client.close()
-    relay.closeAllConnections()
-    await new Promise<void>((resolve) => relay.close(() => resolve()))
-    await rm(directory, { recursive: true, force: true })
-  }
-})
+      relay.listen(0, "127.0.0.1")
+      await once(relay, "listening")
+      const client = new McpClient({ name: "download-cancellation-test", version: "1.0.0" })
+      try {
+        const address = relay.address()
+        if (address === null || typeof address === "string") throw new Error("Expected relay port")
+        await connect(client, directory, address.port)
+        const controller = new AbortController()
+        const call = client.callTool(
+          {
+            name: "download_task_attachment",
+            arguments: { task_id: makeTaskId(), name: "result.txt", output_path: outputPath },
+          },
+          undefined,
+          { signal: controller.signal },
+        )
+        const rejected = expect(call).rejects.toThrow("Caller cancelled")
+        const response = await pending.promise
+        controller.abort(new Error("Caller cancelled"))
+        await rejected
+        await client.ping()
+        await vi.waitFor(() => expect(response.destroyed).toBe(true))
+        expect(response.writableEnded).toBe(false)
+        if (existing) await expect(readFile(outputPath, "utf8")).resolves.toBe("Previous file")
+        else await expect(access(outputPath)).rejects.toMatchObject({ code: "ENOENT" })
+      } finally {
+        await client.close()
+        relay.closeAllConnections()
+        await new Promise<void>((resolve) => relay.close(() => resolve()))
+        await rm(directory, { recursive: true, force: true })
+      }
+    },
+  )
+}

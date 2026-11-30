@@ -1,8 +1,7 @@
 import { execFile, type ExecFileException } from "node:child_process"
-import { chmod, mkdir, rename, rm, writeFile } from "node:fs/promises"
 import { homedir } from "node:os"
 import { dirname, isAbsolute, join } from "node:path"
-import { configurationPath } from "./config.ts"
+import { configurationPath, writePrivateFile } from "./config.ts"
 import {
   resolvePackageInstallation,
   pnpmServiceDirectories,
@@ -40,7 +39,8 @@ const systemdArgument = (value: string): string =>
 
 const pnpmHomeDirectory = (platform: NodeJS.Platform, home: string): string => {
   if (process.env.PNPM_HOME) return process.env.PNPM_HOME
-  if (process.env.XDG_DATA_HOME) return join(process.env.XDG_DATA_HOME, "pnpm")
+  const dataHome = process.env.XDG_DATA_HOME
+  if (dataHome && isAbsolute(dataHome)) return join(dataHome, "pnpm")
   if (platform === "darwin") return join(home, "Library", "pnpm")
   if (platform !== "win32") return join(home, ".local", "share", "pnpm")
   return process.env.LOCALAPPDATA ? join(process.env.LOCALAPPDATA, "pnpm") : join(home, ".pnpm")
@@ -77,6 +77,17 @@ export const deviceServicePlan = (options: {
     "/usr/bin",
     "/bin",
   ].join(":")
+  const environment = Object.entries({
+    PATH: servicePath,
+    COHALL_CONFIG: options.configPath,
+    ...(options.pnpm && {
+      PNPM_HOME: options.pnpm.home,
+      COHALL_PNPM_EXECUTABLE: options.pnpm.executable,
+      COHALL_PNPM_GLOBAL_DIR: options.pnpm.globalDir,
+      COHALL_PNPM_STORE_DIR: options.pnpm.store,
+      COHALL_PNPM_GLOBAL_BIN_DIR: options.pnpm.bin,
+    }),
+  })
   if (options.platform === "linux") {
     const configured = process.env.XDG_CONFIG_HOME
     const configHome =
@@ -88,7 +99,7 @@ export const deviceServicePlan = (options: {
       file: {
         path,
         mode: 0o600,
-        content: `[Unit]\nDescription=Cohall device agent\nAfter=network-online.target\nWants=network-online.target\n\n[Service]\nType=simple\nEnvironment=${systemdArgument(`PATH=${servicePath}`)}\nEnvironment=${systemdArgument(`COHALL_CONFIG=${options.configPath}`)}\n${options.pnpm === undefined ? "" : `Environment=${systemdArgument(`PNPM_HOME=${options.pnpm.home}`)}\nEnvironment=${systemdArgument(`COHALL_PNPM_EXECUTABLE=${options.pnpm.executable}`)}\nEnvironment=${systemdArgument(`COHALL_PNPM_GLOBAL_DIR=${options.pnpm.globalDir}`)}\nEnvironment=${systemdArgument(`COHALL_PNPM_STORE_DIR=${options.pnpm.store}`)}\nEnvironment=${systemdArgument(`COHALL_PNPM_GLOBAL_BIN_DIR=${options.pnpm.bin}`)}\n`}ExecStart=${systemdArgument(options.entrypoint)} device\nRestart=always\nRestartSec=3\nUMask=0077\nNoNewPrivileges=true\nPrivateTmp=true\n\n[Install]\nWantedBy=default.target\n`,
+        content: `[Unit]\nDescription=Cohall device agent\nAfter=network-online.target\nWants=network-online.target\n\n[Service]\nType=simple\n${environment.map(([key, value]) => `Environment=${systemdArgument(`${key}=${value}`)}`).join("\n")}\nExecStart=${systemdArgument(options.entrypoint)} device\nRestart=always\nRestartSec=3\nUMask=0077\nNoNewPrivileges=true\nPrivateTmp=true\n\n[Install]\nWantedBy=default.target\n`,
       },
       commands: [
         { command: "systemctl", arguments: ["--user", "daemon-reload"] },
@@ -106,7 +117,7 @@ export const deviceServicePlan = (options: {
       file: {
         path,
         mode: 0o600,
-        content: `<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0">\n<dict>\n  <key>Label</key>\n  <string>${label}</string>\n  <key>ProgramArguments</key>\n  <array>\n    <string>${xml(options.entrypoint)}</string>\n    <string>device</string>\n  </array>\n  <key>EnvironmentVariables</key>\n  <dict>\n    <key>PATH</key>\n    <string>${xml(servicePath)}</string>\n    <key>COHALL_CONFIG</key>\n    <string>${xml(options.configPath)}</string>\n${options.pnpm === undefined ? "" : `    <key>PNPM_HOME</key>\n    <string>${xml(options.pnpm.home)}</string>\n    <key>COHALL_PNPM_EXECUTABLE</key>\n    <string>${xml(options.pnpm.executable)}</string>\n    <key>COHALL_PNPM_STORE_DIR</key>\n    <string>${xml(options.pnpm.store)}</string>\n    <key>COHALL_PNPM_GLOBAL_DIR</key>\n    <string>${xml(options.pnpm.globalDir)}</string>\n    <key>COHALL_PNPM_GLOBAL_BIN_DIR</key>\n    <string>${xml(options.pnpm.bin)}</string>\n`}  </dict>\n  <key>RunAtLoad</key>\n  <true/>\n  <key>KeepAlive</key>\n  <dict>\n    <key>NetworkState</key>\n    <true/>\n    <key>SuccessfulExit</key>\n    <false/>\n  </dict>\n  <key>ThrottleInterval</key>\n  <integer>3</integer>\n  <key>ProcessType</key>\n  <string>Background</string>\n</dict>\n</plist>\n`,
+        content: `<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0">\n<dict>\n  <key>Label</key>\n  <string>${label}</string>\n  <key>ProgramArguments</key>\n  <array>\n    <string>${xml(options.entrypoint)}</string>\n    <string>device</string>\n  </array>\n  <key>EnvironmentVariables</key>\n  <dict>\n${environment.map(([key, value]) => `    <key>${key}</key>\n    <string>${xml(value)}</string>`).join("\n")}\n  </dict>\n  <key>RunAtLoad</key>\n  <true/>\n  <key>KeepAlive</key>\n  <dict>\n    <key>NetworkState</key>\n    <true/>\n    <key>SuccessfulExit</key>\n    <false/>\n  </dict>\n  <key>ThrottleInterval</key>\n  <integer>3</integer>\n  <key>ProcessType</key>\n  <string>Background</string>\n</dict>\n</plist>\n`,
       },
       commands: [
         { command: "launchctl", arguments: ["bootout", domain, path] },
@@ -165,13 +176,7 @@ export const installDeviceService = async (
 ): Promise<{ readonly installed: string; readonly note?: string }> => {
   const installation = await resolvePackageInstallation(
     options.entrypoint ?? process.argv[1] ?? "",
-    {
-      ...(options.platform === undefined ? {} : { platform: options.platform }),
-      ...(options.runner === undefined ? {} : { runner: options.runner }),
-      ...(options.resolveExecutable === undefined
-        ? {}
-        : { resolveExecutable: options.resolveExecutable }),
-    },
+    options,
   )
   const { entrypoint, canonicalEntrypoint, pnpmExecutable, globalDir, globalRoot } = installation
   const platform = options.platform ?? process.platform
@@ -235,15 +240,7 @@ export const installDeviceService = async (
     ...(pnpm === undefined ? {} : { pnpm }),
     ...(uid === undefined ? {} : { uid }),
   })
-  await mkdir(dirname(plan.file.path), { recursive: true, mode: 0o700 })
-  const temporary = `${plan.file.path}.${process.pid}.tmp`
-  try {
-    await writeFile(temporary, plan.file.content, { mode: plan.file.mode })
-    await chmod(temporary, plan.file.mode)
-    await rename(temporary, plan.file.path)
-  } finally {
-    await rm(temporary, { force: true })
-  }
+  await writePrivateFile(plan.file.path, plan.file.content)
   for (const [index, command] of plan.commands.entries()) {
     await checked(runner, command.command, command.arguments, platform === "darwin" && index === 0)
   }

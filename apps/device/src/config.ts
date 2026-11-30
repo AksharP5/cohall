@@ -183,17 +183,17 @@ export const readStoredConfiguration = async (): Promise<StoredConfiguration | u
 export const writeStoredConfiguration = async (configuration: StoredConfiguration): Promise<void> =>
   writePrivateConfigurationFile(configurationPath(), configuration)
 
-export const writePrivateConfigurationFile = async (
-  path: string,
-  value: unknown,
-): Promise<void> => {
+export const writePrivateConfigurationFile = async (path: string, value: unknown): Promise<void> =>
+  writePrivateFile(path, `${JSON.stringify(value, null, 2)}\n`)
+
+export const writePrivateFile = async (path: string, content: string): Promise<void> => {
   const directory = dirname(path)
   const temporary = join(directory, `.cohall-${randomUUID()}.tmp`)
   await mkdir(directory, { recursive: true, mode: 0o700 })
   const file = await open(temporary, "wx", 0o600)
   try {
     try {
-      await file.writeFile(`${JSON.stringify(value, null, 2)}\n`)
+      await file.writeFile(content)
       if (platform() !== "win32") await file.chmod(0o600)
     } finally {
       await file.close()
@@ -229,32 +229,29 @@ export const makeStoredConfiguration = async (input: {
   readonly clientToken?: string
   readonly deviceToken?: string
 }): Promise<StoredConfiguration> => {
-  const existing = await readStoredConfiguration()
+  const existing = await storedOrDefaults()
+  const {
+    clientToken: _client,
+    deviceToken: _device,
+    providers: savedProviders,
+    ...settings
+  } = existing
   const relayUrl = normalizeRelayUrl(input.relayUrl)
-  const retainedCredentials = credentialsForRelay(existing, relayUrl)
-  const canonicalWorkspaces =
-    input.workspaces === undefined
-      ? (existing?.workspaces ?? [])
-      : await Effect.runPromise(parseWorkspaces("", JSON.stringify(input.workspaces)))
-  const clientToken = input.clientToken ?? retainedCredentials.clientToken
-  const deviceToken = input.deviceToken ?? retainedCredentials.deviceToken
-  const providers =
-    input.providers === "auto" ? undefined : (input.providers ?? existing?.providers)
+  const retained = credentialsForRelay(existing, relayUrl)
+  const clientToken = input.clientToken ?? retained.clientToken
+  const deviceToken = input.deviceToken ?? retained.deviceToken
+  const providers = input.providers === "auto" ? undefined : (input.providers ?? savedProviders)
   return StoredConfiguration.make({
-    version: 1,
+    ...settings,
     relayUrl,
-    deviceId: existing?.deviceId ?? makeDeviceId(),
-    deviceName: input.deviceName ?? existing?.deviceName ?? hostname(),
-    ...(existing?.deviceDescription === undefined
-      ? {}
-      : { deviceDescription: existing.deviceDescription }),
-    workspaces: canonicalWorkspaces,
+    deviceName: input.deviceName ?? settings.deviceName,
+    workspaces:
+      input.workspaces === undefined
+        ? settings.workspaces
+        : await Effect.runPromise(parseWorkspaces("", JSON.stringify(input.workspaces))),
     ...(clientToken === undefined ? {} : { clientToken }),
     ...(deviceToken === undefined ? {} : { deviceToken }),
     ...(providers === undefined ? {} : { providers }),
-    ...(existing?.model === undefined ? {} : { model: existing.model }),
-    ...(existing?.sandbox === undefined ? {} : { sandbox: existing.sandbox }),
-    ...(existing?.grokGateway === undefined ? {} : { grokGateway: existing.grokGateway }),
   })
 }
 

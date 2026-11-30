@@ -53,7 +53,7 @@ Node.js directory first on `PATH`. For npm installations, Linux and macOS servic
 also include the verified global prefix's `bin` directory so providers installed
 alongside Cohall remain available, including with a custom prefix. Linux and macOS
 services also include the pnpm home and its `bin` subdirectory, using `PNPM_HOME`,
-then `$XDG_DATA_HOME/pnpm`, then the platform default, regardless of how Cohall
+then `$XDG_DATA_HOME/pnpm` when `XDG_DATA_HOME` is absolute, then the platform default, regardless of how Cohall
 was installed. For pnpm installations,
 services also save the selected pnpm executable, global package directory, global
 bin directory, and store directory.

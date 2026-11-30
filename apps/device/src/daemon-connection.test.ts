@@ -25,7 +25,9 @@ const waitFor = async <A>(promise: Promise<A>): Promise<A> => {
   }
 }
 
-const startRelay = async (stall?: "upgrade" | "authentication" | "rejection") => {
+const startRelay = async (
+  stall?: "upgrade" | "authentication" | { code: number; reason: string },
+) => {
   const server = createServer()
   const websocketServer = new WebSocketServer({ noServer: true })
   const sockets = new Set<Duplex>()
@@ -68,8 +70,8 @@ const startRelay = async (stall?: "upgrade" | "authentication" | "rejection") =>
         if (typeof event !== "object" || event === null || !("_tag" in event)) return
         if (event._tag === "Authenticate") {
           if (first) firstAuthentication.resolve()
-          if (stall === "rejection") {
-            connection.close(4003, "Authentication failed")
+          if (typeof stall === "object") {
+            connection.close(stall.code, stall.reason)
             return
           }
           if (first && stall === "authentication") return
@@ -116,6 +118,7 @@ const startRelay = async (stall?: "upgrade" | "authentication" | "rejection") =>
 
 afterEach(async () => {
   await Promise.all(cleanups.splice(0).map((cleanup) => cleanup()))
+  vi.restoreAllMocks()
   vi.useRealTimers()
 })
 
@@ -143,12 +146,16 @@ it.each(["upgrade", "authentication"] as const)(
   },
 )
 
-it("explains a rejected credential once while retrying", async () => {
+it.each([
+  [4003, "Authentication failed", true],
+  [4008, "Device limit reached", true],
+  [1001, "Server restarting", false],
+] as const)("reports application close %i once across retries", async (code, reason, rejected) => {
   vi.useFakeTimers({
     toFake: ["Date", "setTimeout", "clearTimeout", "setInterval", "clearInterval"],
   })
   const errors = vi.spyOn(console, "error").mockImplementation(() => undefined)
-  const relay = await startRelay("rejection")
+  const relay = await startRelay({ code, reason })
   await waitFor(relay.firstClosed)
   for (let attempt = 2; attempt <= 3; attempt += 1) {
     await new Promise<void>((resolve) => setImmediate(resolve))
@@ -156,7 +163,9 @@ it("explains a rejected credential once while retrying", async () => {
     await vi.waitFor(() => expect(relay.attempts()).toBe(attempt))
   }
   await relay.stop()
-  expect(errors.mock.calls).toEqual([["Relay connection closed: Authentication failed (4003)"]])
+  expect(errors.mock.calls).toEqual(
+    rejected ? [[`Relay connection closed: ${reason} (${code})`]] : [],
+  )
 })
 
 it("reconnects when an accepted relay connection stops sending pings", async () => {

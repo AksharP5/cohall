@@ -1,25 +1,29 @@
 import { RelayClient, RelayRequestError } from "@cohall/client"
 import {
   BotId,
+  TaskClarification,
   Device,
   DeviceId,
   Task,
   TaskId,
   TaskRequestId,
+  TaskStatus,
+  TaskInboxItem,
   TaskTrace,
   ThreadContext,
   ThreadId,
   Timestamp,
   type CreateTaskInput,
 } from "@cohall/protocol"
-import { Effect, Fiber } from "effect"
-import { TestClock } from "effect/testing"
+import { Effect, Fiber, Schema } from "effect"
+import { FastCheck, TestClock } from "effect/testing"
 import { createServer } from "node:http"
 import { describe, expect, it, vi } from "vitest"
 import { ClientConfiguration } from "./config.ts"
 import {
   acknowledgedTaskResult,
   createDelegation,
+  type DelegateOptions,
   followTaskTrace,
   listBots,
   taskResult,
@@ -92,16 +96,62 @@ const client = (devices: ReadonlyArray<Device> = [device], tasks: ReadonlyArray<
   ),
 })
 
-it("keeps thread context small by leaving task text to messages and status", async () => {
-  const relay = client(
-    [device],
-    [Task.make({ ...task, context: "Background", result: "Three projects" })],
+const delegate = (
+  relay: Parameters<typeof createDelegation>[0],
+  options: DelegateOptions,
+  config = configuration,
+) => Effect.runPromise(createDelegation(relay, config, options))
+
+it("omits full task text from thread summaries regardless of its size or presence", async () => {
+  await FastCheck.assert(
+    FastCheck.asyncProperty(
+      FastCheck.array(
+        FastCheck.record(
+          {
+            id: FastCheck.uuid({ version: 4 }),
+            prompt: FastCheck.string({ minLength: 1 }),
+            context: FastCheck.string(),
+            result: FastCheck.string(),
+          },
+          { requiredKeys: ["id", "prompt"] },
+        ),
+        { minLength: 1, maxLength: 8 },
+      ),
+      async (inputs) => {
+        const tasks = inputs.map((input) =>
+          Task.make({ ...task, ...input, id: TaskId.make(input.id) }),
+        )
+        const summary = await Effect.runPromise(
+          threadContext(client([device], tasks), task.threadId),
+        )
+        expect(summary.tasks.map((entry) => entry.id)).toEqual(inputs.map((input) => input.id))
+        for (const entry of summary.tasks) {
+          expect(entry).toMatchObject({
+            threadId: task.threadId,
+            status: task.status,
+            botId: task.botId,
+          })
+          for (const text of ["prompt", "context", "result"]) expect(entry).not.toHaveProperty(text)
+        }
+      },
+    ),
+    {
+      seed: 355,
+      numRuns: 30,
+      examples: [
+        [
+          [
+            {
+              id: task.id,
+              prompt: "p".repeat(131_072),
+              context: "c".repeat(131_072),
+              result: "r".repeat(131_072),
+            },
+          ],
+        ],
+      ],
+    },
   )
-  const [summary] = (await Effect.runPromise(threadContext(relay, task.threadId))).tasks
-  expect(summary).toMatchObject({ id: task.id, status: "completed", botId: task.botId })
-  expect(summary).not.toHaveProperty("prompt")
-  expect(summary).not.toHaveProperty("context")
-  expect(summary).not.toHaveProperty("result")
 })
 
 it.each(["initial lookup", "poll"] as const)(
@@ -158,64 +208,75 @@ it.each(["initial lookup", "poll"] as const)(
   },
 )
 
-it("keeps waiting through a relay restart but stops on a rejected credential", async () => {
-  const outage = new RelayRequestError({ operation: "getTask", message: "fetch failed" })
-  const rejected = new RelayRequestError({ operation: "getTask", status: 401, message: "Denied" })
-  const waitThrough = (failure: RelayRequestError) => {
-    const responses = [Effect.fail(failure), Effect.succeed(task)]
-    const relay = { ...client(), getTask: () => responses.shift() ?? Effect.succeed(task) }
-    return Effect.runPromise(
+it("waits through transient outages at any poll but stops at a definitive response", async () => {
+  await FastCheck.assert(
+    FastCheck.asyncProperty(
+      FastCheck.boolean(),
+      FastCheck.array(FastCheck.constantFrom(undefined, 502, 503, 504), {
+        minLength: 1,
+        maxLength: 4,
+      }),
+      FastCheck.constantFrom("completed" as const, 401, 403, 404),
+      async (known, outages, final) => {
+        const responses = [...outages, final]
+        const getTask = () =>
+          Effect.suspend(() => {
+            if (responses.length === 0) return Effect.die("Polled after definitive response")
+            const response = responses.shift()
+            return response === "completed"
+              ? Effect.succeed(task)
+              : Effect.fail(
+                  new RelayRequestError({
+                    operation: "getTask",
+                    message: "Relay unavailable",
+                    ...(response === undefined ? {} : { status: response }),
+                  }),
+                )
+          })
+        const waiting = Effect.runPromise(
+          Effect.gen(function* () {
+            const fiber = yield* waitForTask(
+              { ...client(), getTask },
+              known ? Task.make({ ...task, status: "running" }) : task.id,
+              30,
+            ).pipe(Effect.forkChild)
+            yield* TestClock.adjust("6 seconds")
+            return yield* Fiber.join(fiber)
+          }).pipe(Effect.provide(TestClock.layer())),
+        )
+        if (final === "completed") await expect(waiting).resolves.toEqual(task)
+        else await expect(waiting).rejects.toMatchObject({ status: final })
+        expect(responses).toHaveLength(0)
+      },
+    ),
+    { seed: 255, numRuns: 24 },
+  )
+})
+
+it.each(["queued", "assigned", "running", "cancelling"] as const)(
+  "reports the last known %s state during an outage",
+  async (status) => {
+    const outage = new RelayRequestError({ operation: "getTask", message: "fetch failed" })
+    const relay = { ...client(), getTask: () => Effect.fail(outage) }
+    const failure = await Effect.runPromise(
       Effect.gen(function* () {
-        const waiting = yield* waitForTask(
-          relay,
-          Task.make({ ...task, status: "running" }),
-          30,
-        ).pipe(Effect.forkChild)
-        yield* TestClock.adjust("2 seconds")
+        const waiting = yield* waitForTask(relay, Task.make({ ...task, status }), 5).pipe(
+          Effect.flip,
+          Effect.forkChild,
+        )
+        yield* TestClock.adjust("5 seconds")
         return yield* Fiber.join(waiting)
       }).pipe(Effect.provide(TestClock.layer())),
     )
-  }
-
-  await expect(waitThrough(outage)).resolves.toMatchObject({ status: "completed" })
-  await expect(waitThrough(rejected)).rejects.toMatchObject({ status: 401 })
-})
-
-it("retries the first status lookup when a persisted task's relay is restarting", async () => {
-  const outage = new RelayRequestError({ operation: "getTask", status: 503, message: "Restarting" })
-  const responses = [Effect.fail(outage), Effect.succeed(task)]
-  const getTask = () => Effect.suspend(() => responses.shift() ?? Effect.die("Polled again"))
-  const completed = await Effect.runPromise(
-    Effect.gen(function* () {
-      const waiting = yield* waitForTask({ ...client(), getTask }, task.id, 5).pipe(
-        Effect.forkChild,
-      )
-      yield* TestClock.adjust("1 second")
-      return yield* Fiber.join(waiting)
-    }).pipe(Effect.provide(TestClock.layer())),
-  )
-  expect(completed).toEqual(task)
-})
-
-it("says the relay is unreachable when a wait times out during an outage", async () => {
-  const outage = new RelayRequestError({ operation: "getTask", message: "fetch failed" })
-  const relay = { ...client(), getTask: () => Effect.fail(outage) }
-  const failure = await Effect.runPromise(
-    Effect.gen(function* () {
-      const waiting = yield* waitForTask(relay, Task.make({ ...task, status: "running" }), 5).pipe(
-        Effect.flip,
-        Effect.forkChild,
-      )
-      yield* TestClock.adjust("5 seconds")
-      return yield* Fiber.join(waiting)
-    }).pipe(Effect.provide(TestClock.layer())),
-  )
-  expect(failure).toMatchObject({
-    _tag: "Cohall.TaskWaitTimeoutError",
-    status: "running",
-    message: expect.stringMatching(/relay has been unreachable since .*last running/),
-  })
-})
+    expect(failure).toMatchObject({
+      _tag: "Cohall.TaskWaitTimeoutError",
+      status,
+      message: expect.stringMatching(
+        new RegExp(`relay has been unreachable since .*last ${status}`),
+      ),
+    })
+  },
+)
 
 it("follows a trace through a relay restart but stops on a rejected credential", async () => {
   const trace = (status: Task["status"]) =>
@@ -252,26 +313,32 @@ it("follows a trace through a relay restart but stops on a rejected credential",
     )
   }
 
-  await expect(
-    followThrough(new RelayRequestError({ operation: "traceTask", message: "fetch failed" })),
-  ).resolves.toEqual(["running", "completed"])
-  await expect(
-    followThrough(
-      new RelayRequestError({ operation: "traceTask", status: 401, message: "Denied" }),
-    ),
-  ).rejects.toMatchObject({ status: 401 })
+  for (const status of [undefined, 502, 503, 504]) {
+    await expect(
+      followThrough(
+        new RelayRequestError({
+          operation: "traceTask",
+          message: "fetch failed",
+          ...(status === undefined ? {} : { status }),
+        }),
+      ),
+    ).resolves.toEqual(["running", "completed"])
+  }
+  for (const status of [401, 403, 404]) {
+    await expect(
+      followThrough(new RelayRequestError({ operation: "traceTask", status, message: "Rejected" })),
+    ).rejects.toMatchObject({ status })
+  }
 })
 
 it("requires an explicit target or provider for keyed thread follow-ups", async () => {
   const relay = client([], [task])
   await expect(
-    Effect.runPromise(
-      createDelegation(relay, configuration, {
-        requestId: TaskRequestId.make(crypto.randomUUID()),
-        threadId: task.threadId,
-        prompt: "Follow up",
-      }),
-    ),
+    delegate(relay, {
+      requestId: TaskRequestId.make(crypto.randomUUID()),
+      threadId: task.threadId,
+      prompt: "Follow up",
+    }),
   ).rejects.toMatchObject({
     message: "With a request ID, select a target or provider explicitly for thread follow-ups",
   })
@@ -279,28 +346,33 @@ it("requires an explicit target or provider for keyed thread follow-ups", async 
   expect(relay.threadContext).not.toHaveBeenCalled()
 })
 
-it("preserves a keyed Bot request conflict when discovery is unavailable", async () => {
-  const relay = {
-    ...client(),
-    devices: () =>
-      Effect.fail(
-        new RelayRequestError({ operation: "devices", status: 503, message: "Unavailable" }),
-      ),
-    createTask: () =>
-      Effect.fail(
-        new RelayRequestError({ operation: "createTask", status: 409, message: "Different input" }),
-      ),
-  }
-  await expect(
-    Effect.runPromise(
-      createDelegation(relay, configuration, {
+it.each([401, 403, 404, 503])(
+  "preserves a keyed Bot request conflict when discovery returns %s",
+  async (status) => {
+    const relay = {
+      ...client(),
+      devices: () =>
+        Effect.fail(
+          new RelayRequestError({ operation: "devices", status, message: "Unavailable" }),
+        ),
+      createTask: () =>
+        Effect.fail(
+          new RelayRequestError({
+            operation: "createTask",
+            status: 409,
+            message: "Different input",
+          }),
+        ),
+    }
+    await expect(
+      delegate(relay, {
         requestId: TaskRequestId.make(crypto.randomUUID()),
         target: `@${device.id}/Research`,
         prompt: "Changed",
       }),
-    ),
-  ).rejects.toMatchObject({ status: 409, message: "Different input" })
-})
+    ).rejects.toMatchObject({ status: 409, message: "Different input" })
+  },
+)
 
 it.each([
   { target: device.id, botId: undefined },
@@ -313,14 +385,12 @@ it.each([
       Effect.fail(new RelayRequestError({ operation: "devices", message: "Unavailable" })),
     ),
   }
-  const result = await Effect.runPromise(
-    createDelegation(relay, configuration, {
-      prompt: "Review the project",
-      context: "Keep the public API unchanged",
-      threadId: task.threadId,
-      target,
-    }),
-  )
+  const result = await delegate(relay, {
+    prompt: "Review the project",
+    context: "Keep the public API unchanged",
+    threadId: task.threadId,
+    target,
+  })
   expect(relay.devices).not.toHaveBeenCalled()
   expect(relay.createTask).toHaveBeenCalledExactlyOnceWith({
     prompt: "Review the project",
@@ -336,30 +406,46 @@ it.each([
   })
 })
 
-it.each([404, 409])("resolves an ordinary qualified Bot name after HTTP %s", async (status) => {
-  const relay = client()
-  const createTask = vi.fn((input: CreateTaskInput) =>
-    input.botId === "research-id"
-      ? relay.createTask(input)
-      : Effect.fail(
-          new RelayRequestError({ operation: "createTask", status, message: "Bot unavailable" }),
-        ),
-  )
-  await Effect.runPromise(
-    createDelegation({ ...relay, createTask }, configuration, {
-      prompt: "Find a project",
-      target: `@${device.id}/Research`,
-    }),
-  )
-  expect(relay.devices).toHaveBeenCalledTimes(1)
-  expect(createTask.mock.calls.map(([input]) => input.botId)).toEqual(["Research", "research-id"])
-  expect(createTask).toHaveBeenLastCalledWith({
-    prompt: "Find a project",
-    targetDeviceId: device.id,
-    provider: "grok-bot",
-    botId: "research-id",
-  })
-})
+it.each([404, 409])(
+  "resolves qualified Bot names on new and keyed requests after HTTP %s",
+  async (status) => {
+    for (const requestId of [undefined, TaskRequestId.make(crypto.randomUUID())]) {
+      const request = requestId === undefined ? {} : { requestId }
+      const relay = client()
+      const createTask = vi.fn((input: CreateTaskInput) =>
+        input.botId === "research-id"
+          ? relay.createTask(input)
+          : Effect.fail(
+              new RelayRequestError({
+                operation: "createTask",
+                status,
+                message: "Bot unavailable",
+              }),
+            ),
+      )
+      await delegate(
+        { ...relay, createTask },
+        {
+          ...request,
+          prompt: "Find a project",
+          target: `@${device.id}/Research`,
+        },
+      )
+      expect(relay.devices).toHaveBeenCalledTimes(1)
+      expect(createTask.mock.calls.map(([input]) => input.botId)).toEqual([
+        "Research",
+        "research-id",
+      ])
+      expect(createTask).toHaveBeenLastCalledWith({
+        ...request,
+        prompt: "Find a project",
+        targetDeviceId: device.id,
+        provider: "grok-bot",
+        botId: "research-id",
+      })
+    }
+  },
+)
 
 it.each([
   { status: 404, message: `Unknown target device ${device.id}` },
@@ -370,12 +456,13 @@ it.each([
     Effect.fail(new RelayRequestError({ operation: "createTask", status, message })),
   )
   await expect(
-    Effect.runPromise(
-      createDelegation({ ...relay, createTask }, configuration, {
+    delegate(
+      { ...relay, createTask },
+      {
         prompt: "Review",
         target: `@${device.id}`,
         provider: "claude-code",
-      }),
+      },
     ),
   ).rejects.toMatchObject({ operation: "createTask", status, message })
   expect(relay.devices).not.toHaveBeenCalled()
@@ -404,13 +491,11 @@ it("submits an ordinary device ID to a legacy relay without requesting newer end
     const address = server.address()
     if (address === null || typeof address === "string") throw new Error("Missing test port")
     const relay = RelayClient.make({ baseUrl: `http://127.0.0.1:${address.port}`, token: "test" })
-    const result = await Effect.runPromise(
-      createDelegation(relay, configuration, {
-        prompt: "Review",
-        target: `@${device.id}`,
-        provider: "opencode",
-      }),
-    )
+    const result = await delegate(relay, {
+      prompt: "Review",
+      target: `@${device.id}`,
+      provider: "opencode",
+    })
     expect(result).toMatchObject({
       targetDeviceId: device.id,
       provider: "opencode",
@@ -423,28 +508,51 @@ it("submits an ordinary device ID to a legacy relay without requesting newer end
   }
 })
 
-it("returns successful work even when inbox acknowledgement is unavailable", async () => {
-  const completed = Task.make({ ...task, completedAt: timestamp })
-  const unavailable = {
-    ...client(),
-    acknowledgeCompletion: vi.fn(() =>
-      Effect.fail(
-        new RelayRequestError({ operation: "ack", message: "Route not found", status: 404 }),
-      ),
-    ),
-  }
-  expect(await acknowledgedTaskResult(unavailable, completed)).toEqual(taskResult(completed))
-
-  const failed = {
-    ...client(),
-    acknowledgeCompletion: vi.fn(() =>
-      Effect.fail(new RelayRequestError({ operation: "ack", message: "Relay unavailable" })),
-    ),
-  }
-  expect(await acknowledgedTaskResult(failed, completed)).toMatchObject({
-    status: "completed",
-    inbox_warning: expect.stringContaining("Relay unavailable"),
+it("clears only terminal results and preserves them for every acknowledgement outcome", async () => {
+  const question = Schema.decodeUnknownSync(TaskClarification)({
+    id: task.id,
+    question: "Which version?",
+    at: timestamp,
   })
+  for (const status of TaskStatus.literals) {
+    const current = Task.make({
+      ...task,
+      status,
+      ...(status === "needs_input" ? { clarifications: [question] } : {}),
+    })
+    for (const response of [200, 404, 503]) {
+      const relay = {
+        ...client(),
+        acknowledgeCompletion: vi.fn(() =>
+          response === 200
+            ? Effect.succeed(
+                TaskInboxItem.make({
+                  ...task,
+                  status: "completed",
+                  completedAt: timestamp,
+                  promptPreview: task.prompt,
+                }),
+              )
+            : Effect.fail(
+                new RelayRequestError({
+                  operation: "ack",
+                  message: "Ack unavailable",
+                  status: response,
+                }),
+              ),
+        ),
+      }
+      const result = await acknowledgedTaskResult(relay, current)
+      const terminal = ["completed", "failed", "cancelled"].includes(status)
+      expect(relay.acknowledgeCompletion).toHaveBeenCalledTimes(terminal ? 1 : 0)
+      expect(result).toEqual({
+        ...taskResult(current),
+        ...(terminal && response === 503
+          ? { inbox_warning: expect.stringContaining("Ack unavailable") }
+          : {}),
+      })
+    }
+  }
 })
 
 it("does not acknowledge a result after its requester cancelled", async () => {
@@ -508,12 +616,10 @@ describe("bot delegation", () => {
   it("infers the bot provider by name, qualified name, or stable ID", async () => {
     const relay = client()
     for (const target of ["@research", "@cloud/Research", `@${device.id}/research-id`]) {
-      const result = await Effect.runPromise(
-        createDelegation(relay, configuration, {
-          prompt: "Find a project",
-          target,
-        }),
-      )
+      const result = await delegate(relay, {
+        prompt: "Find a project",
+        target,
+      })
       expect(relay.createTask).toHaveBeenLastCalledWith({
         prompt: "Find a project",
         targetDeviceId: device.id,
@@ -524,16 +630,28 @@ describe("bot delegation", () => {
     }
   })
 
-  it("says a Grok Bot gateway is unavailable when its bot cannot be found", async () => {
-    const locked = Device.make({ ...device, name: "grokbot", bots: [], botsUnavailable: true })
-    await expect(
-      Effect.runPromise(
-        createDelegation(client([locked]), configuration, { prompt: "Hello", target: "@Research" }),
-      ),
-    ).rejects.toThrow(
-      /No Cohall device or bot matches @Research.*Grok Bot gateway unavailable on grokbot/,
-    )
-  })
+  it.each(["@Research", "@grokbot/Research"])(
+    "explains an unavailable gateway for unresolved target %s",
+    async (target) => {
+      for (const unavailable of [true, false]) {
+        const host = Device.make({
+          ...device,
+          name: "grokbot",
+          bots: [],
+          botsUnavailable: unavailable,
+        })
+        const failure = await Effect.runPromise(
+          createDelegation(client([host]), configuration, { prompt: "Hello", target }).pipe(
+            Effect.flip,
+          ),
+        )
+        expect(failure.message).toContain(`No Cohall device or bot matches ${target}`)
+        expect(failure.message.includes("Grok Bot gateway unavailable on grokbot")).toBe(
+          unavailable,
+        )
+      }
+    },
+  )
 
   it("rejects name collisions and accepts an unambiguous bot or device ID", async () => {
     const other = Device.make({
@@ -545,63 +663,40 @@ describe("bot delegation", () => {
     })
     const relay = client([device, other])
     await expect(
-      Effect.runPromise(
-        createDelegation(relay, configuration, {
-          prompt: "Hello",
-          target: "@Research",
-        }),
-      ),
+      delegate(relay, {
+        prompt: "Hello",
+        target: "@Research",
+      }),
     ).rejects.toMatchObject({ message: expect.stringContaining("ambiguous") })
     expect(relay.createTask).not.toHaveBeenCalled()
-    await Effect.runPromise(
-      createDelegation(relay, configuration, {
-        prompt: "Hello",
-        target: "@cloud/Research",
-      }),
-    )
+    await delegate(relay, {
+      prompt: "Hello",
+      target: "@cloud/Research",
+    })
     expect(relay.createTask).toHaveBeenLastCalledWith(
       expect.objectContaining({
         targetDeviceId: device.id,
         botId: "research-id",
       }),
     )
-    await Effect.runPromise(
-      createDelegation(relay, configuration, {
-        prompt: "Hello",
-        target: `@${other.id}`,
-      }),
-    )
+    await delegate(relay, {
+      prompt: "Hello",
+      target: `@${other.id}`,
+    })
     expect(relay.createTask).toHaveBeenLastCalledWith({ prompt: "Hello", targetDeviceId: other.id })
   })
 
   it("requires a specific bot and rejects an incompatible provider", async () => {
     const relay = client()
-    await expect(
-      Effect.runPromise(
-        createDelegation(relay, configuration, {
-          prompt: "Hello",
-          target: "@Writer",
-          provider: "codex",
-        }),
-      ),
-    ).rejects.toMatchObject({ message: expect.stringContaining("requires provider grok-bot") })
-    await expect(
-      Effect.runPromise(
-        createDelegation(relay, configuration, {
-          prompt: "Hello",
-          target: "@cloud",
-          provider: "grok-bot",
-        }),
-      ),
-    ).rejects.toMatchObject({ message: expect.stringContaining("Select a bot") })
-    await expect(
-      Effect.runPromise(
-        createDelegation(relay, configuration, {
-          prompt: "Hello",
-          target: "@removed-bot",
-        }),
-      ),
-    ).rejects.toMatchObject({ message: expect.stringContaining("No Cohall device or bot") })
+    for (const [selection, error] of [
+      [{ target: "@Writer", provider: "codex" }, "requires provider grok-bot"],
+      [{ target: "@cloud", provider: "grok-bot" }, "Select a bot"],
+      [{ target: "@removed-bot" }, "No Cohall device or bot"],
+    ] as const) {
+      await expect(delegate(relay, { prompt: "Hello", ...selection })).rejects.toMatchObject({
+        message: expect.stringContaining(error),
+      })
+    }
     expect(relay.createTask).not.toHaveBeenCalled()
   })
 
@@ -615,12 +710,10 @@ describe("bot delegation", () => {
         ],
       }),
     ])
-    await Effect.runPromise(
-      createDelegation(relay, configuration, {
-        prompt: "Hello",
-        target: `@${device.id}/research-id`,
-      }),
-    )
+    await delegate(relay, {
+      prompt: "Hello",
+      target: `@${device.id}/research-id`,
+    })
     expect(relay.createTask).toHaveBeenCalledWith(expect.objectContaining({ botId: "research-id" }))
   })
 
@@ -637,12 +730,10 @@ describe("bot delegation", () => {
       updatedAt: timestamp,
     })
     const relay = client([device], [task, nested])
-    await Effect.runPromise(
-      createDelegation(relay, configuration, {
-        prompt: "Tell me more",
-        threadId: task.threadId,
-      }),
-    )
+    await delegate(relay, {
+      prompt: "Tell me more",
+      threadId: task.threadId,
+    })
     expect(relay.createTask).toHaveBeenCalledWith({
       prompt: "Tell me more",
       threadId: task.threadId,
@@ -658,9 +749,7 @@ describe("bot delegation", () => {
       bots: [{ id: BotId.make("other-bot"), name: "research-id" }],
     })
     const relay = client([renamed], [task])
-    await Effect.runPromise(
-      createDelegation(relay, configuration, { prompt: "Tell me more", threadId: task.threadId }),
-    )
+    await delegate(relay, { prompt: "Tell me more", threadId: task.threadId })
     expect(relay.createTask).toHaveBeenCalledExactlyOnceWith({
       prompt: "Tell me more",
       threadId: task.threadId,
@@ -693,9 +782,7 @@ describe("bot delegation", () => {
     expect(await Effect.runPromise(threadContext(relay, task.threadId))).not.toHaveProperty(
       "latestRootTask",
     )
-    await Effect.runPromise(
-      createDelegation(relay, configuration, { prompt: "Tell me more", threadId: task.threadId }),
-    )
+    await delegate(relay, { prompt: "Tell me more", threadId: task.threadId })
     expect(relay.createTask).toHaveBeenCalledExactlyOnceWith({
       prompt: "Tell me more",
       threadId: task.threadId,
@@ -707,16 +794,14 @@ describe("bot delegation", () => {
 
   it("inherits delegation context without routing a child task back to its bot", async () => {
     const relay = client([device], [task])
-    await Effect.runPromise(
-      createDelegation(
-        relay,
-        {
-          ...configuration,
-          mcpThreadId: task.threadId,
-          mcpTaskId: task.id,
-        },
-        { prompt: "Implement the project" },
-      ),
+    await delegate(
+      relay,
+      { prompt: "Implement the project" },
+      {
+        ...configuration,
+        mcpThreadId: task.threadId,
+        mcpTaskId: task.id,
+      },
     )
     expect(relay.threadContext).not.toHaveBeenCalled()
     expect(relay.createTask).toHaveBeenCalledWith({

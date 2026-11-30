@@ -12,8 +12,9 @@ import {
   writeStoredConfiguration,
 } from "./config.ts"
 import { allowedWorkspace, openAllowedWorkspace, selectProviders } from "./daemon.ts"
-import { DeviceId } from "@cohall/protocol"
+import { DeviceId, Provider } from "@cohall/protocol"
 import { Effect } from "effect"
+import { FastCheck } from "effect/testing"
 import { execFile } from "node:child_process"
 import { syncBuiltinESMExports } from "node:module"
 import {
@@ -243,85 +244,64 @@ describe("device workspace configuration", () => {
       deviceToken: "device-secret",
     })
 
-    expect(credentialsForRelay(configuration, "https://old-relay.example/")).toEqual({
-      clientToken: "client-secret",
-      deviceToken: "device-secret",
-    })
-    expect(credentialsForRelay(configuration, "https://old-relay.example/?#")).toEqual({
-      clientToken: "client-secret",
-      deviceToken: "device-secret",
-    })
-    expect(
-      credentialsForRelay(
-        { ...configuration, relayUrl: "https://old-relay.example/?#" },
-        configuration.relayUrl,
-      ),
-    ).toEqual({ clientToken: "client-secret", deviceToken: "device-secret" })
-    expect(credentialsForRelay(configuration, "https://new-relay.example")).toEqual({})
+    const addresses = [
+      [
+        "https://old-relay.example",
+        "https://OLD-relay.example:443/",
+        "https://old-relay.example/?#",
+      ],
+      ["http://old-relay.example", "http://old-relay.example:80/"],
+      ["https://old-relay.example:8443"],
+      ["https://new-relay.example"],
+    ]
+    const tokens = { clientToken: "client-secret", deviceToken: "device-secret" }
+    for (const issuing of addresses) {
+      for (const relayUrl of issuing) {
+        for (const destination of addresses) {
+          for (const target of destination) {
+            expect(credentialsForRelay({ ...configuration, relayUrl }, target)).toEqual(
+              issuing === destination ? tokens : {},
+            )
+          }
+        }
+      }
+    }
   })
 
   it("requires explicit credentials when the environment changes relays", async () => {
     const directory = await temporary()
-    const previous = {
-      config: process.env.COHALL_CONFIG,
-      relay: process.env.COHALL_RELAY_URL,
-      clientToken: process.env.COHALL_CLIENT_TOKEN,
-      deviceToken: process.env.COHALL_DEVICE_TOKEN,
-      dataDirectory: process.env.COHALL_DATA_DIR,
-      ownerToken: process.env.COHALL_TOKEN,
-    }
-    process.env.COHALL_CONFIG = join(directory, "config.json")
-    process.env.COHALL_RELAY_URL = "https://new-relay.example"
-    process.env.COHALL_DATA_DIR = join(directory, "relay")
-    delete process.env.COHALL_CLIENT_TOKEN
-    delete process.env.COHALL_DEVICE_TOKEN
-    delete process.env.COHALL_TOKEN
+    vi.stubEnv("COHALL_CONFIG", join(directory, "config.json"))
+    vi.stubEnv("COHALL_RELAY_URL", "https://new-relay.example")
+    vi.stubEnv("COHALL_DATA_DIR", join(directory, "relay"))
+    vi.stubEnv("COHALL_CLIENT_TOKEN", undefined)
+    vi.stubEnv("COHALL_DEVICE_TOKEN", undefined)
+    vi.stubEnv("COHALL_TOKEN", undefined)
 
-    try {
-      await writeStoredConfiguration(
-        StoredConfiguration.make({
-          version: 1,
-          relayUrl: "https://old-relay.example",
-          deviceId: DeviceId.make("11111111-1111-4111-8111-111111111111"),
-          deviceName: "test",
-          workspaces: [directory],
-          clientToken: "old-client-secret",
-          deviceToken: "old-device-secret",
-        }),
-      )
+    await writeStoredConfiguration(
+      StoredConfiguration.make({
+        version: 1,
+        relayUrl: "https://old-relay.example",
+        deviceId: DeviceId.make("11111111-1111-4111-8111-111111111111"),
+        deviceName: "test",
+        workspaces: [directory],
+        clientToken: "old-client-secret",
+        deviceToken: "old-device-secret",
+      }),
+    )
 
-      await expect(Effect.runPromise(loadClientConfiguration)).rejects.toThrow(
-        "No client credential",
-      )
-      await expect(Effect.runPromise(loadDeviceConfiguration)).rejects.toThrow(
-        "No device credential",
-      )
+    await expect(Effect.runPromise(loadClientConfiguration)).rejects.toThrow("No client credential")
+    await expect(Effect.runPromise(loadDeviceConfiguration)).rejects.toThrow("No device credential")
 
-      process.env.COHALL_CLIENT_TOKEN = "new-client-secret"
-      process.env.COHALL_DEVICE_TOKEN = "new-device-secret"
-      await expect(Effect.runPromise(loadClientConfiguration)).resolves.toMatchObject({
-        relayUrl: "https://new-relay.example",
-        token: "new-client-secret",
-      })
-      await expect(Effect.runPromise(loadDeviceConfiguration)).resolves.toMatchObject({
-        relayUrl: "https://new-relay.example",
-        token: "new-device-secret",
-      })
-    } finally {
-      const restore = (name: string, value: string | undefined): void => {
-        if (value === undefined) {
-          delete process.env[name]
-          return
-        }
-        process.env[name] = value
-      }
-      restore("COHALL_CONFIG", previous.config)
-      restore("COHALL_RELAY_URL", previous.relay)
-      restore("COHALL_CLIENT_TOKEN", previous.clientToken)
-      restore("COHALL_DEVICE_TOKEN", previous.deviceToken)
-      restore("COHALL_DATA_DIR", previous.dataDirectory)
-      restore("COHALL_TOKEN", previous.ownerToken)
-    }
+    vi.stubEnv("COHALL_CLIENT_TOKEN", "new-client-secret")
+    vi.stubEnv("COHALL_DEVICE_TOKEN", "new-device-secret")
+    await expect(Effect.runPromise(loadClientConfiguration)).resolves.toMatchObject({
+      relayUrl: "https://new-relay.example",
+      token: "new-client-secret",
+    })
+    await expect(Effect.runPromise(loadDeviceConfiguration)).resolves.toMatchObject({
+      relayUrl: "https://new-relay.example",
+      token: "new-device-secret",
+    })
   })
 
   it("uses the relay host's protected owner credential", async () => {
@@ -330,48 +310,39 @@ describe("device workspace configuration", () => {
     const ownerToken = "\\".repeat(512)
     await mkdir(dataDirectory)
     await writeFile(join(dataDirectory, "owner-token"), `${ownerToken}\n`, { mode: 0o600 })
-    const previous = {
-      config: process.env.COHALL_CONFIG,
-      dataDirectory: process.env.COHALL_DATA_DIR,
-      ownerToken: process.env.COHALL_TOKEN,
-      clientToken: process.env.COHALL_CLIENT_TOKEN,
-      relay: process.env.COHALL_RELAY_URL,
-    }
-    process.env.COHALL_CONFIG = join(directory, "config.json")
-    process.env.COHALL_DATA_DIR = dataDirectory
-    delete process.env.COHALL_TOKEN
-    delete process.env.COHALL_CLIENT_TOKEN
-    delete process.env.COHALL_RELAY_URL
+    vi.stubEnv("COHALL_CONFIG", join(directory, "config.json"))
+    vi.stubEnv("COHALL_DATA_DIR", dataDirectory)
+    vi.stubEnv("COHALL_TOKEN", undefined)
+    vi.stubEnv("COHALL_CLIENT_TOKEN", undefined)
+    vi.stubEnv("COHALL_RELAY_URL", undefined)
 
-    try {
-      await expect(Effect.runPromise(loadOwnerConfiguration)).resolves.toMatchObject({
-        token: ownerToken,
-      })
-      // Without a client pairing, the relay host's client commands act for the owner.
-      await expect(Effect.runPromise(loadClientConfiguration)).resolves.toMatchObject({
-        token: ownerToken,
-      })
-      process.env.COHALL_CLIENT_TOKEN = "client-secret"
-      await expect(Effect.runPromise(loadClientConfiguration)).resolves.toMatchObject({
-        token: "client-secret",
-      })
-      delete process.env.COHALL_CLIENT_TOKEN
-      process.env.COHALL_TOKEN = "x".repeat(513)
-      await expect(Effect.runPromise(loadOwnerConfiguration)).rejects.toThrow("owner token")
-    } finally {
-      const restore = (name: string, value: string | undefined): void => {
-        if (value === undefined) {
-          delete process.env[name]
-          return
+    for (const host of ["127.0.0.1", "127.8.3.2", "localhost", "[::1]"]) {
+      const relayUrl = `http://${host}:8787`
+      vi.stubEnv("COHALL_RELAY_URL", relayUrl)
+      for (const clientToken of [undefined, "stored-client-secret"]) {
+        await writeStoredConfiguration(
+          StoredConfiguration.make({
+            version: 1,
+            relayUrl,
+            deviceId: DeviceId.make("11111111-1111-4111-8111-111111111111"),
+            deviceName: "worker",
+            workspaces: [directory],
+            ...(clientToken === undefined ? {} : { clientToken }),
+          }),
+        )
+        for (const explicit of [undefined, "explicit-client-secret"]) {
+          vi.stubEnv("COHALL_CLIENT_TOKEN", explicit)
+          await expect(Effect.runPromise(loadClientConfiguration)).resolves.toMatchObject({
+            token: explicit ?? clientToken ?? ownerToken,
+          })
+          await expect(Effect.runPromise(loadOwnerConfiguration)).resolves.toMatchObject({
+            token: ownerToken,
+          })
         }
-        process.env[name] = value
       }
-      restore("COHALL_CONFIG", previous.config)
-      restore("COHALL_DATA_DIR", previous.dataDirectory)
-      restore("COHALL_TOKEN", previous.ownerToken)
-      restore("COHALL_CLIENT_TOKEN", previous.clientToken)
-      restore("COHALL_RELAY_URL", previous.relay)
     }
+    vi.stubEnv("COHALL_TOKEN", "x".repeat(513))
+    await expect(Effect.runPromise(loadOwnerConfiguration)).rejects.toThrow("owner token")
   })
 
   it("requires an explicit owner credential for a non-loopback relay", async () => {
@@ -393,10 +364,25 @@ describe("device workspace configuration", () => {
   })
 
   it("normalizes provider allowlists and advertises only installed selections", () => {
-    expect(parseProviders("codex, opencode, codex")).toEqual(["codex", "opencode"])
+    const provider = FastCheck.constantFrom(...Provider.literals)
+    FastCheck.assert(
+      FastCheck.property(
+        FastCheck.shuffledSubarray([...Provider.literals]),
+        FastCheck.array(provider, { minLength: 1, maxLength: 15 }),
+        (installed, requested) => {
+          const configured = parseProviders(requested.join(" , "))
+          expect(configured).toEqual([...new Set(requested)])
+          const selected = selectProviders(installed, configured)
+          for (const name of Provider.literals)
+            expect(selected.includes(name)).toBe(
+              installed.includes(name) && requested.includes(name),
+            )
+          expect(selectProviders(installed)).toEqual(installed)
+        },
+      ),
+      { seed: 152, numRuns: 100 },
+    )
     expect(() => parseProviders("codex,missing")).toThrow()
-    expect(selectProviders(["codex", "opencode"], ["claude-code", "codex"])).toEqual(["codex"])
-    expect(selectProviders(["codex", "opencode"])).toEqual(["codex", "opencode"])
   })
 
   it("canonicalizes existing roots and preserves commas in JSON paths", async () => {
@@ -409,17 +395,27 @@ describe("device workspace configuration", () => {
     ).toEqual([first, second])
   })
 
-  it("rejects a regular file as a workspace root before saving configuration", async () => {
+  it("accepts workspace lists exactly when every entry names an existing directory", async () => {
     const directory = await temporary()
     const file = join(directory, "project.txt")
+    const missing = join(directory, "missing")
     await writeFile(file, "a file cannot be a provider working directory")
-
-    await expect(Effect.runPromise(parseWorkspaces(file))).rejects.toThrow(
-      "Workspace roots must be existing directories",
-    )
-    await expect(Effect.runPromise(parseWorkspaces("", JSON.stringify([file])))).rejects.toThrow(
-      "Workspace roots must be existing directories",
-    )
+    for (const first of [directory, file, missing]) {
+      for (const second of [directory, file, missing]) {
+        const paths = [first, second]
+        for (const roots of [
+          parseWorkspaces(paths.join(",")),
+          parseWorkspaces("", JSON.stringify(paths)),
+        ]) {
+          const result = Effect.runPromise(roots)
+          if (first === directory && second === directory) {
+            await expect(result).resolves.toEqual([directory])
+          } else {
+            await expect(result).rejects.toThrow("Workspace roots must be existing directories")
+          }
+        }
+      }
+    }
   })
 
   it("rejects a symlink that escapes an allowed workspace", async () => {

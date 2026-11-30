@@ -1,3 +1,4 @@
+import { openTestRelay, testDevice } from "./test-fixtures.ts"
 import {
   AttachmentName,
   Bot,
@@ -5,42 +6,77 @@ import {
   Device,
   DeviceId,
   makeDeviceId,
-  now,
   version,
   maxAttachmentBytes,
   maxDevicePageResponseBytes,
+  maxDevicePageDevices,
   maxSocketPayloadBytes,
   AnswerTaskInput,
   RequestTaskInput,
   TaskProgressInput,
+  Timestamp,
+  taskDeadlineError,
 } from "@cohall/protocol"
 import { Effect, ManagedRuntime, Schema } from "effect"
-import { mkdtemp, rm } from "node:fs/promises"
+import { mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { expect, it, vi } from "vitest"
+import { expect, it, onTestFinished, vi } from "vitest"
 import { Database } from "./database.ts"
 import { canDispatchTaskToDevice, resolveDelegation } from "./main.ts"
 import { RelayStore } from "./store.ts"
+
+const temporaryStore = async (retainedTerminalTasks?: number) => {
+  const directory = await mkdtemp(join(tmpdir(), "cohall-store-"))
+  const path = join(directory, "relay.db")
+  let runtime:
+    | ManagedRuntime.ManagedRuntime<RelayStore.Service, RelayStore.PersistenceError>
+    | undefined
+  onTestFinished(async () => {
+    try {
+      await runtime?.dispose()
+    } finally {
+      await rm(directory, { recursive: true, force: true })
+    }
+  })
+  // Reopening closes the previous SQLite connection before reading the same file.
+  const open = async () => {
+    await runtime?.dispose()
+    runtime = ManagedRuntime.make(RelayStore.layer(path, retainedTerminalTasks))
+    return runtime.runPromise(RelayStore.Service)
+  }
+  return { path, open }
+}
+
+it("releases the database on every failed migration", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "cohall-failed-migration-"))
+  const file = join(directory, "relay.db")
+  const close = vi.spyOn(Database.prototype, "close")
+  try {
+    await writeFile(file, "This fixture is not a SQLite database")
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      const runtime = ManagedRuntime.make(RelayStore.layer(file))
+      try {
+        await expect(runtime.runPromise(RelayStore.Service)).rejects.toMatchObject({
+          operation: "RelayStore.migrate",
+        })
+      } finally {
+        await runtime.dispose()
+      }
+      expect(close).toHaveBeenCalledTimes(attempt)
+    }
+  } finally {
+    close.mockRestore()
+    await rm(directory, { recursive: true, force: true })
+  }
+})
 
 it("prunes history without scanning retained task and message bodies", async () => {
   const database = new Database(":memory:")
   const runtime = ManagedRuntime.make(RelayStore.layerFromDatabase(database))
   try {
     const store = await runtime.runPromise(RelayStore.Service)
-    const device = Device.make({
-      id: makeDeviceId(),
-      name: "history-worker",
-      hostname: "localhost",
-      platform: "linux",
-      architecture: "x64",
-      status: "online",
-      providers: ["codex"],
-      capabilities: [],
-      workspaces: [],
-      version,
-      lastSeenAt: now(),
-    })
+    const device = testDevice({ name: "history-worker" })
     await Effect.runPromise(store.upsertDevice(device))
     const task = await Effect.runPromise(
       store.createDelegation({ prompt: "Inspect" }, device.id, "owner"),
@@ -74,7 +110,7 @@ it("prunes history without scanning retained task and message bodies", async () 
 })
 
 it("preserves submission order when queued tasks and thread messages share a timestamp", async () => {
-  const runtime = ManagedRuntime.make(RelayStore.layer(":memory:"))
+  const { store } = openTestRelay()
   vi.useFakeTimers({ toFake: ["Date"] })
   vi.setSystemTime(new Date("2026-10-12T00:00:00Z"))
   let sequence = 1_000
@@ -82,20 +118,7 @@ it("preserves submission order when queued tasks and thread messages share a tim
     .spyOn(crypto, "randomUUID")
     .mockImplementation(() => `00000000-0000-4000-8000-${String(--sequence).padStart(12, "0")}`)
   try {
-    const store = await runtime.runPromise(RelayStore.Service)
-    const device = Device.make({
-      id: makeDeviceId(),
-      name: "ordered-worker",
-      hostname: "localhost",
-      platform: "linux",
-      architecture: "x64",
-      status: "offline",
-      providers: ["codex"],
-      capabilities: [],
-      workspaces: [],
-      version,
-      lastSeenAt: now(),
-    })
+    const device = testDevice({ name: "ordered-worker", status: "offline" })
     await Effect.runPromise(store.upsertDevice(device))
     const first = await Effect.runPromise(
       store.createDelegation({ prompt: "First" }, device.id, "owner"),
@@ -124,312 +147,241 @@ it("preserves submission order when queued tasks and thread messages share a tim
   } finally {
     ids.mockRestore()
     vi.useRealTimers()
-    await runtime.dispose()
   }
 })
 
 it("summarizes current work without transferring full rosters or including forgotten devices", async () => {
-  const runtime = ManagedRuntime.make(RelayStore.layer(":memory:"))
-  try {
-    const store = await runtime.runPromise(RelayStore.Service)
-    const device = Device.make({
-      id: makeDeviceId(),
-      name: "worker",
-      description: "iOS builds",
-      hostname: "localhost",
-      platform: "darwin",
-      architecture: "arm64",
-      status: "online",
-      providers: ["codex", "grok-bot", "opencode"],
-      bots: Array.from({ length: 64 }, (_, index) =>
-        Bot.make({
-          id: BotId.make(`bot-${index}`),
-          name: `Bot ${index}`,
-          description: "x".repeat(512),
-        }),
-      ),
-      capabilities: [{ id: "task-clarification", label: "Clarification" }],
-      workspaces: [],
-      version,
-      lastSeenAt: now(),
-    })
-    await Effect.runPromise(store.upsertDevice(device))
-    const completed = await Effect.runPromise(
-      store.createDelegation({ prompt: "Done" }, device.id, "owner"),
-    )
-    await Effect.runPromise(store.assignTask(completed.id))
-    await Effect.runPromise(store.acceptTask(completed.id, device.id))
-    await Effect.runPromise(store.finishTask(completed.id, device.id, "Done"))
-    const paused = await Effect.runPromise(
-      store.createDelegation({ prompt: "Ask" }, device.id, "owner"),
-    )
-    const assigned = (await Effect.runPromise(store.assignTask(paused.id))).work
-    await Effect.runPromise(store.acceptTask(paused.id, device.id))
-    if (assigned.runId === undefined) throw new Error("Expected an assigned turn")
-    await Effect.runPromise(
-      store.pauseTaskForInput(
-        paused.id,
-        device.id,
-        Schema.decodeUnknownSync(RequestTaskInput)({
-          runId: assigned.runId,
-          question: "Which branch?",
-        }),
-      ),
-    )
-    const active = await Effect.runPromise(
-      store.createDelegation(
-        { prompt: "Build", provider: "grok-bot", botId: BotId.make("bot-0") },
-        device.id,
-        "owner",
-      ),
-    )
-    await Effect.runPromise(store.assignTask(active.id))
-    const cancelling = await Effect.runPromise(
-      store.createDelegation({ prompt: "Stop", provider: "opencode" }, device.id, "owner"),
-    )
-    await Effect.runPromise(store.assignTask(cancelling.id))
-    await Effect.runPromise(store.acceptTask(cancelling.id, device.id))
-    await Effect.runPromise(store.requestCancellation(cancelling.id))
-    const queued = await Effect.runPromise(
-      store.createDelegation({ prompt: "Later" }, device.id, "owner"),
-    )
-    await Effect.runPromise(store.createDelegation({ prompt: "Later still" }, device.id, "owner"))
-    await Effect.runPromise(store.markDeviceOffline(device.id))
-    const forgotten = Device.make({
-      ...device,
-      id: makeDeviceId(),
-      name: "gone",
+  const { store } = openTestRelay()
+  const device = testDevice({
+    description: "iOS builds",
+    platform: "darwin",
+    architecture: "arm64",
+    providers: ["codex", "grok-bot", "opencode"],
+    bots: Array.from({ length: 64 }, (_, index) =>
+      Bot.make({
+        id: BotId.make(`bot-${index}`),
+        name: `Bot ${index}`,
+        description: "x".repeat(512),
+      }),
+    ),
+    capabilities: [{ id: "task-clarification", label: "Clarification" }],
+  })
+  await Effect.runPromise(store.upsertDevice(device))
+  const completed = await Effect.runPromise(
+    store.createDelegation({ prompt: "Done" }, device.id, "owner"),
+  )
+  await Effect.runPromise(store.assignTask(completed.id))
+  await Effect.runPromise(store.acceptTask(completed.id, device.id))
+  await Effect.runPromise(store.finishTask(completed.id, device.id, "Done"))
+  const paused = await Effect.runPromise(
+    store.createDelegation({ prompt: "Ask" }, device.id, "owner"),
+  )
+  const assigned = (await Effect.runPromise(store.assignTask(paused.id))).work
+  await Effect.runPromise(store.acceptTask(paused.id, device.id))
+  if (assigned.runId === undefined) throw new Error("Expected an assigned turn")
+  await Effect.runPromise(
+    store.pauseTaskForInput(
+      paused.id,
+      device.id,
+      Schema.decodeUnknownSync(RequestTaskInput)({
+        runId: assigned.runId,
+        question: "Which branch?",
+      }),
+    ),
+  )
+  const active = await Effect.runPromise(
+    store.createDelegation(
+      { prompt: "Build", provider: "grok-bot", botId: BotId.make("bot-0") },
+      device.id,
+      "owner",
+    ),
+  )
+  await Effect.runPromise(store.assignTask(active.id))
+  const cancelling = await Effect.runPromise(
+    store.createDelegation({ prompt: "Stop", provider: "opencode" }, device.id, "owner"),
+  )
+  await Effect.runPromise(store.assignTask(cancelling.id))
+  await Effect.runPromise(store.acceptTask(cancelling.id, device.id))
+  await Effect.runPromise(store.requestCancellation(cancelling.id))
+  const queued = await Effect.runPromise(
+    store.createDelegation({ prompt: "Later" }, device.id, "owner"),
+  )
+  await Effect.runPromise(store.createDelegation({ prompt: "Later still" }, device.id, "owner"))
+  await Effect.runPromise(store.markDeviceOffline(device.id))
+  const forgotten = Device.make({
+    ...device,
+    id: makeDeviceId(),
+    name: "gone",
+    status: "offline",
+  })
+  await Effect.runPromise(store.upsertDevice(forgotten))
+  await Effect.runPromise(store.forgetDevice(forgotten.id))
+  const overview = await Effect.runPromise(store.deviceOverview())
+  expect(overview).toEqual([
+    {
+      id: device.id,
+      name: device.name,
+      description: device.description,
       status: "offline",
-    })
-    await Effect.runPromise(store.upsertDevice(forgotten))
-    await Effect.runPromise(store.forgetDevice(forgotten.id))
-    const overview = await Effect.runPromise(store.deviceOverview())
-    expect(overview).toEqual([
-      {
-        id: device.id,
-        name: device.name,
-        description: device.description,
-        status: "offline",
-        version,
-        lastSeenAt: expect.any(String),
-        queued: 2,
-        active: 1,
-        needsInput: 1,
-        cancelling: 1,
-        oldestQueuedAt: queued.createdAt,
-      },
-    ])
-    expect(Buffer.byteLength(JSON.stringify(overview))).toBeLessThan(1024)
-    expect(Buffer.byteLength(JSON.stringify(device))).toBeGreaterThan(32 * 1024)
-  } finally {
-    await runtime.dispose()
-  }
+      version,
+      lastSeenAt: expect.any(String),
+      queued: 2,
+      active: 1,
+      needsInput: 1,
+      cancelling: 1,
+      oldestQueuedAt: queued.createdAt,
+    },
+  ])
+  expect(Buffer.byteLength(JSON.stringify(overview))).toBeLessThan(1024)
+  expect(Buffer.byteLength(JSON.stringify(device))).toBeGreaterThan(32 * 1024)
 })
 
-it("migrates old device records and retains editable descriptions across relay restarts", async () => {
-  const directory = await mkdtemp(join(tmpdir(), "cohall-device-description-"))
-  const path = join(directory, "relay.db")
+const createLegacyDeviceTable = (path: string) => {
   const legacy = new Database(path)
-  legacy.exec(`CREATE TABLE devices (
-    id TEXT PRIMARY KEY, name TEXT NOT NULL, hostname TEXT NOT NULL,
-    platform TEXT NOT NULL, architecture TEXT NOT NULL, status TEXT NOT NULL,
-    providers_json TEXT NOT NULL, capabilities_json TEXT NOT NULL,
-    workspaces_json TEXT NOT NULL, version TEXT NOT NULL, last_seen_at TEXT NOT NULL,
-    connected_at TEXT
-  )`)
-  legacy.close()
-  const runtime = ManagedRuntime.make(RelayStore.layer(path))
-  let restored: typeof runtime | undefined
   try {
-    const store = await runtime.runPromise(RelayStore.Service)
-    const device = Device.make({
-      id: makeDeviceId(),
-      name: "mac",
-      hostname: "localhost",
-      platform: "darwin",
-      architecture: "arm64",
-      status: "online",
-      providers: ["codex"],
-      capabilities: [],
-      workspaces: [],
-      version,
-      lastSeenAt: now(),
-    })
-    await Effect.runPromise(store.upsertDevice(device))
-    expect((await Effect.runPromise(store.listDevices()))[0]).not.toHaveProperty("description")
-    await Effect.runPromise(store.upsertDevice({ ...device, description: "iOS builds" }))
-    expect((await Effect.runPromise(store.listDevicePage())).devices[0]).toMatchObject({
-      description: "iOS builds",
-    })
-    await runtime.dispose()
-    restored = ManagedRuntime.make(RelayStore.layer(path))
-    const recovered = await restored.runPromise(RelayStore.Service)
-    expect((await Effect.runPromise(recovered.listDevices()))[0]).toMatchObject({
-      description: "iOS builds",
-    })
-    await Effect.runPromise(recovered.upsertDevice(device))
-    expect((await Effect.runPromise(recovered.listDevices()))[0]).not.toHaveProperty("description")
+    legacy.exec(`CREATE TABLE devices (
+      id TEXT PRIMARY KEY, name TEXT NOT NULL, hostname TEXT NOT NULL,
+      platform TEXT NOT NULL, architecture TEXT NOT NULL, status TEXT NOT NULL,
+      providers_json TEXT NOT NULL, capabilities_json TEXT NOT NULL,
+      workspaces_json TEXT NOT NULL, version TEXT NOT NULL, last_seen_at TEXT NOT NULL,
+      connected_at TEXT
+    )`)
   } finally {
-    await runtime.dispose()
-    await restored?.dispose()
-    await rm(directory, { recursive: true, force: true })
+    legacy.close()
   }
+}
+
+it("migrates old device records and retains editable descriptions across relay restarts", async () => {
+  const database = await temporaryStore()
+  createLegacyDeviceTable(database.path)
+  const store = await database.open()
+  const device = testDevice({ name: "mac", platform: "darwin", architecture: "arm64" })
+  await Effect.runPromise(store.upsertDevice(device))
+  expect((await Effect.runPromise(store.listDevices()))[0]).not.toHaveProperty("description")
+  await Effect.runPromise(store.upsertDevice({ ...device, description: "iOS builds" }))
+  expect((await Effect.runPromise(store.listDevicePage())).devices[0]).toMatchObject({
+    description: "iOS builds",
+  })
+  const recovered = await database.open()
+  expect((await Effect.runPromise(recovered.listDevices()))[0]).toMatchObject({
+    description: "iOS builds",
+  })
+  await Effect.runPromise(recovered.upsertDevice(device))
+  expect((await Effect.runPromise(recovered.listDevices()))[0]).not.toHaveProperty("description")
 })
 
 const orderedDeviceId = (index: number) =>
   DeviceId.make(`00000000-0000-4000-8000-${String(index).padStart(12, "0")}`)
 
 it("pages Bot rosters by UUID without skipping a renamed device", async () => {
-  const runtime = ManagedRuntime.make(RelayStore.layer(":memory:"))
-  try {
-    const store = await runtime.runPromise(RelayStore.Service)
-    const description =
-      "A research assistant for planning, documentation, review, and implementation. "
-        .repeat(7)
-        .slice(0, 512)
-    const bots = Array.from({ length: 256 }, (_, index) =>
-      Bot.make({ id: BotId.make(`agent-${index}`), name: `Agent ${index}`, description }),
-    )
-    const devices = Array.from({ length: 15 }, (_, index) =>
-      Device.make({
-        id: orderedDeviceId(index + 1),
-        name: `workstation-${index + 1}`,
-        hostname: "localhost",
-        platform: "linux",
-        architecture: "x64",
-        status: "online",
-        providers: ["grok-bot"],
-        bots: [],
-        capabilities: [],
-        workspaces: [{ path: "/home/user/projects", label: "projects" }],
-        version,
-        lastSeenAt: now(),
-      }),
-    )
-    for (const device of devices) {
-      await Effect.runPromise(store.upsertDevice(device))
-      await Effect.runPromise(store.heartbeat(device.id, "online", bots))
-    }
-
-    const first = await Effect.runPromise(store.listDevicePage())
-    expect(first.devices).toHaveLength(14)
-    expect(Buffer.byteLength(JSON.stringify(first))).toBeLessThan(2 * 1024 * 1024)
-    expect(first.nextCursor).toBe(first.devices.at(-1)?.id)
-
-    const last = devices[14]
-    if (last === undefined || first.nextCursor === undefined) throw new Error("Missing page cursor")
-    await Effect.runPromise(store.upsertDevice(Device.make({ ...last, name: "Aardvark", bots })))
-    const second = await Effect.runPromise(store.listDevicePage(first.nextCursor))
-    expect(second.devices.map((device) => device.id)).toEqual([last.id])
-    expect(second.nextCursor).toBeUndefined()
-    expect((await Effect.runPromise(store.listDevices()))[0]?.name).toBe("Aardvark")
-  } finally {
-    await runtime.dispose()
+  const { store } = openTestRelay()
+  const description =
+    "A research assistant for planning, documentation, review, and implementation. "
+      .repeat(7)
+      .slice(0, 512)
+  const bots = Array.from({ length: 256 }, (_, index) =>
+    Bot.make({ id: BotId.make(`agent-${index}`), name: `Agent ${index}`, description }),
+  )
+  const devices = Array.from({ length: 15 }, (_, index) =>
+    testDevice({
+      id: orderedDeviceId(index + 1),
+      name: `workstation-${index + 1}`,
+      providers: ["grok-bot"],
+      bots: [],
+      workspaces: [{ path: "/home/user/projects", label: "projects" }],
+    }),
+  )
+  for (const device of devices) {
+    await Effect.runPromise(store.upsertDevice(device))
+    await Effect.runPromise(store.heartbeat(device.id, "online", bots))
   }
+
+  const first = await Effect.runPromise(store.listDevicePage())
+  expect(first.devices).toHaveLength(14)
+  expect(Buffer.byteLength(JSON.stringify(first))).toBeLessThan(2 * 1024 * 1024)
+  expect(first.nextCursor).toBe(first.devices.at(-1)?.id)
+
+  const last = devices[14]
+  if (last === undefined || first.nextCursor === undefined) throw new Error("Missing page cursor")
+  await Effect.runPromise(store.upsertDevice(Device.make({ ...last, name: "Aardvark", bots })))
+  const second = await Effect.runPromise(store.listDevicePage(first.nextCursor))
+  expect(second.devices.map((device) => device.id)).toEqual([last.id])
+  expect(second.nextCursor).toBeUndefined()
+  expect((await Effect.runPromise(store.listDevices()))[0]?.name).toBe("Aardvark")
 })
 
 it("continues after one device merges near-limit hello and heartbeat frames", async () => {
-  const runtime = ManagedRuntime.make(RelayStore.layer(":memory:"))
-  try {
-    const store = await runtime.runPromise(RelayStore.Service)
-    const first = Device.make({
-      id: orderedDeviceId(1),
-      name: "large",
-      hostname: "localhost",
-      platform: "linux",
-      architecture: "x64",
-      status: "online",
-      providers: ["codex"],
-      bots: [],
-      capabilities: Array.from({ length: 64 }, (_, index) => ({
-        id: `cap-${index}`,
-        label: "x",
-        detail: "\0".repeat(512),
-      })),
-      workspaces: Array.from({ length: 64 }, () => ({
-        path: "\0".repeat(1951),
-        label: "\0".repeat(256),
-      })),
-      version,
-      lastSeenAt: now(),
-    })
-    const bots = Array.from({ length: 256 }, (_, index) =>
-      Bot.make({
-        id: BotId.make(`bot-${index}${"\0".repeat(36)}`),
-        name: `x${"\0".repeat(127)}`,
-        description: "\0".repeat(512),
-      }),
-    )
-    expect(Buffer.byteLength(JSON.stringify({ _tag: "DeviceHello", device: first }))).toBeLessThan(
-      maxSocketPayloadBytes,
-    )
-    expect(
-      Buffer.byteLength(
-        JSON.stringify({ _tag: "DeviceHeartbeat", deviceId: first.id, status: "online", bots }),
-      ),
-    ).toBeLessThan(maxSocketPayloadBytes)
-    expect(Buffer.byteLength(JSON.stringify(Device.make({ ...first, bots })))).toBeGreaterThan(
-      2 * 1024 * 1024 - 1024,
-    )
-    await Effect.runPromise(store.upsertDevice(first))
-    await Effect.runPromise(store.heartbeat(first.id, "online", bots))
-    const second = Device.make({
-      ...first,
-      id: orderedDeviceId(2),
-      name: "small",
-      bots: [],
-      capabilities: [],
-      workspaces: [],
-    })
-    await Effect.runPromise(store.upsertDevice(second))
+  const { store } = openTestRelay()
+  const first = testDevice({
+    id: orderedDeviceId(1),
+    name: "large",
+    bots: [],
+    capabilities: Array.from({ length: 64 }, (_, index) => ({
+      id: `cap-${index}`,
+      label: "x",
+      detail: "\0".repeat(512),
+    })),
+    workspaces: Array.from({ length: 64 }, () => ({
+      path: "\0".repeat(1951),
+      label: "\0".repeat(256),
+    })),
+  })
+  const bots = Array.from({ length: 256 }, (_, index) =>
+    Bot.make({
+      id: BotId.make(`bot-${index}${"\0".repeat(36)}`),
+      name: `x${"\0".repeat(127)}`,
+      description: "\0".repeat(512),
+    }),
+  )
+  expect(Buffer.byteLength(JSON.stringify({ _tag: "DeviceHello", device: first }))).toBeLessThan(
+    maxSocketPayloadBytes,
+  )
+  expect(
+    Buffer.byteLength(
+      JSON.stringify({ _tag: "DeviceHeartbeat", deviceId: first.id, status: "online", bots }),
+    ),
+  ).toBeLessThan(maxSocketPayloadBytes)
+  expect(Buffer.byteLength(JSON.stringify(Device.make({ ...first, bots })))).toBeGreaterThan(
+    2 * 1024 * 1024 - 1024,
+  )
+  await Effect.runPromise(store.upsertDevice(first))
+  await Effect.runPromise(store.heartbeat(first.id, "online", bots))
+  const second = Device.make({
+    ...first,
+    id: orderedDeviceId(2),
+    name: "small",
+    bots: [],
+    capabilities: [],
+    workspaces: [],
+  })
+  await Effect.runPromise(store.upsertDevice(second))
 
-    const page = await Effect.runPromise(store.listDevicePage())
-    expect(page.devices.map((device) => device.id)).toEqual([first.id])
-    expect(page.nextCursor).toBe(first.id)
-    expect(Buffer.byteLength(JSON.stringify(page))).toBeLessThan(maxDevicePageResponseBytes)
-    const finalPage = await Effect.runPromise(store.listDevicePage(page.nextCursor))
-    expect(finalPage.devices.map((device) => device.id)).toEqual([second.id])
-    expect(finalPage.nextCursor).toBeUndefined()
-  } finally {
-    await runtime.dispose()
-  }
+  const page = await Effect.runPromise(store.listDevicePage())
+  expect(page.devices.map((device) => device.id)).toEqual([first.id])
+  expect(page.nextCursor).toBe(first.id)
+  expect(Buffer.byteLength(JSON.stringify(page))).toBeLessThan(maxDevicePageResponseBytes)
+  const finalPage = await Effect.runPromise(store.listDevicePage(page.nextCursor))
+  expect(finalPage.devices.map((device) => device.id)).toEqual([second.id])
+  expect(finalPage.nextCursor).toBeUndefined()
 })
 
-it.each([16, 32])("ends a device list on an exact %i-device page boundary", async (count) => {
-  const runtime = ManagedRuntime.make(RelayStore.layer(":memory:"))
-  try {
-    const store = await runtime.runPromise(RelayStore.Service)
-    for (let index = 1; index <= count; index++)
-      await Effect.runPromise(
-        store.upsertDevice(
-          Device.make({
-            id: orderedDeviceId(index),
-            name: `device-${index}`,
-            hostname: "localhost",
-            platform: "linux",
-            architecture: "x64",
-            status: "online",
-            providers: ["codex"],
-            capabilities: [],
-            workspaces: [],
-            version,
-            lastSeenAt: now(),
-          }),
-        ),
-      )
-
-    const first = await Effect.runPromise(store.listDevicePage())
-    expect(first.devices).toHaveLength(16)
-    if (count === 16) {
-      expect(first.nextCursor).toBeUndefined()
-      return
+it("pages every device exactly once across empty, partial and full page boundaries", () => {
+  const { store } = openTestRelay()
+  const ids: DeviceId[] = []
+  for (let count = 0; count <= 2 * maxDevicePageDevices + 1; count++) {
+    if (count > 0) {
+      const id = orderedDeviceId(count)
+      Effect.runSync(store.upsertDevice(testDevice({ id, name: `device-${count}` })))
+      ids.push(id)
     }
-    expect(first.nextCursor).toBe(first.devices.at(-1)?.id)
-    const second = await Effect.runPromise(store.listDevicePage(first.nextCursor))
-    expect(second.devices).toHaveLength(16)
-    expect(second.nextCursor).toBeUndefined()
-  } finally {
-    await runtime.dispose()
+    let cursor: DeviceId | undefined
+    for (let start = 0; start < Math.max(1, count); start += maxDevicePageDevices) {
+      const page = Effect.runSync(store.listDevicePage(cursor))
+      const expected = ids.slice(start, start + maxDevicePageDevices)
+      expect(page.devices.map((device) => device.id)).toEqual(expected)
+      expect(page.nextCursor).toBe(start + expected.length < count ? expected.at(-1) : undefined)
+      cursor = page.nextCursor
+    }
   }
 })
 
@@ -449,19 +401,7 @@ it.each([
     let runtime = ManagedRuntime.make(RelayStore.layerFromDatabase(database))
     try {
       let store = await runtime.runPromise(RelayStore.Service)
-      const device = Device.make({
-        id: makeDeviceId(),
-        name: "interrupted-target",
-        hostname: "localhost",
-        platform: "linux",
-        architecture: "x64",
-        status: "online",
-        providers: ["codex"],
-        capabilities: [],
-        workspaces: [],
-        version,
-        lastSeenAt: now(),
-      })
+      const device = testDevice({ name: "interrupted-target" })
       await Effect.runPromise(store.upsertDevice(device))
       const task = await Effect.runPromise(
         store.createDelegation({ prompt: "Working" }, device.id, "owner"),
@@ -523,18 +463,9 @@ it.each(["disconnect", "restart"] as const)(
     const runtime = ManagedRuntime.make(RelayStore.layerFromDatabase(database))
     try {
       const store = await runtime.runPromise(RelayStore.Service)
-      const device = Device.make({
-        id: makeDeviceId(),
+      const device = testDevice({
         name: "replay-target",
-        hostname: "localhost",
-        platform: "linux",
-        architecture: "x64",
-        status: "online",
-        providers: ["codex"],
         capabilities: [{ id: "task-clarification", label: "Clarification" }],
-        workspaces: [],
-        version,
-        lastSeenAt: now(),
       })
       await Effect.runPromise(store.upsertDevice(device))
       const older = await Effect.runPromise(
@@ -617,91 +548,52 @@ it.each(["disconnect", "restart"] as const)(
 )
 
 it("persists the latest progress, restricts its target, and clears it on recovery and completion", async () => {
-  const directory = await mkdtemp(join(tmpdir(), "cohall-progress-"))
-  const path = join(directory, "relay.db")
-  const original = ManagedRuntime.make(RelayStore.layer(path))
-  let restored: typeof original | undefined
-  try {
-    const store = await original.runPromise(RelayStore.Service)
-    const device = Device.make({
-      id: makeDeviceId(),
-      name: "progress-target",
-      hostname: "localhost",
-      platform: "linux",
-      architecture: "x64",
-      status: "online",
-      providers: ["codex"],
-      capabilities: [],
-      workspaces: [],
-      version,
-      lastSeenAt: now(),
-    })
-    await Effect.runPromise(store.upsertDevice(device))
-    const task = await Effect.runPromise(
-      store.createDelegation({ prompt: "Build" }, device.id, "owner"),
-    )
-    const first = Schema.decodeUnknownSync(TaskProgressInput)({ note: "Running tests" })
-    const second = Schema.decodeUnknownSync(TaskProgressInput)({ note: "Building package" })
-    await expect(
-      Effect.runPromise(store.reportTaskProgress(task.id, device.id, first.note)),
-    ).rejects.toMatchObject({ status: 409 })
-    await Effect.runPromise(store.assignTask(task.id))
-    await Effect.runPromise(store.acceptTask(task.id, device.id))
-    await expect(
-      Effect.runPromise(store.reportTaskProgress(task.id, makeDeviceId(), first.note)),
-    ).rejects.toMatchObject({ status: 403 })
-    await Effect.runPromise(store.reportTaskProgress(task.id, device.id, first.note))
-    const latest = await Effect.runPromise(
-      store.reportTaskProgress(task.id, device.id, second.note),
-    )
-    expect((await Effect.runPromise(store.getTask(task.id))).progress).toEqual(latest)
-    expect((await Effect.runPromise(store.traceTask(task.id))).progress).toEqual(latest)
-    await original.dispose()
-
-    restored = ManagedRuntime.make(RelayStore.layer(path))
-    const recovered = await restored.runPromise(RelayStore.Service)
-    expect((await Effect.runPromise(recovered.getTask(task.id))).progress).toEqual(latest)
-    await Effect.runPromise(recovered.recover())
-    expect((await Effect.runPromise(recovered.getTask(task.id))).progress).toBeUndefined()
-    await Effect.runPromise(recovered.assignTask(task.id))
-    await Effect.runPromise(recovered.acceptTask(task.id, device.id))
-    await Effect.runPromise(recovered.reportTaskProgress(task.id, device.id, first.note))
-    await Effect.runPromise(recovered.requeueTasksFor(device.id))
-    expect((await Effect.runPromise(recovered.getTask(task.id))).progress).toBeUndefined()
-    await Effect.runPromise(recovered.assignTask(task.id))
-    await Effect.runPromise(recovered.acceptTask(task.id, device.id))
-    await Effect.runPromise(recovered.reportTaskProgress(task.id, device.id, first.note))
-    await Effect.runPromise(recovered.finishTask(task.id, device.id, "Done"))
-    expect((await Effect.runPromise(recovered.getTask(task.id))).progress).toBeUndefined()
-    await expect(
-      Effect.runPromise(recovered.reportTaskProgress(task.id, device.id, second.note)),
-    ).rejects.toMatchObject({ status: 409 })
-  } finally {
-    await original.dispose()
-    await restored?.dispose()
-    await rm(directory, { recursive: true, force: true })
-  }
+  const database = await temporaryStore()
+  const store = await database.open()
+  const device = testDevice({ name: "progress-target" })
+  await Effect.runPromise(store.upsertDevice(device))
+  const task = await Effect.runPromise(
+    store.createDelegation({ prompt: "Build" }, device.id, "owner"),
+  )
+  const first = Schema.decodeUnknownSync(TaskProgressInput)({ note: "Running tests" })
+  const second = Schema.decodeUnknownSync(TaskProgressInput)({ note: "Building package" })
+  await expect(
+    Effect.runPromise(store.reportTaskProgress(task.id, device.id, first.note)),
+  ).rejects.toMatchObject({ status: 409 })
+  await Effect.runPromise(store.assignTask(task.id))
+  await Effect.runPromise(store.acceptTask(task.id, device.id))
+  await expect(
+    Effect.runPromise(store.reportTaskProgress(task.id, makeDeviceId(), first.note)),
+  ).rejects.toMatchObject({ status: 403 })
+  await Effect.runPromise(store.reportTaskProgress(task.id, device.id, first.note))
+  const latest = await Effect.runPromise(store.reportTaskProgress(task.id, device.id, second.note))
+  expect((await Effect.runPromise(store.getTask(task.id))).progress).toEqual(latest)
+  expect((await Effect.runPromise(store.traceTask(task.id))).progress).toEqual(latest)
+  const recovered = await database.open()
+  expect((await Effect.runPromise(recovered.getTask(task.id))).progress).toEqual(latest)
+  await Effect.runPromise(recovered.recover())
+  expect((await Effect.runPromise(recovered.getTask(task.id))).progress).toBeUndefined()
+  await Effect.runPromise(recovered.assignTask(task.id))
+  await Effect.runPromise(recovered.acceptTask(task.id, device.id))
+  await Effect.runPromise(recovered.reportTaskProgress(task.id, device.id, first.note))
+  await Effect.runPromise(recovered.requeueTasksFor(device.id))
+  expect((await Effect.runPromise(recovered.getTask(task.id))).progress).toBeUndefined()
+  await Effect.runPromise(recovered.assignTask(task.id))
+  await Effect.runPromise(recovered.acceptTask(task.id, device.id))
+  await Effect.runPromise(recovered.reportTaskProgress(task.id, device.id, first.note))
+  await Effect.runPromise(recovered.finishTask(task.id, device.id, "Done"))
+  expect((await Effect.runPromise(recovered.getTask(task.id))).progress).toBeUndefined()
+  await expect(
+    Effect.runPromise(recovered.reportTaskProgress(task.id, device.id, second.note)),
+  ).rejects.toMatchObject({ status: 409 })
 })
 
 it("derives queue depth and oldest wait from tasks through dispatch and reconnect", async () => {
-  const runtime = ManagedRuntime.make(RelayStore.layer(":memory:"))
+  const { store } = openTestRelay()
   vi.useFakeTimers({ toFake: ["Date"] })
   try {
     vi.setSystemTime(new Date("2026-09-30T00:00:00Z"))
-    const store = await runtime.runPromise(RelayStore.Service)
-    const device = Device.make({
-      id: makeDeviceId(),
-      name: "queue-target",
-      hostname: "localhost",
-      platform: "linux",
-      architecture: "x64",
-      status: "online",
-      providers: ["codex"],
-      capabilities: [],
-      workspaces: [],
-      version,
-      lastSeenAt: now(),
-    })
+    const device = testDevice({ name: "queue-target" })
     const peer = Device.make({ ...device, id: makeDeviceId(), name: "queue-peer" })
     await Effect.runPromise(store.upsertDevice(device))
     await Effect.runPromise(store.upsertDevice(peer))
@@ -735,65 +627,60 @@ it("derives queue depth and oldest wait from tasks through dispatch and reconnec
     expect(await queue(peer.id)).toEqual({ queued: 1, oldestQueuedAt: other.createdAt })
   } finally {
     vi.useRealTimers()
-    await runtime.dispose()
   }
 })
 
-it("assigns queued followups with the session completed before a restart", async () => {
-  const directory = await mkdtemp(join(tmpdir(), "cohall-store-session-"))
-  const databasePath = join(directory, "relay.db")
-  const original = ManagedRuntime.make(RelayStore.layer(databasePath))
-  let restored:
-    | ManagedRuntime.ManagedRuntime<RelayStore.Service, RelayStore.PersistenceError>
-    | undefined
-  try {
-    const store = await original.runPromise(RelayStore.Service)
-    const device = Device.make({
-      id: makeDeviceId(),
+it.each(["codex", "claude-code", "opencode"] as const)(
+  "a queued %s follow-up resumes only its own provider session after the store reopens",
+  async (provider) => {
+    const database = await temporaryStore()
+    const store = await database.open()
+    const device = testDevice({
       name: "session-device",
-      hostname: "localhost",
-      platform: "linux",
-      architecture: "x64",
-      status: "online",
-      providers: ["codex"],
-      capabilities: [],
-      workspaces: [],
-      version,
-      lastSeenAt: now(),
+      providers: ["codex", "opencode", "claude-code"],
     })
     await Effect.runPromise(store.upsertDevice(device))
     const first = await Effect.runPromise(
-      store.createDelegation({ prompt: "Start" }, device.id, "owner"),
+      store.createDelegation({ prompt: "Start", provider }, device.id, "owner"),
     )
     await Effect.runPromise(store.assignTask(first.id))
     await Effect.runPromise(store.acceptTask(first.id, device.id))
     const followup = await Effect.runPromise(
-      store.createDelegation({ prompt: "Continue", threadId: first.threadId }, device.id, "owner"),
+      store.createDelegation(
+        { prompt: "Continue", provider, threadId: first.threadId },
+        device.id,
+        "owner",
+      ),
     )
     expect((await Effect.runPromise(store.assignTask(followup.id))).work.status).toBe("queued")
     await Effect.runPromise(store.finishTask(first.id, device.id, "Answer", "completed-session"))
-    await original.dispose()
-
-    restored = ManagedRuntime.make(RelayStore.layer(databasePath))
-    const recovered = await restored.runPromise(RelayStore.Service)
+    const otherProvider = provider === "codex" ? "opencode" : "codex"
+    const other = await Effect.runPromise(
+      store.createDelegation(
+        { prompt: "Review", provider: otherProvider, threadId: first.threadId },
+        device.id,
+        "owner",
+      ),
+    )
+    await Effect.runPromise(store.finishTask(other.id, device.id, "Reviewed", "other-session"))
+    const recovered = await database.open()
     await Effect.runPromise(recovered.recover())
     expect((await Effect.runPromise(recovered.assignTask(followup.id))).work).toMatchObject({
       status: "assigned",
       providerSessionId: "completed-session",
     })
-  } finally {
-    await original.dispose()
-    await restored?.dispose()
-    await rm(directory, { recursive: true, force: true })
-  }
-})
+  },
+)
 
-it("attributes full-worker clients after registration and prefers a peer for delegation", async () => {
-  const runtime = ManagedRuntime.make(RelayStore.layer(":memory:"))
-  try {
-    const store = await runtime.runPromise(RelayStore.Service)
+it.each([
+  ["client", "device"],
+  ["device", "client"],
+] as const)(
+  "attributes registered full-worker requests regardless of pairing role order (%s, %s)",
+  async (firstRole, secondRole) => {
+    const { runtime, store } = openTestRelay()
     const pairing = await Effect.runPromise(
-      store.createPairing({ label: "Worker", roles: ["client", "device"] }),
+      store.createPairing({ label: "Worker", roles: [firstRole, secondRole] }),
     )
     const paired = await Effect.runPromise(store.exchangePairing(pairing.token))
     const client = paired.credentials.find(({ session }) => session.role === "client")
@@ -805,19 +692,7 @@ it("attributes full-worker clients after registration and prefers a peer for del
     const principal = await Effect.runPromise(store.authenticateSession(client.token, "client"))
     if (principal === undefined) throw new Error("Expected authenticated client")
     expect(principal.deviceId).toBe(worker.session.deviceId)
-    const peer = Device.make({
-      id: makeDeviceId(),
-      name: "b-peer",
-      hostname: "peer.local",
-      platform: "linux",
-      architecture: "x64",
-      status: "online",
-      providers: ["codex"],
-      capabilities: [],
-      workspaces: [],
-      version,
-      lastSeenAt: now(),
-    })
+    const peer = testDevice({ name: "b-peer", hostname: "peer.local" })
     await Effect.runPromise(store.upsertDevice(peer))
     const early = await Effect.runPromise(
       store.createDelegation({ prompt: "Before registration" }, peer.id, principal),
@@ -846,90 +721,64 @@ it("attributes full-worker clients after registration and prefers a peer for del
     )
     const clientOnly = await Effect.runPromise(store.exchangePairing(clientOnlyPairing.token))
     expect(clientOnly.credentials[0]?.session.deviceId).toBeUndefined()
-  } finally {
-    await runtime.dispose()
-  }
-})
+  },
+)
 
 it("keeps completion inboxes private to each client and retains acknowledgements", async () => {
-  const directory = await mkdtemp(join(tmpdir(), "cohall-inbox-"))
-  const databasePath = join(directory, "relay.db")
-  const original = ManagedRuntime.make(RelayStore.layer(databasePath))
-  let restored: typeof original | undefined
-  try {
-    const store = await original.runPromise(RelayStore.Service)
-    const device = Device.make({
-      id: makeDeviceId(),
-      name: "inbox-target",
-      hostname: "localhost",
-      platform: "linux",
-      architecture: "x64",
-      status: "online",
-      providers: ["codex"],
-      capabilities: [],
-      workspaces: [],
-      version,
-      lastSeenAt: now(),
-    })
-    await Effect.runPromise(store.upsertDevice(device))
-    const pair = async (label: string) => {
-      const invite = await Effect.runPromise(store.createPairing({ label, roles: ["client"] }))
-      const joined = await Effect.runPromise(store.exchangePairing(invite.token))
-      const session = joined.credentials[0]?.session
-      if (session === undefined) throw new Error("Expected client session")
-      return session
-    }
-    const firstClient = await pair("First")
-    const secondClient = await pair("Second")
-    const completed = await Effect.runPromise(
-      store.createDelegation({ prompt: "Find the cause" }, device.id, firstClient),
-    )
-    const pending = await Effect.runPromise(
-      store.createDelegation({ prompt: "Still running" }, device.id, firstClient),
-    )
-    const failed = await Effect.runPromise(
-      store.createDelegation({ prompt: "Other client's work" }, device.id, secondClient),
-    )
-    const ownerTask = await Effect.runPromise(
-      store.createDelegation({ prompt: "Owner's work" }, device.id, "owner"),
-    )
-    await Effect.runPromise(store.finishTask(completed.id, device.id, "😀".repeat(600)))
-    await Effect.runPromise(store.failTask(failed.id, device.id, "Provider failed"))
-    await Effect.runPromise(store.requestCancellation(ownerTask.id))
-
-    expect(await Effect.runPromise(store.inboxFor(firstClient))).toEqual({
-      items: [
-        expect.objectContaining({
-          id: completed.id,
-          status: "completed",
-          promptPreview: "Find the cause",
-          resultPreview: "😀".repeat(512),
-        }),
-      ],
-      hasMore: false,
-    })
-    expect((await Effect.runPromise(store.inboxFor(secondClient))).items[0]?.id).toBe(failed.id)
-    expect((await Effect.runPromise(store.inboxFor("owner"))).items[0]?.id).toBe(ownerTask.id)
-    expect(pending.status).toBe("queued")
-    await expect(
-      Effect.runPromise(store.acknowledgeCompletion(completed.id, secondClient)),
-    ).rejects.toMatchObject({ message: `Unknown inbox task ${completed.id}` })
-    await Effect.runPromise(store.acknowledgeCompletion(completed.id, firstClient))
-    await Effect.runPromise(store.acknowledgeCompletion(completed.id, firstClient))
-    await original.dispose()
-
-    restored = ManagedRuntime.make(RelayStore.layer(databasePath))
-    const recovered = await restored.runPromise(RelayStore.Service)
-    expect(await Effect.runPromise(recovered.inboxFor(firstClient))).toEqual({
-      items: [],
-      hasMore: false,
-    })
-    expect((await Effect.runPromise(recovered.inboxFor(secondClient))).items[0]?.id).toBe(failed.id)
-  } finally {
-    await original.dispose()
-    await restored?.dispose()
-    await rm(directory, { recursive: true, force: true })
+  const database = await temporaryStore()
+  const store = await database.open()
+  const device = testDevice({ name: "inbox-target" })
+  await Effect.runPromise(store.upsertDevice(device))
+  const pair = async (label: string) => {
+    const invite = await Effect.runPromise(store.createPairing({ label, roles: ["client"] }))
+    const joined = await Effect.runPromise(store.exchangePairing(invite.token))
+    const session = joined.credentials[0]?.session
+    if (session === undefined) throw new Error("Expected client session")
+    return session
   }
+  const firstClient = await pair("First")
+  const secondClient = await pair("Second")
+  const completed = await Effect.runPromise(
+    store.createDelegation({ prompt: "Find the cause" }, device.id, firstClient),
+  )
+  const pending = await Effect.runPromise(
+    store.createDelegation({ prompt: "Still running" }, device.id, firstClient),
+  )
+  const failed = await Effect.runPromise(
+    store.createDelegation({ prompt: "Other client's work" }, device.id, secondClient),
+  )
+  const ownerTask = await Effect.runPromise(
+    store.createDelegation({ prompt: "Owner's work" }, device.id, "owner"),
+  )
+  await Effect.runPromise(store.finishTask(completed.id, device.id, "😀".repeat(600)))
+  await Effect.runPromise(store.failTask(failed.id, device.id, "Provider failed"))
+  await Effect.runPromise(store.requestCancellation(ownerTask.id))
+
+  expect(await Effect.runPromise(store.inboxFor(firstClient))).toEqual({
+    items: [
+      expect.objectContaining({
+        id: completed.id,
+        status: "completed",
+        promptPreview: "Find the cause",
+        resultPreview: "😀".repeat(512),
+      }),
+    ],
+    hasMore: false,
+  })
+  expect((await Effect.runPromise(store.inboxFor(secondClient))).items[0]?.id).toBe(failed.id)
+  expect((await Effect.runPromise(store.inboxFor("owner"))).items[0]?.id).toBe(ownerTask.id)
+  expect(pending.status).toBe("queued")
+  await expect(
+    Effect.runPromise(store.acknowledgeCompletion(completed.id, secondClient)),
+  ).rejects.toMatchObject({ message: `Unknown inbox task ${completed.id}` })
+  await Effect.runPromise(store.acknowledgeCompletion(completed.id, firstClient))
+  await Effect.runPromise(store.acknowledgeCompletion(completed.id, firstClient))
+  const recovered = await database.open()
+  expect(await Effect.runPromise(recovered.inboxFor(firstClient))).toEqual({
+    items: [],
+    hasMore: false,
+  })
+  expect((await Effect.runPromise(recovered.inboxFor(secondClient))).items[0]?.id).toBe(failed.id)
 })
 
 it("reveals additional completions as older inbox entries are acknowledged", async () => {
@@ -937,19 +786,7 @@ it("reveals additional completions as older inbox entries are acknowledged", asy
   const runtime = ManagedRuntime.make(RelayStore.layerFromDatabase(database))
   try {
     const store = await runtime.runPromise(RelayStore.Service)
-    const device = Device.make({
-      id: makeDeviceId(),
-      name: "inbox-target",
-      hostname: "localhost",
-      platform: "linux",
-      architecture: "x64",
-      status: "online",
-      providers: ["codex"],
-      capabilities: [],
-      workspaces: [],
-      version,
-      lastSeenAt: now(),
-    })
+    const device = testDevice({ name: "inbox-target" })
     await Effect.runPromise(store.upsertDevice(device))
     for (let index = 0; index < 21; index += 1) {
       const task = await Effect.runPromise(
@@ -988,19 +825,7 @@ it("migrates the inbox index without changing mixed-state ordering or visibility
   let runtime = ManagedRuntime.make(RelayStore.layerFromDatabase(database))
   try {
     const store = await runtime.runPromise(RelayStore.Service)
-    const device = Device.make({
-      id: makeDeviceId(),
-      name: "inbox-target",
-      hostname: "localhost",
-      platform: "linux",
-      architecture: "x64",
-      status: "offline",
-      providers: ["codex"],
-      capabilities: [],
-      workspaces: [],
-      version,
-      lastSeenAt: now(),
-    })
+    const device = testDevice({ name: "inbox-target", status: "offline" })
     await Effect.runPromise(store.upsertDevice(device))
     const seed = await Effect.runPromise(
       store.createDelegation({ prompt: "Queued work" }, device.id, "owner"),
@@ -1060,377 +885,186 @@ it("migrates the inbox index without changing mixed-state ordering or visibility
 })
 
 it("bounds outstanding work, serial assignment, and thread context", async () => {
-  const directory = await mkdtemp(join(tmpdir(), "cohall-store-"))
-  const runtime = ManagedRuntime.make(RelayStore.layer(join(directory, "relay.db")))
-  const run = <A, E>(effect: Effect.Effect<A, E, RelayStore.Service>): Promise<A> =>
-    runtime.runPromise(effect)
-  try {
-    const deviceId = DeviceId.make("11111111-1111-4111-8111-111111111111")
-    await run(
-      Effect.gen(function* () {
-        const store = yield* RelayStore.Service
-        yield* store.upsertDevice(
-          Device.make({
-            id: deviceId,
-            name: "bounded-device",
-            hostname: "localhost",
-            platform: "linux",
-            architecture: "x64",
-            status: "online",
-            providers: ["codex"],
-            capabilities: [],
-            workspaces: [],
-            version,
-            lastSeenAt: now(),
-          }),
-        )
-      }),
-    )
+  const { store } = openTestRelay()
+  const deviceId = DeviceId.make("11111111-1111-4111-8111-111111111111")
+  await Effect.runPromise(store.upsertDevice(testDevice({ id: deviceId, name: "bounded-device" })))
 
-    const first = await run(
-      Effect.gen(function* () {
-        const store = yield* RelayStore.Service
-        return yield* store.createDelegation(
-          { prompt: "x".repeat(131_072), context: "y".repeat(131_072) },
+  const first = await Effect.runPromise(
+    store.createDelegation(
+      { prompt: "x".repeat(131_072), context: "y".repeat(131_072) },
+      deviceId,
+      "owner",
+    ),
+  )
+  const tasks = [first]
+  for (let index = 1; index < 100; index += 1) {
+    tasks.push(
+      await Effect.runPromise(
+        store.createDelegation(
+          { threadId: first.threadId, prompt: `queued-${index}` },
           deviceId,
           "owner",
-        )
-      }),
-    )
-    const tasks = [first]
-    for (let index = 1; index < 100; index += 1) {
-      tasks.push(
-        await run(
-          Effect.gen(function* () {
-            const store = yield* RelayStore.Service
-            return yield* store.createDelegation(
-              { threadId: first.threadId, prompt: `queued-${index}` },
-              deviceId,
-              "owner",
-            )
-          }),
         ),
-      )
-    }
-    await expect(
-      run(
-        Effect.gen(function* () {
-          const store = yield* RelayStore.Service
-          return yield* store.createDelegation({ prompt: "overflow" }, deviceId, "owner")
-        }),
       ),
-    ).rejects.toMatchObject({ message: expect.stringContaining("outstanding task limit") })
-
-    const assigned = await run(
-      Effect.gen(function* () {
-        const store = yield* RelayStore.Service
-        return yield* store.assignTask(first.id)
-      }),
     )
-    const second = tasks[1]
-    if (second === undefined) {
-      throw new Error("Expected a second task")
-    }
-    const stillQueued = await run(
-      Effect.gen(function* () {
-        const store = yield* RelayStore.Service
-        return yield* store.assignTask(second.id)
-      }),
-    )
-    expect(assigned).toMatchObject({ claimed: true, work: { status: "assigned" } })
-    expect(stillQueued).toMatchObject({ claimed: false, work: { status: "queued" } })
-    const duplicate = await run(
-      Effect.gen(function* () {
-        const store = yield* RelayStore.Service
-        return yield* store.assignTask(first.id)
-      }),
-    )
-    expect(duplicate).toEqual({ claimed: false, work: assigned.work })
-
-    const trace = await run(
-      Effect.gen(function* () {
-        const store = yield* RelayStore.Service
-        yield* store.rollbackAssignment(first.id)
-        yield* store.assignTask(first.id)
-        yield* store.acceptTask(first.id, deviceId)
-        yield* store.finishTask(first.id, deviceId, "done")
-        return yield* store.traceTask(first.id)
-      }),
-    )
-    expect(trace.events.map((event) => event.kind)).toEqual([
-      "queued",
-      "assigned",
-      "requeued",
-      "assigned",
-      "running",
-      "completed",
-    ])
-    expect(trace.targetDevice.id).toBe(deviceId)
-    expect(trace.truncated).toBe(false)
-
-    const context = await run(
-      Effect.gen(function* () {
-        const store = yield* RelayStore.Service
-        return yield* store.threadContext(first.threadId)
-      }),
-    )
-    expect(context.truncated).toBe(true)
-    expect(new TextEncoder().encode(JSON.stringify(context)).byteLength).toBeLessThan(1_100_000)
-  } finally {
-    await runtime.dispose()
-    await rm(directory, { recursive: true, force: true })
   }
+  await expect(
+    Effect.runPromise(store.createDelegation({ prompt: "overflow" }, deviceId, "owner")),
+  ).rejects.toMatchObject({ message: expect.stringContaining("outstanding task limit") })
+
+  const assigned = await Effect.runPromise(store.assignTask(first.id))
+  const second = tasks[1]
+  if (second === undefined) {
+    throw new Error("Expected a second task")
+  }
+  const stillQueued = await Effect.runPromise(store.assignTask(second.id))
+  expect(assigned).toMatchObject({ claimed: true, work: { status: "assigned" } })
+  expect(stillQueued).toMatchObject({ claimed: false, work: { status: "queued" } })
+  const duplicate = await Effect.runPromise(store.assignTask(first.id))
+  expect(duplicate).toEqual({ claimed: false, work: assigned.work })
+
+  const trace = await Effect.runPromise(
+    Effect.gen(function* () {
+      yield* store.rollbackAssignment(first.id)
+      yield* store.assignTask(first.id)
+      yield* store.acceptTask(first.id, deviceId)
+      yield* store.finishTask(first.id, deviceId, "done")
+      return yield* store.traceTask(first.id)
+    }),
+  )
+  expect(trace.events.map((event) => event.kind)).toEqual([
+    "queued",
+    "assigned",
+    "requeued",
+    "assigned",
+    "running",
+    "completed",
+  ])
+  expect(trace.targetDevice.id).toBe(deviceId)
+  expect(trace.truncated).toBe(false)
+
+  const context = await Effect.runPromise(store.threadContext(first.threadId))
+  expect(context.truncated).toBe(true)
+  expect(new TextEncoder().encode(JSON.stringify(context)).byteLength).toBeLessThan(1_100_000)
 })
 
 it("keeps the latest thread root's target when recent history trims the task", async () => {
-  const runtime = ManagedRuntime.make(RelayStore.layer(":memory:"))
-  try {
-    const store = await runtime.runPromise(RelayStore.Service)
-    const device = Device.make({
-      id: makeDeviceId(),
-      name: "thread-worker",
-      hostname: "localhost",
-      platform: "linux",
-      architecture: "x64",
-      status: "online",
-      providers: ["codex", "grok-bot"],
-      capabilities: [],
-      workspaces: [],
-      version,
-      lastSeenAt: now(),
-    })
-    await Effect.runPromise(store.upsertDevice(device))
-    const botId = BotId.make("research")
-    const root = await Effect.runPromise(
-      store.createDelegation({ botId, prompt: "\0".repeat(131_072) }, device.id, "owner"),
+  const { store } = openTestRelay()
+  const device = testDevice({ name: "thread-worker", providers: ["codex", "grok-bot"] })
+  await Effect.runPromise(store.upsertDevice(device))
+  const botId = BotId.make("research")
+  const root = await Effect.runPromise(
+    store.createDelegation({ botId, prompt: "\0".repeat(131_072) }, device.id, "owner"),
+  )
+  const expectedTarget = { targetDeviceId: device.id, provider: "grok-bot", botId }
+
+  const largeRoot = await Effect.runPromise(store.threadContext(root.threadId))
+  expect(largeRoot).toMatchObject({ latestRootTask: expectedTarget, truncated: true, tasks: [] })
+
+  for (let index = 0; index < 20; index += 1) {
+    await Effect.runPromise(
+      store.createDelegation(
+        { threadId: root.threadId, parentTaskId: root.id, prompt: `Child ${index}` },
+        device.id,
+        "owner",
+      ),
     )
-    const expectedTarget = { targetDeviceId: device.id, provider: "grok-bot", botId }
-
-    const largeRoot = await Effect.runPromise(store.threadContext(root.threadId))
-    expect(largeRoot).toMatchObject({ latestRootTask: expectedTarget, truncated: true, tasks: [] })
-
-    for (let index = 0; index < 20; index += 1) {
-      await Effect.runPromise(
-        store.createDelegation(
-          { threadId: root.threadId, parentTaskId: root.id, prompt: `Child ${index}` },
-          device.id,
-          "owner",
-        ),
-      )
-    }
-    const manyChildren = await Effect.runPromise(store.threadContext(root.threadId))
-    expect(manyChildren.latestRootTask).toEqual(expectedTarget)
-    expect(manyChildren.tasks).toHaveLength(20)
-    expect(manyChildren.tasks.every((task) => task.parentTaskId === root.id)).toBe(true)
-  } finally {
-    await runtime.dispose()
   }
+  const manyChildren = await Effect.runPromise(store.threadContext(root.threadId))
+  expect(manyChildren.latestRootTask).toEqual(expectedTarget)
+  expect(manyChildren.tasks).toHaveLength(20)
+  expect(manyChildren.tasks.every((task) => task.parentTaskId === root.id)).toBe(true)
 })
 
 it("forgets only offline devices and revokes their registration", async () => {
-  const directory = await mkdtemp(join(tmpdir(), "cohall-store-forget-"))
-  const databasePath = join(directory, "relay.db")
-  const legacy = new Database(databasePath)
-  legacy.exec(`
-    CREATE TABLE devices (
-      id TEXT PRIMARY KEY, name TEXT NOT NULL, hostname TEXT NOT NULL,
-      platform TEXT NOT NULL, architecture TEXT NOT NULL, status TEXT NOT NULL,
-      providers_json TEXT NOT NULL, capabilities_json TEXT NOT NULL,
-      workspaces_json TEXT NOT NULL, version TEXT NOT NULL, last_seen_at TEXT NOT NULL,
-      connected_at TEXT
-    )
-  `)
-  legacy.close()
-  const runtime = ManagedRuntime.make(RelayStore.layer(databasePath))
-  const run = <A, E>(effect: Effect.Effect<A, E, RelayStore.Service>): Promise<A> =>
-    runtime.runPromise(effect)
-  try {
-    const paired = await run(
-      Effect.gen(function* () {
-        const store = yield* RelayStore.Service
-        const pairing = yield* store.createPairing({
-          label: "stale device",
-          roles: ["client", "device"],
-        })
-        return yield* store.exchangePairing(pairing.token)
-      }),
-    )
-    const credential = paired.credentials.find(({ session }) => session.role === "device")
-    const deviceId = credential?.session.deviceId
-    if (credential === undefined || deviceId === undefined) {
-      throw new Error("Expected a device credential")
-    }
-    const device = Device.make({
-      id: deviceId,
-      name: "stale-device",
-      hostname: "localhost",
-      platform: "linux",
-      architecture: "x64",
-      status: "offline",
-      providers: ["codex"],
-      capabilities: [],
-      workspaces: [],
-      version,
-      lastSeenAt: now(),
-    })
-
-    const abandoned = await run(
-      Effect.gen(function* () {
-        const store = yield* RelayStore.Service
-        yield* store.upsertDevice(device)
-        const operations = yield* store.createUpgradeOperations({ target: "latest", restart: true })
-        yield* store.forgetDevice(deviceId)
-        return operations[0]
-      }),
-    )
-    if (abandoned === undefined) {
-      throw new Error("Expected an abandoned operation")
-    }
-    await expect(
-      run(
-        Effect.gen(function* () {
-          const store = yield* RelayStore.Service
-          return yield* store.listOperations()
-        }),
-      ),
-    ).resolves.toContainEqual(
-      expect.objectContaining({
-        id: abandoned.id,
-        status: "failed",
-        error: "Target device was forgotten by the relay owner",
-      }),
-    )
-    expect(
-      await run(
-        Effect.gen(function* () {
-          const store = yield* RelayStore.Service
-          return yield* store.listDevices()
-        }),
-      ),
-    ).toEqual([])
-    for (const pairedCredential of paired.credentials) {
-      expect(
-        await run(
-          Effect.gen(function* () {
-            const store = yield* RelayStore.Service
-            return yield* store.authenticateSession(
-              pairedCredential.token,
-              pairedCredential.session.role,
-            )
-          }),
-        ),
-      ).toBeUndefined()
-    }
-
-    await run(
-      Effect.gen(function* () {
-        const store = yield* RelayStore.Service
-        yield* store.upsertDevice(Device.make({ ...device, status: "online" }))
-      }),
-    )
-    await expect(
-      run(
-        Effect.gen(function* () {
-          const store = yield* RelayStore.Service
-          return yield* store.forgetDevice(deviceId)
-        }),
-      ),
-    ).rejects.toMatchObject({ message: expect.stringContaining("must be offline") })
-  } finally {
-    await runtime.dispose()
-    await rm(directory, { recursive: true, force: true })
+  const database = await temporaryStore()
+  createLegacyDeviceTable(database.path)
+  const store = await database.open()
+  const paired = await Effect.runPromise(
+    Effect.gen(function* () {
+      const pairing = yield* store.createPairing({
+        label: "stale device",
+        roles: ["client", "device"],
+      })
+      return yield* store.exchangePairing(pairing.token)
+    }),
+  )
+  const credential = paired.credentials.find(({ session }) => session.role === "device")
+  const deviceId = credential?.session.deviceId
+  if (credential === undefined || deviceId === undefined) {
+    throw new Error("Expected a device credential")
   }
+  const device = testDevice({ id: deviceId, name: "stale-device", status: "offline" })
+
+  const abandoned = await Effect.runPromise(
+    Effect.gen(function* () {
+      yield* store.upsertDevice(device)
+      const operations = yield* store.createUpgradeOperations({ target: "latest", restart: true })
+      yield* store.forgetDevice(deviceId)
+      return operations[0]
+    }),
+  )
+  if (abandoned === undefined) {
+    throw new Error("Expected an abandoned operation")
+  }
+  await expect(Effect.runPromise(store.listOperations())).resolves.toContainEqual(
+    expect.objectContaining({
+      id: abandoned.id,
+      status: "failed",
+      error: "Target device was forgotten by the relay owner",
+    }),
+  )
+  expect(await Effect.runPromise(store.listDevices())).toEqual([])
+  for (const pairedCredential of paired.credentials) {
+    expect(
+      await Effect.runPromise(
+        store.authenticateSession(pairedCredential.token, pairedCredential.session.role),
+      ),
+    ).toBeUndefined()
+  }
+
+  await Effect.runPromise(store.upsertDevice(Device.make({ ...device, status: "online" })))
+  await expect(Effect.runPromise(store.forgetDevice(deviceId))).rejects.toMatchObject({
+    message: expect.stringContaining("must be offline"),
+  })
 })
 
 it("prunes the oldest terminal task history", async () => {
-  const directory = await mkdtemp(join(tmpdir(), "cohall-store-history-"))
-  const runtime = ManagedRuntime.make(RelayStore.layer(join(directory, "relay.db"), 2))
-  const run = <A, E>(effect: Effect.Effect<A, E, RelayStore.Service>): Promise<A> =>
-    runtime.runPromise(effect)
-  try {
-    const deviceId = DeviceId.make("33333333-3333-4333-8333-333333333333")
-    await run(
-      Effect.gen(function* () {
-        const store = yield* RelayStore.Service
-        yield* store.upsertDevice(
-          Device.make({
-            id: deviceId,
-            name: "history-device",
-            hostname: "localhost",
-            platform: "linux",
-            architecture: "x64",
-            status: "online",
-            providers: ["codex"],
-            capabilities: [],
-            workspaces: [],
-            version,
-            lastSeenAt: now(),
-          }),
-        )
-      }),
+  const database = await temporaryStore(2)
+  const store = await database.open()
+  const deviceId = DeviceId.make("33333333-3333-4333-8333-333333333333")
+  await Effect.runPromise(store.upsertDevice(testDevice({ id: deviceId, name: "history-device" })))
+  const tasks = []
+  for (let index = 0; index < 3; index += 1) {
+    tasks.push(
+      await Effect.runPromise(
+        Effect.gen(function* () {
+          const task = yield* store.createDelegation({ prompt: `task-${index}` }, deviceId, "owner")
+          yield* store.assignTask(task.id)
+          yield* store.acceptTask(task.id, deviceId)
+          return yield* store.finishTask(task.id, deviceId, `result-${index}`)
+        }),
+      ),
     )
-    const tasks = []
-    for (let index = 0; index < 3; index += 1) {
-      tasks.push(
-        await run(
-          Effect.gen(function* () {
-            const store = yield* RelayStore.Service
-            const task = yield* store.createDelegation(
-              { prompt: `task-${index}` },
-              deviceId,
-              "owner",
-            )
-            yield* store.assignTask(task.id)
-            yield* store.acceptTask(task.id, deviceId)
-            return yield* store.finishTask(task.id, deviceId, `result-${index}`)
-          }),
-        ),
-      )
-    }
-    const oldest = tasks[0]
-    const newest = tasks[2]
-    if (oldest === undefined || newest === undefined) {
-      throw new Error("Expected three completed tasks")
-    }
-    await expect(
-      run(
-        Effect.gen(function* () {
-          const store = yield* RelayStore.Service
-          return yield* store.getTask(oldest.id)
-        }),
-      ),
-    ).rejects.toMatchObject({ message: expect.stringContaining("Unknown task") })
-    await expect(
-      run(
-        Effect.gen(function* () {
-          const store = yield* RelayStore.Service
-          return yield* store.getTask(newest.id)
-        }),
-      ),
-    ).resolves.toMatchObject({ result: "result-2" })
-  } finally {
-    await runtime.dispose()
-    await rm(directory, { recursive: true, force: true })
   }
+  const oldest = tasks[0]
+  const newest = tasks[2]
+  if (oldest === undefined || newest === undefined) {
+    throw new Error("Expected three completed tasks")
+  }
+  await expect(Effect.runPromise(store.getTask(oldest.id))).rejects.toMatchObject({
+    message: expect.stringContaining("Unknown task"),
+  })
+  await expect(Effect.runPromise(store.getTask(newest.id))).resolves.toMatchObject({
+    result: "result-2",
+  })
 })
 
 it("stores task files with completion, rejects invalid results atomically, and prunes files with tasks", async () => {
   const runtime = ManagedRuntime.make(RelayStore.layer(":memory:", 1))
   try {
     const store = await runtime.runPromise(RelayStore.Service)
-    const device = Device.make({
-      id: makeDeviceId(),
-      name: "worker",
-      hostname: "localhost",
-      platform: "linux",
-      architecture: "x64",
-      status: "online",
-      providers: ["codex"],
-      capabilities: [],
-      workspaces: [],
-      version,
-      lastSeenAt: now(),
-    })
+    const device = testDevice()
     await Effect.runPromise(store.upsertDevice(device))
     const task = await Effect.runPromise(
       store.createDelegation(
@@ -1489,466 +1123,367 @@ it("stores task files with completion, rejects invalid results atomically, and p
 })
 
 it("fails queued attached work clearly after a worker reconnects without file support", async () => {
-  const runtime = ManagedRuntime.make(RelayStore.layer(":memory:"))
-  try {
-    const store = await runtime.runPromise(RelayStore.Service)
-    const device = Device.make({
-      id: makeDeviceId(),
-      name: "worker",
-      hostname: "localhost",
-      platform: "linux",
-      architecture: "x64",
-      status: "online",
-      providers: ["codex"],
-      capabilities: [{ id: "task-attachments", label: "Task files" }],
-      workspaces: [],
-      version,
-      lastSeenAt: now(),
-    })
-    await Effect.runPromise(store.upsertDevice(device))
-    const task = await Effect.runPromise(
-      store.createDelegation(
-        {
-          prompt: "Review",
-          attachments: [{ name: "report.txt", data: Buffer.from("draft").toString("base64") }],
-        },
-        device.id,
-        "owner",
-      ),
-    )
-    const downgraded = Device.make({ ...device, capabilities: [] })
-    await Effect.runPromise(store.upsertDevice(downgraded))
-    expect(canDispatchTaskToDevice(task, (await Effect.runPromise(store.listDevices()))[0])).toBe(
-      false,
-    )
-    const failed = await Effect.runPromise(
-      store.failTask(
-        task.id,
-        device.id,
-        "Target worker no longer supports task file attachments. Upgrade the worker and retry.",
-      ),
-    )
-    expect(failed).toMatchObject({
-      status: "failed",
-      error: expect.stringContaining("Upgrade the worker"),
-    })
-    expect(await Effect.runPromise(store.listAttachments(task.id))).toEqual([
-      { name: "report.txt", direction: "input", bytes: 5 },
-    ])
-  } finally {
-    await runtime.dispose()
-  }
+  const { store } = openTestRelay()
+  const device = testDevice({ capabilities: [{ id: "task-attachments", label: "Task files" }] })
+  await Effect.runPromise(store.upsertDevice(device))
+  const task = await Effect.runPromise(
+    store.createDelegation(
+      {
+        prompt: "Review",
+        attachments: [{ name: "report.txt", data: Buffer.from("draft").toString("base64") }],
+      },
+      device.id,
+      "owner",
+    ),
+  )
+  const downgraded = Device.make({ ...device, capabilities: [] })
+  await Effect.runPromise(store.upsertDevice(downgraded))
+  expect(canDispatchTaskToDevice(task, (await Effect.runPromise(store.listDevices()))[0])).toBe(
+    false,
+  )
+  const failed = await Effect.runPromise(
+    store.failTask(
+      task.id,
+      device.id,
+      "Target worker no longer supports task file attachments. Upgrade the worker and retry.",
+    ),
+  )
+  expect(failed).toMatchObject({
+    status: "failed",
+    error: expect.stringContaining("Upgrade the worker"),
+  })
+  expect(await Effect.runPromise(store.listAttachments(task.id))).toEqual([
+    { name: "report.txt", direction: "input", bytes: 5 },
+  ])
 })
 
 it("keeps input files across relay recovery before completion", async () => {
-  const directory = await mkdtemp(join(tmpdir(), "cohall-attachments-restart-"))
-  const databasePath = join(directory, "relay.db")
-  const runtime = ManagedRuntime.make(RelayStore.layer(databasePath))
-  let restored:
-    | ManagedRuntime.ManagedRuntime<RelayStore.Service, RelayStore.PersistenceError>
-    | undefined
-  try {
-    const store = await runtime.runPromise(RelayStore.Service)
-    const device = Device.make({
-      id: makeDeviceId(),
-      name: "worker",
-      hostname: "localhost",
-      platform: "linux",
-      architecture: "x64",
-      status: "online",
-      providers: ["codex"],
-      capabilities: [],
-      workspaces: [],
-      version,
-      lastSeenAt: now(),
-    })
-    await Effect.runPromise(store.upsertDevice(device))
-    const task = await Effect.runPromise(
-      store.createDelegation(
-        {
-          prompt: "Inspect",
-          attachments: [{ name: "report.txt", data: Buffer.from("input").toString("base64") }],
-        },
-        device.id,
-        "owner",
-      ),
-    )
-    await Effect.runPromise(store.assignTask(task.id))
-    await Effect.runPromise(store.acceptTask(task.id, device.id))
-    await runtime.dispose()
-
-    restored = ManagedRuntime.make(RelayStore.layer(databasePath))
-    const recovered = await restored.runPromise(RelayStore.Service)
-    await Effect.runPromise(recovered.recover())
-    expect((await Effect.runPromise(recovered.getTask(task.id))).status).toBe("queued")
-    expect(await Effect.runPromise(recovered.listAttachments(task.id))).toEqual([
-      { name: "report.txt", direction: "input", bytes: 5 },
-    ])
-    await Effect.runPromise(recovered.assignTask(task.id))
-    await Effect.runPromise(recovered.acceptTask(task.id, device.id))
+  const database = await temporaryStore()
+  const store = await database.open()
+  const device = testDevice()
+  await Effect.runPromise(store.upsertDevice(device))
+  const task = await Effect.runPromise(
+    store.createDelegation(
+      {
+        prompt: "Inspect",
+        attachments: [{ name: "report.txt", data: Buffer.from("input").toString("base64") }],
+      },
+      device.id,
+      "owner",
+    ),
+  )
+  await Effect.runPromise(store.assignTask(task.id))
+  await Effect.runPromise(store.acceptTask(task.id, device.id))
+  const recovered = await database.open()
+  await Effect.runPromise(recovered.recover())
+  expect((await Effect.runPromise(recovered.getTask(task.id))).status).toBe("queued")
+  expect(await Effect.runPromise(recovered.listAttachments(task.id))).toEqual([
+    { name: "report.txt", direction: "input", bytes: 5 },
+  ])
+  await Effect.runPromise(recovered.assignTask(task.id))
+  await Effect.runPromise(recovered.acceptTask(task.id, device.id))
+  await Effect.runPromise(
+    recovered.finishTask(task.id, device.id, "Done", undefined, [
+      { name: "report.txt", data: Buffer.from("report").toString("base64") },
+    ]),
+  )
+  expect(await Effect.runPromise(recovered.listAttachments(task.id))).toEqual([
+    { name: "report.txt", direction: "input", bytes: 5 },
+    { name: "report.txt", direction: "output", bytes: 6 },
+  ])
+  expect(
+    await Effect.runPromise(recovered.readAttachment(task.id, AttachmentName.make("report.txt"))),
+  ).toEqual(new Uint8Array(Buffer.from("report")))
+  expect(
     await Effect.runPromise(
-      recovered.finishTask(task.id, device.id, "Done", undefined, [
-        { name: "report.txt", data: Buffer.from("report").toString("base64") },
-      ]),
-    )
-    expect(await Effect.runPromise(recovered.listAttachments(task.id))).toEqual([
-      { name: "report.txt", direction: "input", bytes: 5 },
-      { name: "report.txt", direction: "output", bytes: 6 },
-    ])
-    expect(
-      await Effect.runPromise(recovered.readAttachment(task.id, AttachmentName.make("report.txt"))),
-    ).toEqual(new Uint8Array(Buffer.from("report")))
-    expect(
-      await Effect.runPromise(
-        recovered.readAttachment(task.id, AttachmentName.make("report.txt"), "input"),
-      ),
-    ).toEqual(new Uint8Array(Buffer.from("input")))
-    await restored.dispose()
-    restored = ManagedRuntime.make(RelayStore.layer(databasePath))
-    const settled = await restored.runPromise(RelayStore.Service)
-    await Effect.runPromise(settled.recover())
-    expect((await Effect.runPromise(settled.getTask(task.id))).status).toBe("completed")
-    expect(
-      await Effect.runPromise(settled.readAttachment(task.id, AttachmentName.make("report.txt"))),
-    ).toEqual(new Uint8Array(Buffer.from("report")))
-  } finally {
-    await runtime.dispose()
-    await restored?.dispose()
-    await rm(directory, { recursive: true, force: true })
-  }
+      recovered.readAttachment(task.id, AttachmentName.make("report.txt"), "input"),
+    ),
+  ).toEqual(new Uint8Array(Buffer.from("input")))
+  const settled = await database.open()
+  await Effect.runPromise(settled.recover())
+  expect((await Effect.runPromise(settled.getTask(task.id))).status).toBe("completed")
+  expect(
+    await Effect.runPromise(settled.readAttachment(task.id, AttachmentName.make("report.txt"))),
+  ).toEqual(new Uint8Array(Buffer.from("report")))
 })
 
-it("includes more than 256 forgotten devices in retained usage", async () => {
-  const runtime = ManagedRuntime.make(RelayStore.layer(":memory:"))
-  try {
-    const store = await runtime.runPromise(RelayStore.Service)
-    const devices = Array.from({ length: 257 }, (_, index) =>
-      Device.make({
-        id: orderedDeviceId(index + 1),
-        name: `former-worker-${String(index).padStart(3, "0")}`,
-        hostname: "localhost",
-        platform: "linux",
-        architecture: "x64",
-        status: "offline",
-        providers: ["codex"],
-        capabilities: [],
-        workspaces: [],
-        version,
-        lastSeenAt: now(),
-      }),
+it("retains all forgotten-device usage on both sides of the 256-device discovery limit", async () => {
+  const { store } = openTestRelay()
+  const devices = Array.from({ length: 258 }, (_, index) =>
+    testDevice({
+      id: orderedDeviceId(index + 1),
+      name: `former-worker-${String(index).padStart(3, "0")}`,
+      status: "offline",
+    }),
+  )
+  for (const [i, device] of devices.entries()) {
+    await Effect.runPromise(store.upsertDevice(device))
+    const task = await Effect.runPromise(
+      store.createDelegation({ prompt: "Historical work" }, device.id, "owner"),
     )
-    for (const device of devices) {
-      await Effect.runPromise(store.upsertDevice(device))
-      const task = await Effect.runPromise(
-        store.createDelegation({ prompt: "Historical work" }, device.id, "owner"),
+    await Effect.runPromise(store.requestCancellation(task.id))
+    await Effect.runPromise(store.forgetDevice(device.id))
+    if (i >= 254) {
+      const summary = await Effect.runPromise(store.usage())
+      expect(summary.devices.map((item) => item.deviceId)).toEqual(
+        devices.slice(0, i + 1).map((item) => item.id),
       )
-      await Effect.runPromise(store.requestCancellation(task.id))
-      await Effect.runPromise(store.forgetDevice(device.id))
+      expect(summary.retainedTasks).toBe(i + 1)
     }
-    expect(await Effect.runPromise(store.listDevices())).toEqual([])
-    expect(await Effect.runPromise(store.usage())).toMatchObject({
-      retainedTasks: devices.length,
-      byStatus: { cancelled: devices.length },
-      byProvider: [{ provider: "codex", tasks: devices.length }],
-      devices: devices.map((device) => ({
-        deviceId: device.id,
-        deviceName: device.name,
-        tasks: 1,
-        byStatus: { cancelled: 1 },
-        byProvider: [{ provider: "codex", tasks: 1 }],
-      })),
-    })
-  } finally {
-    await runtime.dispose()
   }
+  expect(await Effect.runPromise(store.listDevices())).toEqual([])
+  expect(await Effect.runPromise(store.usage())).toMatchObject({
+    retainedTasks: devices.length,
+    byStatus: { cancelled: devices.length },
+    byProvider: [{ provider: "codex", tasks: devices.length }],
+    devices: devices.map((device) => ({
+      deviceId: device.id,
+      deviceName: device.name,
+      tasks: 1,
+      byStatus: { cancelled: 1 },
+      byProvider: [{ provider: "codex", tasks: 1 }],
+    })),
+  })
 })
 
 it("summarizes retained work and runs typed upgrades across registered devices", async () => {
-  const directory = await mkdtemp(join(tmpdir(), "cohall-store-operations-"))
-  const runtime = ManagedRuntime.make(RelayStore.layer(join(directory, "relay.db")))
-  const run = <A, E>(effect: Effect.Effect<A, E, RelayStore.Service>): Promise<A> =>
-    runtime.runPromise(effect)
-  try {
-    const serverId = DeviceId.make("44444444-4444-4444-8444-444444444444")
-    const laptopId = DeviceId.make("55555555-5555-4555-8555-555555555555")
-    await run(
-      Effect.gen(function* () {
-        const store = yield* RelayStore.Service
-        for (const [id, name] of [
-          [serverId, "server"],
-          [laptopId, "laptop"],
-        ] as const) {
-          yield* store.upsertDevice(
-            Device.make({
-              id,
-              name,
-              hostname: `${name}.local`,
-              platform: "linux",
-              architecture: "x64",
-              status: "online",
-              providers: ["codex"],
-              capabilities: [],
-              workspaces: [],
-              version,
-              lastSeenAt: now(),
-            }),
-          )
-        }
-      }),
-    )
-
-    const laptopTask = await run(
-      Effect.gen(function* () {
-        const store = yield* RelayStore.Service
-        const completed = yield* store.createDelegation(
-          { prompt: "completed", provider: "codex" },
-          serverId,
-          "owner",
-        )
-        yield* store.assignTask(completed.id)
-        yield* store.acceptTask(completed.id, serverId)
-        yield* store.finishTask(completed.id, serverId, "done")
-        return yield* store.createDelegation(
-          { prompt: "queued", provider: "claude-code" },
-          laptopId,
-          "owner",
-        )
-      }),
-    )
-
-    await expect(
-      run(
-        Effect.gen(function* () {
-          const store = yield* RelayStore.Service
-          return yield* store.usage()
-        }),
-      ),
-    ).resolves.toMatchObject({
-      retainedTasks: 2,
-      byStatus: { completed: 1, queued: 1 },
-      byProvider: [
-        { provider: "codex", tasks: 1 },
-        { provider: "claude-code", tasks: 1 },
-      ],
-    })
-
-    await run(
-      Effect.gen(function* () {
-        const store = yield* RelayStore.Service
-        yield* store.assignTask(laptopTask.id)
-      }),
-    )
-
-    const operations = await run(
-      Effect.gen(function* () {
-        const store = yield* RelayStore.Service
-        return yield* store.createUpgradeOperations({ target: "1.2.3", restart: true })
-      }),
-    )
-    expect(operations).toHaveLength(2)
-    const serverOperation = operations.find((operation) => operation.targetDeviceId === serverId)
-    const laptopOperation = operations.find((operation) => operation.targetDeviceId === laptopId)
-    if (serverOperation === undefined || laptopOperation === undefined) {
-      throw new Error("Expected one upgrade operation per device")
-    }
-
-    await expect(
-      run(
-        Effect.gen(function* () {
-          const store = yield* RelayStore.Service
-          return (yield* store.assignOperation(laptopOperation.id)).work
-        }),
-      ),
-    ).resolves.toMatchObject({ status: "queued" })
-
-    await expect(
-      run(
-        Effect.gen(function* () {
-          const store = yield* RelayStore.Service
-          yield* store.assignOperation(serverOperation.id)
-          yield* store.acceptOperation(serverOperation.id, serverId)
-          yield* store.requeueOperationsFor(serverId)
-          const completed = yield* store.finishOperation(
-            serverOperation.id,
-            serverId,
-            '{"upgraded":true}',
-          )
-          const replayed = (yield* store.assignOperation(serverOperation.id)).work
-          return { completed, replayed }
-        }),
-      ),
-    ).resolves.toMatchObject({
-      completed: { status: "completed", result: '{"upgraded":true}' },
-      replayed: { status: "completed", result: '{"upgraded":true}' },
-    })
-
-    await expect(
-      run(
-        Effect.gen(function* () {
-          const store = yield* RelayStore.Service
-          return yield* store.createUpgradeOperations({ target: "latest", restart: true })
-        }),
-      ),
-    ).rejects.toMatchObject({ message: expect.stringContaining("already has") })
-
-    await expect(
-      run(
-        Effect.gen(function* () {
-          const store = yield* RelayStore.Service
-          return yield* store.abandonOperation(laptopOperation.id)
-        }),
-      ),
-    ).resolves.toMatchObject({ status: "failed", error: "Abandoned by the relay owner" })
-
-    await expect(
-      run(
-        Effect.gen(function* () {
-          const store = yield* RelayStore.Service
-          return yield* store.createUpgradeOperations({ target: "latest", restart: true })
-        }),
-      ),
-    ).resolves.toHaveLength(2)
-  } finally {
-    await runtime.dispose()
-    await rm(directory, { recursive: true, force: true })
+  const { store } = openTestRelay()
+  const serverId = DeviceId.make("44444444-4444-4444-8444-444444444444")
+  const laptopId = DeviceId.make("55555555-5555-4555-8555-555555555555")
+  for (const [id, name] of [
+    [serverId, "server"],
+    [laptopId, "laptop"],
+  ] as const) {
+    await Effect.runPromise(store.upsertDevice(testDevice({ id, name, hostname: `${name}.local` })))
   }
+
+  const laptopTask = await Effect.runPromise(
+    Effect.gen(function* () {
+      const completed = yield* store.createDelegation(
+        { prompt: "completed", provider: "codex" },
+        serverId,
+        "owner",
+      )
+      yield* store.assignTask(completed.id)
+      yield* store.acceptTask(completed.id, serverId)
+      yield* store.finishTask(completed.id, serverId, "done")
+      return yield* store.createDelegation(
+        { prompt: "queued", provider: "claude-code" },
+        laptopId,
+        "owner",
+      )
+    }),
+  )
+
+  await expect(Effect.runPromise(store.usage())).resolves.toMatchObject({
+    retainedTasks: 2,
+    byStatus: { completed: 1, queued: 1 },
+    byProvider: [
+      { provider: "codex", tasks: 1 },
+      { provider: "claude-code", tasks: 1 },
+    ],
+  })
+
+  await Effect.runPromise(store.assignTask(laptopTask.id))
+
+  const operations = await Effect.runPromise(
+    store.createUpgradeOperations({ target: "1.2.3", restart: true }),
+  )
+  expect(operations).toHaveLength(2)
+  const serverOperation = operations.find((operation) => operation.targetDeviceId === serverId)
+  const laptopOperation = operations.find((operation) => operation.targetDeviceId === laptopId)
+  if (serverOperation === undefined || laptopOperation === undefined) {
+    throw new Error("Expected one upgrade operation per device")
+  }
+
+  await expect(Effect.runPromise(store.assignOperation(laptopOperation.id))).resolves.toMatchObject(
+    { work: { status: "queued" } },
+  )
+
+  await expect(
+    Effect.runPromise(
+      Effect.gen(function* () {
+        yield* store.assignOperation(serverOperation.id)
+        yield* store.acceptOperation(serverOperation.id, serverId)
+        yield* store.requeueOperationsFor(serverId)
+        const completed = yield* store.finishOperation(
+          serverOperation.id,
+          serverId,
+          '{"upgraded":true}',
+        )
+        const replayed = (yield* store.assignOperation(serverOperation.id)).work
+        return { completed, replayed }
+      }),
+    ),
+  ).resolves.toMatchObject({
+    completed: { status: "completed", result: '{"upgraded":true}' },
+    replayed: { status: "completed", result: '{"upgraded":true}' },
+  })
+
+  await expect(
+    Effect.runPromise(store.createUpgradeOperations({ target: "latest", restart: true })),
+  ).rejects.toMatchObject({ message: expect.stringContaining("already has") })
+
+  await expect(
+    Effect.runPromise(store.abandonOperation(laptopOperation.id)),
+  ).resolves.toMatchObject({ status: "failed", error: "Abandoned by the relay owner" })
+
+  await expect(
+    Effect.runPromise(store.createUpgradeOperations({ target: "latest", restart: true })),
+  ).resolves.toHaveLength(2)
 })
 
 it("rejects all-device operations before every daemon supports them", async () => {
-  const directory = await mkdtemp(join(tmpdir(), "cohall-store-legacy-operation-"))
-  const runtime = ManagedRuntime.make(RelayStore.layer(join(directory, "relay.db")))
-  const run = <A, E>(effect: Effect.Effect<A, E, RelayStore.Service>): Promise<A> =>
-    runtime.runPromise(effect)
-  try {
-    await run(
-      Effect.gen(function* () {
-        const store = yield* RelayStore.Service
-        yield* store.upsertDevice(
-          Device.make({
-            id: DeviceId.make("66666666-6666-4666-8666-666666666666"),
-            name: "legacy",
-            hostname: "legacy.local",
-            platform: "linux",
-            architecture: "x64",
-            status: "online",
-            providers: ["codex"],
-            capabilities: [],
-            workspaces: [],
-            version: "0.4.10",
-            lastSeenAt: now(),
-          }),
-        )
+  const { store } = openTestRelay()
+  await Effect.runPromise(
+    store.upsertDevice(
+      testDevice({
+        id: DeviceId.make("66666666-6666-4666-8666-666666666666"),
+        name: "legacy",
+        hostname: "legacy.local",
+        version: "0.4.10",
       }),
-    )
+    ),
+  )
 
-    await expect(
-      run(
-        Effect.gen(function* () {
-          const store = yield* RelayStore.Service
-          return yield* store.createUpgradeOperations({ target: "latest", restart: true })
-        }),
-      ),
-    ).rejects.toMatchObject({ message: expect.stringContaining("Upgrade individually first") })
-    await expect(
-      run(
-        Effect.gen(function* () {
-          const store = yield* RelayStore.Service
-          return yield* store.listOperations()
-        }),
-      ),
-    ).resolves.toEqual([])
-  } finally {
-    await runtime.dispose()
-    await rm(directory, { recursive: true, force: true })
-  }
+  await expect(
+    Effect.runPromise(store.createUpgradeOperations({ target: "latest", restart: true })),
+  ).rejects.toMatchObject({ message: expect.stringContaining("Upgrade individually first") })
+  await expect(Effect.runPromise(store.listOperations())).resolves.toEqual([])
 })
 
-it("forgets a lost Grok Bot host that still held an uncancellable request", async () => {
-  const runtime = ManagedRuntime.make(RelayStore.layer(":memory:"))
-  try {
-    const store = await runtime.runPromise(RelayStore.Service)
-    const device = Device.make({
-      id: makeDeviceId(),
-      name: "lost-bot-host",
-      hostname: "localhost",
-      platform: "linux",
-      architecture: "x64",
-      status: "online",
-      providers: ["grok-bot"],
-      bots: [Bot.make({ id: BotId.make("research"), name: "Research" })],
-      capabilities: [],
-      workspaces: [],
-      version,
-      lastSeenAt: now(),
-    })
-    await Effect.runPromise(store.upsertDevice(device))
-    const task = await Effect.runPromise(
-      store.createDelegation(
-        { prompt: "Summarize", provider: "grok-bot", botId: BotId.make("research") },
-        device.id,
-        "owner",
-      ),
-    )
-    const assigned = (await Effect.runPromise(store.assignTask(task.id))).work
-    await Effect.runPromise(store.markTaskDispatched(task.id))
-    await Effect.runPromise(store.acceptTask(task.id, device.id, assigned.runId))
-    await Effect.runPromise(store.markDeviceOffline(device.id))
-    await Effect.runPromise(store.requeueTasksFor(device.id))
-    await expect(Effect.runPromise(store.requestCancellation(task.id))).rejects.toMatchObject({
-      message: expect.stringContaining("Stop this bot in Grok Bot"),
-    })
+it.each(["assigned", "accepted"] as const)(
+  "forgetting a disconnected Bot host settles its %s dispatch after disconnect or restart",
+  (stage) => {
+    for (const interruption of ["disconnect", "restart"] as const) {
+      const { store } = openTestRelay()
+      const run = Effect.runSync
+      const botId = BotId.make("research")
+      const device = testDevice({
+        providers: ["grok-bot"],
+        bots: [{ id: botId, name: "Research" }],
+      })
+      run(store.upsertDevice(device))
+      const task = run(store.createDelegation({ prompt: "Summarize", botId }, device.id, "owner"))
+      const assigned = run(store.assignTask(task.id)).work
+      run(store.markTaskDispatched(task.id))
+      if (stage === "accepted") run(store.acceptTask(task.id, device.id, assigned.runId))
+      if (interruption === "restart") run(store.recover())
+      else {
+        run(store.requeueTasksFor(device.id))
+        run(store.markDeviceOffline(device.id))
+      }
+      expect(run(Effect.flip(store.requestCancellation(task.id))).message).toContain(
+        "Stop this bot in Grok Bot",
+      )
+      run(store.forgetDevice(device.id))
+      expect(run(store.getTask(task.id))).toMatchObject({
+        status: "failed",
+        error: "Target device was forgotten by the relay owner",
+      })
+      expect(run(store.inboxFor("owner")).items.map((item) => item.id)).toEqual([task.id])
+      expect(run(store.listDevices())).toEqual([])
+    }
+  },
+)
 
-    await Effect.runPromise(store.forgetDevice(device.id))
-    expect(await Effect.runPromise(store.getTask(task.id))).toMatchObject({
-      status: "failed",
-      error: "Target device was forgotten by the relay owner",
-    })
-    expect(await Effect.runPromise(store.listDevices())).toEqual([])
-  } finally {
-    await runtime.dispose()
-  }
-})
+it.each(["requester", "deadline"] as const)(
+  "forgetting a worker keeps the %s stop reason and requires all ordinary queued work to be settled",
+  (cause) => {
+    const { store } = openTestRelay()
+    const run = Effect.runSync
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2030-01-01") })
+    try {
+      const device = testDevice()
+      run(store.upsertDevice(device))
+      const task = run(
+        store.createDelegation(
+          { prompt: "Run the tests", expiresAt: Timestamp.make("2030-01-02T00:00:00Z") },
+          device.id,
+          "owner",
+        ),
+      )
+      const assigned = run(store.assignTask(task.id)).work
+      run(store.acceptTask(task.id, device.id, assigned.runId))
+      run(store.markDeviceOffline(device.id))
+      run(store.requeueTasksFor(device.id))
+      if (cause === "deadline") {
+        vi.setSystemTime("2030-01-02")
+        run(store.expireTasks())
+      } else run(store.requestCancellation(task.id))
+      expect(run(store.getTask(task.id)).status).toBe("cancelling")
+      const queued = run(store.createDelegation({ prompt: "Waiting" }, device.id, "owner"))
+      expect(run(Effect.flip(store.forgetDevice(device.id))).message).toContain(queued.id)
+      expect(run(store.getTask(task.id)).status).toBe("cancelling")
+      run(store.requestCancellation(queued.id))
+      run(store.forgetDevice(device.id))
+      const saved = run(store.getTask(task.id))
+      expect(saved.status).toBe(cause === "deadline" ? "failed" : "cancelled")
+      expect(saved.error).toBe(cause === "deadline" ? taskDeadlineError : undefined)
+      expect(run(store.listDevices())).toEqual([])
+    } finally {
+      vi.useRealTimers()
+    }
+  },
+)
 
-it("settles cancellations only a forgotten worker could confirm", async () => {
-  const runtime = ManagedRuntime.make(RelayStore.layer(":memory:"))
-  try {
-    const store = await runtime.runPromise(RelayStore.Service)
-    const device = Device.make({
-      id: makeDeviceId(),
-      name: "lost-worker",
-      hostname: "localhost",
-      platform: "linux",
-      architecture: "x64",
-      status: "online",
-      providers: ["codex"],
-      capabilities: [],
-      workspaces: [],
-      version,
-      lastSeenAt: now(),
-    })
-    await Effect.runPromise(store.upsertDevice(device))
-    const task = await Effect.runPromise(
-      store.createDelegation({ prompt: "Run the tests" }, device.id, "owner"),
-    )
-    const assigned = (await Effect.runPromise(store.assignTask(task.id))).work
-    await Effect.runPromise(store.acceptTask(task.id, device.id, assigned.runId))
-    await Effect.runPromise(store.markDeviceOffline(device.id))
-    await Effect.runPromise(store.requeueTasksFor(device.id))
-    const queued = await Effect.runPromise(
-      store.createDelegation({ prompt: "Not cancelled yet" }, device.id, "owner"),
-    )
-    await expect(Effect.runPromise(store.forgetDevice(device.id))).rejects.toMatchObject({
-      message: expect.stringContaining(queued.id),
-    })
+it.each(["assigned", "running"] as const)(
+  "retries %s task recovery atomically after SQLite refuses its first update",
+  async (stage) => {
+    for (const mode of ["disconnect", "restart"] as const) {
+      const db = new Database(":memory:")
+      const runtime = ManagedRuntime.make(RelayStore.layerFromDatabase(db))
+      try {
+        const store = runtime.runSync(RelayStore.Service)
+        const run = Effect.runSync
+        const device = testDevice()
+        run(store.upsertDevice(device))
+        const task = run(store.createDelegation({ prompt: "Work" }, device.id, "owner"))
+        const assigned = run(store.assignTask(task.id)).work
+        if (stage === "running") run(store.acceptTask(task.id, device.id, assigned.runId))
+        const original = run(store.getTask(task.id))
+        db.exec(
+          "CREATE TEMP TRIGGER fail_requeue BEFORE UPDATE OF status ON tasks BEGIN SELECT RAISE(ABORT, 'storage unavailable'); END",
+        )
+        const recover = () =>
+          mode === "restart" ? store.recover() : store.requeueTasksFor(device.id)
+        expect(run(Effect.flip(recover())).message).toContain("storage unavailable")
+        expect(run(store.getTask(task.id))).toEqual(original)
+        db.exec("DROP TRIGGER fail_requeue")
+        run(recover())
+        expect(run(store.pendingTasksFor(device.id)).map((item) => item.id)).toEqual([task.id])
+        expect(run(store.assignTask(task.id)).work.runId).toBe(assigned.runId)
+      } finally {
+        await runtime.dispose()
+        db.close()
+      }
+    }
+  },
+)
 
-    await Effect.runPromise(store.requestCancellation(queued.id))
-    expect(await Effect.runPromise(store.requestCancellation(task.id))).toMatchObject({
-      status: "cancelling",
-    })
-    await Effect.runPromise(store.forgetDevice(device.id))
-    expect(await Effect.runPromise(store.getTask(task.id))).toMatchObject({ status: "cancelled" })
-    expect(await Effect.runPromise(store.listDevices())).toEqual([])
-  } finally {
-    await runtime.dispose()
-  }
-})
+it.each(["requeued", "assigned", "running"] as const)(
+  "settles a %s upgrade exactly once and can accept another upgrade",
+  (stage) => {
+    for (const ending of ["completed", "failed", "abandoned"] as const) {
+      const { store } = openTestRelay()
+      const run = Effect.runSync
+      const device = testDevice()
+      run(store.upsertDevice(device))
+      const upgrade = { target: "latest", restart: false }
+      const operation = run(store.createUpgradeOperations(upgrade))[0]
+      if (!operation) throw new Error("Expected an upgrade operation")
+      run(store.assignOperation(operation.id))
+      if (stage !== "assigned") run(store.acceptOperation(operation.id, device.id))
+      if (stage === "requeued") run(store.requeueOperationsFor(device.id))
+      const saved =
+        ending === "completed"
+          ? run(store.finishOperation(operation.id, device.id, "Done"))
+          : ending === "failed"
+            ? run(store.failOperation(operation.id, device.id, "Failed"))
+            : run(store.abandonOperation(operation.id))
+      expect(saved.status).toBe(ending === "completed" ? "completed" : "failed")
+      expect(run(store.finishOperation(operation.id, device.id, "Replayed"))).toEqual(saved)
+      expect(run(store.createUpgradeOperations(upgrade))).toHaveLength(1)
+    }
+  },
+)

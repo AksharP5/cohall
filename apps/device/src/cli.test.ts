@@ -3,13 +3,17 @@ import { execFile } from "node:child_process"
 import { syncBuiltinESMExports } from "node:module"
 import OperatingSystem from "node:os"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { join, resolve } from "node:path"
 import { promisify } from "node:util"
 import { afterEach, expect, it, vi } from "vitest"
 import { Effect } from "effect"
+import { FastCheck } from "effect/testing"
 import * as z from "zod/v4"
 import { DeviceId } from "@cohall/protocol"
+import * as Providers from "@cohall/providers"
 import * as BotReplies from "./bot-replies.ts"
+import { Client } from "@modelcontextprotocol/sdk/client/index.js"
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { runCli } from "./cli.ts"
 import {
   StoredConfiguration,
@@ -98,15 +102,36 @@ it("sets, reports, retains, and clears device specialties without changing other
   expect(await readStoredConfiguration()).toEqual({ ...original, model: "another-model" })
 })
 
-it("clears a saved model and Grok gateway path with empty values", async () => {
+it("changes or clears only the optional settings named in configure", async () => {
   const directory = await temporary()
-  const {
-    model: _model,
-    grokGateway: _gateway,
-    ...original
-  } = await storeWorkerConfiguration(directory)
-  await runCli("configure", ["--model", "", "--grok-gateway", ""])
-  expect(await readStoredConfiguration()).toEqual(original)
+  const original = {
+    ...(await storeWorkerConfiguration(directory)),
+    model: " previous model ",
+    deviceDescription: " previous description ",
+    grokGateway: "relative/gateway.json",
+  }
+  vi.spyOn(console, "log").mockImplementation(() => undefined)
+  const inputs = [undefined, "", " new value "] as const
+  for (const model of inputs) {
+    for (const description of inputs) {
+      for (const gateway of inputs) {
+        await writeStoredConfiguration(original)
+        const args = [
+          ...(model === undefined ? [] : ["--model", model]),
+          ...(description === undefined ? [] : ["--description", description]),
+          ...(gateway === undefined ? [] : ["--grok-gateway", gateway]),
+        ]
+        await runCli("configure", args)
+        const expected = { ...original }
+        if (model !== undefined) expected.model = model.trim()
+        if (description !== undefined) expected.deviceDescription = description.trim()
+        if (gateway !== undefined) expected.grokGateway = gateway ? resolve(gateway.trim()) : ""
+        expect(await readStoredConfiguration()).toEqual(
+          Object.fromEntries(Object.entries(expected).filter(([, value]) => value !== "")),
+        )
+      }
+    }
+  }
 })
 
 it("lets a Codex-launched MCP server inherit the delegated task", async () => {
@@ -121,27 +146,29 @@ it("lets a Codex-launched MCP server inherit the delegated task", async () => {
   const envVars = z
     .array(z.string())
     .parse(JSON.parse(codex_mcp.match(/^env_vars = (.+)$/m)?.[1] ?? "[]"))
-  const runId = "22222222-2222-4222-8222-222222222222"
-  const threadId = "33333333-3333-4333-8333-333333333333"
-  const provider: Record<string, string | undefined> = {
-    COHALL_CONFIG: process.env.COHALL_CONFIG,
-    COHALL_THREAD_ID: threadId,
-    COHALL_TASK_ID: taskId,
-    COHALL_TASK_RUN_ID: runId,
-    COHALL_RELAY_URL: undefined,
-    COHALL_CLIENT_TOKEN: undefined,
-  }
-  // Codex gives MCP servers only basic variables plus the names listed in env_vars.
-  for (const [name, value] of Object.entries(provider)) {
-    vi.stubEnv(name, envVars.includes(name) ? value : undefined)
-  }
-  expect(await Effect.runPromise(loadClientConfiguration)).toEqual({
-    relayUrl: "https://relay.example",
-    token: "client-secret",
-    mcpThreadId: threadId,
-    mcpTaskId: taskId,
-    mcpTaskRunId: runId,
-  })
+  const id = FastCheck.uuid({ version: 4 })
+  await FastCheck.assert(
+    FastCheck.asyncProperty(id, id, id, async (thread, task, run) => {
+      const provider: Record<string, string | undefined> = {
+        COHALL_CONFIG: join(directory, "config.json"),
+        COHALL_THREAD_ID: thread,
+        COHALL_TASK_ID: task,
+        COHALL_TASK_RUN_ID: run,
+        COHALL_RELAY_URL: undefined,
+        COHALL_CLIENT_TOKEN: undefined,
+      }
+      for (const [name, value] of Object.entries(provider))
+        vi.stubEnv(name, envVars.includes(name) ? value : undefined)
+      expect(await Effect.runPromise(loadClientConfiguration)).toEqual({
+        relayUrl: "https://relay.example",
+        token: "client-secret",
+        mcpThreadId: thread,
+        mcpTaskId: task,
+        mcpTaskRunId: run,
+      })
+    }),
+    { seed: 271, numRuns: 20 },
+  )
 })
 
 it("lets Codex wait out a default Cohall MCP wait", async () => {
@@ -150,48 +177,88 @@ it("lets Codex wait out a default Cohall MCP wait", async () => {
   const { codex_mcp } = z
     .object({ codex_mcp: z.string() })
     .parse(JSON.parse(String(output.mock.lastCall?.[0])))
-  // MCP delegate and wait_task default to a documented 900-second wait.
-  expect(Number(codex_mcp.match(/^tool_timeout_sec = (\d+)$/m)?.[1])).toBeGreaterThan(900)
+  const directory = await temporary()
+  const client = new Client({ name: "integration-config-test", version: "1" })
+  try {
+    await client.connect(
+      new StdioClientTransport({
+        command: process.execPath,
+        args: ["bin/cohall.js", "mcp"],
+        env: {
+          COHALL_MCP_SELF_TEST: "1",
+          COHALL_CONFIG: join(directory, "config.json"),
+          COHALL_CLIENT_TOKEN: "test",
+        },
+      }),
+    )
+    const { tools } = await client.listTools()
+    const timeout = Number(codex_mcp.match(/^tool_timeout_sec = (\d+)$/m)?.[1])
+    for (const name of ["delegate", "wait_task"]) {
+      const field = tools.find((tool) => tool.name === name)?.inputSchema.properties
+        ?.timeout_seconds
+      const seconds = z.object({ default: z.number().positive() }).parse(field).default
+      expect(seconds).toBe(900)
+      expect(timeout).toBeGreaterThan(seconds)
+    }
+  } finally {
+    await client.close()
+  }
 })
 
-it("warns in doctor when a worker cannot run tasks", async () => {
-  const directory = await temporary()
-  vi.stubEnv("COHALL_CLIENT_TOKEN", undefined)
-  vi.stubEnv("COHALL_RELAY_URL", undefined)
-  vi.stubEnv("PATH", directory)
-  const workspace = join(directory, "removed-workspace")
-  await writeStoredConfiguration(
-    StoredConfiguration.make({
-      version: 1,
-      relayUrl: "https://relay.example",
-      deviceId: DeviceId.make(taskId),
-      deviceName: "workstation",
-      workspaces: [workspace],
-      deviceToken: "revoked-device-secret",
-    }),
-  )
-  vi.stubGlobal(
-    "fetch",
-    vi.fn<typeof globalThis.fetch>(async (input) => {
-      const url = String(input)
-      if (url.endsWith("/api/health")) return Response.json({ ok: true, version: "0.12.17" })
-      if (url.endsWith("/api/device/credential"))
-        return Response.json({ error: "Unauthorized" }, { status: 401 })
-      return new Response(null, { status: 404 })
-    }),
-  )
-  const output = vi.spyOn(console, "log").mockImplementation(() => undefined)
-  await runCli("doctor", [])
-  const report = String(output.mock.calls[0]?.[0])
-  expect(JSON.parse(report)).toMatchObject({
-    warnings: expect.arrayContaining([
-      "Device credential was rejected by the relay; pair this device again with a new pairing token",
-      "No provider executable is installed or on PATH",
-      `Workspace root ${workspace} does not exist`,
-    ]),
-  })
-  expect(report).not.toContain("Device status cannot be checked")
-})
+it.each(
+  [200, 401, 403].flatMap((status) => [false, true].map((installed) => ({ status, installed }))),
+)(
+  "reports HTTP $status device health and a missing workspace with provider availability $installed",
+  async ({ status, installed }) => {
+    const directory = await temporary()
+    vi.stubEnv("COHALL_CLIENT_TOKEN", undefined)
+    vi.stubEnv("COHALL_RELAY_URL", undefined)
+    vi.stubEnv("COHALL_DEVICE_PROVIDERS", "auto")
+    vi.stubEnv("COHALL_GROK_GATEWAY", undefined)
+    vi.spyOn(Providers, "findExecutable").mockImplementation((command) =>
+      installed && command === "codex" ? join(directory, "codex") : undefined,
+    )
+    const workspace = join(directory, "removed-workspace")
+    await writeStoredConfiguration(
+      StoredConfiguration.make({
+        version: 1,
+        relayUrl: "https://relay.example",
+        deviceId: DeviceId.make(taskId),
+        deviceName: "workstation",
+        workspaces: [workspace],
+        deviceToken: "revoked-device-secret",
+      }),
+    )
+    vi.stubGlobal(
+      "fetch",
+      vi.fn<typeof globalThis.fetch>(async (input) => {
+        const url = String(input)
+        if (url.endsWith("/api/health")) return Response.json({ ok: true, version: "0.12.17" })
+        if (url.endsWith("/api/device/credential"))
+          return Response.json(status === 200 ? { ok: true } : { error: "Unauthorized" }, {
+            status,
+          })
+        return new Response(null, { status: 404 })
+      }),
+    )
+    const output = vi.spyOn(console, "log").mockImplementation(() => undefined)
+    await runCli("doctor", [])
+    const report = String(output.mock.calls[0]?.[0])
+    expect(JSON.parse(report)).toMatchObject({
+      warnings: expect.arrayContaining([
+        ...(status === 200
+          ? ["Device status cannot be checked without a client credential"]
+          : [
+              "Device credential was rejected by the relay; pair this device again with a new pairing token",
+            ]),
+        `Workspace root ${workspace} does not exist`,
+      ]),
+    })
+    expect(report.includes("No provider executable is installed or on PATH")).toBe(!installed)
+    expect(report.includes("Device status cannot be checked")).toBe(status === 200)
+    expect(report.includes("Device credential was rejected")).toBe(status !== 200)
+  },
+)
 
 it("prints one compact JSON snapshot when a device watch is redirected", async () => {
   await temporary()
@@ -329,6 +396,36 @@ it("requires a device join workspace before reading its token", async () => {
   expect(open).not.toHaveBeenCalledWith(path, "r")
 })
 
+it("rejects invalid numeric waits before submitting either task command", async () => {
+  await temporary()
+  const calls = vi.fn<typeof fetch>()
+  vi.stubGlobal("fetch", calls)
+  await FastCheck.assert(
+    FastCheck.asyncProperty(
+      FastCheck.constantFrom("send", "delegate"),
+      FastCheck.boolean(),
+      FastCheck.oneof(
+        FastCheck.integer({ max: 4 }),
+        FastCheck.integer({ min: 86_401 }),
+        FastCheck.integer({ min: 5, max: 86_399 }).map((n) => n + 0.5),
+      ),
+      async (command, wait, seconds) => {
+        await expect(
+          runCli(command, [
+            "--target",
+            taskId,
+            `--timeout=${seconds}`,
+            ...(wait ? [] : ["--no-wait"]),
+            "hello",
+          ]),
+        ).rejects.toThrow("--timeout must be an integer")
+        expect(calls).not.toHaveBeenCalled()
+      },
+    ),
+    { seed: 70, numRuns: 40 },
+  )
+})
+
 it("requires a value before the positional argument separator", async () => {
   await expect(runCli("delegate", ["--prompt", "--", "literal"])).rejects.toThrow(
     "--prompt requires a value",
@@ -336,26 +433,40 @@ it("requires a value before the positional argument separator", async () => {
 })
 
 it.each(["send", "delegate"])(
-  "rejects multiple task workspaces for %s before submitting",
+  "submits %s with zero or one workspace and rejects every duplicate before submission",
   async (command) => {
     await temporary()
-    const fetch = vi
-      .fn<typeof globalThis.fetch>()
-      .mockRejectedValue(new Error("Input reached relay"))
+    const fetch = vi.fn<typeof globalThis.fetch>(async () =>
+      Response.json({ error: "Submitted" }, { status: 400 }),
+    )
     vi.stubGlobal("fetch", fetch)
-    await expect(
-      runCli(command, [
-        "--target",
-        taskId,
-        "--workspace",
-        "repo-a",
-        "--workspace",
-        "repo-b",
-        "--no-wait",
-        "Review the repository",
-      ]),
-    ).rejects.toThrow("--workspace may only be specified once")
-    expect(fetch).not.toHaveBeenCalled()
+    await FastCheck.assert(
+      FastCheck.asyncProperty(
+        FastCheck.array(
+          FastCheck.tuple(FastCheck.boolean(), FastCheck.constantFrom("repo-a", "repo-b")),
+          { maxLength: 5 },
+        ),
+        async (workspaces) => {
+          fetch.mockClear()
+          const flags = workspaces.flatMap(([joined, path]) =>
+            joined ? [`--workspace=${path}`] : ["--workspace", path],
+          )
+          const submission = runCli(command, [
+            "--target",
+            taskId,
+            "--no-wait",
+            ...flags,
+            "Review the repository",
+          ])
+          const valid = workspaces.length <= 1
+          await expect(submission).rejects.toThrow(
+            valid ? "Submitted" : "--workspace may only be specified once",
+          )
+          expect(fetch).toHaveBeenCalledTimes(valid ? 1 : 0)
+        },
+      ),
+      { seed: 314, numRuns: 30 },
+    )
   },
 )
 
@@ -578,36 +689,31 @@ it("accepts option values that begin with a dash but not a missing value", async
   )
 })
 
-it("sends a positional prompt that begins with a dash", async () => {
+it("sends command-like text literally across positional, short and long prompt forms", async () => {
   await temporary()
-  const fetch = vi.fn<typeof globalThis.fetch>(async (url) =>
-    String(url).endsWith("/api/devices/page")
-      ? Response.json({
-          devices: [
-            {
-              id: taskId,
-              name: "worker",
-              hostname: "worker",
-              platform: "linux",
-              architecture: "x64",
-              status: "online",
-              providers: ["codex"],
-              capabilities: [],
-              workspaces: [],
-              version: "test",
-              lastSeenAt: "2026-10-08T00:00:00Z",
-            },
-          ],
-        })
-      : Promise.reject(new Error("Task submitted")),
+  const fetch = vi.fn<typeof globalThis.fetch>(async () =>
+    Response.json({ error: "Task submitted" }, { status: 400 }),
   )
   vi.stubGlobal("fetch", fetch)
-  await expect(runCli("delegate", ["- check the failing test", "--no-wait"])).rejects.toThrow(
-    "Task submitted",
+  await FastCheck.assert(
+    FastCheck.asyncProperty(
+      FastCheck.constantFrom("delegate", "send"),
+      FastCheck.constantFrom("- ", "-- ", "- [ ] ", "- 日本語=", "- help\n"),
+      FastCheck.string(),
+      async (command, prefix, text) => {
+        const prompt = prefix + text
+        for (const args of [[prompt], ["--", prompt], ["-p", prompt], [`--prompt=${prompt}`]]) {
+          fetch.mockClear()
+          await expect(runCli(command, ["--target", taskId, "--no-wait", ...args])).rejects.toThrow(
+            "Task submitted",
+          )
+          expect(fetch).toHaveBeenCalledOnce()
+          expect(JSON.parse(String(fetch.mock.lastCall?.[1]?.body))).toMatchObject({ prompt })
+        }
+      },
+    ),
+    { seed: 253334, numRuns: 35 },
   )
-  expect(JSON.parse(String(fetch.mock.lastCall?.[1]?.body))).toMatchObject({
-    prompt: "- check the failing test",
-  })
   await expect(runCli("delegate", ["--promtp", "text"])).rejects.toThrow("Unknown option: --promtp")
 })
 
