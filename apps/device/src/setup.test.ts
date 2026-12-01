@@ -3,9 +3,10 @@ import { createServer, type Server } from "node:http"
 import { mkdir, mkdtemp, readFile, realpath, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { PassThrough } from "node:stream"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { StoredConfiguration, makeStoredConfiguration, writeStoredConfiguration } from "./config.ts"
-import { guidedSetupInput, joinRelay, type Prompter } from "./setup.ts"
+import { guidedSetupInput, joinRelay, terminalPrompter, type Prompter } from "./setup.ts"
 
 const directories: Array<string> = []
 const servers: Array<Server> = []
@@ -35,6 +36,21 @@ const prompter = (
   secret: () => Promise.resolve(secret),
   close: () => undefined,
 })
+
+it.each(["answer", "secret"] as const)(
+  "settles a terminal %s prompt when input closes",
+  async (kind) => {
+    const input = new PassThrough()
+    const terminal = terminalPrompter(input)
+    try {
+      const pending = terminal[kind]("Setup question", "")
+      input.end()
+      await expect(pending).rejects.toThrow("Terminal input ended before setup was complete")
+    } finally {
+      terminal.close()
+    }
+  },
+)
 
 describe("guided setup", () => {
   it.each([false, true])(
