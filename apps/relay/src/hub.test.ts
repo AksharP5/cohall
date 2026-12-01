@@ -15,6 +15,17 @@ const socket = (): ConnectionSocket =>
     },
   }) as unknown as ConnectionSocket
 
+it.each([WebSocket.CLOSING, WebSocket.CLOSED])(
+  "does not retain authentication results for a disconnected socket (state %i)",
+  (state) => {
+    const hub = new Hub()
+    const connection = socket()
+    Object.defineProperty(connection, "readyState", { value: state })
+    expect(hub.attach(connection, {})).toBe(false)
+    expect(hub.pendingConnections()).toBe(0)
+  },
+)
+
 it("permits only one socket per device session", () => {
   const hub = new Hub()
   const sessionId = AuthSessionId.make("11111111-1111-4111-8111-111111111111")
