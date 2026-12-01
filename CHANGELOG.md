@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.12.20](https://github.com/AksharP5/cohall/compare/v0.12.19...v0.12.20) (2026-12-01)
+
+
+### Bug Fixes
+
+* **cli:** check the credentials and workspaces Cohall actually uses ([#382](https://github.com/AksharP5/cohall/issues/382)) ([ad53dc6](https://github.com/AksharP5/cohall/commit/ad53dc67e046adf42c4cb6141277e35c15baec71))
+* **client:** report redirects at the configured relay address ([#380](https://github.com/AksharP5/cohall/issues/380)) ([5bf5245](https://github.com/AksharP5/cohall/commit/5bf5245b05efac549e161fa7333acba9663a33e8))
+* **cli:** report when interactive setup runs out of input ([#383](https://github.com/AksharP5/cohall/issues/383)) ([8b22f07](https://github.com/AksharP5/cohall/commit/8b22f074076ba085752fa3d6e94967e0a9f05da5))
+* **providers:** revalidate workspaces before OpenCode session lookup ([#379](https://github.com/AksharP5/cohall/issues/379)) ([9bbbe89](https://github.com/AksharP5/cohall/commit/9bbbe89c66a002ae9aa7673239c0d33daa8a3b76))
+* **relay:** discard authentication for closed sockets ([#378](https://github.com/AksharP5/cohall/issues/378)) ([8278681](https://github.com/AksharP5/cohall/commit/82786814d870a7a6f45850103ec2269f3ccb9fe6))
+* **relay:** keep one owner token across concurrent starts ([#377](https://github.com/AksharP5/cohall/issues/377)) ([a60a515](https://github.com/AksharP5/cohall/commit/a60a5153a509f0d9d593aacef56229d4a170611e))
+* **tasks:** dispatch the original task after a submission retry ([#381](https://github.com/AksharP5/cohall/issues/381)) ([9227e37](https://github.com/AksharP5/cohall/commit/9227e376dcaaa549ddd18f8334a6033f80e36eed))
+
 ## [0.12.19](https://github.com/AksharP5/cohall/compare/v0.12.18...v0.12.19) (2026-11-30)
 
 
