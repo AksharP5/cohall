@@ -1,6 +1,7 @@
 import { assertOwnerToken, maxAuthTokenBytes } from "@cohall/protocol"
 import { Effect, Schema } from "effect"
-import { access, chmod, mkdir, readFile, writeFile } from "node:fs/promises"
+import { randomUUID } from "node:crypto"
+import { chmod, link, mkdir, open, readFile, unlink } from "node:fs/promises"
 import { homedir, platform } from "node:os"
 import { isAbsolute, join, resolve } from "node:path"
 
@@ -35,19 +36,30 @@ const generatedToken = (): string =>
   ).join("")
 
 const tokenFrom = async (path: string): Promise<string> => {
-  if (
-    await access(path)
-      .then(() => true)
-      .catch(() => false)
-  ) {
+  try {
     return (await readFile(path, "utf8")).trim()
+  } catch (cause) {
+    if (!(cause instanceof Error && "code" in cause && cause.code === "ENOENT")) throw cause
   }
   const token = generatedToken()
-  await writeFile(path, `${token}\n`, { mode: 0o600 })
-  if (platform() !== "win32") {
-    await chmod(path, 0o600)
+  const temporaryPath = `${path}.${randomUUID()}.tmp`
+  const temporaryFile = await open(temporaryPath, "wx", 0o600)
+  try {
+    try {
+      await temporaryFile.writeFile(`${token}\n`)
+      if (platform() !== "win32") await temporaryFile.chmod(0o600)
+    } finally {
+      await temporaryFile.close()
+    }
+    // Publish the complete file without replacing a token created by another startup.
+    await link(temporaryPath, path)
+    return token
+  } catch (cause) {
+    if (!(cause instanceof Error && "code" in cause && cause.code === "EEXIST")) throw cause
+    return (await readFile(path, "utf8")).trim()
+  } finally {
+    await unlink(temporaryPath)
   }
-  return token
 }
 
 const booleanEnvironment = (name: string): boolean => {
