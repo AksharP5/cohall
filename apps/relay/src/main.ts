@@ -1016,7 +1016,10 @@ export const runRelay = async (): Promise<void> => {
       if (url.pathname === "/api/tasks" && request.method === "POST") {
         const requestedInput = yield* body(request, decodeCreateTaskInput)
         const existing = yield* store.findDelegation(requestedInput, principal)
-        if (existing !== undefined) return json(existing)
+        if (existing !== undefined) {
+          if (existing.status !== "queued") return json(existing)
+          return json(yield* Effect.tryPromise(() => dispatch(existing)))
+        }
         const { input, targetDeviceId: target } = yield* resolveDelegation(
           requestedInput,
           sourceDeviceId,

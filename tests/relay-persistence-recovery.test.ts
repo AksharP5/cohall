@@ -1,7 +1,14 @@
 import { testDevice } from "../apps/relay/src/test-fixtures.ts"
 import { availablePort, startRelay, stop } from "./relay-fixture.ts"
 import { RelayClient } from "../packages/client/src/index.ts"
-import { Device, SocketEvent, makeDeviceId, now, version } from "../packages/protocol/src/index.ts"
+import {
+  Device,
+  SocketEvent,
+  TaskRequestId,
+  makeDeviceId,
+  now,
+  version,
+} from "../packages/protocol/src/index.ts"
 import { Database } from "../apps/relay/src/database.ts"
 import { Effect, Schema } from "effect"
 import { spawn } from "node:child_process"
@@ -204,6 +211,27 @@ it("reconnects to replay terminal replies after temporary persistence failures",
         }),
       )
     })
+
+    database.exec(`CREATE TRIGGER fail_api_assignment BEFORE UPDATE ON tasks
+      WHEN NEW.status = 'assigned' BEGIN
+        SELECT RAISE(FAIL, 'injected task assignment failure');
+      END`)
+    const input = {
+      requestId: TaskRequestId.make(crypto.randomUUID()),
+      targetDeviceId: device.id,
+      prompt: "Recover the submitted task on retry",
+    }
+    await expect(Effect.runPromise(client.createTask(input))).rejects.toMatchObject({
+      status: 500,
+    })
+    database.exec("DROP TRIGGER fail_api_assignment")
+    const saved = database
+      .query<{ task_id: string }>("SELECT task_id FROM task_requests WHERE request_id = ?")
+      .get(input.requestId)
+    expect(saved).not.toBeNull()
+    const retried = await Effect.runPromise(client.createTask(input))
+    expect(retried).toMatchObject({ id: saved?.task_id, status: "assigned" })
+    await vi.waitFor(() => expect(events).toContainEqual({ _tag: "TaskAssigned", task: retried }))
   } finally {
     for (const socket of sockets) socket.terminate()
     await stop(relay)
