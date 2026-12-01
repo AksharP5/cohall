@@ -25,6 +25,7 @@ export class Hub {
   readonly #ownerSockets = new Set<ConnectionSocket>()
 
   attach(socket: ConnectionSocket, principal: Principal): boolean {
+    if (socket.readyState !== WebSocket.OPEN) return false
     if (principal.sessionId === undefined) {
       if (this.#ownerSockets.size >= 16) {
         return false
