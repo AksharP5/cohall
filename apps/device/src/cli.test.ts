@@ -18,6 +18,7 @@ import { runCli } from "./cli.ts"
 import {
   StoredConfiguration,
   loadClientConfiguration,
+  loadDeviceConfiguration,
   readStoredConfiguration,
   writeStoredConfiguration,
 } from "./config.ts"
@@ -259,6 +260,65 @@ it.each(
     expect(report.includes("Device credential was rejected")).toBe(status !== 200)
   },
 )
+
+it("checks the workspace roots the worker will actually use", async () => {
+  const directory = await temporary()
+  const stored = await storeWorkerConfiguration(directory)
+  const [removedWorkspace] = stored.workspaces
+  if (removedWorkspace === undefined) throw new Error("Missing test workspace")
+  vi.stubEnv("COHALL_DEVICE_TOKEN", "test-device-token")
+  vi.stubEnv("COHALL_DEVICE_WORKSPACES", removedWorkspace)
+  vi.stubEnv("COHALL_DEVICE_WORKSPACES_JSON", JSON.stringify([directory]))
+  vi.stubEnv("COHALL_CLIENT_TOKEN", undefined)
+  vi.stubEnv("COHALL_DATA_DIR", directory)
+  vi.stubEnv("COHALL_TOKEN", undefined)
+  vi.stubGlobal("fetch", vi.fn<typeof globalThis.fetch>().mockResolvedValue(Response.error()))
+  const output = vi.spyOn(console, "log").mockImplementation(() => undefined)
+  const worker = await Effect.runPromise(loadDeviceConfiguration)
+
+  await runCli("doctor", [])
+  const report = JSON.parse(String(output.mock.lastCall?.[0]))
+  expect(report.workspaces).toEqual(worker.workspaces)
+  expect(report.warnings).not.toContain(`Workspace root ${removedWorkspace} does not exist`)
+
+  vi.stubEnv("COHALL_DEVICE_WORKSPACES_JSON", JSON.stringify(stored.workspaces))
+  await runCli("doctor", [])
+  expect(JSON.parse(String(output.mock.lastCall?.[0])).warnings).toEqual(
+    expect.arrayContaining([expect.stringContaining(removedWorkspace)]),
+  )
+})
+
+it("uses the local relay owner's credential for client diagnostics", async () => {
+  const directory = await temporary()
+  const ownerToken = "x".repeat(32)
+  vi.stubEnv("COHALL_CLIENT_TOKEN", undefined)
+  vi.stubEnv("COHALL_DATA_DIR", directory)
+  vi.stubEnv("COHALL_TOKEN", undefined)
+  await writeFile(join(directory, "owner-token"), `${ownerToken}\n`, { mode: 0o600 })
+  const diagnostics = await import("./mcp-diagnostics.ts")
+  const checkMcp = vi.spyOn(diagnostics, "checkMcp").mockResolvedValue({
+    status: "ok",
+    tool_count: 1,
+  })
+  const fetch = vi.fn<typeof globalThis.fetch>(async (input, options) => {
+    if (String(input).endsWith("/api/health")) return Response.json({ ok: true })
+    return new Headers(options?.headers).get("authorization") === `Bearer ${ownerToken}`
+      ? Response.json({ devices: [] })
+      : new Response(null, { status: 401 })
+  })
+  vi.stubGlobal("fetch", fetch)
+  const output = vi.spyOn(console, "log").mockImplementation(() => undefined)
+
+  await runCli("doctor", [])
+  const report = String(output.mock.lastCall?.[0])
+  expect(JSON.parse(report)).toMatchObject({
+    client_credential: true,
+    client_authentication: { status: "ok" },
+    mcp: { status: "ok" },
+  })
+  expect(report).not.toContain(ownerToken)
+  expect(checkMcp).toHaveBeenCalledWith(expect.any(String), "http://127.0.0.1:1", ownerToken)
+})
 
 it("prints one compact JSON snapshot when a device watch is redirected", async () => {
   await temporary()
