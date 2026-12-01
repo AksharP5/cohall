@@ -74,6 +74,30 @@ it("explains why the relay could not be reached", async () => {
   )
 })
 
+it("reports a redirect as a relay configuration error", async () => {
+  const requests: Array<string | undefined> = []
+  const server = createServer((request, response) => {
+    requests.push(request.url)
+    if (request.url === "/api/auth/pair") {
+      response.writeHead(307, { location: "/relay/api/auth/pair" }).end()
+      return
+    }
+    response.end(JSON.stringify({ credentials: [] }))
+  })
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve))
+  try {
+    const { port } = server.address() as AddressInfo
+    const pairing = exchangePairing(`http://127.0.0.1:${port}`, { token: "test" })
+    await expect(Effect.runPromise(pairing)).rejects.toMatchObject({
+      status: 307,
+      message: "Relay returned HTTP 307. Use the final relay address in your Cohall configuration.",
+    })
+    expect(requests).toEqual(["/api/auth/pair"])
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()))
+  }
+})
+
 it("assembles large device pages and restores name ordering", async () => {
   const description =
     "A research assistant for planning, documentation, review, and implementation. "
