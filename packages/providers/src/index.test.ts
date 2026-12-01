@@ -441,6 +441,24 @@ it("resumes an OpenCode session only in the directory that created it", async ()
   await expect(turn("here")).rejects.toThrow("OpenCode returned an invalid session list")
 })
 
+it("validates the workspace before launching OpenCode's session lookup", async () => {
+  const directory = await providerFixture(
+    "opencode",
+    `require("node:fs").writeFileSync("opencode-started", ""); console.log("[]")`,
+  )
+  await expect(
+    runIn("opencode", directory, {
+      sessionId: "here",
+      beforeSpawn: async () => {
+        throw new Error("Workspace changed before provider startup")
+      },
+    }),
+  ).rejects.toThrow("Workspace changed before provider startup")
+  await expect(readFile(join(directory, "opencode-started"))).rejects.toMatchObject({
+    code: "ENOENT",
+  })
+})
+
 const runWithEvents = async (provider: CliProvider, events: ReadonlyArray<unknown>) => {
   const directory = await providerFixture(
     provider,
