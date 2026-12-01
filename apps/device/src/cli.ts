@@ -751,8 +751,14 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
     )
     const storedCredentials = credentialsForRelay(configuration, relayUrl)
     const response = await fetch(`${relayUrl}/api/health`, {
+      redirect: "manual",
       signal: AbortSignal.timeout(10_000),
     }).catch(() => undefined)
+    const relayRedirected =
+      response !== undefined &&
+      response.status >= 300 &&
+      response.status < 400 &&
+      response.headers.has("location")
     const providerInput = process.env.COHALL_DEVICE_PROVIDERS
     const selectedProviders =
       providerInput === undefined
@@ -848,7 +854,13 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
         : undefined
     const versionWarning = deviceVersionWarning(version, currentDevice?.version)
     const warnings = [
-      ...(response?.ok === true ? [] : ["Relay is unreachable"]),
+      ...(relayRedirected
+        ? [
+            "Relay redirected the health check. Use the final relay address in your Cohall configuration.",
+          ]
+        : response?.ok === true
+          ? []
+          : ["Relay is unreachable"]),
       ...(versionWarning === undefined ? [] : [versionWarning]),
       ...(mcp.status === "error" ? [`MCP check failed: ${mcp.error}`] : []),
       ...mcpHost.warnings,

@@ -180,8 +180,17 @@ const fetchBody = <A>(
     try: async (signal) => {
       const response = await fetch(url, {
         ...init,
+        redirect: "manual",
         signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]),
       })
+      if (response.status >= 300 && response.status < 400 && response.headers.has("location")) {
+        await response.body?.cancel().catch(() => undefined)
+        throw new RelayRequestError({
+          operation,
+          status: response.status,
+          message: `Relay returned HTTP ${response.status}. Use the final relay address in your Cohall configuration.`,
+        })
+      }
       if (!response.ok) {
         throw new RelayRequestError({
           operation,
