@@ -1,5 +1,5 @@
 import { Effect } from "effect"
-import { mkdtemp, rm } from "node:fs/promises"
+import { mkdtemp, readFile, readdir, rm } from "node:fs/promises"
 import { homedir, platform, tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, describe, expect, it, vi } from "vitest"
@@ -50,13 +50,14 @@ describe.skipIf(platform() === "win32" || platform() === "darwin")("XDG relay da
   })
 })
 
-const configure = async (): Promise<void> => {
+const configure = async (): Promise<string> => {
   const directory = await mkdtemp(join(tmpdir(), "cohall-relay-config-"))
   directories.push(directory)
   process.env.COHALL_DATA_DIR = directory
   process.env.COHALL_RELAY_HOST = "127.0.0.1"
   process.env.COHALL_RELAY_PORT = "8787"
   delete process.env.COHALL_RELAY_ALLOW_REMOTE
+  return directory
 }
 
 it("rejects weak configured owner credentials", async () => {
@@ -65,6 +66,17 @@ it("rejects weak configured owner credentials", async () => {
   await expect(Effect.runPromise(loadEnvironmentConfiguration)).rejects.toThrow(
     "must be at least 32 characters",
   )
+})
+
+it("shares the persisted owner token across concurrent first starts", async () => {
+  const directory = await configure()
+  delete process.env.COHALL_TOKEN
+  const configurations = await Promise.all(
+    Array.from({ length: 16 }, () => Effect.runPromise(loadEnvironmentConfiguration)),
+  )
+  const token = (await readFile(join(directory, "owner-token"), "utf8")).trim()
+  expect(configurations.every((configuration) => configuration.token === token)).toBe(true)
+  expect(await readdir(directory)).toEqual(["owner-token"])
 })
 
 it.each([

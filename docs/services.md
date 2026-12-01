@@ -104,6 +104,10 @@ COHALL_TOKEN=replace-with-the-output-of-openssl-rand-hex-32
 COHALL_DATA_DIR=/var/lib/cohall
 ```
 
+Automatic owner token creation requires hard-link support in the relay data
+directory. On other filesystems, set `COHALL_TOKEN` explicitly before starting
+the relay.
+
 Install `deploy/systemd/cohall-relay.service` and
 `deploy/systemd/cohall-relay.socket`. The packaged socket listens on loopback;
 change `ListenStream` to the relay's private Tailscale address when devices
