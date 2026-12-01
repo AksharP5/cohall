@@ -93,6 +93,8 @@ describe("MCP doctor check", () => {
           COHALL_RELAY_URL: `http://127.0.0.1:${address.port}`,
           COHALL_DEVICE_TOKEN: deviceCredential ? "device-test-token" : undefined,
           COHALL_DEVICE_ID: deviceCredential ? "11111111-1111-4111-8111-111111111111" : undefined,
+          COHALL_DEVICE_WORKSPACES: undefined,
+          COHALL_DEVICE_WORKSPACES_JSON: deviceCredential ? JSON.stringify([providers]) : undefined,
           COHALL_DEVICE_PROVIDERS: "auto",
           COHALL_GROK_GATEWAY: undefined,
         },

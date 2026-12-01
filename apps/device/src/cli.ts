@@ -27,8 +27,10 @@ import skill from "../../../skills/cohall/SKILL.md" with { type: "text" }
 import onboarding from "../../../docs/onboarding.md" with { type: "text" }
 import {
   StoredConfiguration,
+  clientCredentialForRelay,
   configurationPath,
   credentialsForRelay,
+  environmentWorkspaces,
   loadClientConfiguration,
   loadOwnerConfiguration,
   makeStoredConfiguration,
@@ -779,7 +781,7 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
       grokGateway === undefined
         ? undefined
         : await discoverGrokBots(grokGateway).catch(() => undefined)
-    const clientToken = process.env.COHALL_CLIENT_TOKEN ?? storedCredentials.clientToken
+    const clientToken = await clientCredentialForRelay(configuration, relayUrl)
     const mcpHost = await readMcpHostDiagnostics()
     const mcp =
       clientToken === undefined
@@ -810,7 +812,14 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
               cause instanceof RelayRequestError && (cause.status === 401 || cause.status === 403),
           )
         : false
-    const workspaces = configuration?.workspaces ?? []
+    const workspaceConfiguration = await environmentWorkspaces(configuration).then(
+      (workspaces) => ({ workspaces, warning: undefined }),
+      (cause: unknown) => ({
+        workspaces: [],
+        warning: cause instanceof Error ? cause.message : String(cause),
+      }),
+    )
+    const { workspaces } = workspaceConfiguration
     const missingWorkspaces = (
       await Promise.all(
         workspaces.map(async (workspace) =>
@@ -903,16 +912,21 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
       Object.values(providerExecutables).every((path) => path === "not found")
         ? ["No provider executable is installed or on PATH"]
         : []),
-      ...missingWorkspaces.map((workspace) => `Workspace root ${workspace} does not exist`),
+      ...(workspaceConfiguration.warning === undefined
+        ? [
+            ...(hasDeviceCredential && workspaces.length === 0
+              ? ["No device workspace roots are configured"]
+              : []),
+            ...missingWorkspaces.map((workspace) => `Workspace root ${workspace} does not exist`),
+          ]
+        : [workspaceConfiguration.warning]),
     ]
     print({
       version,
       relay: response?.ok === true ? "reachable" : "unreachable",
       relay_url: relayUrl,
       config_path: configurationPath(),
-      client_credential:
-        process.env.COHALL_CLIENT_TOKEN !== undefined ||
-        storedCredentials.clientToken !== undefined,
+      client_credential: clientToken !== undefined,
       client_authentication:
         clientAuthentication.status === "ok" ? { status: "ok" } : clientAuthentication,
       mcp: { ...mcp, scope: "server self-test" },
