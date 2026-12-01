@@ -38,6 +38,7 @@ export interface RunOptions {
   readonly cwd: string
   /** Task file directory outside cwd that the provider must be able to read and write. */
   readonly filesDirectory?: string
+  /** Revalidate the workspace before each provider subprocess starts. */
   readonly beforeSpawn?: () => Promise<void>
   readonly sessionId?: string
   readonly model?: string
@@ -434,12 +435,17 @@ const runOnce = (options: RunOptions): Effect.Effect<RunResult, ProviderError> =
 // OpenCode resumes a session in the directory that created it, not the task's workspace: it
 // never exits when the two differ and fails when that directory is gone. Its list holds the
 // workspace project's 100 most recently updated sessions, so an older one also starts over.
-const openCodeSessionIn = (cwd: string, sessionId: string): Effect.Effect<boolean, ProviderError> =>
+const openCodeSessionIn = (
+  { cwd, beforeSpawn }: Pick<RunOptions, "cwd" | "beforeSpawn">,
+  sessionId: string,
+): Effect.Effect<boolean, ProviderError> =>
   Effect.tryPromise({
     try: async (signal) => {
       const executable = findExecutable(executables.opencode)
       // Let the turn itself report a missing CLI.
       if (executable === undefined) return true
+      await beforeSpawn?.()
+      signal.throwIfAborted()
       const [directory, { stdout }] = await Promise.all([
         realpath(cwd),
         execa(executable, ["session", "list", "--format", "json"], {
@@ -493,9 +499,7 @@ export const run = (options: RunOptions): Effect.Effect<RunResult, ProviderError
     }),
   )
   const resumable =
-    options.provider === "opencode"
-      ? openCodeSessionIn(options.cwd, sessionId)
-      : Effect.succeed(true)
+    options.provider === "opencode" ? openCodeSessionIn(options, sessionId) : Effect.succeed(true)
   return resumable.pipe(
     Effect.flatMap((resume) =>
       resume
