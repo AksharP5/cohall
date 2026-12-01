@@ -2,7 +2,7 @@ import { exchangePairing } from "@cohall/client"
 import { Device, type Provider as ProviderName } from "@cohall/protocol"
 import { Effect, Schema } from "effect"
 import { hostname } from "node:os"
-import { Writable } from "node:stream"
+import { Writable, type Readable } from "node:stream"
 import { createInterface } from "node:readline/promises"
 import {
   StoredConfiguration,
@@ -80,7 +80,7 @@ export interface Prompter {
   readonly close: () => void
 }
 
-export const terminalPrompter = (): Prompter => {
+export const terminalPrompter = (input: Readable = process.stdin): Prompter => {
   let muted = false
   const output = new Writable({
     write(chunk: Buffer | string, _encoding, callback) {
@@ -90,17 +90,31 @@ export const terminalPrompter = (): Prompter => {
       callback()
     },
   })
-  const terminal = createInterface({ input: process.stdin, output, terminal: true })
+  const terminal = createInterface({ input, output, terminal: true })
+  const controller = new AbortController()
+  const { signal } = controller
+  terminal.once("close", () =>
+    controller.abort(new Error("Terminal input ended before setup was complete")),
+  )
+  const question = async (prompt: string): Promise<string> => {
+    signal.throwIfAborted()
+    try {
+      return (await terminal.question(prompt, { signal })).trim()
+    } catch (cause) {
+      signal.throwIfAborted()
+      throw cause
+    }
+  }
   return {
     answer: async (label, fallback) => {
-      const value = (await terminal.question(`${label} [${fallback}]: `)).trim()
+      const value = await question(`${label} [${fallback}]: `)
       return value || fallback
     },
     secret: async (label) => {
-      const pending = terminal.question(`${label}: `)
+      const pending = question(`${label}: `)
       muted = true
       try {
-        return (await pending).trim()
+        return await pending
       } finally {
         muted = false
         process.stderr.write("\n")
