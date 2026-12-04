@@ -2102,14 +2102,18 @@ describe("pnpm service upgrades", () => {
       await writeFile(metadataPath, JSON.stringify({ name: "@akshar5/cohall", version: "1.2.3" }))
       await npmGlobalCommand(entrypoint, "linux")
       const restarts: Array<string> = []
+      const probeEnvironments: Array<Readonly<Record<string, string>> | undefined> = []
       const runner: CommandRunner = {
-        run: async (command, args) => {
+        run: async (command, args, _timeoutMs, environment) => {
           if (command === "npm" && args[0] === "install") {
             await writeFile(
               metadataPath,
               JSON.stringify({ name: "@akshar5/cohall", version: "1.2.4" }),
             )
             return success()
+          }
+          if (args.includes("is-active")) {
+            probeEnvironments.push(environment)
           }
           if (args.includes("--user")) {
             return { exitCode: 1, stdout: "", stderr: userBusError }
@@ -2144,6 +2148,10 @@ describe("pnpm service upgrades", () => {
         services_restarted: ["systemd-system:cohall-relay.service"],
       })
       expect(restarts).toEqual(["cohall-relay.service"])
+      expect(probeEnvironments.length).toBeGreaterThanOrEqual(5)
+      for (const environment of probeEnvironments) {
+        expect(environment).toEqual({ LC_ALL: "C", LANG: "C", LANGUAGE: "" })
+      }
     },
   )
 })

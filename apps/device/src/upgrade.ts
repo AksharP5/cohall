@@ -583,6 +583,8 @@ const scheduledTaskEntrypoint = (output: string): string | undefined => {
   return bootstrap?.[2]?.replaceAll("''", "'")
 }
 
+const systemdLocaleEnvironment = { LC_ALL: "C", LANG: "C", LANGUAGE: "" } as const
+
 export const serviceCandidates = (
   runtimePlatform: NodeJS.Platform,
   uid: number | undefined,
@@ -599,7 +601,11 @@ export const serviceCandidates = (
         label: unit,
         manager,
         device,
-        check: { command: "systemctl", arguments: [...user, "is-active", "--quiet", unit] },
+        check: {
+          command: "systemctl",
+          arguments: [...user, "is-active", "--quiet", unit],
+          environment: systemdLocaleEnvironment,
+        },
         entrypoint: {
           inspect: {
             command: "systemctl",
@@ -750,6 +756,7 @@ const isUserSystemdManagerInactive = async (
     service.check.command,
     ["is-active", `user@${uid}.service`],
     10_000,
+    service.check.environment ?? systemdLocaleEnvironment,
   )
   return (
     isInactiveSystemdOutput(manager) ||
@@ -822,7 +829,12 @@ const activeServices = async (
 ): Promise<ReadonlyArray<ManagedService>> => {
   const active: Array<ManagedService> = []
   for (const service of candidates) {
-    const result = await runner.run(service.check.command, service.check.arguments, 10_000)
+    const result = await runner.run(
+      service.check.command,
+      service.check.arguments,
+      10_000,
+      service.check.environment,
+    )
     if (
       await isServiceActive(service, result, {
         runner,

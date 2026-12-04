@@ -594,8 +594,10 @@ Invoke-Expression $Inspection
   })
 
   it("reports no running worker when the Linux user bus is absent and user@uid.service is inactive", async () => {
+    const environments: Array<Readonly<Record<string, string>> | undefined> = []
     const runner: CommandRunner = {
-      run: async (_command, arguments_) => {
+      run: async (_command, arguments_, _timeoutMs, environment) => {
+        environments.push(environment)
         if (arguments_.includes("user@501.service")) {
           return { exitCode: 3, stdout: "inactive\n", stderr: "" }
         }
@@ -610,6 +612,10 @@ Invoke-Expression $Inspection
       running: false,
       restarted: false,
     })
+    expect(environments).toEqual([
+      { LC_ALL: "C", LANG: "C", LANGUAGE: "" },
+      { LC_ALL: "C", LANG: "C", LANGUAGE: "" },
+    ])
   })
 
   it.skipIf(process.platform === "win32")(
