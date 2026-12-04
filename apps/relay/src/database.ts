@@ -58,7 +58,8 @@ export class Database {
         this.#database.exec("COMMIT")
         return result
       } catch (cause) {
-        this.#database.exec("ROLLBACK")
+        // SQLite rolls back by itself after errors such as a full disk.
+        if (this.#database.isTransaction) this.#database.exec("ROLLBACK")
         throw cause
       }
     }
