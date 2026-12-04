@@ -262,15 +262,13 @@ export const restartDeviceService = async (
   options: {
     readonly platform?: NodeJS.Platform
     readonly uid?: number
-    readonly home?: string
     readonly runner?: CommandRunner
   } = {},
 ): Promise<DeviceServiceRestart> => {
   const platform = options.platform ?? process.platform
   const runner = options.runner ?? defaultRunner
-  const service = serviceCandidates(platform, options.uid ?? process.getuid?.()).find(
-    (candidate) => candidate.device,
-  )
+  const uid = options.uid ?? process.getuid?.()
+  const service = serviceCandidates(platform, uid).find((candidate) => candidate.device)
   if (service === undefined) return { running: false, restarted: false }
 
   const check = await runner
@@ -282,7 +280,10 @@ export const restartDeviceService = async (
     })
   if (
     check === undefined ||
-    !isServiceActive(service, check, options.home === undefined ? {} : { home: options.home })
+    !(await isServiceActive(service, check, {
+      runner,
+      ...(uid === undefined ? {} : { uid }),
+    }))
   ) {
     return { running: false, restarted: false }
   }

@@ -1,10 +1,10 @@
 import { compareVersions, parseVersion } from "@cohall/protocol"
 import { Schema } from "effect"
 import { execa } from "execa"
-import { constants, lstatSync } from "node:fs"
+import { constants } from "node:fs"
 import { access, readFile, readdir, realpath, rm, stat } from "node:fs/promises"
 import { delimiter, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path"
-import { homedir, platform as operatingSystem } from "node:os"
+import { platform as operatingSystem } from "node:os"
 import { configurationPath, writePrivateConfigurationFile } from "./config.ts"
 
 const packageName = "@akshar5/cohall"
@@ -75,7 +75,6 @@ export interface UpgradeOptions {
   readonly restart: boolean
   readonly dryRun: boolean
   readonly entrypoint?: string
-  readonly home?: string
   readonly platform?: NodeJS.Platform
   readonly uid?: number
   readonly statePath?: string
@@ -729,122 +728,59 @@ const checked = async (
 }
 
 const MISSING_USER_BUS =
-  /failed to connect to (?:user scope )?bus(?: via local transport)?:\s*(?:\$DBUS_SESSION_BUS_ADDRESS and \$XDG_RUNTIME_DIR not defined|no medium found|no such file or directory|no such device or address|connection refused|host is down)\b|system has not been booted with systemd/i
+  /failed to connect to (?:user scope )?bus(?: via local transport)?:\s*(?:\$DBUS_SESSION_BUS_ADDRESS and \$XDG_RUNTIME_DIR not defined|no medium found|no such file or directory|no such device or address|connection refused|host is down)\b/i
 
 const NO_SYSTEMD_INIT = /system has not been booted with systemd/i
 
-const xdgSearchDirectories = (
-  raw: string | undefined,
-  fallback: ReadonlyArray<string>,
-): ReadonlyArray<string> => {
-  if (raw === undefined || raw === "") return fallback
-  const entries = raw.split(":").filter((entry) => isAbsolute(entry))
-  return entries.length > 0 ? entries : fallback
-}
-
-const hasUnitEntry = (path: string): boolean => {
-  try {
-    lstatSync(path)
-    return true
-  } catch (cause) {
-    const code =
-      cause !== null && typeof cause === "object" && "code" in cause ? cause.code : undefined
-    // Treat only confirmed absence as missing; unreadable directories must not assume the unit is absent.
-    return code !== "ENOENT" && code !== "ENOTDIR"
+const isInactiveSystemdOutput = (result: CommandResult): boolean => {
+  if ((result.exitCode !== 3 && result.exitCode !== 4) || result.stderr.trim() !== "") {
+    return false
   }
+  const state = result.stdout.trim()
+  return state === "" || state === "inactive" || state === "unknown"
 }
 
-const systemdUnitPathOverrides = (): ReadonlyArray<string> => {
-  const raw = process.env.SYSTEMD_UNIT_PATH
-  if (raw === undefined || raw === "") return []
-  return raw.split(":").filter((entry) => entry.length > 0)
-}
-
-const systemdUnitInstalled = (
-  manager: "systemd-user" | "systemd-system",
-  unit: string,
-  home: string,
-): boolean => {
-  const overrides = systemdUnitPathOverrides()
-  if (manager === "systemd-system") {
-    return [
-      ...overrides,
-      "/etc/systemd/system.control",
-      "/run/systemd/system.control",
-      "/run/systemd/transient",
-      "/run/systemd/generator.early",
-      "/etc/systemd/system",
-      "/etc/systemd/system.attached",
-      "/run/systemd/system",
-      "/run/systemd/system.attached",
-      "/run/systemd/generator",
-      "/usr/local/lib/systemd/system",
-      "/usr/lib/systemd/system",
-      "/lib/systemd/system",
-      "/run/systemd/generator.late",
-    ].some((directory) => hasUnitEntry(join(directory, unit)))
-  }
-  const xdgConfig = process.env.XDG_CONFIG_HOME
-  const configBase =
-    xdgConfig !== undefined && isAbsolute(xdgConfig) ? xdgConfig : join(home, ".config")
-  const xdgData = process.env.XDG_DATA_HOME
-  const dataBase =
-    xdgData !== undefined && isAbsolute(xdgData) ? xdgData : join(home, ".local", "share")
-  const xdgRuntime = process.env.XDG_RUNTIME_DIR
-  const runtimeDirs =
-    xdgRuntime !== undefined && isAbsolute(xdgRuntime)
-      ? [
-          join(xdgRuntime, "systemd", "user.control"),
-          join(xdgRuntime, "systemd", "transient"),
-          join(xdgRuntime, "systemd", "generator.early"),
-          join(xdgRuntime, "systemd", "user"),
-          join(xdgRuntime, "systemd", "generator"),
-          join(xdgRuntime, "systemd", "generator.late"),
-        ]
-      : []
-  const configDirs = xdgSearchDirectories(process.env.XDG_CONFIG_DIRS, ["/etc/xdg"]).map((dir) =>
-    join(dir, "systemd", "user"),
+const isUserSystemdManagerInactive = async (
+  runner: CommandRunner,
+  service: ManagedService,
+  uid: number | undefined,
+): Promise<boolean> => {
+  if (uid === undefined) return false
+  const manager = await runner.run(
+    service.check.command,
+    ["is-active", `user@${uid}.service`],
+    10_000,
   )
-  const dataDirs = xdgSearchDirectories(process.env.XDG_DATA_DIRS, [
-    "/usr/local/share",
-    "/usr/share",
-  ]).map((dir) => join(dir, "systemd", "user"))
-  return [
-    ...overrides,
-    join(configBase, "systemd", "user.control"),
-    join(configBase, "systemd", "user"),
-    ...configDirs,
-    "/etc/systemd/user.control",
-    "/etc/systemd/user",
-    ...runtimeDirs,
-    "/run/systemd/user.control",
-    "/run/systemd/user",
-    join(dataBase, "systemd", "user"),
-    ...dataDirs,
-    "/usr/local/share/systemd/user",
-    "/usr/share/systemd/user",
-    "/usr/local/lib/systemd/user",
-    "/usr/lib/systemd/user",
-    "/lib/systemd/user",
-  ].some((directory) => hasUnitEntry(join(directory, unit)))
+  return (
+    isInactiveSystemdOutput(manager) ||
+    (manager.exitCode === 1 && NO_SYSTEMD_INIT.test(manager.stderr.trim()))
+  )
 }
 
-const isConfirmedInactive = (
+const isConfirmedInactive = async (
   service: ManagedService,
   result: CommandResult,
-  options: { readonly home: string; readonly mustInspect?: boolean },
-): boolean => {
+  options: {
+    readonly runner?: CommandRunner
+    readonly uid?: number
+    readonly mustInspect?: boolean
+  },
+): Promise<boolean> => {
   const stderr = result.stderr.trim()
   if (service.manager === "systemd-user" || service.manager === "systemd-system") {
     if ((result.exitCode === 3 || result.exitCode === 4) && stderr === "") return true
-    const unavailableBus = service.manager === "systemd-user" ? MISSING_USER_BUS : NO_SYSTEMD_INIT
-    // A root or headless system-relay host often has no user systemd bus; skip only when no unit is installed.
-    return (
-      result.exitCode === 1 &&
-      unavailableBus.test(stderr) &&
-      options.mustInspect !== true &&
-      !systemdUnitInstalled(service.manager, service.label, options.home)
-    )
+    if (result.exitCode === 1 && options.mustInspect !== true) {
+      if (NO_SYSTEMD_INIT.test(stderr)) return true
+      // On root or headless hosts, a missing user bus is safe to skip only when user@<uid>.service is itself inactive.
+      if (
+        service.manager === "systemd-user" &&
+        MISSING_USER_BUS.test(stderr) &&
+        options.runner !== undefined
+      ) {
+        return isUserSystemdManagerInactive(options.runner, service, options.uid)
+      }
+    }
+    return false
   }
   if (service.manager === "launchd") {
     return (
@@ -856,23 +792,22 @@ const isConfirmedInactive = (
   return result.exitCode === 3 && stderr === ""
 }
 
-export const isServiceActive = (
+export const isServiceActive = async (
   service: ManagedService,
   result: CommandResult,
-  options: { readonly home?: string; readonly mustInspect?: boolean } = {},
-): boolean => {
+  options: {
+    readonly runner?: CommandRunner
+    readonly uid?: number
+    readonly mustInspect?: boolean
+  } = {},
+): Promise<boolean> => {
   if (result.exitCode === 0) {
     return (
       service.activeOutput === undefined ||
       service.activeOutput.test(`${result.stdout}\n${result.stderr}`)
     )
   }
-  if (
-    isConfirmedInactive(service, result, {
-      home: options.home ?? homedir(),
-      ...(options.mustInspect === undefined ? {} : { mustInspect: options.mustInspect }),
-    })
-  ) {
+  if (await isConfirmedInactive(service, result, options)) {
     return false
   }
   throw new Error(
@@ -883,14 +818,15 @@ export const isServiceActive = (
 const activeServices = async (
   runner: CommandRunner,
   candidates: ReadonlyArray<ManagedService>,
-  options: { readonly home: string; readonly mustInspectIds?: ReadonlySet<string> },
+  options: { readonly uid?: number; readonly mustInspectIds?: ReadonlySet<string> } = {},
 ): Promise<ReadonlyArray<ManagedService>> => {
   const active: Array<ManagedService> = []
   for (const service of candidates) {
     const result = await runner.run(service.check.command, service.check.arguments, 10_000)
     if (
-      isServiceActive(service, result, {
-        home: options.home,
+      await isServiceActive(service, result, {
+        runner,
+        ...(options.uid === undefined ? {} : { uid: options.uid }),
         mustInspect: options.mustInspectIds?.has(service.id) === true,
       })
     ) {
@@ -1014,7 +950,6 @@ export const upgrade = async (options: UpgradeOptions): Promise<UpgradeResult> =
   const resolveExecutable = options.resolveExecutable ?? trustedExecutable
   const runtimePlatform = options.platform ?? process.platform
   const uid = options.uid ?? process.getuid?.()
-  const home = options.home ?? homedir()
   const candidates = await trustedServices(
     serviceCandidates(runtimePlatform, uid),
     resolveExecutable,
@@ -1039,7 +974,10 @@ export const upgrade = async (options: UpgradeOptions): Promise<UpgradeResult> =
   const pending = resumable
     ? candidates.filter((service) => previous.pendingServices.includes(service.id))
     : []
-  const active = await activeServices(runner, pending, { home, mustInspectIds })
+  const active = await activeServices(runner, pending, {
+    ...(uid === undefined ? {} : { uid }),
+    mustInspectIds,
+  })
   // A latest upgrade resumes only an unfinished restart; otherwise it must check for a newer release.
   if (resumable && (target === previous.version || active.length > 0)) {
     await assertServiceInstallations(runner, active, installation)
@@ -1106,7 +1044,10 @@ export const upgrade = async (options: UpgradeOptions): Promise<UpgradeResult> =
     }
   }
 
-  const services = await activeServices(runner, candidates, { home, mustInspectIds })
+  const services = await activeServices(runner, candidates, {
+    ...(uid === undefined ? {} : { uid }),
+    mustInspectIds,
+  })
   await assertServiceInstallations(runner, services, installation)
   const pendingServices = [
     ...new Set([...(previous?.pendingServices ?? []), ...services.map((service) => service.id)]),

@@ -556,58 +556,60 @@ Invoke-Expression $Inspection
     })
 
     it(`surfaces a ${platform} service-manager probe failure instead of assuming the worker is stopped`, async () => {
-      vi.stubEnv("XDG_CONFIG_HOME", undefined)
-      vi.stubEnv("XDG_DATA_HOME", undefined)
-      vi.stubEnv("XDG_CONFIG_DIRS", undefined)
-      vi.stubEnv("XDG_DATA_DIRS", undefined)
-      vi.stubEnv("XDG_RUNTIME_DIR", undefined)
-      vi.stubEnv("SYSTEMD_UNIT_PATH", undefined)
-      const home = await mkdtemp(join(tmpdir(), "cohall-service-probe-"))
-      try {
-        if (platform === "linux") {
-          const unitDirectory = join(home, ".config", "systemd", "user")
-          await mkdir(unitDirectory, { recursive: true })
-          await writeFile(join(unitDirectory, "cohall-device.service"), "[Unit]\n")
-        }
-        const failure = {
-          linux: { exitCode: 1, stdout: "", stderr: "Failed to connect to bus: No medium found" },
-          darwin: { exitCode: 1, stdout: "", stderr: "Could not find domain for" },
-          win32: { exitCode: 1, stdout: "", stderr: "Access is denied." },
-        }[platform]
-        const runner: CommandRunner = {
-          run: async () => failure,
-        }
-        await expect(restartDeviceService({ platform, uid: 501, home, runner })).rejects.toThrow(
-          "Could not inspect",
-        )
-      } finally {
-        await rm(home, { recursive: true, force: true })
+      const failure = {
+        linux: { exitCode: 1, stdout: "", stderr: "Failed to connect to bus: No medium found" },
+        darwin: { exitCode: 1, stdout: "", stderr: "Could not find domain for" },
+        win32: { exitCode: 1, stdout: "", stderr: "Access is denied." },
+      }[platform]
+      const runner: CommandRunner = {
+        run: async (_command, arguments_) => {
+          if (platform === "linux" && arguments_.includes("user@501.service")) {
+            return { exitCode: 0, stdout: "active\n", stderr: "" }
+          }
+          return failure
+        },
       }
+      await expect(restartDeviceService({ platform, uid: 501, runner })).rejects.toThrow(
+        "Could not inspect",
+      )
     })
   }
 
-  it("surfaces a Linux user-bus permission failure even when no user unit is installed", async () => {
-    vi.stubEnv("XDG_CONFIG_HOME", undefined)
-    vi.stubEnv("XDG_DATA_HOME", undefined)
-    vi.stubEnv("XDG_CONFIG_DIRS", undefined)
-    vi.stubEnv("XDG_DATA_DIRS", undefined)
-    vi.stubEnv("XDG_RUNTIME_DIR", undefined)
-    vi.stubEnv("SYSTEMD_UNIT_PATH", undefined)
-    const home = await mkdtemp(join(tmpdir(), "cohall-service-perm-"))
-    try {
-      const runner: CommandRunner = {
-        run: async () => ({
+  it("surfaces a Linux user-bus permission failure even when user@uid.service is inactive", async () => {
+    const runner: CommandRunner = {
+      run: async (_command, arguments_) => {
+        if (arguments_.includes("user@501.service")) {
+          return { exitCode: 3, stdout: "inactive\n", stderr: "" }
+        }
+        return {
           exitCode: 1,
           stdout: "",
           stderr: "Failed to connect to bus: Permission denied",
-        }),
-      }
-      await expect(
-        restartDeviceService({ platform: "linux", uid: 501, home, runner }),
-      ).rejects.toThrow("Could not inspect")
-    } finally {
-      await rm(home, { recursive: true, force: true })
+        }
+      },
     }
+    await expect(restartDeviceService({ platform: "linux", uid: 501, runner })).rejects.toThrow(
+      "Could not inspect",
+    )
+  })
+
+  it("reports no running worker when the Linux user bus is absent and user@uid.service is inactive", async () => {
+    const runner: CommandRunner = {
+      run: async (_command, arguments_) => {
+        if (arguments_.includes("user@501.service")) {
+          return { exitCode: 3, stdout: "inactive\n", stderr: "" }
+        }
+        return {
+          exitCode: 1,
+          stdout: "",
+          stderr: "Failed to connect to bus: No medium found",
+        }
+      },
+    }
+    await expect(restartDeviceService({ platform: "linux", uid: 501, runner })).resolves.toEqual({
+      running: false,
+      restarted: false,
+    })
   })
 
   it.skipIf(process.platform === "win32")(

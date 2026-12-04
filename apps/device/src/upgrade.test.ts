@@ -1987,48 +1987,20 @@ describe("pnpm service upgrades", () => {
   )
 
   it.each([
-    "home",
-    "xdg-config-dirs",
-    "xdg-data-dirs",
-    "systemd-unit-path",
-    "alias-symlink",
-  ] as const)(
-    "stops an upgrade before installation when an installed user service (%s) cannot be inspected",
-    async (location) => {
-      vi.stubEnv("XDG_CONFIG_HOME", undefined)
-      vi.stubEnv("XDG_DATA_HOME", undefined)
-      vi.stubEnv("XDG_CONFIG_DIRS", undefined)
-      vi.stubEnv("XDG_DATA_DIRS", undefined)
-      vi.stubEnv("XDG_RUNTIME_DIR", undefined)
-      vi.stubEnv("SYSTEMD_UNIT_PATH", undefined)
+    { state: "active", exitCode: 0, stdout: "active\n", stderr: "" },
+    { state: "activating", exitCode: 3, stdout: "activating\n", stderr: "" },
+    { state: "deactivating", exitCode: 3, stdout: "deactivating\n", stderr: "" },
+    { state: "failed", exitCode: 3, stdout: "failed\n", stderr: "" },
+    {
+      state: "error",
+      exitCode: 1,
+      stdout: "",
+      stderr: "Failed to connect to bus: Permission denied",
+    },
+  ])(
+    "stops an upgrade before installation when the user bus is unavailable while user@uid.service is $state",
+    async ({ exitCode, stdout, stderr }) => {
       const root = await temporaryDirectory()
-      const home = join(root, "home")
-      await mkdir(home, { recursive: true })
-      if (location === "systemd-unit-path") {
-        const unitDirectory = join(root, "custom-units")
-        await mkdir(unitDirectory, { recursive: true })
-        await writeFile(join(unitDirectory, "cohall-device.service"), "[Unit]\n")
-        vi.stubEnv("SYSTEMD_UNIT_PATH", unitDirectory)
-      } else if (location === "alias-symlink") {
-        const unitDirectory = join(home, ".config", "systemd", "user")
-        await mkdir(unitDirectory, { recursive: true })
-        // Systemd resolves alias targets across load directories even if the literal symlink path does not exist.
-        await symlink(
-          join(root, "other-load-dir", "cohall-worker.service"),
-          join(unitDirectory, "cohall-device.service"),
-        )
-      } else {
-        const unitBase =
-          location === "home"
-            ? join(home, ".config")
-            : location === "xdg-config-dirs"
-              ? join(root, "xdg-config")
-              : join(root, "xdg-data")
-        if (location === "xdg-config-dirs") vi.stubEnv("XDG_CONFIG_DIRS", unitBase)
-        if (location === "xdg-data-dirs") vi.stubEnv("XDG_DATA_DIRS", unitBase)
-        await mkdir(join(unitBase, "systemd", "user"), { recursive: true })
-        await writeFile(join(unitBase, "systemd", "user", "cohall-device.service"), "[Unit]\n")
-      }
       const entrypoint = join(root, "lib", "node_modules", "@akshar5", "cohall", "bin", "cohall.js")
       await mkdir(dirname(entrypoint), { recursive: true })
       await writeFile(entrypoint, "#!/usr/bin/env node\n")
@@ -2041,6 +2013,9 @@ describe("pnpm service upgrades", () => {
       const runner: CommandRunner = {
         run: async (command, args) => {
           invocations.push([command, ...args].join(" "))
+          if (args.includes("is-active") && args.includes("user@1000.service")) {
+            return { exitCode, stdout, stderr }
+          }
           if (args.includes("is-active") && args.includes("cohall-device.service")) {
             return {
               exitCode: 1,
@@ -2049,7 +2024,7 @@ describe("pnpm service upgrades", () => {
             }
           }
           if (args.includes("is-active")) {
-            return { exitCode: 3, stdout: "", stderr: "" }
+            return { exitCode: 3, stdout: "inactive\n", stderr: "" }
           }
           return success()
         },
@@ -2061,8 +2036,8 @@ describe("pnpm service upgrades", () => {
           restart: true,
           dryRun: false,
           entrypoint,
-          home,
           platform: "linux",
+          uid: 1000,
           statePath: join(root, "receipt.json"),
           runner,
           resolveExecutable,
@@ -2076,17 +2051,9 @@ describe("pnpm service upgrades", () => {
     "Failed to connect to bus: Permission denied",
     "Failed to connect to user scope bus via local transport: Permission denied",
   ])(
-    "stops an upgrade when the user bus probe fails with a permission error even without a user unit (%s)",
+    "stops an upgrade when the user bus probe fails with a permission error even when user@uid.service is inactive (%s)",
     async (stderr) => {
-      vi.stubEnv("XDG_CONFIG_HOME", undefined)
-      vi.stubEnv("XDG_DATA_HOME", undefined)
-      vi.stubEnv("XDG_CONFIG_DIRS", undefined)
-      vi.stubEnv("XDG_DATA_DIRS", undefined)
-      vi.stubEnv("XDG_RUNTIME_DIR", undefined)
-      vi.stubEnv("SYSTEMD_UNIT_PATH", undefined)
       const root = await temporaryDirectory()
-      const home = join(root, "empty-home")
-      await mkdir(home, { recursive: true })
       const entrypoint = join(root, "lib", "node_modules", "@akshar5", "cohall", "bin", "cohall.js")
       await mkdir(dirname(entrypoint), { recursive: true })
       await writeFile(entrypoint, "#!/usr/bin/env node\n")
@@ -2100,7 +2067,7 @@ describe("pnpm service upgrades", () => {
         run: async (command, args) => {
           invocations.push([command, ...args].join(" "))
           if (args.includes("--user")) return { exitCode: 1, stdout: "", stderr }
-          return { exitCode: 3, stdout: "", stderr: "" }
+          return { exitCode: 3, stdout: "inactive\n", stderr: "" }
         },
       }
       await expect(
@@ -2110,8 +2077,8 @@ describe("pnpm service upgrades", () => {
           restart: true,
           dryRun: false,
           entrypoint,
-          home,
           platform: "linux",
+          uid: 0,
           statePath: join(root, "receipt.json"),
           runner,
           resolveExecutable,
@@ -2125,17 +2092,9 @@ describe("pnpm service upgrades", () => {
     "Failed to connect to bus: No medium found",
     "Failed to connect to user scope bus via local transport: $DBUS_SESSION_BUS_ADDRESS and $XDG_RUNTIME_DIR not defined (consider using --machine=<user>@.host --user to connect to bus of other user)",
   ])(
-    "upgrades and restarts the Linux system relay when no user systemd bus or user unit exists (%s)",
+    "upgrades and restarts the Linux system relay when no user systemd bus exists and user@uid.service is inactive (%s)",
     async (userBusError) => {
-      vi.stubEnv("XDG_CONFIG_HOME", undefined)
-      vi.stubEnv("XDG_DATA_HOME", undefined)
-      vi.stubEnv("XDG_CONFIG_DIRS", undefined)
-      vi.stubEnv("XDG_DATA_DIRS", undefined)
-      vi.stubEnv("XDG_RUNTIME_DIR", undefined)
-      vi.stubEnv("SYSTEMD_UNIT_PATH", undefined)
       const root = await temporaryDirectory()
-      const home = join(root, "empty-home")
-      await mkdir(home, { recursive: true })
       const entrypoint = join(root, "lib", "node_modules", "@akshar5", "cohall", "bin", "cohall.js")
       const metadataPath = join(dirname(dirname(entrypoint)), "package.json")
       await mkdir(dirname(entrypoint), { recursive: true })
@@ -2155,6 +2114,9 @@ describe("pnpm service upgrades", () => {
           if (args.includes("--user")) {
             return { exitCode: 1, stdout: "", stderr: userBusError }
           }
+          if (args.includes("is-active") && args.includes("user@0.service")) {
+            return { exitCode: 3, stdout: "inactive\n", stderr: "" }
+          }
           if (args.includes("is-active")) return success()
           if (args.includes("show")) return success(`{ path=${entrypoint} ; }`)
           if (args.includes("restart")) {
@@ -2171,8 +2133,8 @@ describe("pnpm service upgrades", () => {
           restart: true,
           dryRun: false,
           entrypoint,
-          home,
           platform: "linux",
+          uid: 0,
           statePath: join(root, "receipt.json"),
           runner,
           resolveExecutable,
