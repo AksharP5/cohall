@@ -28,6 +28,7 @@ import {
   type DeviceId as DeviceIdType,
   type DeviceOperation,
   type Task,
+  type TaskId as TaskIdType,
 } from "@cohall/protocol"
 import { Effect, ManagedRuntime, Schema, Schedule } from "effect"
 import { createHash, timingSafeEqual } from "node:crypto"
@@ -39,7 +40,65 @@ import { posix, win32 } from "node:path"
 import { WebSocketServer, type RawData } from "ws"
 import { loadEnvironmentConfiguration, type RelayConfiguration } from "./config.ts"
 import { Hub, type ConnectionSocket } from "./hub.ts"
-import { RelayStore } from "./store.ts"
+import { RelayStore, type PendingTask } from "./store.ts"
+
+export type PendingTaskLoad<T> =
+  | { readonly _tag: "Task"; readonly task: T }
+  | { readonly _tag: "Missing" | "Unavailable" }
+
+export const dispatchPendingQueue = async <T>(options: {
+  readonly tasks: ReadonlyArray<PendingTask>
+  readonly hasDevice: () => boolean
+  readonly sendCancellation: (task: PendingTask) => void
+  readonly loadTask: (taskId: TaskIdType) => Promise<PendingTaskLoad<T>>
+  readonly dispatchTask: (task: T) => Promise<{ readonly task: T; readonly slotOccupied: boolean }>
+}): Promise<{
+  readonly hadUnavailable: boolean
+  readonly claimError?: unknown
+  readonly dispatched: ReadonlyMap<TaskIdType, T>
+}> => {
+  // A worker slot runs one task at a time, so skip the rest of its queue without loading prompts.
+  const occupiedSlots = new Set<string>()
+  const dispatched = new Map<TaskIdType, T>()
+  let hadUnavailable = false
+  let claimError: unknown
+  for (const task of options.tasks) {
+    if (task.status === "cancelling") {
+      options.sendCancellation(task)
+      occupiedSlots.add(taskSlot(task))
+      continue
+    }
+    const slot = taskSlot(task)
+    if (occupiedSlots.has(slot)) continue
+    if (!options.hasDevice()) break
+    let loaded = await options.loadTask(task.id)
+    if (loaded._tag === "Unavailable") loaded = await options.loadTask(task.id)
+    if (loaded._tag === "Missing") continue
+    if (loaded._tag !== "Task") {
+      // Keep the slot blocked in this pass so later queued work cannot jump ahead of the head.
+      hadUnavailable = true
+      occupiedSlots.add(slot)
+      continue
+    }
+    let outcome: { readonly task: T; readonly slotOccupied: boolean }
+    try {
+      outcome = await options.dispatchTask(loaded.task)
+    } catch (cause: unknown) {
+      // Treat a failed claim like an unavailable head so the slot retries without jumping ahead.
+      hadUnavailable = true
+      claimError ??= cause
+      occupiedSlots.add(slot)
+      continue
+    }
+    dispatched.set(task.id, outcome.task)
+    if (outcome.slotOccupied) occupiedSlots.add(slot)
+  }
+  return {
+    hadUnavailable,
+    ...(claimError === undefined ? {} : { claimError }),
+    dispatched,
+  }
+}
 
 type RelayListenOptions = ListenOptions | { readonly fd: number }
 
@@ -512,10 +571,11 @@ export const runRelay = async (): Promise<void> => {
   const ownerToken = (token: string): boolean =>
     timingSafeEqual(tokenDigest(token), tokenDigest(configuration.token))
 
+  // A storage failure says nothing about the credential, so callers report it as temporary.
   const authenticate = async (
     token: string,
     role: "client" | "device",
-  ): Promise<Principal | undefined> => {
+  ): Promise<Principal | "unavailable" | undefined> => {
     if (ownerToken(token)) {
       return "owner"
     }
@@ -524,13 +584,14 @@ export const runRelay = async (): Promise<void> => {
         const store = yield* RelayStore.Service
         return yield* store.authenticateSession(token, role)
       }),
-    ).catch(() => undefined)
+    ).catch(() => "unavailable" as const)
   }
+  const unavailable = () => json({ error: "Relay storage is unavailable; retry shortly" }, 503)
 
   const principalFor = async (
     request: Request,
     allowDevice = false,
-  ): Promise<Principal | undefined> => {
+  ): Promise<Principal | "unavailable" | undefined> => {
     const authorization = request.headers.get("authorization")
     if (authorization?.startsWith("Bearer ") !== true) {
       return undefined
@@ -542,7 +603,7 @@ export const runRelay = async (): Promise<void> => {
     )
   }
 
-  const sendCancellation = (task: Task): void => {
+  const sendCancellation = (task: Pick<Task, "id" | "targetDeviceId" | "runId">): void => {
     hub.sendToDevice(
       task.targetDeviceId,
       SocketEvent.make({
@@ -553,7 +614,9 @@ export const runRelay = async (): Promise<void> => {
     )
   }
 
-  const dispatch = async (task: Task): Promise<Task> => {
+  const dispatchTask = async (
+    task: Task,
+  ): Promise<{ readonly task: Task; readonly slotOccupied: boolean }> => {
     const store = await run(RelayStore.Service)
     if (!canDispatchTaskToDevice(task, undefined)) {
       const devices = await Effect.runPromise(store.listDevices())
@@ -561,47 +624,124 @@ export const runRelay = async (): Promise<void> => {
         task,
         devices.find((device) => device.id === task.targetDeviceId),
       )
-      if (missing === "task-deadlines" || missing === "task-clarification") return task
+      if (missing === "task-deadlines" || missing === "task-clarification") {
+        return { task, slotOccupied: false }
+      }
       if (missing === "task-attachments") {
-        return Effect.runPromise(
-          store.failTask(
-            task.id,
-            task.targetDeviceId,
-            "Target worker no longer supports task file attachments. Upgrade the worker and retry.",
-            task.runId,
+        return {
+          task: await Effect.runPromise(
+            store.failTask(
+              task.id,
+              task.targetDeviceId,
+              "Target worker no longer supports task file attachments. Upgrade the worker and retry.",
+              task.runId,
+            ),
           ),
-        )
+          slotOccupied: false,
+        }
       }
     }
-    if (!hub.hasDevice(task.targetDeviceId)) return task
-    const { work: assigned, claimed } = Effect.runSync(store.assignTask(task.id))
+    const channel = hub.openChannel(task.targetDeviceId)
+    if (channel === undefined) return { task, slotOccupied: false }
+    // Claim, materialize, size-check, and mark dispatched in one transaction so failures cannot strand work.
+    const {
+      work: assigned,
+      claimed,
+      previousDispatchedAt,
+    } = Effect.runSync(
+      store.assignTask(task.id, {
+        markDispatched: true,
+        maxPayloadBytes: maxSocketPayloadBytes,
+      }),
+    )
     if (!claimed || assigned.status !== "assigned") {
       if (assigned.status === "cancelling") sendCancellation(assigned)
-      return assigned
+      return {
+        task: assigned,
+        slotOccupied:
+          assigned.status === "queued" ||
+          assigned.status === "assigned" ||
+          assigned.status === "running" ||
+          assigned.status === "cancelling",
+      }
     }
-    const assignment = SocketEvent.make({ _tag: "TaskAssigned", task: assigned })
-    if (Buffer.byteLength(JSON.stringify(assignment)) > maxSocketPayloadBytes) {
-      return Effect.runPromise(
-        store.failTask(
-          assigned.id,
-          assigned.targetDeviceId,
-          "Task prompt, context, and clarification history exceed the 1 MiB transfer limit. Retry with a shorter prompt or context.",
-          assigned.runId,
+    const sendOutcome = channel.send(SocketEvent.make({ _tag: "TaskAssigned", task: assigned }))
+    if (sendOutcome === "sent") {
+      return { task: assigned, slotOccupied: true }
+    }
+    return {
+      task: Effect.runSync(
+        store.rollbackAssignment(
+          task.id,
+          sendOutcome === "not_sent"
+            ? { restoreDispatchedAt: previousDispatchedAt ?? null }
+            : undefined,
         ),
-      )
+      ),
+      slotOccupied: false,
     }
-    if (
-      hub.sendToDevice(
-        assigned.targetDeviceId,
-        assignment,
-        assigned.provider === "grok-bot"
-          ? () => Effect.runSync(store.markTaskDispatched(assigned.id))
-          : undefined,
-      )
-    ) {
-      return assigned
+  }
+
+  const retryDispatchDevices = new Set<DeviceIdType>()
+
+  const loadPendingTask = (taskId: TaskIdType): Promise<PendingTaskLoad<Task>> =>
+    run(
+      Effect.gen(function* () {
+        const store = yield* RelayStore.Service
+        return yield* store.getTask(taskId).pipe(
+          Effect.map((task) => ({ _tag: "Task", task }) as const),
+          Effect.catchTag("RelayStore.PersistenceError", (cause) =>
+            Effect.succeed({
+              _tag: cause.missingRecord === "task" ? "Missing" : "Unavailable",
+            } as const),
+          ),
+        )
+      }),
+    )
+
+  const dispatchPendingTasks = async (
+    deviceId: DeviceIdType,
+    preloaded?: Task,
+  ): Promise<ReadonlyMap<TaskIdType, Task>> => {
+    if (!hub.hasDevice(deviceId)) {
+      retryDispatchDevices.delete(deviceId)
+      return new Map()
     }
-    return Effect.runSync(store.rollbackAssignment(task.id))
+    let tasks: ReadonlyArray<PendingTask>
+    try {
+      tasks = await run(
+        Effect.gen(function* () {
+          const store = yield* RelayStore.Service
+          return yield* store.pendingTasksFor(deviceId)
+        }),
+      )
+    } catch (cause: unknown) {
+      retryDispatchDevices.add(deviceId)
+      throw cause
+    }
+    const { hadUnavailable, claimError, dispatched } = await dispatchPendingQueue({
+      tasks,
+      hasDevice: () => hub.hasDevice(deviceId),
+      sendCancellation,
+      loadTask: (taskId) =>
+        preloaded !== undefined && preloaded.id === taskId
+          ? Promise.resolve({ _tag: "Task", task: preloaded } as const)
+          : loadPendingTask(taskId),
+      dispatchTask,
+    })
+    if (hadUnavailable) retryDispatchDevices.add(deviceId)
+    else retryDispatchDevices.delete(deviceId)
+    if (claimError !== undefined) throw claimError
+    return dispatched
+  }
+
+  const dispatch = async (task: Task): Promise<Task> => {
+    if (!hub.hasDevice(task.targetDeviceId)) return task
+    const dispatched = await dispatchPendingTasks(task.targetDeviceId, task)
+    const updated = dispatched.get(task.id)
+    if (updated !== undefined) return updated
+    const store = await run(RelayStore.Service)
+    return Effect.runPromise(store.getTask(task.id)).catch(() => task)
   }
 
   const dispatchOperation = async (operation: DeviceOperation): Promise<DeviceOperation> => {
@@ -630,22 +770,6 @@ export const runRelay = async (): Promise<void> => {
     )
     for (const operation of operations) {
       await dispatchOperation(operation)
-    }
-  }
-
-  const dispatchPendingTasks = async (deviceId: DeviceIdType): Promise<void> => {
-    const tasks = await run(
-      Effect.gen(function* () {
-        const store = yield* RelayStore.Service
-        return yield* store.pendingTasksFor(deviceId)
-      }),
-    )
-    for (const task of tasks) {
-      if (task.status === "cancelling") {
-        sendCancellation(task)
-      } else {
-        await dispatch(task)
-      }
     }
   }
 
@@ -686,6 +810,10 @@ export const runRelay = async (): Promise<void> => {
         return
       }
       const principal = await authenticate(event.token, "device")
+      if (principal === "unavailable") {
+        socket.close(1011, "Relay storage is unavailable")
+        return
+      }
       if (principal === undefined) {
         socket.close(4003, "Authentication failed")
         return
@@ -883,6 +1011,9 @@ export const runRelay = async (): Promise<void> => {
       settleOperation(event.operationId)
       await dispatchPending(deviceId)
     }
+    if (processed && event._tag === "DeviceHeartbeat" && retryDispatchDevices.has(deviceId)) {
+      await dispatchPendingTasks(deviceId)
+    }
   }
 
   const api = async (request: Request, url: URL): Promise<Response> => {
@@ -903,12 +1034,17 @@ export const runRelay = async (): Promise<void> => {
           const store = yield* RelayStore.Service
           const input = yield* body(request, decodeExchangePairingInput)
           return yield* store.exchangePairing(input.token)
-        }),
+        }).pipe(
+          Effect.map((value) => json(value, 201)),
+          Effect.catchTags({
+            "Relay.RequestError": (cause) =>
+              Effect.succeed(json({ error: cause.message }, cause.status)),
+            "RelayStore.InvalidPairingError": (cause) =>
+              Effect.succeed(json({ error: cause.message }, 401)),
+            "RelayStore.PersistenceError": () => Effect.succeed(unavailable()),
+          }),
+        ),
       )
-        .then((value) => json(value, 201))
-        .catch(() =>
-          json({ error: "Pairing credential is invalid, expired, or already used" }, 401),
-        )
     }
 
     if (url.pathname === "/api/device/credential" && request.method === "GET") {
@@ -917,7 +1053,9 @@ export const runRelay = async (): Promise<void> => {
         authorization?.startsWith("Bearer ") === true
           ? authorization.slice("Bearer ".length)
           : undefined
-      if (token === undefined || (await authenticate(token, "device")) === undefined) {
+      const principal = token === undefined ? undefined : await authenticate(token, "device")
+      if (principal === "unavailable") return unavailable()
+      if (principal === undefined) {
         return json({ error: "Unauthorized" }, 401)
       }
       return json({ ok: true })
@@ -931,6 +1069,7 @@ export const runRelay = async (): Promise<void> => {
     const inputRoute =
       request.method === "POST" && /^\/api\/tasks\/[^/]+\/input$/.test(url.pathname)
     const principal = await principalFor(request, attachmentRoute || progressRoute || inputRoute)
+    if (principal === "unavailable") return unavailable()
     if (principal === undefined) {
       return json({ error: "Unauthorized" }, 401)
     }
@@ -1276,6 +1415,7 @@ export const runRelay = async (): Promise<void> => {
       if (deviceId === undefined) {
         return
       }
+      retryDispatchDevices.delete(deviceId)
       void run(
         Effect.gen(function* () {
           const store = yield* RelayStore.Service
@@ -1345,6 +1485,12 @@ export const runRelay = async (): Promise<void> => {
     const store = yield* RelayStore.Service
     const overdue = yield* store.expireTasks()
     for (const task of overdue) if (task.status === "cancelling") sendCancellation(task)
+    // Snapshot the set so a device that still fails is retried once per tick, not re-visited immediately.
+    for (const deviceId of Array.from(retryDispatchDevices)) {
+      yield* Effect.tryPromise(() => dispatchPendingTasks(deviceId)).pipe(
+        Effect.catch(() => Effect.void),
+      )
+    }
   }).pipe(
     Effect.catch((cause) => Effect.logError(cause)),
     Effect.repeat({ schedule: Schedule.spaced("1 second") }),

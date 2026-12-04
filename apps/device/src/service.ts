@@ -3,6 +3,7 @@ import { homedir } from "node:os"
 import { dirname, isAbsolute, join } from "node:path"
 import { configurationPath, writePrivateFile } from "./config.ts"
 import {
+  isServiceActive,
   resolvePackageInstallation,
   pnpmServiceDirectories,
   serviceCandidates,
@@ -130,16 +131,23 @@ export const deviceServicePlan = (options: {
 }
 
 const defaultRunner: CommandRunner = {
-  run: async (command, arguments_, timeoutMs = 60_000) => {
+  run: async (command, arguments_, timeoutMs = 60_000, environment) => {
     const executable = await trustedExecutable(command)
     return new Promise((resolve) => {
       execFile(
         executable,
         [...arguments_],
-        { encoding: "utf8", maxBuffer: 1024 * 1024, timeout: timeoutMs, windowsHide: true },
+        {
+          encoding: "utf8",
+          maxBuffer: 1024 * 1024,
+          timeout: timeoutMs,
+          windowsHide: true,
+          ...(environment === undefined ? {} : { env: { ...process.env, ...environment } }),
+        },
         (error: ExecFileException | null, stdout, stderr) =>
           resolve({
-            exitCode: typeof error?.code === "number" ? error.code : error === null ? 0 : 1,
+            // Non-numeric codes come from timeouts, signals, or spawn failures, not a clean exit.
+            exitCode: typeof error?.code === "number" ? error.code : error === null ? 0 : -1,
             stdout,
             stderr,
             ...(error === null ? {} : { error: error.message }),
@@ -265,16 +273,23 @@ export const restartDeviceService = async (
 ): Promise<DeviceServiceRestart> => {
   const platform = options.platform ?? process.platform
   const runner = options.runner ?? defaultRunner
-  const service = serviceCandidates(platform, options.uid ?? process.getuid?.()).find(
-    (candidate) => candidate.device,
-  )
+  const uid = options.uid ?? process.getuid?.()
+  const service = serviceCandidates(platform, uid).find((candidate) => candidate.device)
   if (service === undefined) return { running: false, restarted: false }
 
-  const check = await runner.run(service.check.command, service.check.arguments, 10_000)
+  const check = await runner
+    .run(service.check.command, service.check.arguments, 10_000, service.check.environment)
+    .catch((cause: unknown) => {
+      // A host without the service manager, such as a container, has no service to restart.
+      if (cause instanceof Error && cause.message.startsWith("Could not find ")) return undefined
+      throw cause
+    })
   if (
-    check.exitCode !== 0 ||
-    (service.activeOutput !== undefined &&
-      !service.activeOutput.test(`${check.stdout}\n${check.stderr}`))
+    check === undefined ||
+    !(await isServiceActive(service, check, {
+      runner,
+      ...(uid === undefined ? {} : { uid }),
+    }))
   ) {
     return { running: false, restarted: false }
   }

@@ -17,6 +17,8 @@ interface Principal {
   readonly expiresAt?: Timestamp
 }
 
+export type SendOutcome = "sent" | "not_sent" | "uncertain"
+
 export class Hub {
   readonly #principals = new Map<ConnectionSocket, Principal>()
   readonly #devices = new Map<DeviceId, ConnectionSocket>()
@@ -134,6 +136,28 @@ export class Hub {
 
   hasDevice(deviceId: DeviceId): boolean {
     return this.#devices.get(deviceId)?.readyState === WebSocket.OPEN
+  }
+
+  openChannel(
+    deviceId: DeviceId,
+  ): { readonly send: (event: SocketEvent) => SendOutcome } | undefined {
+    const socket = this.#devices.get(deviceId)
+    if (socket?.readyState !== WebSocket.OPEN || !this.isAuthorized(socket)) {
+      return undefined
+    }
+    return {
+      send: (event: SocketEvent): SendOutcome => {
+        if (socket.readyState !== WebSocket.OPEN) {
+          return "not_sent"
+        }
+        try {
+          socket.send(JSON.stringify(event))
+          return "sent"
+        } catch {
+          return "uncertain"
+        }
+      },
+    }
   }
 
   sendToDevice(deviceId: DeviceId, event: SocketEvent, beforeSend?: () => void): boolean {

@@ -89,11 +89,11 @@ it("prunes history without scanning retained task and message bodies", async () 
       await Effect.runPromise(store.finishTask(task.id, device.id, "Done"))
       pruning = queries.mock.calls
         .map(([sql]) => sql)
-        .filter((sql) => /^DELETE FROM (messages WHERE task_id|tasks WHERE id) IN/.test(sql))
+        .filter((sql) => sql.startsWith("DELETE FROM tasks WHERE id IN"))
     } finally {
       queries.mockRestore()
     }
-    expect(pruning).toHaveLength(2)
+    expect(pruning).toHaveLength(1)
     for (const sql of pruning) {
       const plan = database
         .query<{ readonly detail: string }>(`EXPLAIN QUERY PLAN ${sql}`)
@@ -1060,6 +1060,35 @@ it("prunes the oldest terminal task history", async () => {
   })
 })
 
+it("removes a thread with its last pruned task and keeps threads with retained turns", async () => {
+  const database = await temporaryStore(2)
+  const store = await database.open()
+  const device = testDevice({ name: "thread-history-device" })
+  await Effect.runPromise(store.upsertDevice(device))
+  const finish = (input: Parameters<typeof store.createDelegation>[0]) =>
+    Effect.runPromise(
+      Effect.gen(function* () {
+        const task = yield* store.createDelegation(input, device.id, "owner")
+        yield* store.assignTask(task.id)
+        yield* store.acceptTask(task.id, device.id)
+        return yield* store.finishTask(task.id, device.id, `Answer to ${input.prompt}`)
+      }),
+    )
+  const continued = await finish({ prompt: "First turn" })
+  const abandoned = await finish({ prompt: "Single turn" })
+  await finish({ prompt: "Second turn", threadId: continued.threadId })
+  await finish({ prompt: "Unrelated" })
+
+  await expect(Effect.runPromise(store.threadContext(abandoned.threadId))).rejects.toMatchObject({
+    message: `Unknown thread ${abandoned.threadId}`,
+  })
+  const context = await Effect.runPromise(store.threadContext(continued.threadId))
+  expect(context.messages.map((message) => message.content)).toEqual([
+    "Second turn",
+    "Answer to Second turn",
+  ])
+})
+
 it("stores task files with completion, rejects invalid results atomically, and prunes files with tasks", async () => {
   const runtime = ManagedRuntime.make(RelayStore.layer(":memory:", 1))
   try {
@@ -1487,3 +1516,130 @@ it.each(["requeued", "assigned", "running"] as const)(
     }
   },
 )
+
+it("cancels a rolled-back assignment immediately unless dispatch evidence remains", () => {
+  const { store } = openTestRelay()
+  const run = Effect.runSync
+  const botId = BotId.make("research")
+  const device = testDevice({
+    providers: ["codex", "grok-bot"],
+    bots: [{ id: botId, name: "Research" }],
+  })
+  run(store.upsertDevice(device))
+
+  // A pre-send rollback restores the pre-claim dispatch marker for both CLI and Grok Bot tasks.
+  const unsentCli = run(store.createDelegation({ prompt: "Unsent CLI" }, device.id, "owner"))
+  const unsentClaim = run(store.assignTask(unsentCli.id, { markDispatched: true }))
+  expect(unsentClaim.work.runId).toBeDefined()
+  expect(unsentClaim.previousDispatchedAt).toBeNull()
+  expect(
+    run(
+      store.rollbackAssignment(unsentCli.id, {
+        restoreDispatchedAt: unsentClaim.previousDispatchedAt ?? null,
+      }),
+    ).status,
+  ).toBe("queued")
+  expect(run(store.requestCancellation(unsentCli.id)).status).toBe("cancelled")
+
+  const unsentBot = run(store.createDelegation({ prompt: "Unsent Bot", botId }, device.id, "owner"))
+  const botClaim = run(store.assignTask(unsentBot.id, { markDispatched: true }))
+  expect(
+    run(
+      store.rollbackAssignment(unsentBot.id, {
+        restoreDispatchedAt: botClaim.previousDispatchedAt ?? null,
+      }),
+    ).status,
+  ).toBe("queued")
+  expect(run(store.requestCancellation(unsentBot.id)).status).toBe("cancelled")
+
+  // An uncertain send preserves dispatch evidence so cancellation waits for worker confirmation.
+  const uncertain = run(store.createDelegation({ prompt: "Uncertain" }, device.id, "owner"))
+  const uncertainRun = run(store.assignTask(uncertain.id, { markDispatched: true })).work.runId
+  expect(uncertainRun).toBeDefined()
+  expect(run(store.rollbackAssignment(uncertain.id)).status).toBe("queued")
+  expect(run(store.requestCancellation(uncertain.id)).status).toBe("cancelling")
+  expect(run(store.acknowledgeCancellation(uncertain.id, device.id, uncertainRun)).status).toBe(
+    "cancelled",
+  )
+
+  // An oversized assignment fails atomically inside assignTask without stranding the slot.
+  const oversized = run(store.createDelegation({ prompt: "x".repeat(1_000) }, device.id, "owner"))
+  const failed = run(store.assignTask(oversized.id, { markDispatched: true, maxPayloadBytes: 256 }))
+  expect(failed.claimed).toBe(false)
+  expect(failed.work.status).toBe("failed")
+
+  // A pre-upgrade assigned CLI task with a runId and no dispatched_at still gets dispatch evidence on recovery.
+  const preUpgrade = run(store.createDelegation({ prompt: "Pre-upgrade" }, device.id, "owner"))
+  expect(run(store.assignTask(preUpgrade.id)).work.runId).toBeDefined()
+  run(store.recover())
+  expect(run(store.requestCancellation(preUpgrade.id)).status).toBe("cancelling")
+})
+
+it("rolls back assignTask if materializing the claimed row fails before commit", () => {
+  const { store } = openTestRelay()
+  const run = Effect.runSync
+  const device = testDevice()
+  run(store.upsertDevice(device))
+  const task = run(store.createDelegation({ prompt: "Work" }, device.id, "owner"))
+  const original = Database.prototype.query
+  let failedAttachmentRead = false
+  const spy = vi.spyOn(Database.prototype, "query").mockImplementation(function (
+    this: Database,
+    sql: string,
+  ) {
+    if (!failedAttachmentRead && sql.includes("FROM task_attachments")) {
+      failedAttachmentRead = true
+      // Let getTask's initial read succeed, fail only the read inside assignTask's transaction.
+      return original.call(this, sql)
+    }
+    if (failedAttachmentRead && sql.includes("FROM task_attachments")) {
+      throw new Error("storage unavailable")
+    }
+    return original.call(this, sql)
+  })
+  try {
+    expect(run(Effect.flip(store.assignTask(task.id, { markDispatched: true }))).message).toContain(
+      "storage unavailable",
+    )
+  } finally {
+    spy.mockRestore()
+  }
+  expect(run(store.getTask(task.id)).status).toBe("queued")
+  expect(run(store.requestCancellation(task.id)).status).toBe("cancelled")
+})
+
+it("lists pending tasks with scheduler fields only, without querying attachments or prompts", () => {
+  const { store } = openTestRelay()
+  const run = Effect.runSync
+  const device = testDevice()
+  run(store.upsertDevice(device))
+  for (let index = 0; index < 10; index++) {
+    run(
+      store.createDelegation(
+        { prompt: "p".repeat(131_072), context: "c".repeat(131_072) },
+        device.id,
+        "owner",
+      ),
+    )
+  }
+  const queries: Array<string> = []
+  const original = Database.prototype.query
+  const spy = vi.spyOn(Database.prototype, "query").mockImplementation(function (
+    this: Database,
+    sql: string,
+  ) {
+    queries.push(sql)
+    return original.call(this, sql)
+  })
+  try {
+    const pending = run(store.pendingTasksFor(device.id))
+    expect(pending).toHaveLength(10)
+    expect(queries).toHaveLength(1)
+    expect(queries[0]).not.toContain("SELECT *")
+    expect(queries.some((sql) => sql.includes("task_attachments"))).toBe(false)
+    expect(pending[0]).not.toHaveProperty("prompt")
+    expect(pending[0]).not.toHaveProperty("context")
+  } finally {
+    spy.mockRestore()
+  }
+})

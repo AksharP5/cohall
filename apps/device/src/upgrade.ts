@@ -1,5 +1,4 @@
 import { compareVersions, parseVersion } from "@cohall/protocol"
-export { compareVersions } from "@cohall/protocol"
 import { Schema } from "effect"
 import { execa } from "execa"
 import { constants } from "node:fs"
@@ -584,6 +583,8 @@ const scheduledTaskEntrypoint = (output: string): string | undefined => {
   return bootstrap?.[2]?.replaceAll("''", "'")
 }
 
+const systemdLocaleEnvironment = { LC_ALL: "C", LANG: "C", LANGUAGE: "" } as const
+
 export const serviceCandidates = (
   runtimePlatform: NodeJS.Platform,
   uid: number | undefined,
@@ -600,7 +601,11 @@ export const serviceCandidates = (
         label: unit,
         manager,
         device,
-        check: { command: "systemctl", arguments: [...user, "is-active", "--quiet", unit] },
+        check: {
+          command: "systemctl",
+          arguments: [...user, "is-active", "--quiet", unit],
+          environment: systemdLocaleEnvironment,
+        },
         entrypoint: {
           inspect: {
             command: "systemctl",
@@ -649,7 +654,7 @@ export const serviceCandidates = (
             "-NoProfile",
             "-NonInteractive",
             "-Command",
-            "if ((Get-ScheduledTask -TaskName 'Cohall Device' -ErrorAction SilentlyContinue).State -eq 'Running') { exit 0 } else { exit 1 }",
+            "try { $task = Get-ScheduledTask -TaskName 'Cohall Device' -TaskPath '\\' -ErrorAction Stop } catch { if ($_.CategoryInfo.Category -eq 'ObjectNotFound') { exit 3 }; throw }; if ($null -eq $task -or $task.State -ne 'Running') { exit 3 }; exit 0",
           ],
         },
         entrypoint: {
@@ -693,7 +698,8 @@ const defaultRunner: CommandRunner = {
       stripFinalNewline: false,
     })
     return {
-      exitCode: result.failed ? result.exitCode || 1 : 0,
+      // Non-numeric codes (timeouts, signals, spawn errors) use -1 so probes cannot confuse them with clean exits.
+      exitCode: result.failed ? (result.exitCode ?? -1) : 0,
       stdout: result.stdout,
       stderr: result.stderr,
       ...(result.shortMessage === undefined ? {} : { error: result.shortMessage.slice(0, 16_384) }),
@@ -727,17 +733,114 @@ const checked = async (
   )
 }
 
+const MISSING_USER_BUS =
+  /failed to connect to (?:user scope )?bus(?: via local transport)?:\s*(?:\$DBUS_SESSION_BUS_ADDRESS and \$XDG_RUNTIME_DIR not defined|no medium found|no such file or directory|no such device or address|connection refused|host is down)\b/i
+
+const NO_SYSTEMD_INIT = /system has not been booted with systemd/i
+
+const isInactiveSystemdOutput = (result: CommandResult): boolean => {
+  if ((result.exitCode !== 3 && result.exitCode !== 4) || result.stderr.trim() !== "") {
+    return false
+  }
+  const state = result.stdout.trim()
+  return state === "" || state === "inactive" || state === "unknown"
+}
+
+const isUserSystemdManagerInactive = async (
+  runner: CommandRunner,
+  service: ManagedService,
+  uid: number | undefined,
+): Promise<boolean> => {
+  if (uid === undefined) return false
+  const manager = await runner.run(
+    service.check.command,
+    ["is-active", `user@${uid}.service`],
+    10_000,
+    service.check.environment ?? systemdLocaleEnvironment,
+  )
+  return (
+    isInactiveSystemdOutput(manager) ||
+    (manager.exitCode === 1 && NO_SYSTEMD_INIT.test(manager.stderr.trim()))
+  )
+}
+
+const isConfirmedInactive = async (
+  service: ManagedService,
+  result: CommandResult,
+  options: {
+    readonly runner?: CommandRunner
+    readonly uid?: number
+    readonly mustInspect?: boolean
+  },
+): Promise<boolean> => {
+  const stderr = result.stderr.trim()
+  if (service.manager === "systemd-user" || service.manager === "systemd-system") {
+    if ((result.exitCode === 3 || result.exitCode === 4) && stderr === "") return true
+    if (result.exitCode === 1 && options.mustInspect !== true) {
+      if (NO_SYSTEMD_INIT.test(stderr)) return true
+      // On root or headless hosts, a missing user bus is safe to skip only when user@<uid>.service is itself inactive.
+      if (
+        service.manager === "systemd-user" &&
+        MISSING_USER_BUS.test(stderr) &&
+        options.runner !== undefined
+      ) {
+        return isUserSystemdManagerInactive(options.runner, service, options.uid)
+      }
+    }
+    return false
+  }
+  if (service.manager === "launchd") {
+    return (
+      (result.exitCode === 113 || result.exitCode === 3) &&
+      (stderr === "" ||
+        /could not find service|service cannot be found|no such process/i.test(stderr))
+    )
+  }
+  return result.exitCode === 3 && stderr === ""
+}
+
+export const isServiceActive = async (
+  service: ManagedService,
+  result: CommandResult,
+  options: {
+    readonly runner?: CommandRunner
+    readonly uid?: number
+    readonly mustInspect?: boolean
+  } = {},
+): Promise<boolean> => {
+  if (result.exitCode === 0) {
+    return (
+      service.activeOutput === undefined ||
+      service.activeOutput.test(`${result.stdout}\n${result.stderr}`)
+    )
+  }
+  if (await isConfirmedInactive(service, result, options)) {
+    return false
+  }
+  throw new Error(
+    `Could not inspect ${service.label}: ${result.stderr.trim() || result.stdout.trim() || result.error || `status ${result.exitCode}`}`,
+  )
+}
+
 const activeServices = async (
   runner: CommandRunner,
   candidates: ReadonlyArray<ManagedService>,
+  options: { readonly uid?: number; readonly mustInspectIds?: ReadonlySet<string> } = {},
 ): Promise<ReadonlyArray<ManagedService>> => {
   const active: Array<ManagedService> = []
   for (const service of candidates) {
-    const result = await runner.run(service.check.command, service.check.arguments, 10_000)
+    const result = await runner.run(
+      service.check.command,
+      service.check.arguments,
+      10_000,
+      service.check.environment,
+    )
     if (
-      result.exitCode === 0 &&
-      (service.activeOutput === undefined ||
-        service.activeOutput.test(`${result.stdout}\n${result.stderr}`))
+      await isServiceActive(service, result, {
+        runner,
+        ...(options.uid === undefined ? {} : { uid: options.uid }),
+        mustInspect: options.mustInspectIds?.has(service.id) === true,
+      })
     ) {
       active.push(service)
     }
@@ -865,6 +968,7 @@ export const upgrade = async (options: UpgradeOptions): Promise<UpgradeResult> =
   )
   const statePath = options.statePath ?? restartReceiptPath()
   const previous = await readReceipt(statePath)
+  const mustInspectIds = new Set(previous?.pendingServices ?? [])
   const entrypoint = options.entrypoint ?? process.argv[1]
   if (entrypoint === undefined) {
     throw new Error("Could not resolve the Cohall executable path")
@@ -882,7 +986,10 @@ export const upgrade = async (options: UpgradeOptions): Promise<UpgradeResult> =
   const pending = resumable
     ? candidates.filter((service) => previous.pendingServices.includes(service.id))
     : []
-  const active = await activeServices(runner, pending)
+  const active = await activeServices(runner, pending, {
+    ...(uid === undefined ? {} : { uid }),
+    mustInspectIds,
+  })
   // A latest upgrade resumes only an unfinished restart; otherwise it must check for a newer release.
   if (resumable && (target === previous.version || active.length > 0)) {
     await assertServiceInstallations(runner, active, installation)
@@ -949,7 +1056,10 @@ export const upgrade = async (options: UpgradeOptions): Promise<UpgradeResult> =
     }
   }
 
-  const services = await activeServices(runner, candidates)
+  const services = await activeServices(runner, candidates, {
+    ...(uid === undefined ? {} : { uid }),
+    mustInspectIds,
+  })
   await assertServiceInstallations(runner, services, installation)
   const pendingServices = [
     ...new Set([...(previous?.pendingServices ?? []), ...services.map((service) => service.id)]),

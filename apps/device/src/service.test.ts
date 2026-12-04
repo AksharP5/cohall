@@ -520,24 +520,24 @@ Invoke-Expression $Inspection
   })
 
   for (const platform of ["linux", "darwin", "win32"] as const) {
+    const inactiveExitCode = { linux: 3, darwin: 113, win32: 3 }[platform]
     it(`only restarts an active ${platform} worker when the relay changes`, async () => {
       for (const active of [false, true]) {
-        for (const probeFailed of [false, true]) {
+        for (const absent of [false, true]) {
           const commands: string[][] = []
           const runner: CommandRunner = {
             run: async (command, args) => {
               commands.push([command, ...args])
-              const success =
-                commands.length > 1 || (!probeFailed && (platform === "darwin" || active))
+              const success = commands.length > 1 || (!absent && (platform === "darwin" || active))
               return {
-                exitCode: success ? 0 : 3,
+                exitCode: success ? 0 : inactiveExitCode,
                 stdout: `state = ${active ? "running" : "waiting"}`,
                 stderr: "",
               }
             },
           }
           const result = await restartDeviceService({ platform, uid: 501, runner })
-          const expected = active && !probeFailed
+          const expected = active && !absent
           expect(result).toMatchObject({ running: expected, restarted: expected })
           const restarts = {
             linux: [["systemctl", "--user", "restart", "cohall-device.service"]],
@@ -554,7 +554,85 @@ Invoke-Expression $Inspection
         }
       }
     })
+
+    it(`surfaces a ${platform} service-manager probe failure instead of assuming the worker is stopped`, async () => {
+      const failure = {
+        linux: { exitCode: 1, stdout: "", stderr: "Failed to connect to bus: No medium found" },
+        darwin: { exitCode: 1, stdout: "", stderr: "Could not find domain for" },
+        win32: { exitCode: 1, stdout: "", stderr: "Access is denied." },
+      }[platform]
+      const runner: CommandRunner = {
+        run: async (_command, arguments_) => {
+          if (platform === "linux" && arguments_.includes("user@501.service")) {
+            return { exitCode: 0, stdout: "active\n", stderr: "" }
+          }
+          return failure
+        },
+      }
+      await expect(restartDeviceService({ platform, uid: 501, runner })).rejects.toThrow(
+        "Could not inspect",
+      )
+    })
   }
+
+  it("surfaces a Linux user-bus permission failure even when user@uid.service is inactive", async () => {
+    const runner: CommandRunner = {
+      run: async (_command, arguments_) => {
+        if (arguments_.includes("user@501.service")) {
+          return { exitCode: 3, stdout: "inactive\n", stderr: "" }
+        }
+        return {
+          exitCode: 1,
+          stdout: "",
+          stderr: "Failed to connect to bus: Permission denied",
+        }
+      },
+    }
+    await expect(restartDeviceService({ platform: "linux", uid: 501, runner })).rejects.toThrow(
+      "Could not inspect",
+    )
+  })
+
+  it("reports no running worker when the Linux user bus is absent and user@uid.service is inactive", async () => {
+    const environments: Array<Readonly<Record<string, string>> | undefined> = []
+    const runner: CommandRunner = {
+      run: async (_command, arguments_, _timeoutMs, environment) => {
+        environments.push(environment)
+        if (arguments_.includes("user@501.service")) {
+          return { exitCode: 3, stdout: "inactive\n", stderr: "" }
+        }
+        return {
+          exitCode: 1,
+          stdout: "",
+          stderr: "Failed to connect to bus: No medium found",
+        }
+      },
+    }
+    await expect(restartDeviceService({ platform: "linux", uid: 501, runner })).resolves.toEqual({
+      running: false,
+      restarted: false,
+    })
+    expect(environments).toEqual([
+      { LC_ALL: "C", LANG: "C", LANGUAGE: "" },
+      { LC_ALL: "C", LANG: "C", LANGUAGE: "" },
+    ])
+  })
+
+  it.skipIf(process.platform === "win32")(
+    "reports no running worker on a host without the service manager",
+    async () => {
+      const directory = await mkdtemp(join(tmpdir(), "cohall-no-service-manager-"))
+      try {
+        vi.stubEnv("PATH", directory)
+        await expect(restartDeviceService({ platform: process.platform })).resolves.toEqual({
+          running: false,
+          restarted: false,
+        })
+      } finally {
+        await rm(directory, { recursive: true, force: true })
+      }
+    },
+  )
 
   it("restarts a running Windows task even if it stops before the end command", async () => {
     const commands: Array<ReadonlyArray<string>> = []
@@ -585,11 +663,24 @@ Invoke-Expression $Inspection
         await writeFile(
           harness,
           `param($Check, $State)
-function Get-ScheduledTask { param($TaskName, $TaskPath, $ErrorAction) if ($State -eq 'missing') { return $null }; return @{ State = $State } }
+function Get-ScheduledTask {
+  [CmdletBinding()]
+  param($TaskName, $TaskPath)
+  if ($State -eq 'missing') { return $null }
+  if ($State -eq 'not-found') {
+    Write-Error -Message 'No MSFT_ScheduledTask objects found' -Category ObjectNotFound
+    return
+  }
+  if ($State -eq 'error') {
+    Write-Error -Message 'Access is denied' -Category PermissionDenied
+    return
+  }
+  return @{ State = $State }
+}
 Invoke-Expression $Check
 `,
         )
-        for (const state of ["Running", "Ready", "Disabled", "missing"]) {
+        for (const state of ["Running", "Ready", "Disabled", "missing", "not-found", "error"]) {
           const restarts: Array<ReadonlyArray<string>> = []
           const runner: CommandRunner = {
             run: async (command, arguments_) => {
@@ -613,7 +704,7 @@ Invoke-Expression $Check
                   (error: ExecFileException | null, stdout, stderr) =>
                     resolveResult({
                       exitCode:
-                        typeof error?.code === "number" ? error.code : error === null ? 0 : 1,
+                        typeof error?.code === "number" ? error.code : error === null ? 0 : -1,
                       stdout,
                       stderr,
                     }),
@@ -622,6 +713,13 @@ Invoke-Expression $Check
             },
           }
 
+          if (state === "error") {
+            await expect(restartDeviceService({ platform: "win32", runner })).rejects.toThrow(
+              "Could not inspect",
+            )
+            expect(restarts).toHaveLength(0)
+            continue
+          }
           const result = await restartDeviceService({ platform: "win32", runner })
           expect(result.running).toBe(state === "Running")
           expect(result.restarted).toBe(state === "Running")

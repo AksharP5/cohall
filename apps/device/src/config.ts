@@ -274,7 +274,7 @@ const environmentSandbox = (): DeviceConfiguration["sandbox"] => {
   return value === undefined ? undefined : Schema.decodeUnknownSync(Sandbox)(value)
 }
 
-const environmentProviders = (
+export const environmentProviders = (
   stored: StoredConfiguration | undefined,
 ): ReadonlyArray<ProviderName> | undefined => {
   const value = process.env.COHALL_DEVICE_PROVIDERS
@@ -404,5 +404,3 @@ export const loadDeviceConfiguration = Effect.tryPromise({
   },
   catch: (cause) => (cause instanceof Error ? cause : new Error(String(cause))),
 })
-
-export const knownProviders = Provider.literals

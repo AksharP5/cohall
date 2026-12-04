@@ -234,7 +234,7 @@ export const DevicePage = Schema.Struct({
 )
 export interface DevicePage extends Schema.Schema.Type<typeof DevicePage> {}
 
-export const minimumDeviceOperationVersion = "0.5.0"
+const minimumDeviceOperationVersion = "0.5.0"
 
 const minimumDeviceVersion = parseVersion(minimumDeviceOperationVersion)
 export const supportsDeviceOperations = (candidate: string): boolean => {

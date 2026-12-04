@@ -37,8 +37,4 @@ export const checkMcp = async (
   }
 }
 
-export {
-  readMcpHostDiagnostics,
-  type McpHostDiagnostics,
-  type McpHostSession,
-} from "./mcp-host-diagnostics.ts"
+export { readMcpHostDiagnostics } from "./mcp-host-diagnostics.ts"

@@ -777,6 +777,23 @@ it("sends command-like text literally across positional, short and long prompt f
   await expect(runCli("delegate", ["--promtp", "text"])).rejects.toThrow("Unknown option: --promtp")
 })
 
+it("names a mistyped command on a machine without client access", async () => {
+  const directory = await temporary()
+  vi.stubEnv("COHALL_CLIENT_TOKEN", undefined)
+  vi.stubEnv("COHALL_DATA_DIR", directory)
+  await expect(runCli("stauts", [taskId])).rejects.toThrow("Unknown Cohall command: stauts")
+})
+
+it("names the missing answer before contacting the relay", async () => {
+  await temporary()
+  const fetch = vi.fn<typeof globalThis.fetch>()
+  vi.stubGlobal("fetch", fetch)
+  await expect(runCli("answer", [taskId, "--request-id", taskId])).rejects.toThrow(
+    "--message or --message-file is required",
+  )
+  expect(fetch).not.toHaveBeenCalled()
+})
+
 it("preserves UTF-8 short reads and closes the input file on Windows and Unix", async () => {
   const directory = await temporary()
   const path = join(directory, "message.txt")

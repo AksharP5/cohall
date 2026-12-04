@@ -125,8 +125,8 @@ type BotRoster = Pick<Device, "botsUnavailable"> & { readonly bots: ReadonlyArra
 
 const describeDevice = (
   configuration: DeviceConfiguration,
-  status: "online" | "busy" = "online",
-  roster: BotRoster = { bots: [] },
+  status: "online" | "busy",
+  roster: BotRoster,
 ): Device => {
   const operatingSystem = platform()
   const platformName =
@@ -327,6 +327,9 @@ const remember = <K>(completed: Set<K>, terminal: Map<K, unknown>, key: K, limit
     }
   }
 }
+
+const deviceStatus = (state: State) =>
+  state.tasks.size > 0 || state.operation !== undefined ? "busy" : "online"
 
 const sessionKey = (task: Task): string => `${task.threadId}:${task.provider}`
 const hasCompletedRun = (state: State, task: Task): boolean =>
@@ -706,18 +709,18 @@ const connect = (
             () => ({ bots: [], botsUnavailable: true }),
           )
           refreshing = false
-          if (!closed) {
-            send(
-              state,
-              SocketEvent.make({
-                _tag: "DeviceHeartbeat",
-                deviceId: configuration.id,
-                status: state.tasks.size > 0 || state.operation !== undefined ? "busy" : "online",
-                ...roster,
-              }),
-            )
-          }
+          if (!closed) sendHeartbeat()
         }
+        const sendHeartbeat = (): void =>
+          send(
+            state,
+            SocketEvent.make({
+              _tag: "DeviceHeartbeat",
+              deviceId: configuration.id,
+              status: deviceStatus(state),
+              ...(configuration.grokGateway === undefined ? {} : roster),
+            }),
+          )
         let previousHeartbeat = Date.now()
         const heartbeat = setInterval(() => {
           const time = Date.now()
@@ -727,15 +730,7 @@ const connect = (
             return
           }
           previousHeartbeat = time
-          send(
-            state,
-            SocketEvent.make({
-              _tag: "DeviceHeartbeat",
-              deviceId: configuration.id,
-              status: state.tasks.size > 0 || state.operation !== undefined ? "busy" : "online",
-              ...(configuration.grokGateway === undefined ? {} : roster),
-            }),
-          )
+          sendHeartbeat()
           void refreshBots()
         }, heartbeatIntervalMs)
         let queuedMessages = 0
@@ -800,11 +795,7 @@ const connect = (
                   JSON.stringify(
                     SocketEvent.make({
                       _tag: "DeviceHello",
-                      device: describeDevice(
-                        configuration,
-                        state.tasks.size > 0 || state.operation !== undefined ? "busy" : "online",
-                        roster,
-                      ),
+                      device: describeDevice(configuration, deviceStatus(state), roster),
                     }),
                   ),
                 )

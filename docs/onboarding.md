@@ -47,11 +47,11 @@ Read them through a hidden terminal prompt, stdin, or a private token file.
    cohall pair --label "Workstation"
    ```
 
-   Set `COHALL_RELAY_URL` to the reachable address when creating the pairing so
-   its `join_instructions` use that address. The owner token is read from the
-   relay data directory on the host; a service using a different user or data
-   directory needs the matching owner configuration. Transfer the pairing token
-   privately and send the returned join instructions separately.
+   The local `owner-token` file is read automatically only with a loopback relay
+   URL. When setting `COHALL_RELAY_URL` to a non-loopback reachable address so
+   `join_instructions` use that address, or when the relay service uses a
+   different user or data directory, also set `COHALL_TOKEN`. Transfer the
+   pairing token privately and send the returned join instructions separately.
 
 6. If this host should also run agent work, pair it as another device and
    complete the joining path below. Hosting a relay alone does not register a

@@ -28,8 +28,9 @@ bun install --frozen-lockfile
 bun run check
 ```
 
-`bun run check` type-checks, lints, builds the npm executable, runs the relay,
-device, CLI, provider, and MCP tests, and validates the package contents.
+`bun run check` type-checks, lints, checks formatting, builds the npm
+executable, runs the relay, device, CLI, provider, and MCP tests, and validates
+the package contents.
 
 Format changed files with `bunx oxfmt <files>` and verify the patch with `git
 diff --check`. Do not hand-edit generated files in `bin/`.

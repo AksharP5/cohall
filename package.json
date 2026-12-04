@@ -54,19 +54,19 @@
     "format": "bunx oxfmt . '!CHANGELOG.md'",
     "format:check": "bunx oxfmt --check . '!CHANGELOG.md'",
     "package:check": "bun scripts/check-package.ts",
-    "check": "bun run typecheck && bun run lint && bun run test && bun run package:check",
+    "check": "bun run typecheck && bun run lint && bun run format:check && bun run test && bun run package:check",
     "prepack": "bun run build:package"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.30.0",
-    "effect": "4.0.0-beta.102",
-    "execa": "^10.0.1",
     "ws": "^8.21.3",
     "zod": "^4.4.3"
   },
   "devDependencies": {
     "@types/node": "^24.13.3",
     "@types/ws": "^8.18.1",
+    "effect": "4.0.0-beta.102",
+    "execa": "^10.0.1",
     "oxfmt": "^0.44.0",
     "oxlint": "^1.77.0",
     "typescript": "^6.0.0",

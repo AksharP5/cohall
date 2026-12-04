@@ -124,12 +124,11 @@ export const findExecutable = (command: string): string | undefined => {
   return undefined
 }
 
-export const available = (provider: ProviderName): boolean =>
-  provider !== "grok-bot" && findExecutable(executables[provider]) !== undefined
 export const availableProviders = (): ReadonlyArray<CliProvider> =>
-  Provider.literals
-    .filter((provider): provider is CliProvider => provider !== "grok-bot")
-    .filter(available)
+  Provider.literals.filter(
+    (provider): provider is CliProvider =>
+      provider !== "grok-bot" && findExecutable(executables[provider]) !== undefined,
+  )
 
 const codexCommand = (options: RunOptions): ReadonlyArray<string> => {
   const common = [
@@ -207,11 +206,18 @@ const prepareCommand = async (options: RunOptions): Promise<PreparedCommand> => 
   }
 }
 
+// A group the worker cannot signal, such as a command `sudo` runs as root in its own session,
+// cannot be stopped or waited for, and must not keep the other groups from being stopped.
 const signalGroup = (pid: number, signal: NodeJS.Signals | 0): boolean => {
   try {
     return process.kill(-pid, signal)
   } catch (cause) {
-    if (typeof cause === "object" && cause !== null && "code" in cause && cause.code === "ESRCH") {
+    if (
+      typeof cause === "object" &&
+      cause !== null &&
+      "code" in cause &&
+      (cause.code === "ESRCH" || cause.code === "EPERM")
+    ) {
       return false
     }
     throw cause
@@ -338,7 +344,15 @@ const runOnce = (options: RunOptions): Effect.Effect<RunResult, ProviderError> =
           if (child.pid === undefined || termination !== undefined) {
             return
           }
-          termination = terminateProcessTree(child.pid).catch(() => undefined)
+          // Close the local pipes after bounded termination so an unsignalable descendant
+          // holding stdout or stderr open cannot keep cancellation or shutdown waiting forever.
+          termination = terminateProcessTree(child.pid)
+            .catch(() => undefined)
+            .finally(() => {
+              child.stdin.destroy()
+              child.stdout.destroy()
+              child.stderr.destroy()
+            })
         }
         signal.addEventListener("abort", terminate, { once: true })
         if (signal.aborted) {
@@ -347,16 +361,19 @@ const runOnce = (options: RunOptions): Effect.Effect<RunResult, ProviderError> =
         try {
           const written = new Promise<void>((resolve, reject) => {
             child.stdin.once("error", reject)
+            child.stdin.once("close", resolve)
             child.stdin.end(prepared.input, (cause?: Error | null) =>
               cause === undefined || cause === null ? resolve() : reject(cause),
             )
           })
-          const [output, stderr, exit, input] = await Promise.all([
+          const [output, stderrResult, exit, input] = await Promise.all([
             settlePromise(readOutput(options.provider, child.stdout, options.sessionId), terminate),
-            captureText(child.stderr, 64 * 1024, "truncate"),
+            settlePromise(captureText(child.stderr, 64 * 1024, "truncate")),
             settlePromise(exited),
             settlePromise(written, terminate),
           ])
+          const stderr: CapturedText =
+            stderrResult._tag === "Success" ? stderrResult.value : { text: "", truncated: false }
           if (output._tag === "Failure" && output.error instanceof ProviderRunError)
             throw output.error
           if (

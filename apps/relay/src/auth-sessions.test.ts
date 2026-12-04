@@ -64,6 +64,29 @@ it.each(["2030-01-01T00:00:00.000Z", "2032-02-29T23:59:59.999Z"])(
   },
 )
 
+it("renews a polling credential at most once a minute", () => {
+  vi.useFakeTimers({ toFake: ["Date"] })
+  vi.setSystemTime("2030-01-01T00:00:00.000Z")
+  const { store } = openTestRelay()
+  const { session, token } = pair(store).client
+  const authenticate = () => Effect.runSync(store.authenticateSession(token, "client"))
+  vi.setSystemTime("2030-01-01T00:00:59.999Z")
+  expect(authenticate()).toEqual(session)
+  vi.setSystemTime("2030-01-01T00:01:00.000Z")
+  expect(authenticate()).toEqual({
+    ...session,
+    lastSeenAt: "2030-01-01T00:01:00.000Z",
+    expiresAt: new Date(Date.parse("2030-01-01T00:01:00.000Z") + lifetime).toISOString(),
+  })
+  // A backward clock correction must renew instead of keeping a future last-seen time.
+  vi.setSystemTime("2029-12-31T20:00:00.000Z")
+  expect(authenticate()).toEqual({
+    ...session,
+    lastSeenAt: "2029-12-31T20:00:00.000Z",
+    expiresAt: new Date(Date.parse("2029-12-31T20:00:00.000Z") + lifetime).toISOString(),
+  })
+})
+
 it("leaves last-seen and expiry intact for wrong-role and revoked credentials of either role", () => {
   vi.useFakeTimers({ toFake: ["Date"] })
   vi.setSystemTime("2030-01-01T00:00:00.000Z")

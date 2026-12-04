@@ -15,10 +15,10 @@ import {
   TaskRunId,
   ThreadId,
   assertDeviceOperationSupport,
+  compareVersions,
   makeDeviceId,
   version,
 } from "@cohall/protocol"
-import * as Providers from "@cohall/providers"
 import { Effect, Option, Schema } from "effect"
 import { mkdir, open, stat, writeFile } from "node:fs/promises"
 import { homedir } from "node:os"
@@ -30,6 +30,7 @@ import {
   clientCredentialForRelay,
   configurationPath,
   credentialsForRelay,
+  environmentProviders,
   environmentWorkspaces,
   loadClientConfiguration,
   loadOwnerConfiguration,
@@ -61,14 +62,6 @@ import {
   terminalPrompter,
   type Prompter,
 } from "./setup.ts"
-import { backupRelay, restoreRelay, switchRelay } from "./relay-migration.ts"
-import { installDeviceService } from "./service.ts"
-import {
-  compareVersions,
-  deviceVersionWarning,
-  normalizeUpgradeTarget,
-  upgrade,
-} from "./upgrade.ts"
 import { readInputAttachments } from "./task-attachments.ts"
 import { readBoundedFile } from "./bounded-file.ts"
 import { renderDeviceWatch, watchDevices } from "./device-watch.ts"
@@ -331,7 +324,24 @@ const installSkill = async (target: string): Promise<ReadonlyArray<string>> => {
   return selected
 }
 
-export const printSkill = (): void => console.log(skill.trimEnd())
+// Commands that act through the stored client credential, which loads before they run.
+const clientCommands = new Set([
+  "answer",
+  "attachments",
+  "bots",
+  "cancel",
+  "delegate",
+  "devices",
+  "download",
+  "inbox",
+  "progress",
+  "request-input",
+  "send",
+  "status",
+  "thread",
+  "trace",
+  "wait",
+])
 
 export const runCli = async (command: string, raw: ReadonlyArray<string>): Promise<void> => {
   const arguments_ = parseArguments(raw)
@@ -436,7 +446,9 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
         await writeStoredConfiguration(result.configuration)
       }
       const installedSkills = await installSkill("all")
-      const service = arguments_.options.has("service") ? await installDeviceService() : undefined
+      const service = arguments_.options.has("service")
+        ? await import("./service.ts").then(({ installDeviceService }) => installDeviceService())
+        : undefined
       print({
         initialized: true,
         reused_configuration: input.reusedConfiguration,
@@ -463,11 +475,13 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
     if (arguments_.positionals.length !== 1 || arguments_.positionals[0] !== "install") {
       throw new Error("Usage: cohall service install")
     }
+    const { installDeviceService } = await import("./service.ts")
     print(await installDeviceService())
     return
   }
 
   if (command === "relay") {
+    const { backupRelay, restoreRelay, switchRelay } = await import("./relay-migration.ts")
     const action = arguments_.positionals[0]
     if (action === "backup" || action === "restore") {
       allowOptions(arguments_, [])
@@ -500,6 +514,7 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
   if (command === "upgrade") {
     allowOptions(arguments_, ["all", "dry-run", "no-restart", "to"])
     noPositionals(arguments_, command)
+    const { normalizeUpgradeTarget, upgrade } = await import("./upgrade.ts")
     const target = option(arguments_, "to")
     if (arguments_.options.has("all")) {
       const normalizedTarget = normalizeUpgradeTarget(target)
@@ -699,7 +714,7 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
   if (command === "skill") {
     allowOptions(arguments_, [])
     if (arguments_.positionals.length === 0) {
-      printSkill()
+      console.log(skill.trimEnd())
       return
     }
     if (arguments_.positionals[0] !== "install" || arguments_.positionals.length > 2) {
@@ -747,6 +762,8 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
       return
     }
     const { checkMcp, readMcpHostDiagnostics } = await import("./mcp-diagnostics.ts")
+    const { findExecutable } = await import("@cohall/providers")
+    const { deviceVersionWarning } = await import("./upgrade.ts")
     const configuration = await readStoredConfiguration()
     const relayUrl = normalizeRelayUrl(
       process.env.COHALL_RELAY_URL ?? configuration?.relayUrl ?? "http://127.0.0.1:8787",
@@ -761,19 +778,13 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
       response.status >= 300 &&
       response.status < 400 &&
       response.headers.has("location")
-    const providerInput = process.env.COHALL_DEVICE_PROVIDERS
-    const selectedProviders =
-      providerInput === undefined
-        ? configuration?.providers
-        : providerInput === "auto"
-          ? undefined
-          : parseProviders(providerInput)
+    const selectedProviders = environmentProviders(configuration)
     const providerExecutables = Object.fromEntries(
       Provider.literals
         .filter((provider) => provider !== "grok-bot")
         .map((provider) => [
           provider,
-          Providers.findExecutable(provider === "claude-code" ? "claude" : provider) ?? "not found",
+          findExecutable(provider === "claude-code" ? "claude" : provider) ?? "not found",
         ]),
     )
     const grokGateway = process.env.COHALL_GROK_GATEWAY ?? configuration?.grokGateway
@@ -1025,6 +1036,7 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
     return
   }
 
+  if (!clientCommands.has(command)) throw new Error(`Unknown Cohall command: ${command}`)
   const { configuration, relay } = await client()
   if (command === "request-input") {
     allowOptions(arguments_, ["question", "run-id"])
@@ -1046,10 +1058,9 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
     const requestId = option(arguments_, "request-id")
     if (requestId === undefined)
       throw new Error("--request-id is required; use the input request id from status or inbox")
-    const input = Schema.decodeUnknownSync(AnswerTaskInput)({
-      requestId,
-      answer: await readInput(arguments_, "message"),
-    })
+    const answer = await readInput(arguments_, "message")
+    if (answer === undefined) throw new Error("--message or --message-file is required")
+    const input = Schema.decodeUnknownSync(AnswerTaskInput)({ requestId, answer })
     print(taskResult(await Effect.runPromise(relay.answerTaskInput(id, input))))
     return
   }
@@ -1268,7 +1279,5 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
     allowOptions(arguments_, [])
     const id = Schema.decodeUnknownSync(ThreadId)(identifier(arguments_, "thread id"))
     print(await Effect.runPromise(threadContext(relay, id)))
-    return
   }
-  throw new Error(`Unknown Cohall command: ${command}`)
 }

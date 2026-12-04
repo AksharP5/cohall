@@ -833,7 +833,7 @@ describe("package installation", () => {
         runner: {
           run: async (command, args) => {
             commands.push([command, ...args])
-            if (command !== "npm") return { ...success(), exitCode: 1 }
+            if (command !== "npm") return { ...success(), exitCode: 3 }
             await writeFile(metadata, JSON.stringify({ name: packageName, version: "1.2.4" }))
             return success()
           },
@@ -915,7 +915,7 @@ describe("package installation", () => {
           await writeFile(metadata, JSON.stringify({ name: packageName, version: "1.2.4" }))
           return success()
         }
-        return { ...success(), exitCode: 1 }
+        return { ...success(), exitCode: 3 }
       },
     }
     await expect(
@@ -1537,6 +1537,7 @@ describe("managed service upgrades", () => {
       const runner: CommandRunner = {
         run: async (command, arguments_) => {
           invocations.push([command, ...arguments_].join(" "))
+          if (arguments_.includes("is-active")) return { ...success(), exitCode: 3 }
           return { exitCode: 1, stdout: "", stderr: "Installation unavailable" }
         },
       }
@@ -1982,6 +1983,175 @@ describe("pnpm service upgrades", () => {
         JSON.parse(await readFile(join(dirname(dirname(setup.pinned)), "package.json"), "utf8"))
           .version,
       ).toBe("1.2.3")
+    },
+  )
+
+  it.each([
+    { state: "active", exitCode: 0, stdout: "active\n", stderr: "" },
+    { state: "activating", exitCode: 3, stdout: "activating\n", stderr: "" },
+    { state: "deactivating", exitCode: 3, stdout: "deactivating\n", stderr: "" },
+    { state: "failed", exitCode: 3, stdout: "failed\n", stderr: "" },
+    {
+      state: "error",
+      exitCode: 1,
+      stdout: "",
+      stderr: "Failed to connect to bus: Permission denied",
+    },
+  ])(
+    "stops an upgrade before installation when the user bus is unavailable while user@uid.service is $state",
+    async ({ exitCode, stdout, stderr }) => {
+      const root = await temporaryDirectory()
+      const entrypoint = join(root, "lib", "node_modules", "@akshar5", "cohall", "bin", "cohall.js")
+      await mkdir(dirname(entrypoint), { recursive: true })
+      await writeFile(entrypoint, "#!/usr/bin/env node\n")
+      await writeFile(
+        join(dirname(dirname(entrypoint)), "package.json"),
+        JSON.stringify({ name: "@akshar5/cohall", version: "1.2.3" }),
+      )
+      await npmGlobalCommand(entrypoint, "linux")
+      const invocations: Array<string> = []
+      const runner: CommandRunner = {
+        run: async (command, args) => {
+          invocations.push([command, ...args].join(" "))
+          if (args.includes("is-active") && args.includes("user@1000.service")) {
+            return { exitCode, stdout, stderr }
+          }
+          if (args.includes("is-active") && args.includes("cohall-device.service")) {
+            return {
+              exitCode: 1,
+              stdout: "",
+              stderr: "Failed to connect to user scope bus via local transport: No medium found",
+            }
+          }
+          if (args.includes("is-active")) {
+            return { exitCode: 3, stdout: "inactive\n", stderr: "" }
+          }
+          return success()
+        },
+      }
+      await expect(
+        upgrade({
+          currentVersion: "1.2.3",
+          target: "1.2.4",
+          restart: true,
+          dryRun: false,
+          entrypoint,
+          platform: "linux",
+          uid: 1000,
+          statePath: join(root, "receipt.json"),
+          runner,
+          resolveExecutable,
+        }),
+      ).rejects.toThrow("Could not inspect cohall-device.service")
+      expect(invocations.some((command) => command.includes(" install "))).toBe(false)
+    },
+  )
+
+  it.each([
+    "Failed to connect to bus: Permission denied",
+    "Failed to connect to user scope bus via local transport: Permission denied",
+  ])(
+    "stops an upgrade when the user bus probe fails with a permission error even when user@uid.service is inactive (%s)",
+    async (stderr) => {
+      const root = await temporaryDirectory()
+      const entrypoint = join(root, "lib", "node_modules", "@akshar5", "cohall", "bin", "cohall.js")
+      await mkdir(dirname(entrypoint), { recursive: true })
+      await writeFile(entrypoint, "#!/usr/bin/env node\n")
+      await writeFile(
+        join(dirname(dirname(entrypoint)), "package.json"),
+        JSON.stringify({ name: "@akshar5/cohall", version: "1.2.3" }),
+      )
+      await npmGlobalCommand(entrypoint, "linux")
+      const invocations: Array<string> = []
+      const runner: CommandRunner = {
+        run: async (command, args) => {
+          invocations.push([command, ...args].join(" "))
+          if (args.includes("--user")) return { exitCode: 1, stdout: "", stderr }
+          return { exitCode: 3, stdout: "inactive\n", stderr: "" }
+        },
+      }
+      await expect(
+        upgrade({
+          currentVersion: "1.2.3",
+          target: "1.2.4",
+          restart: true,
+          dryRun: false,
+          entrypoint,
+          platform: "linux",
+          uid: 0,
+          statePath: join(root, "receipt.json"),
+          runner,
+          resolveExecutable,
+        }),
+      ).rejects.toThrow(/Could not inspect cohall-relay\.service:.*Permission denied/)
+      expect(invocations.some((command) => command.includes(" install "))).toBe(false)
+    },
+  )
+
+  it.each([
+    "Failed to connect to bus: No medium found",
+    "Failed to connect to user scope bus via local transport: $DBUS_SESSION_BUS_ADDRESS and $XDG_RUNTIME_DIR not defined (consider using --machine=<user>@.host --user to connect to bus of other user)",
+  ])(
+    "upgrades and restarts the Linux system relay when no user systemd bus exists and user@uid.service is inactive (%s)",
+    async (userBusError) => {
+      const root = await temporaryDirectory()
+      const entrypoint = join(root, "lib", "node_modules", "@akshar5", "cohall", "bin", "cohall.js")
+      const metadataPath = join(dirname(dirname(entrypoint)), "package.json")
+      await mkdir(dirname(entrypoint), { recursive: true })
+      await writeFile(entrypoint, "#!/usr/bin/env node\n")
+      await writeFile(metadataPath, JSON.stringify({ name: "@akshar5/cohall", version: "1.2.3" }))
+      await npmGlobalCommand(entrypoint, "linux")
+      const restarts: Array<string> = []
+      const probeEnvironments: Array<Readonly<Record<string, string>> | undefined> = []
+      const runner: CommandRunner = {
+        run: async (command, args, _timeoutMs, environment) => {
+          if (command === "npm" && args[0] === "install") {
+            await writeFile(
+              metadataPath,
+              JSON.stringify({ name: "@akshar5/cohall", version: "1.2.4" }),
+            )
+            return success()
+          }
+          if (args.includes("is-active")) {
+            probeEnvironments.push(environment)
+          }
+          if (args.includes("--user")) {
+            return { exitCode: 1, stdout: "", stderr: userBusError }
+          }
+          if (args.includes("is-active") && args.includes("user@0.service")) {
+            return { exitCode: 3, stdout: "inactive\n", stderr: "" }
+          }
+          if (args.includes("is-active")) return success()
+          if (args.includes("show")) return success(`{ path=${entrypoint} ; }`)
+          if (args.includes("restart")) {
+            restarts.push(args.at(-1) ?? "")
+            return success()
+          }
+          return success()
+        },
+      }
+      await expect(
+        upgrade({
+          currentVersion: "1.2.3",
+          target: "1.2.4",
+          restart: true,
+          dryRun: false,
+          entrypoint,
+          platform: "linux",
+          uid: 0,
+          statePath: join(root, "receipt.json"),
+          runner,
+          resolveExecutable,
+        }),
+      ).resolves.toMatchObject({
+        installed_version: "1.2.4",
+        services_restarted: ["systemd-system:cohall-relay.service"],
+      })
+      expect(restarts).toEqual(["cohall-relay.service"])
+      expect(probeEnvironments.length).toBeGreaterThanOrEqual(5)
+      for (const environment of probeEnvironments) {
+        expect(environment).toEqual({ LC_ALL: "C", LANG: "C", LANGUAGE: "" })
+      }
     },
   )
 })
