@@ -184,8 +184,9 @@ saved model or Grok gateway path the same way with `--model ''` or
 allow up to 512 characters and appear after restarting the worker on an updated
 relay. They describe the device; advertised providers and workspace roots still
 determine what work it can accept.
-Non-loopback HTTP is refused unless `--allow-http` explicitly confirms that an
-independent private network such as Tailscale encrypts the connection.
+`cohall relay use` refuses non-loopback HTTP unless `--allow-http` explicitly
+confirms that an independent private network such as Tailscale encrypts the
+connection.
 Use the final relay address, including its scheme. Cohall reports an error if
 the address redirects an API request.
 `cohall doctor` checks the effective configuration, relay connection, provider
@@ -252,6 +253,7 @@ Environment variables override stored values:
 | `COHALL_SANDBOX`                          | Codex sandbox override                         |
 | `COHALL_THREAD_ID`                        | Inherited thread for nested delegation         |
 | `COHALL_TASK_ID`                          | Inherited parent task for nested delegation    |
+| `COHALL_TASK_RUN_ID`                      | Inherited turn ID for delegated work           |
 | `COHALL_GROK_GATEWAY`                     | Local Grok Bot gateway discovery file          |
 | `COHALL_DATA_DIR`                         | Relay database and owner-token directory       |
 | `COHALL_RELAY_HOST` / `COHALL_RELAY_PORT` | Relay listener                                 |
