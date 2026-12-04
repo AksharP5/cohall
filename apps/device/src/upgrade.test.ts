@@ -1986,7 +1986,13 @@ describe("pnpm service upgrades", () => {
     },
   )
 
-  it.each(["home", "xdg-config-dirs", "xdg-data-dirs"] as const)(
+  it.each([
+    "home",
+    "xdg-config-dirs",
+    "xdg-data-dirs",
+    "systemd-unit-path",
+    "alias-symlink",
+  ] as const)(
     "stops an upgrade before installation when an installed user service (%s) cannot be inspected",
     async (location) => {
       vi.stubEnv("XDG_CONFIG_HOME", undefined)
@@ -1994,19 +2000,35 @@ describe("pnpm service upgrades", () => {
       vi.stubEnv("XDG_CONFIG_DIRS", undefined)
       vi.stubEnv("XDG_DATA_DIRS", undefined)
       vi.stubEnv("XDG_RUNTIME_DIR", undefined)
+      vi.stubEnv("SYSTEMD_UNIT_PATH", undefined)
       const root = await temporaryDirectory()
       const home = join(root, "home")
       await mkdir(home, { recursive: true })
-      const unitBase =
-        location === "home"
-          ? join(home, ".config")
-          : location === "xdg-config-dirs"
-            ? join(root, "xdg-config")
-            : join(root, "xdg-data")
-      if (location === "xdg-config-dirs") vi.stubEnv("XDG_CONFIG_DIRS", unitBase)
-      if (location === "xdg-data-dirs") vi.stubEnv("XDG_DATA_DIRS", unitBase)
-      await mkdir(join(unitBase, "systemd", "user"), { recursive: true })
-      await writeFile(join(unitBase, "systemd", "user", "cohall-device.service"), "[Unit]\n")
+      if (location === "systemd-unit-path") {
+        const unitDirectory = join(root, "custom-units")
+        await mkdir(unitDirectory, { recursive: true })
+        await writeFile(join(unitDirectory, "cohall-device.service"), "[Unit]\n")
+        vi.stubEnv("SYSTEMD_UNIT_PATH", unitDirectory)
+      } else if (location === "alias-symlink") {
+        const unitDirectory = join(home, ".config", "systemd", "user")
+        await mkdir(unitDirectory, { recursive: true })
+        // Systemd resolves alias targets across load directories even if the literal symlink path does not exist.
+        await symlink(
+          join(root, "other-load-dir", "cohall-worker.service"),
+          join(unitDirectory, "cohall-device.service"),
+        )
+      } else {
+        const unitBase =
+          location === "home"
+            ? join(home, ".config")
+            : location === "xdg-config-dirs"
+              ? join(root, "xdg-config")
+              : join(root, "xdg-data")
+        if (location === "xdg-config-dirs") vi.stubEnv("XDG_CONFIG_DIRS", unitBase)
+        if (location === "xdg-data-dirs") vi.stubEnv("XDG_DATA_DIRS", unitBase)
+        await mkdir(join(unitBase, "systemd", "user"), { recursive: true })
+        await writeFile(join(unitBase, "systemd", "user", "cohall-device.service"), "[Unit]\n")
+      }
       const entrypoint = join(root, "lib", "node_modules", "@akshar5", "cohall", "bin", "cohall.js")
       await mkdir(dirname(entrypoint), { recursive: true })
       await writeFile(entrypoint, "#!/usr/bin/env node\n")
@@ -2061,6 +2083,7 @@ describe("pnpm service upgrades", () => {
       vi.stubEnv("XDG_CONFIG_DIRS", undefined)
       vi.stubEnv("XDG_DATA_DIRS", undefined)
       vi.stubEnv("XDG_RUNTIME_DIR", undefined)
+      vi.stubEnv("SYSTEMD_UNIT_PATH", undefined)
       const root = await temporaryDirectory()
       const home = join(root, "empty-home")
       await mkdir(home, { recursive: true })
@@ -2109,6 +2132,7 @@ describe("pnpm service upgrades", () => {
       vi.stubEnv("XDG_CONFIG_DIRS", undefined)
       vi.stubEnv("XDG_DATA_DIRS", undefined)
       vi.stubEnv("XDG_RUNTIME_DIR", undefined)
+      vi.stubEnv("SYSTEMD_UNIT_PATH", undefined)
       const root = await temporaryDirectory()
       const home = join(root, "empty-home")
       await mkdir(home, { recursive: true })

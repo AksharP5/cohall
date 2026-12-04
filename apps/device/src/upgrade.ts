@@ -1,7 +1,7 @@
 import { compareVersions, parseVersion } from "@cohall/protocol"
 import { Schema } from "effect"
 import { execa } from "execa"
-import { constants, existsSync } from "node:fs"
+import { constants, lstatSync } from "node:fs"
 import { access, readFile, readdir, realpath, rm, stat } from "node:fs/promises"
 import { delimiter, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path"
 import { homedir, platform as operatingSystem } from "node:os"
@@ -742,13 +742,33 @@ const xdgSearchDirectories = (
   return entries.length > 0 ? entries : fallback
 }
 
+const hasUnitEntry = (path: string): boolean => {
+  try {
+    lstatSync(path)
+    return true
+  } catch (cause) {
+    const code =
+      cause !== null && typeof cause === "object" && "code" in cause ? cause.code : undefined
+    // Treat only confirmed absence as missing; unreadable directories must not assume the unit is absent.
+    return code !== "ENOENT" && code !== "ENOTDIR"
+  }
+}
+
+const systemdUnitPathOverrides = (): ReadonlyArray<string> => {
+  const raw = process.env.SYSTEMD_UNIT_PATH
+  if (raw === undefined || raw === "") return []
+  return raw.split(":").filter((entry) => entry.length > 0)
+}
+
 const systemdUnitInstalled = (
   manager: "systemd-user" | "systemd-system",
   unit: string,
   home: string,
 ): boolean => {
+  const overrides = systemdUnitPathOverrides()
   if (manager === "systemd-system") {
     return [
+      ...overrides,
       "/etc/systemd/system.control",
       "/run/systemd/system.control",
       "/run/systemd/transient",
@@ -762,7 +782,7 @@ const systemdUnitInstalled = (
       "/usr/lib/systemd/system",
       "/lib/systemd/system",
       "/run/systemd/generator.late",
-    ].some((directory) => existsSync(join(directory, unit)))
+    ].some((directory) => hasUnitEntry(join(directory, unit)))
   }
   const xdgConfig = process.env.XDG_CONFIG_HOME
   const configBase =
@@ -790,11 +810,14 @@ const systemdUnitInstalled = (
     "/usr/share",
   ]).map((dir) => join(dir, "systemd", "user"))
   return [
+    ...overrides,
     join(configBase, "systemd", "user.control"),
     join(configBase, "systemd", "user"),
     ...configDirs,
+    "/etc/systemd/user.control",
     "/etc/systemd/user",
     ...runtimeDirs,
+    "/run/systemd/user.control",
     "/run/systemd/user",
     join(dataBase, "systemd", "user"),
     ...dataDirs,
@@ -803,7 +826,7 @@ const systemdUnitInstalled = (
     "/usr/local/lib/systemd/user",
     "/usr/lib/systemd/user",
     "/lib/systemd/user",
-  ].some((directory) => existsSync(join(directory, unit)))
+  ].some((directory) => hasUnitEntry(join(directory, unit)))
 }
 
 const isConfirmedInactive = (

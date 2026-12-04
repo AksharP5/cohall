@@ -561,6 +561,7 @@ Invoke-Expression $Inspection
       vi.stubEnv("XDG_CONFIG_DIRS", undefined)
       vi.stubEnv("XDG_DATA_DIRS", undefined)
       vi.stubEnv("XDG_RUNTIME_DIR", undefined)
+      vi.stubEnv("SYSTEMD_UNIT_PATH", undefined)
       const home = await mkdtemp(join(tmpdir(), "cohall-service-probe-"))
       try {
         if (platform === "linux") {
@@ -591,6 +592,7 @@ Invoke-Expression $Inspection
     vi.stubEnv("XDG_CONFIG_DIRS", undefined)
     vi.stubEnv("XDG_DATA_DIRS", undefined)
     vi.stubEnv("XDG_RUNTIME_DIR", undefined)
+    vi.stubEnv("SYSTEMD_UNIT_PATH", undefined)
     const home = await mkdtemp(join(tmpdir(), "cohall-service-perm-"))
     try {
       const runner: CommandRunner = {
