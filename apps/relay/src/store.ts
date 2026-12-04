@@ -600,13 +600,20 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
       ORDER BY completed_at DESC, updated_at DESC, id DESC
       LIMIT -1 OFFSET ?`
     const parameters = preserveTaskId === undefined ? [offset] : [preserveTaskId, offset]
-    db.query(`DELETE FROM messages WHERE task_id IN (${staleTasks})`).run(...parameters)
-    db.query(`DELETE FROM tasks WHERE id IN (${staleTasks})`).run(...parameters)
-    db.query(
-      `DELETE FROM threads
-       WHERE NOT EXISTS (SELECT 1 FROM tasks WHERE tasks.thread_id = threads.id)
-         AND NOT EXISTS (SELECT 1 FROM messages WHERE messages.thread_id = threads.id)`,
-    ).run()
+    const pruned = db
+      .query<{ readonly id: string; readonly thread_id: string }>(
+        `DELETE FROM tasks WHERE id IN (${staleTasks}) RETURNING id, thread_id`,
+      )
+      .all(...parameters)
+    // Only threads that just lost a task can have become empty; scanning every thread grows with history.
+    for (const task of pruned) {
+      db.query("DELETE FROM messages WHERE task_id = ?").run(task.id)
+      db.query(
+        `DELETE FROM threads WHERE id = ?1
+           AND NOT EXISTS (SELECT 1 FROM tasks WHERE thread_id = ?1)
+           AND NOT EXISTS (SELECT 1 FROM messages WHERE thread_id = ?1)`,
+      ).run(task.thread_id)
+    }
   }
 
   const pruneTerminalOperations = (preserveOperationId?: OperationId): void => {

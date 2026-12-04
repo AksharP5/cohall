@@ -89,11 +89,11 @@ it("prunes history without scanning retained task and message bodies", async () 
       await Effect.runPromise(store.finishTask(task.id, device.id, "Done"))
       pruning = queries.mock.calls
         .map(([sql]) => sql)
-        .filter((sql) => /^DELETE FROM (messages WHERE task_id|tasks WHERE id) IN/.test(sql))
+        .filter((sql) => /^DELETE FROM tasks WHERE id IN/.test(sql))
     } finally {
       queries.mockRestore()
     }
-    expect(pruning).toHaveLength(2)
+    expect(pruning).toHaveLength(1)
     for (const sql of pruning) {
       const plan = database
         .query<{ readonly detail: string }>(`EXPLAIN QUERY PLAN ${sql}`)
@@ -1058,6 +1058,35 @@ it("prunes the oldest terminal task history", async () => {
   await expect(Effect.runPromise(store.getTask(newest.id))).resolves.toMatchObject({
     result: "result-2",
   })
+})
+
+it("removes a thread with its last pruned task and keeps threads with retained turns", async () => {
+  const database = await temporaryStore(2)
+  const store = await database.open()
+  const device = testDevice({ name: "thread-history-device" })
+  await Effect.runPromise(store.upsertDevice(device))
+  const finish = (input: Parameters<typeof store.createDelegation>[0]) =>
+    Effect.runPromise(
+      Effect.gen(function* () {
+        const task = yield* store.createDelegation(input, device.id, "owner")
+        yield* store.assignTask(task.id)
+        yield* store.acceptTask(task.id, device.id)
+        return yield* store.finishTask(task.id, device.id, `Answer to ${input.prompt}`)
+      }),
+    )
+  const continued = await finish({ prompt: "First turn" })
+  const abandoned = await finish({ prompt: "Single turn" })
+  await finish({ prompt: "Second turn", threadId: continued.threadId })
+  await finish({ prompt: "Unrelated" })
+
+  await expect(Effect.runPromise(store.threadContext(abandoned.threadId))).rejects.toMatchObject({
+    message: `Unknown thread ${abandoned.threadId}`,
+  })
+  const context = await Effect.runPromise(store.threadContext(continued.threadId))
+  expect(context.messages.map((message) => message.content)).toEqual([
+    "Second turn",
+    "Answer to Second turn",
+  ])
 })
 
 it("stores task files with completion, rejects invalid results atomically, and prunes files with tasks", async () => {
