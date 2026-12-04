@@ -54,7 +54,7 @@
     "format": "bunx oxfmt . '!CHANGELOG.md'",
     "format:check": "bunx oxfmt --check . '!CHANGELOG.md'",
     "package:check": "bun scripts/check-package.ts",
-    "check": "bun run typecheck && bun run lint && bun run test && bun run package:check",
+    "check": "bun run typecheck && bun run lint && bun run format:check && bun run test && bun run package:check",
     "prepack": "bun run build:package"
   },
   "dependencies": {
