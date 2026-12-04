@@ -593,12 +593,8 @@ export const runRelay = async (): Promise<void> => {
       )
     }
     if (
-      hub.sendToDevice(
-        assigned.targetDeviceId,
-        assignment,
-        assigned.provider === "grok-bot"
-          ? () => Effect.runSync(store.markTaskDispatched(assigned.id))
-          : undefined,
+      hub.sendToDevice(assigned.targetDeviceId, assignment, () =>
+        Effect.runSync(store.markTaskDispatched(assigned.id)),
       )
     ) {
       return assigned

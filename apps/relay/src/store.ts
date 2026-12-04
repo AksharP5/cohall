@@ -1729,12 +1729,7 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
   )
 
   const isUndispatchedTurn = (task: Task, dispatched: boolean): boolean =>
-    task.status === "queued" &&
-    !dispatched &&
-    // Answering assigns the next run ID before dispatch and keeps the task's original start time.
-    (task.provider === "grok-bot" ||
-      task.clarifications?.at(-1)?.answer !== undefined ||
-      (task.runId === undefined && task.startedAt === undefined))
+    task.status === "queued" && !dispatched
 
   const expireTask = Effect.fn("RelayStore.expireTask")(function* (task: Task) {
     if (!taskDeadlinePassed(task) || task.status === "cancelling" || isTerminalTask(task))

@@ -1516,3 +1516,21 @@ it.each(["requeued", "assigned", "running"] as const)(
     }
   },
 )
+
+it("cancels a rolled-back assignment immediately unless dispatch evidence was recorded", () => {
+  const { store } = openTestRelay()
+  const run = Effect.runSync
+  const device = testDevice()
+  run(store.upsertDevice(device))
+
+  const unsent = run(store.createDelegation({ prompt: "Unsent" }, device.id, "owner"))
+  expect(run(store.assignTask(unsent.id)).work.runId).toBeDefined()
+  expect(run(store.rollbackAssignment(unsent.id)).status).toBe("queued")
+  expect(run(store.requestCancellation(unsent.id)).status).toBe("cancelled")
+
+  const dispatched = run(store.createDelegation({ prompt: "Dispatched" }, device.id, "owner"))
+  expect(run(store.assignTask(dispatched.id)).work.runId).toBeDefined()
+  run(store.markTaskDispatched(dispatched.id))
+  expect(run(store.rollbackAssignment(dispatched.id)).status).toBe("queued")
+  expect(run(store.requestCancellation(dispatched.id)).status).toBe("cancelling")
+})
