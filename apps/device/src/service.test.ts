@@ -520,24 +520,24 @@ Invoke-Expression $Inspection
   })
 
   for (const platform of ["linux", "darwin", "win32"] as const) {
+    const inactiveExitCode = { linux: 3, darwin: 113, win32: 1 }[platform]
     it(`only restarts an active ${platform} worker when the relay changes`, async () => {
       for (const active of [false, true]) {
-        for (const probeFailed of [false, true]) {
+        for (const absent of [false, true]) {
           const commands: string[][] = []
           const runner: CommandRunner = {
             run: async (command, args) => {
               commands.push([command, ...args])
-              const success =
-                commands.length > 1 || (!probeFailed && (platform === "darwin" || active))
+              const success = commands.length > 1 || (!absent && (platform === "darwin" || active))
               return {
-                exitCode: success ? 0 : 3,
+                exitCode: success ? 0 : inactiveExitCode,
                 stdout: `state = ${active ? "running" : "waiting"}`,
                 stderr: "",
               }
             },
           }
           const result = await restartDeviceService({ platform, uid: 501, runner })
-          const expected = active && !probeFailed
+          const expected = active && !absent
           expect(result).toMatchObject({ running: expected, restarted: expected })
           const restarts = {
             linux: [["systemctl", "--user", "restart", "cohall-device.service"]],
@@ -553,6 +553,20 @@ Invoke-Expression $Inspection
           )
         }
       }
+    })
+
+    it(`surfaces a ${platform} service-manager probe failure instead of assuming the worker is stopped`, async () => {
+      const failure = {
+        linux: { exitCode: 1, stdout: "", stderr: "Failed to connect to bus: No medium found" },
+        darwin: { exitCode: 1, stdout: "", stderr: "Could not find domain for" },
+        win32: { exitCode: -1, stdout: "", stderr: "", error: "Command timed out" },
+      }[platform]
+      const runner: CommandRunner = {
+        run: async () => failure,
+      }
+      await expect(restartDeviceService({ platform, uid: 501, runner })).rejects.toThrow(
+        "Could not inspect",
+      )
     })
   }
 

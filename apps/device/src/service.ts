@@ -9,6 +9,7 @@ import {
   trustedExecutable,
   type CommandResult,
   type CommandRunner,
+  type ServiceManager,
 } from "./upgrade.ts"
 
 interface ServiceFile {
@@ -139,7 +140,8 @@ const defaultRunner: CommandRunner = {
         { encoding: "utf8", maxBuffer: 1024 * 1024, timeout: timeoutMs, windowsHide: true },
         (error: ExecFileException | null, stdout, stderr) =>
           resolve({
-            exitCode: typeof error?.code === "number" ? error.code : error === null ? 0 : 1,
+            // Non-numeric codes come from timeouts, signals, or spawn failures, not a clean exit.
+            exitCode: typeof error?.code === "number" ? error.code : error === null ? 0 : -1,
             stdout,
             stderr,
             ...(error === null ? {} : { error: error.message }),
@@ -256,6 +258,21 @@ export interface DeviceServiceRestart {
   readonly service?: string
 }
 
+const isConfirmedInactive = (manager: ServiceManager, result: CommandResult): boolean => {
+  const stderr = result.stderr.trim()
+  if (manager === "systemd-user" || manager === "systemd-system") {
+    return (result.exitCode === 3 || result.exitCode === 4) && stderr === ""
+  }
+  if (manager === "launchd") {
+    return (
+      (result.exitCode === 113 || result.exitCode === 3) &&
+      (stderr === "" ||
+        /could not find service|service cannot be found|no such process/i.test(stderr))
+    )
+  }
+  return result.exitCode === 1 && stderr === ""
+}
+
 export const restartDeviceService = async (
   options: {
     readonly platform?: NodeJS.Platform
@@ -277,11 +294,18 @@ export const restartDeviceService = async (
       if (cause instanceof Error && cause.message.startsWith("Could not find ")) return undefined
       throw cause
     })
+  if (check === undefined) return { running: false, restarted: false }
+  if (check.exitCode !== 0) {
+    if (isConfirmedInactive(service.manager, check)) {
+      return { running: false, restarted: false }
+    }
+    throw new Error(
+      `Could not inspect ${service.label}: ${check.stderr.trim() || check.stdout.trim() || check.error || `status ${check.exitCode}`}`,
+    )
+  }
   if (
-    check === undefined ||
-    check.exitCode !== 0 ||
-    (service.activeOutput !== undefined &&
-      !service.activeOutput.test(`${check.stdout}\n${check.stderr}`))
+    service.activeOutput !== undefined &&
+    !service.activeOutput.test(`${check.stdout}\n${check.stderr}`)
   ) {
     return { running: false, restarted: false }
   }
