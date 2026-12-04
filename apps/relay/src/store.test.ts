@@ -89,7 +89,7 @@ it("prunes history without scanning retained task and message bodies", async () 
       await Effect.runPromise(store.finishTask(task.id, device.id, "Done"))
       pruning = queries.mock.calls
         .map(([sql]) => sql)
-        .filter((sql) => /^DELETE FROM tasks WHERE id IN/.test(sql))
+        .filter((sql) => sql.startsWith("DELETE FROM tasks WHERE id IN"))
     } finally {
       queries.mockRestore()
     }
