@@ -15,10 +15,10 @@ import {
   TaskRunId,
   ThreadId,
   assertDeviceOperationSupport,
+  compareVersions,
   makeDeviceId,
   version,
 } from "@cohall/protocol"
-import * as Providers from "@cohall/providers"
 import { Effect, Option, Schema } from "effect"
 import { mkdir, open, stat, writeFile } from "node:fs/promises"
 import { homedir } from "node:os"
@@ -61,14 +61,6 @@ import {
   terminalPrompter,
   type Prompter,
 } from "./setup.ts"
-import { backupRelay, restoreRelay, switchRelay } from "./relay-migration.ts"
-import { installDeviceService } from "./service.ts"
-import {
-  compareVersions,
-  deviceVersionWarning,
-  normalizeUpgradeTarget,
-  upgrade,
-} from "./upgrade.ts"
 import { readInputAttachments } from "./task-attachments.ts"
 import { readBoundedFile } from "./bounded-file.ts"
 import { renderDeviceWatch, watchDevices } from "./device-watch.ts"
@@ -455,7 +447,9 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
         await writeStoredConfiguration(result.configuration)
       }
       const installedSkills = await installSkill("all")
-      const service = arguments_.options.has("service") ? await installDeviceService() : undefined
+      const service = arguments_.options.has("service")
+        ? await import("./service.ts").then(({ installDeviceService }) => installDeviceService())
+        : undefined
       print({
         initialized: true,
         reused_configuration: input.reusedConfiguration,
@@ -482,11 +476,13 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
     if (arguments_.positionals.length !== 1 || arguments_.positionals[0] !== "install") {
       throw new Error("Usage: cohall service install")
     }
+    const { installDeviceService } = await import("./service.ts")
     print(await installDeviceService())
     return
   }
 
   if (command === "relay") {
+    const { backupRelay, restoreRelay, switchRelay } = await import("./relay-migration.ts")
     const action = arguments_.positionals[0]
     if (action === "backup" || action === "restore") {
       allowOptions(arguments_, [])
@@ -519,6 +515,7 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
   if (command === "upgrade") {
     allowOptions(arguments_, ["all", "dry-run", "no-restart", "to"])
     noPositionals(arguments_, command)
+    const { normalizeUpgradeTarget, upgrade } = await import("./upgrade.ts")
     const target = option(arguments_, "to")
     if (arguments_.options.has("all")) {
       const normalizedTarget = normalizeUpgradeTarget(target)
@@ -766,6 +763,8 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
       return
     }
     const { checkMcp, readMcpHostDiagnostics } = await import("./mcp-diagnostics.ts")
+    const { findExecutable } = await import("@cohall/providers")
+    const { deviceVersionWarning } = await import("./upgrade.ts")
     const configuration = await readStoredConfiguration()
     const relayUrl = normalizeRelayUrl(
       process.env.COHALL_RELAY_URL ?? configuration?.relayUrl ?? "http://127.0.0.1:8787",
@@ -792,7 +791,7 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
         .filter((provider) => provider !== "grok-bot")
         .map((provider) => [
           provider,
-          Providers.findExecutable(provider === "claude-code" ? "claude" : provider) ?? "not found",
+          findExecutable(provider === "claude-code" ? "claude" : provider) ?? "not found",
         ]),
     )
     const grokGateway = process.env.COHALL_GROK_GATEWAY ?? configuration?.grokGateway

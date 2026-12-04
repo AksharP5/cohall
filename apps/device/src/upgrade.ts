@@ -1,5 +1,4 @@
 import { compareVersions, parseVersion } from "@cohall/protocol"
-export { compareVersions } from "@cohall/protocol"
 import { Schema } from "effect"
 import { execa } from "execa"
 import { constants } from "node:fs"
