@@ -124,12 +124,11 @@ export const findExecutable = (command: string): string | undefined => {
   return undefined
 }
 
-export const available = (provider: ProviderName): boolean =>
-  provider !== "grok-bot" && findExecutable(executables[provider]) !== undefined
 export const availableProviders = (): ReadonlyArray<CliProvider> =>
-  Provider.literals
-    .filter((provider): provider is CliProvider => provider !== "grok-bot")
-    .filter(available)
+  Provider.literals.filter(
+    (provider): provider is CliProvider =>
+      provider !== "grok-bot" && findExecutable(executables[provider]) !== undefined,
+  )
 
 const codexCommand = (options: RunOptions): ReadonlyArray<string> => {
   const common = [
