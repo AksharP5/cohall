@@ -1,5 +1,13 @@
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, onTestFinished, vi } from "vitest"
 import { Schema } from "effect"
+import { spawn } from "node:child_process"
+import { once } from "node:events"
+import { mkdtemp, rm } from "node:fs/promises"
+import { createServer } from "node:net"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { fileURLToPath } from "node:url"
+import { Database } from "./database.ts"
 import {
   makeDeviceId,
   makeAuthSessionId,
@@ -86,4 +94,58 @@ it("limits device file reads to its target tasks", () => {
   expect(canReadTaskAttachments(session("client", makeDeviceId()), task)).toBe(true)
   expect(canReadTaskAttachments(session("device"), task)).toBe(true)
   expect(canReadTaskAttachments(session("device", makeDeviceId()), task)).toBe(false)
+})
+
+it("reports a storage failure while checking a credential as unavailable, not unauthorized", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "cohall-auth-storage-"))
+  const server = createServer().listen(0, "127.0.0.1")
+  await once(server, "listening")
+  const address = server.address()
+  await new Promise((resolve) => server.close(resolve))
+  if (address === null || typeof address === "string") throw new Error("Expected a TCP port")
+  const owner = "storage-failure-owner-token".padEnd(64, "0")
+  const relay = spawn(process.execPath, [fileURLToPath(new URL("main.ts", import.meta.url))], {
+    env: {
+      ...process.env,
+      COHALL_RELAY_HOST: "127.0.0.1",
+      COHALL_RELAY_PORT: String(address.port),
+      COHALL_DATA_DIR: directory,
+      COHALL_TOKEN: owner,
+    },
+    stdio: "ignore",
+  })
+  onTestFinished(async () => {
+    const exited = once(relay, "exit")
+    relay.kill("SIGTERM")
+    await exited
+    await rm(directory, { recursive: true, force: true })
+  })
+  const baseUrl = `http://127.0.0.1:${address.port}`
+  const request = (path: string, token: string, body?: unknown) =>
+    fetch(`${baseUrl}${path}`, {
+      method: body === undefined ? "GET" : "POST",
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    })
+  await vi.waitFor(async () => expect((await fetch(`${baseUrl}/api/health`)).ok).toBe(true), {
+    timeout: 10_000,
+  })
+  const invite = (await (
+    await request("/api/auth/pairings", owner, { label: "Client", roles: ["client"] })
+  ).json()) as { readonly token: string }
+  const paired = (await (await request("/api/auth/pair", "", { token: invite.token })).json()) as {
+    readonly credentials: ReadonlyArray<{ readonly token: string }>
+  }
+  const token = paired.credentials[0]?.token
+  if (token === undefined) throw new Error("Expected a client credential")
+  const database = new Database(join(directory, "cohall.db"))
+  onTestFinished(() => database.close())
+  // A credential near expiry must be renewed, which needs the write lock held here.
+  database
+    .query("UPDATE auth_sessions SET expires_at = ?")
+    .run(new Date(Date.now() + 60_000).toISOString())
+  database.exec("BEGIN IMMEDIATE")
+  expect((await request("/api/inbox", token)).status).toBe(503)
+  database.exec("ROLLBACK")
+  expect((await request("/api/inbox", token)).status).toBe(200)
 })

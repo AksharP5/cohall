@@ -512,10 +512,11 @@ export const runRelay = async (): Promise<void> => {
   const ownerToken = (token: string): boolean =>
     timingSafeEqual(tokenDigest(token), tokenDigest(configuration.token))
 
+  // A storage failure says nothing about the credential, so callers report it as temporary.
   const authenticate = async (
     token: string,
     role: "client" | "device",
-  ): Promise<Principal | undefined> => {
+  ): Promise<Principal | "unavailable" | undefined> => {
     if (ownerToken(token)) {
       return "owner"
     }
@@ -524,13 +525,14 @@ export const runRelay = async (): Promise<void> => {
         const store = yield* RelayStore.Service
         return yield* store.authenticateSession(token, role)
       }),
-    ).catch(() => undefined)
+    ).catch(() => "unavailable" as const)
   }
+  const unavailable = () => json({ error: "Relay storage is unavailable; retry shortly" }, 503)
 
   const principalFor = async (
     request: Request,
     allowDevice = false,
-  ): Promise<Principal | undefined> => {
+  ): Promise<Principal | "unavailable" | undefined> => {
     const authorization = request.headers.get("authorization")
     if (authorization?.startsWith("Bearer ") !== true) {
       return undefined
@@ -688,6 +690,10 @@ export const runRelay = async (): Promise<void> => {
         return
       }
       const principal = await authenticate(event.token, "device")
+      if (principal === "unavailable") {
+        socket.close(1011, "Relay storage is unavailable")
+        return
+      }
       if (principal === undefined) {
         socket.close(4003, "Authentication failed")
         return
@@ -919,7 +925,9 @@ export const runRelay = async (): Promise<void> => {
         authorization?.startsWith("Bearer ") === true
           ? authorization.slice("Bearer ".length)
           : undefined
-      if (token === undefined || (await authenticate(token, "device")) === undefined) {
+      const principal = token === undefined ? undefined : await authenticate(token, "device")
+      if (principal === "unavailable") return unavailable()
+      if (principal === undefined) {
         return json({ error: "Unauthorized" }, 401)
       }
       return json({ ok: true })
@@ -933,6 +941,7 @@ export const runRelay = async (): Promise<void> => {
     const inputRoute =
       request.method === "POST" && /^\/api\/tasks\/[^/]+\/input$/.test(url.pathname)
     const principal = await principalFor(request, attachmentRoute || progressRoute || inputRoute)
+    if (principal === "unavailable") return unavailable()
     if (principal === undefined) {
       return json({ error: "Unauthorized" }, 401)
     }
