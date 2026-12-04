@@ -23,7 +23,9 @@ const result = await Bun.build({
   splitting: true,
   minify: false,
   sourcemap: "external",
-  external: ["effect", "@modelcontextprotocol/sdk/*", "zod/*", "ws", "execa"],
+  // effect is pinned to an exact version, so bundling it ships the same code while
+  // tree-shaking its barrel export: commands load half as many modules.
+  external: ["@modelcontextprotocol/sdk/*", "zod/*", "ws", "execa"],
   define: { __COHALL_VERSION__: JSON.stringify(metadata.version) },
   loader: { ".md": "text" },
 })
