@@ -333,6 +333,25 @@ const installSkill = async (target: string): Promise<ReadonlyArray<string>> => {
 
 export const printSkill = (): void => console.log(skill.trimEnd())
 
+// Commands that act through the stored client credential, which loads before they run.
+const clientCommands = new Set([
+  "answer",
+  "attachments",
+  "bots",
+  "cancel",
+  "delegate",
+  "devices",
+  "download",
+  "inbox",
+  "progress",
+  "request-input",
+  "send",
+  "status",
+  "thread",
+  "trace",
+  "wait",
+])
+
 export const runCli = async (command: string, raw: ReadonlyArray<string>): Promise<void> => {
   const arguments_ = parseArguments(raw)
 
@@ -1025,6 +1044,7 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
     return
   }
 
+  if (!clientCommands.has(command)) throw new Error(`Unknown Cohall command: ${command}`)
   const { configuration, relay } = await client()
   if (command === "request-input") {
     allowOptions(arguments_, ["question", "run-id"])
@@ -1268,7 +1288,5 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
     allowOptions(arguments_, [])
     const id = Schema.decodeUnknownSync(ThreadId)(identifier(arguments_, "thread id"))
     print(await Effect.runPromise(threadContext(relay, id)))
-    return
   }
-  throw new Error(`Unknown Cohall command: ${command}`)
 }
