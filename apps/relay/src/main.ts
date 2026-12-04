@@ -54,12 +54,14 @@ export const dispatchPendingQueue = async <T>(options: {
   readonly dispatchTask: (task: T) => Promise<{ readonly task: T; readonly slotOccupied: boolean }>
 }): Promise<{
   readonly hadUnavailable: boolean
+  readonly claimError?: unknown
   readonly dispatched: ReadonlyMap<TaskIdType, T>
 }> => {
   // A worker slot runs one task at a time, so skip the rest of its queue without loading prompts.
   const occupiedSlots = new Set<string>()
   const dispatched = new Map<TaskIdType, T>()
   let hadUnavailable = false
+  let claimError: unknown
   for (const task of options.tasks) {
     if (task.status === "cancelling") {
       options.sendCancellation(task)
@@ -81,16 +83,21 @@ export const dispatchPendingQueue = async <T>(options: {
     let outcome: { readonly task: T; readonly slotOccupied: boolean }
     try {
       outcome = await options.dispatchTask(loaded.task)
-    } catch {
+    } catch (cause: unknown) {
       // Treat a failed claim like an unavailable head so the slot retries without jumping ahead.
       hadUnavailable = true
+      claimError ??= cause
       occupiedSlots.add(slot)
       continue
     }
     dispatched.set(task.id, outcome.task)
     if (outcome.slotOccupied) occupiedSlots.add(slot)
   }
-  return { hadUnavailable, dispatched }
+  return {
+    hadUnavailable,
+    ...(claimError === undefined ? {} : { claimError }),
+    dispatched,
+  }
 }
 
 type RelayListenOptions = ListenOptions | { readonly fd: number }
@@ -708,11 +715,11 @@ export const runRelay = async (): Promise<void> => {
           return yield* store.pendingTasksFor(deviceId)
         }),
       )
-    } catch {
+    } catch (cause: unknown) {
       retryDispatchDevices.add(deviceId)
-      return new Map()
+      throw cause
     }
-    const { hadUnavailable, dispatched } = await dispatchPendingQueue({
+    const { hadUnavailable, claimError, dispatched } = await dispatchPendingQueue({
       tasks,
       hasDevice: () => hub.hasDevice(deviceId),
       sendCancellation,
@@ -724,6 +731,7 @@ export const runRelay = async (): Promise<void> => {
     })
     if (hadUnavailable) retryDispatchDevices.add(deviceId)
     else retryDispatchDevices.delete(deviceId)
+    if (claimError !== undefined) throw claimError
     return dispatched
   }
 

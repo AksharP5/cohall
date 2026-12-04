@@ -251,4 +251,5 @@ it("retries transient task read failures before advancing a slot and only skips 
   })
   expect(dispatchedAfterClaimError).toEqual([botTask])
   expect(claimErrorOutcome.hadUnavailable).toBe(true)
+  expect(claimErrorOutcome.claimError).toBeInstanceOf(Error)
 })
