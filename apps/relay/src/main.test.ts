@@ -231,4 +231,24 @@ it("retries transient task read failures before advancing a slot and only skips 
   expect(dispatchedPersistent).toEqual([botTask])
   expect(persistentOutcome.hadUnavailable).toBe(true)
   expect(persistentOutcome.dispatched.get(botTask)).toBe(botTask)
+
+  // A claim failure inside dispatchTask also marks the scan unavailable without letting later work jump ahead.
+  const dispatchedAfterClaimError: Array<string> = []
+  const claimErrorOutcome = await dispatchPendingQueue({
+    tasks: [
+      pending(cliFirst),
+      pending(cliSecond),
+      pending(botTask, "grok-bot", BotId.make("research")),
+    ],
+    hasDevice: () => true,
+    sendCancellation: () => undefined,
+    loadTask: async (id) => ({ _tag: "Task", task: id }),
+    dispatchTask: async (id) => {
+      if (id === cliFirst) throw new Error("storage unavailable")
+      dispatchedAfterClaimError.push(id)
+      return { task: id, slotOccupied: true }
+    },
+  })
+  expect(dispatchedAfterClaimError).toEqual([botTask])
+  expect(claimErrorOutcome.hadUnavailable).toBe(true)
 })

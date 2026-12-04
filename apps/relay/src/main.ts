@@ -78,7 +78,15 @@ export const dispatchPendingQueue = async <T>(options: {
       occupiedSlots.add(slot)
       continue
     }
-    const outcome = await options.dispatchTask(loaded.task)
+    let outcome: { readonly task: T; readonly slotOccupied: boolean }
+    try {
+      outcome = await options.dispatchTask(loaded.task)
+    } catch {
+      // Treat a failed claim like an unavailable head so the slot retries without jumping ahead.
+      hadUnavailable = true
+      occupiedSlots.add(slot)
+      continue
+    }
     dispatched.set(task.id, outcome.task)
     if (outcome.slotOccupied) occupiedSlots.add(slot)
   }
@@ -692,12 +700,18 @@ export const runRelay = async (): Promise<void> => {
       retryDispatchDevices.delete(deviceId)
       return new Map()
     }
-    const tasks = await run(
-      Effect.gen(function* () {
-        const store = yield* RelayStore.Service
-        return yield* store.pendingTasksFor(deviceId)
-      }),
-    )
+    let tasks: ReadonlyArray<PendingTask>
+    try {
+      tasks = await run(
+        Effect.gen(function* () {
+          const store = yield* RelayStore.Service
+          return yield* store.pendingTasksFor(deviceId)
+        }),
+      )
+    } catch {
+      retryDispatchDevices.add(deviceId)
+      return new Map()
+    }
     const { hadUnavailable, dispatched } = await dispatchPendingQueue({
       tasks,
       hasDevice: () => hub.hasDevice(deviceId),
