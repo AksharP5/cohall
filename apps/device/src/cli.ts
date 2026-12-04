@@ -30,6 +30,7 @@ import {
   clientCredentialForRelay,
   configurationPath,
   credentialsForRelay,
+  environmentProviders,
   environmentWorkspaces,
   loadClientConfiguration,
   loadOwnerConfiguration,
@@ -322,8 +323,6 @@ const installSkill = async (target: string): Promise<ReadonlyArray<string>> => {
   }
   return selected
 }
-
-export const printSkill = (): void => console.log(skill.trimEnd())
 
 // Commands that act through the stored client credential, which loads before they run.
 const clientCommands = new Set([
@@ -715,7 +714,7 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
   if (command === "skill") {
     allowOptions(arguments_, [])
     if (arguments_.positionals.length === 0) {
-      printSkill()
+      console.log(skill.trimEnd())
       return
     }
     if (arguments_.positionals[0] !== "install" || arguments_.positionals.length > 2) {
@@ -779,13 +778,7 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
       response.status >= 300 &&
       response.status < 400 &&
       response.headers.has("location")
-    const providerInput = process.env.COHALL_DEVICE_PROVIDERS
-    const selectedProviders =
-      providerInput === undefined
-        ? configuration?.providers
-        : providerInput === "auto"
-          ? undefined
-          : parseProviders(providerInput)
+    const selectedProviders = environmentProviders(configuration)
     const providerExecutables = Object.fromEntries(
       Provider.literals
         .filter((provider) => provider !== "grok-bot")
