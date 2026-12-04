@@ -9,15 +9,22 @@ import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { Database } from "./database.ts"
 import {
+  BotId,
   makeDeviceId,
   makeAuthSessionId,
+  makeTaskId,
   now,
   AuthSession,
   AttachmentName,
   CreateTaskInput,
   maxAttachmentBytes,
 } from "@cohall/protocol"
-import { canReadTaskAttachments, maxTaskRequestBodyBytes, relayListenOptions } from "./main.ts"
+import {
+  canReadTaskAttachments,
+  dispatchPendingQueue,
+  maxTaskRequestBodyBytes,
+  relayListenOptions,
+} from "./main.ts"
 
 const configuration = { host: "127.0.0.1", port: 8787 }
 
@@ -161,4 +168,64 @@ it("reports a storage failure while checking a credential as unavailable, not un
   expect((await request("/api/inbox", token)).status).toBe(503)
   database.exec("ROLLBACK")
   expect((await request("/api/inbox", token)).status).toBe(200)
+})
+
+it("retries transient task read failures before advancing a slot and only skips disappeared rows", async () => {
+  const deviceId = makeDeviceId()
+  const cliFirst = makeTaskId()
+  const cliSecond = makeTaskId()
+  const missing = makeTaskId()
+  const botTask = makeTaskId()
+  const pending = (
+    id: ReturnType<typeof makeTaskId>,
+    provider: "codex" | "grok-bot" = "codex",
+    botId?: ReturnType<typeof BotId.make>,
+  ) => ({
+    id,
+    targetDeviceId: deviceId,
+    status: "queued" as const,
+    provider,
+    ...(botId === undefined ? {} : { botId }),
+  })
+
+  // Transient read error on head: retries once and dispatches the head without jumping the queue.
+  let cliFirstReads = 0
+  const dispatchedAfterRetry: Array<string> = []
+  await dispatchPendingQueue({
+    tasks: [pending(cliFirst), pending(cliSecond)],
+    hasDevice: () => true,
+    sendCancellation: () => undefined,
+    loadTask: async (id) => {
+      if (id === cliFirst && cliFirstReads++ === 0) return { _tag: "Unavailable" }
+      return { _tag: "Task", task: id }
+    },
+    dispatchTask: async (id) => {
+      dispatchedAfterRetry.push(id)
+      return { slotOccupied: true }
+    },
+  })
+  expect(dispatchedAfterRetry).toEqual([cliFirst])
+
+  // Persistent storage failure blocks only that slot; a missing head is skipped; independent slots proceed.
+  const dispatchedPersistent: Array<string> = []
+  await dispatchPendingQueue({
+    tasks: [
+      pending(missing),
+      pending(cliFirst),
+      pending(cliSecond),
+      pending(botTask, "grok-bot", BotId.make("research")),
+    ],
+    hasDevice: () => true,
+    sendCancellation: () => undefined,
+    loadTask: async (id) => {
+      if (id === missing) return { _tag: "Missing" }
+      if (id === cliFirst) return { _tag: "Unavailable" }
+      return { _tag: "Task", task: id }
+    },
+    dispatchTask: async (id) => {
+      dispatchedPersistent.push(id)
+      return { slotOccupied: true }
+    },
+  })
+  expect(dispatchedPersistent).toEqual([botTask])
 })

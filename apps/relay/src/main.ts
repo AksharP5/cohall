@@ -28,6 +28,7 @@ import {
   type DeviceId as DeviceIdType,
   type DeviceOperation,
   type Task,
+  type TaskId as TaskIdType,
 } from "@cohall/protocol"
 import { Effect, ManagedRuntime, Schema, Schedule } from "effect"
 import { createHash, timingSafeEqual } from "node:crypto"
@@ -39,7 +40,42 @@ import { posix, win32 } from "node:path"
 import { WebSocketServer, type RawData } from "ws"
 import { loadEnvironmentConfiguration, type RelayConfiguration } from "./config.ts"
 import { Hub, type ConnectionSocket } from "./hub.ts"
-import { RelayStore } from "./store.ts"
+import { RelayStore, type PendingTask } from "./store.ts"
+
+export type PendingTaskLoad<T> =
+  | { readonly _tag: "Task"; readonly task: T }
+  | { readonly _tag: "Missing" | "Unavailable" }
+
+export const dispatchPendingQueue = async <T>(options: {
+  readonly tasks: ReadonlyArray<PendingTask>
+  readonly hasDevice: () => boolean
+  readonly sendCancellation: (task: PendingTask) => void
+  readonly loadTask: (taskId: TaskIdType) => Promise<PendingTaskLoad<T>>
+  readonly dispatchTask: (task: T) => Promise<{ readonly slotOccupied: boolean }>
+}): Promise<void> => {
+  // A worker slot runs one task at a time, so skip the rest of its queue without loading prompts.
+  const occupiedSlots = new Set<string>()
+  for (const task of options.tasks) {
+    if (task.status === "cancelling") {
+      options.sendCancellation(task)
+      occupiedSlots.add(taskSlot(task))
+      continue
+    }
+    const slot = taskSlot(task)
+    if (occupiedSlots.has(slot)) continue
+    if (!options.hasDevice()) return
+    let loaded = await options.loadTask(task.id)
+    if (loaded._tag === "Unavailable") loaded = await options.loadTask(task.id)
+    if (loaded._tag === "Missing") continue
+    if (loaded._tag !== "Task") {
+      // Keep the slot blocked in this pass so later queued work cannot jump ahead of the head.
+      occupiedSlots.add(slot)
+      continue
+    }
+    const { slotOccupied } = await options.dispatchTask(loaded.task)
+    if (slotOccupied) occupiedSlots.add(slot)
+  }
+}
 
 type RelayListenOptions = ListenOptions | { readonly fd: number }
 
@@ -650,6 +686,21 @@ export const runRelay = async (): Promise<void> => {
     }
   }
 
+  const loadPendingTask = (taskId: TaskIdType): Promise<PendingTaskLoad<Task>> =>
+    run(
+      Effect.gen(function* () {
+        const store = yield* RelayStore.Service
+        return yield* store.getTask(taskId).pipe(
+          Effect.map((task) => ({ _tag: "Task", task }) as const),
+          Effect.catchTag("RelayStore.PersistenceError", (cause) =>
+            Effect.succeed({
+              _tag: cause.missingRecord === "task" ? "Missing" : "Unavailable",
+            } as const),
+          ),
+        )
+      }),
+    )
+
   const dispatchPendingTasks = async (deviceId: DeviceIdType): Promise<void> => {
     if (!hub.hasDevice(deviceId)) return
     const tasks = await run(
@@ -658,27 +709,13 @@ export const runRelay = async (): Promise<void> => {
         return yield* store.pendingTasksFor(deviceId)
       }),
     )
-    // A worker slot runs one task at a time, so skip the rest of its queue without loading prompts.
-    const occupiedSlots = new Set<string>()
-    for (const task of tasks) {
-      if (task.status === "cancelling") {
-        sendCancellation(task)
-        occupiedSlots.add(taskSlot(task))
-        continue
-      }
-      const slot = taskSlot(task)
-      if (occupiedSlots.has(slot)) continue
-      if (!hub.hasDevice(deviceId)) return
-      const full = await run(
-        Effect.gen(function* () {
-          const store = yield* RelayStore.Service
-          return yield* store.getTask(task.id)
-        }),
-      ).catch(() => undefined)
-      if (full === undefined) continue
-      const { slotOccupied } = await dispatchTask(full)
-      if (slotOccupied) occupiedSlots.add(slot)
-    }
+    await dispatchPendingQueue({
+      tasks,
+      hasDevice: () => hub.hasDevice(deviceId),
+      sendCancellation,
+      loadTask: loadPendingTask,
+      dispatchTask,
+    })
   }
 
   const dispatchPending = async (deviceId: DeviceIdType): Promise<void> => {
