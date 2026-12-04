@@ -18,6 +18,17 @@ const packed = manifest.parse(
 )
 assert.equal(packed.name, metadata.name)
 const files = new Set(packed.files.map((file) => file.path))
+assert(
+  files.has("bin/THIRD_PARTY_LICENSES.txt"),
+  "The npm package is missing bin/THIRD_PARTY_LICENSES.txt for bundled dependencies",
+)
+const thirdPartyLicenses = await Bun.file("bin/THIRD_PARTY_LICENSES.txt").text()
+for (const bundled of ["effect", "execa", "human-signals"]) {
+  assert(
+    thirdPartyLicenses.includes(`=== ${bundled}@`),
+    `bin/THIRD_PARTY_LICENSES.txt is missing the license notice for bundled dependency ${bundled}`,
+  )
+}
 const readme = await Bun.file("README.md").text()
 for (const [, path] of readme.matchAll(/\]\(([^):#]+)(?:#[^)]*)?\)/g)) {
   assert(
