@@ -191,7 +191,7 @@ it("retries transient task read failures before advancing a slot and only skips 
   // Transient read error on head: retries once and dispatches the head without jumping the queue.
   let cliFirstReads = 0
   const dispatchedAfterRetry: Array<string> = []
-  await dispatchPendingQueue({
+  const retryOutcome = await dispatchPendingQueue({
     tasks: [pending(cliFirst), pending(cliSecond)],
     hasDevice: () => true,
     sendCancellation: () => undefined,
@@ -201,14 +201,15 @@ it("retries transient task read failures before advancing a slot and only skips 
     },
     dispatchTask: async (id) => {
       dispatchedAfterRetry.push(id)
-      return { slotOccupied: true }
+      return { task: id, slotOccupied: true }
     },
   })
   expect(dispatchedAfterRetry).toEqual([cliFirst])
+  expect(retryOutcome.hadUnavailable).toBe(false)
 
-  // Persistent storage failure blocks only that slot; a missing head is skipped; independent slots proceed.
+  // Persistent storage failure blocks only that slot and requests a retry; a missing head is skipped; independent slots proceed.
   const dispatchedPersistent: Array<string> = []
-  await dispatchPendingQueue({
+  const persistentOutcome = await dispatchPendingQueue({
     tasks: [
       pending(missing),
       pending(cliFirst),
@@ -224,8 +225,10 @@ it("retries transient task read failures before advancing a slot and only skips 
     },
     dispatchTask: async (id) => {
       dispatchedPersistent.push(id)
-      return { slotOccupied: true }
+      return { task: id, slotOccupied: true }
     },
   })
   expect(dispatchedPersistent).toEqual([botTask])
+  expect(persistentOutcome.hadUnavailable).toBe(true)
+  expect(persistentOutcome.dispatched.get(botTask)).toBe(botTask)
 })

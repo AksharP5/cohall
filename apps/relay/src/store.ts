@@ -13,6 +13,7 @@ import {
   PairingCredential,
   PairingResult,
   Provider,
+  SocketEvent,
   Task,
   TaskProgress,
   TaskClarification,
@@ -329,46 +330,48 @@ const deviceFromRow = (row: DeviceRow): Effect.Effect<Device, PersistenceError> 
         }),
   })
 
+const taskAttachmentNames = (db: Database, taskId: string): ReadonlyArray<string> =>
+  db
+    .query<{ readonly name: string }, [string]>(
+      "SELECT name FROM task_attachments WHERE task_id = ? AND direction = 'input' ORDER BY name",
+    )
+    .all(taskId)
+    .map((item) => item.name)
+
+const taskPayloadFromRow = (row: TaskRow, attachments: ReadonlyArray<string>) => ({
+  id: row.id,
+  ...(row.run_id === null ? {} : { runId: row.run_id }),
+  ...(row.clarifications_json === null
+    ? {}
+    : { clarifications: JSON.parse(row.clarifications_json) as unknown }),
+  threadId: row.thread_id,
+  prompt: row.prompt,
+  provider: row.provider,
+  ...(row.bot_id === null ? {} : { botId: row.bot_id }),
+  status: row.status,
+  targetDeviceId: row.target_device_id,
+  createdAt: row.created_at,
+  updatedAt: row.updated_at,
+  ...(row.expires_at === null ? {} : { expiresAt: row.expires_at }),
+  ...(row.context === null ? {} : { context: row.context }),
+  ...(row.source_device_id === null ? {} : { sourceDeviceId: row.source_device_id }),
+  ...(row.parent_task_id === null ? {} : { parentTaskId: row.parent_task_id }),
+  ...(row.workspace === null ? {} : { workspace: row.workspace }),
+  ...(row.provider_session_id === null ? {} : { providerSessionId: row.provider_session_id }),
+  ...(row.result === null ? {} : { result: row.result }),
+  ...(attachments.length === 0 ? {} : { inputAttachmentNames: attachments }),
+  ...(row.error === null ? {} : { error: row.error }),
+  ...(row.progress_note === null
+    ? {}
+    : { progress: { note: row.progress_note, at: row.progress_at } }),
+  ...(row.started_at === null ? {} : { startedAt: row.started_at }),
+  ...(row.completed_at === null ? {} : { completedAt: row.completed_at }),
+})
+
 const taskFromRow = (db: Database, row: TaskRow): Effect.Effect<Task, PersistenceError> =>
-  persist("RelayStore.taskAttachments", () =>
-    db
-      .query<{ readonly name: string }, [string]>(
-        "SELECT name FROM task_attachments WHERE task_id = ? AND direction = 'input' ORDER BY name",
-      )
-      .all(row.id),
-  ).pipe(
+  persist("RelayStore.taskAttachments", () => taskAttachmentNames(db, row.id)).pipe(
     Effect.flatMap((attachments) =>
-      decode("RelayStore.decodeTask", Task, {
-        id: row.id,
-        ...(row.run_id === null ? {} : { runId: row.run_id }),
-        ...(row.clarifications_json === null
-          ? {}
-          : { clarifications: JSON.parse(row.clarifications_json) as unknown }),
-        threadId: row.thread_id,
-        prompt: row.prompt,
-        provider: row.provider,
-        ...(row.bot_id === null ? {} : { botId: row.bot_id }),
-        status: row.status,
-        targetDeviceId: row.target_device_id,
-        createdAt: row.created_at,
-        updatedAt: row.updated_at,
-        ...(row.expires_at === null ? {} : { expiresAt: row.expires_at }),
-        ...(row.context === null ? {} : { context: row.context }),
-        ...(row.source_device_id === null ? {} : { sourceDeviceId: row.source_device_id }),
-        ...(row.parent_task_id === null ? {} : { parentTaskId: row.parent_task_id }),
-        ...(row.workspace === null ? {} : { workspace: row.workspace }),
-        ...(row.provider_session_id === null ? {} : { providerSessionId: row.provider_session_id }),
-        ...(row.result === null ? {} : { result: row.result }),
-        ...(attachments.length === 0
-          ? {}
-          : { inputAttachmentNames: attachments.map((item) => item.name) }),
-        ...(row.error === null ? {} : { error: row.error }),
-        ...(row.progress_note === null
-          ? {}
-          : { progress: { note: row.progress_note, at: row.progress_at } }),
-        ...(row.started_at === null ? {} : { startedAt: row.started_at }),
-        ...(row.completed_at === null ? {} : { completedAt: row.completed_at }),
-      }),
+      decode("RelayStore.decodeTask", Task, taskPayloadFromRow(row, attachments)),
     ),
   )
 
@@ -1328,8 +1331,7 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
       .query<{ id: string; status: "queued" | "needs_input" }>(
         `UPDATE tasks SET status = ${interruptedTaskStatus}, updated_at = ?, progress_note = NULL, progress_at = NULL,
        dispatched_at = CASE WHEN provider = 'grok-bot' THEN dispatched_at
-         WHEN run_id IS NULL THEN COALESCE(dispatched_at, started_at, updated_at)
-         ELSE COALESCE(dispatched_at, started_at) END
+         ELSE COALESCE(dispatched_at, started_at, updated_at) END
        WHERE status IN ('assigned', 'running') ${deviceId === undefined ? "" : "AND target_device_id = ?"}
        RETURNING id, status`,
       )
@@ -1800,18 +1802,29 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
 
   const assignTask = Effect.fn("RelayStore.assignTask")(function* (
     taskId: TaskId,
-    options?: { readonly markDispatched?: boolean },
-  ): Effect.fn.Return<Assignment<Task>, PersistenceError> {
+    options?: {
+      readonly markDispatched?: boolean
+      readonly maxPayloadBytes?: number
+    },
+  ): Effect.fn.Return<
+    Assignment<Task> & { readonly previousDispatchedAt?: Timestamp | null },
+    PersistenceError
+  > {
     const current = yield* getTask(taskId).pipe(Effect.flatMap(expireTask))
     if (current.status !== "queued") {
       return { work: current, claimed: false }
     }
     const timestamp = now()
     const markDispatched = options?.markDispatched === true ? 1 : 0
-    const updated = yield* persist("RelayStore.assignTask", () =>
+    const outcome = yield* persist("RelayStore.assignTask", () =>
       db.transaction(() => {
-        const result = db
-          .query(
+        const prior = db
+          .query<{ readonly dispatched_at: string | null }, [string]>(
+            "SELECT dispatched_at FROM tasks WHERE id = ?",
+          )
+          .get(taskId)
+        const updatedRow = db
+          .query<TaskRow>(
             `UPDATE tasks SET status = 'assigned', updated_at = ?,
                  dispatched_at = CASE WHEN ? = 1 THEN COALESCE(dispatched_at, ?) ELSE dispatched_at END,
                  run_id = CASE
@@ -1841,9 +1854,10 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
                  SELECT 1 FROM device_operations active
                  WHERE active.target_device_id = ?
                    AND active.status IN ('assigned', 'running')
-               )`,
+               )
+               RETURNING *`,
           )
-          .run(
+          .get(
             timestamp,
             markDispatched,
             timestamp,
@@ -1854,18 +1868,70 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
             taskSlot(current),
             current.targetDeviceId,
           )
-        if (result.changes === 1) {
-          recordTaskTraceEvent(
-            taskId,
-            "assigned",
-            "Relay dispatched the task over the device WebSocket",
-            timestamp,
-          )
+        if (updatedRow === null) {
+          return { claimed: false as const, row: queryTask(taskId) }
         }
-        return result
+        // Materialize and size-check the assignment before committing so a read failure cannot strand it.
+        const attachments = taskAttachmentNames(db, taskId)
+        const assignedTask = Schema.decodeUnknownSync(Task)(
+          taskPayloadFromRow(updatedRow, attachments),
+        )
+        if (
+          options?.maxPayloadBytes !== undefined &&
+          Buffer.byteLength(
+            JSON.stringify(SocketEvent.make({ _tag: "TaskAssigned", task: assignedTask })),
+          ) > options.maxPayloadBytes
+        ) {
+          const error =
+            "Task prompt, context, and clarification history exceed the 1 MiB transfer limit. Retry with a shorter prompt or context."
+          const failedRow = db
+            .query<TaskRow>(
+              `UPDATE tasks SET status = 'failed', error = ?, completed_at = ?, updated_at = ?,
+                 dispatched_at = ?, progress_note = NULL, progress_at = NULL
+               WHERE id = ?
+               RETURNING *`,
+            )
+            .get(error, timestamp, timestamp, prior?.dispatched_at ?? null, taskId)
+          recordTaskTraceEvent(taskId, "failed", error, timestamp)
+          pruneTerminalHistory(taskId)
+          return {
+            claimed: false as const,
+            task:
+              failedRow === null
+                ? assignedTask
+                : Schema.decodeUnknownSync(Task)(taskPayloadFromRow(failedRow, attachments)),
+          }
+        }
+        recordTaskTraceEvent(
+          taskId,
+          "assigned",
+          "Relay dispatched the task over the device WebSocket",
+          timestamp,
+        )
+        return {
+          claimed: true as const,
+          task: assignedTask,
+          previousDispatchedAt:
+            prior?.dispatched_at === null || prior?.dispatched_at === undefined
+              ? null
+              : Timestamp.make(prior.dispatched_at),
+        }
       })(),
     )
-    return { work: yield* getTask(taskId), claimed: updated.changes === 1 }
+    if (outcome.claimed) {
+      return {
+        work: outcome.task,
+        claimed: true,
+        previousDispatchedAt: outcome.previousDispatchedAt,
+      }
+    }
+    if ("task" in outcome) {
+      return { work: outcome.task, claimed: false }
+    }
+    return {
+      work: outcome.row === null ? yield* getTask(taskId) : yield* taskFromRow(db, outcome.row),
+      claimed: false,
+    }
   })
 
   const requireTarget = Effect.fn("RelayStore.requireTarget")(function* (
@@ -2644,13 +2710,34 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
           "UPDATE tasks SET dispatched_at = COALESCE(dispatched_at, ?) WHERE id = ? AND status = 'assigned'",
         ).run(now(), taskId)
       }),
-    rollbackAssignment: (taskId: TaskId) =>
-      transition(
-        taskId,
-        ["assigned"],
-        { status: "queued" },
-        { kind: "requeued", detail: "Target device was unavailable during dispatch" },
-      ),
+    rollbackAssignment: (
+      taskId: TaskId,
+      options?: { readonly restoreDispatchedAt?: Timestamp | null },
+    ) =>
+      Effect.gen(function* () {
+        const timestamp = now()
+        const restoreDispatched = options !== undefined && "restoreDispatchedAt" in options ? 1 : 0
+        yield* persist("RelayStore.rollbackAssignment", () =>
+          db.transaction(() => {
+            const result = db
+              .query(
+                `UPDATE tasks SET status = 'queued',
+                   dispatched_at = CASE WHEN ? = 1 THEN ? ELSE dispatched_at END,
+                   updated_at = ?
+                 WHERE id = ? AND status = 'assigned'`,
+              )
+              .run(restoreDispatched, options?.restoreDispatchedAt ?? null, timestamp, taskId)
+            if (result.changes === 0) return
+            recordTaskTraceEvent(
+              taskId,
+              "requeued",
+              "Target device was unavailable during dispatch",
+              timestamp,
+            )
+          })(),
+        )
+        return yield* getTask(taskId)
+      }),
     acceptTask: (taskId: TaskId, deviceId: DeviceId, runId?: TaskRunId) =>
       requireTarget(taskId, deviceId).pipe(
         Effect.flatMap((task) =>

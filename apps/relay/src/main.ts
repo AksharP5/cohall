@@ -51,10 +51,15 @@ export const dispatchPendingQueue = async <T>(options: {
   readonly hasDevice: () => boolean
   readonly sendCancellation: (task: PendingTask) => void
   readonly loadTask: (taskId: TaskIdType) => Promise<PendingTaskLoad<T>>
-  readonly dispatchTask: (task: T) => Promise<{ readonly slotOccupied: boolean }>
-}): Promise<void> => {
+  readonly dispatchTask: (task: T) => Promise<{ readonly task: T; readonly slotOccupied: boolean }>
+}): Promise<{
+  readonly hadUnavailable: boolean
+  readonly dispatched: ReadonlyMap<TaskIdType, T>
+}> => {
   // A worker slot runs one task at a time, so skip the rest of its queue without loading prompts.
   const occupiedSlots = new Set<string>()
+  const dispatched = new Map<TaskIdType, T>()
+  let hadUnavailable = false
   for (const task of options.tasks) {
     if (task.status === "cancelling") {
       options.sendCancellation(task)
@@ -63,18 +68,21 @@ export const dispatchPendingQueue = async <T>(options: {
     }
     const slot = taskSlot(task)
     if (occupiedSlots.has(slot)) continue
-    if (!options.hasDevice()) return
+    if (!options.hasDevice()) break
     let loaded = await options.loadTask(task.id)
     if (loaded._tag === "Unavailable") loaded = await options.loadTask(task.id)
     if (loaded._tag === "Missing") continue
     if (loaded._tag !== "Task") {
       // Keep the slot blocked in this pass so later queued work cannot jump ahead of the head.
+      hadUnavailable = true
       occupiedSlots.add(slot)
       continue
     }
-    const { slotOccupied } = await options.dispatchTask(loaded.task)
-    if (slotOccupied) occupiedSlots.add(slot)
+    const outcome = await options.dispatchTask(loaded.task)
+    dispatched.set(task.id, outcome.task)
+    if (outcome.slotOccupied) occupiedSlots.add(slot)
   }
+  return { hadUnavailable, dispatched }
 }
 
 type RelayListenOptions = ListenOptions | { readonly fd: number }
@@ -620,9 +628,16 @@ export const runRelay = async (): Promise<void> => {
     }
     const channel = hub.openChannel(task.targetDeviceId)
     if (channel === undefined) return { task, slotOccupied: false }
-    // Claim and mark dispatched atomically so a storage error cannot leave an unsent assignment stuck.
-    const { work: assigned, claimed } = Effect.runSync(
-      store.assignTask(task.id, { markDispatched: true }),
+    // Claim, materialize, size-check, and mark dispatched in one transaction so failures cannot strand work.
+    const {
+      work: assigned,
+      claimed,
+      previousDispatchedAt,
+    } = Effect.runSync(
+      store.assignTask(task.id, {
+        markDispatched: true,
+        maxPayloadBytes: maxSocketPayloadBytes,
+      }),
     )
     if (!claimed || assigned.status !== "assigned") {
       if (assigned.status === "cancelling") sendCancellation(assigned)
@@ -635,27 +650,77 @@ export const runRelay = async (): Promise<void> => {
           assigned.status === "cancelling",
       }
     }
-    const assignment = SocketEvent.make({ _tag: "TaskAssigned", task: assigned })
-    if (Buffer.byteLength(JSON.stringify(assignment)) > maxSocketPayloadBytes) {
-      return {
-        task: await Effect.runPromise(
-          store.failTask(
-            assigned.id,
-            assigned.targetDeviceId,
-            "Task prompt, context, and clarification history exceed the 1 MiB transfer limit. Retry with a shorter prompt or context.",
-            assigned.runId,
-          ),
-        ),
-        slotOccupied: false,
-      }
-    }
-    if (channel.send(assignment)) {
+    const sendOutcome = channel.send(SocketEvent.make({ _tag: "TaskAssigned", task: assigned }))
+    if (sendOutcome === "sent") {
       return { task: assigned, slotOccupied: true }
     }
-    return { task: Effect.runSync(store.rollbackAssignment(task.id)), slotOccupied: false }
+    return {
+      task: Effect.runSync(
+        store.rollbackAssignment(
+          task.id,
+          sendOutcome === "not_sent"
+            ? { restoreDispatchedAt: previousDispatchedAt ?? null }
+            : undefined,
+        ),
+      ),
+      slotOccupied: false,
+    }
   }
 
-  const dispatch = async (task: Task): Promise<Task> => (await dispatchTask(task)).task
+  const retryDispatchDevices = new Set<DeviceIdType>()
+
+  const loadPendingTask = (taskId: TaskIdType): Promise<PendingTaskLoad<Task>> =>
+    run(
+      Effect.gen(function* () {
+        const store = yield* RelayStore.Service
+        return yield* store.getTask(taskId).pipe(
+          Effect.map((task) => ({ _tag: "Task", task }) as const),
+          Effect.catchTag("RelayStore.PersistenceError", (cause) =>
+            Effect.succeed({
+              _tag: cause.missingRecord === "task" ? "Missing" : "Unavailable",
+            } as const),
+          ),
+        )
+      }),
+    )
+
+  const dispatchPendingTasks = async (
+    deviceId: DeviceIdType,
+    preloaded?: Task,
+  ): Promise<ReadonlyMap<TaskIdType, Task>> => {
+    if (!hub.hasDevice(deviceId)) {
+      retryDispatchDevices.delete(deviceId)
+      return new Map()
+    }
+    const tasks = await run(
+      Effect.gen(function* () {
+        const store = yield* RelayStore.Service
+        return yield* store.pendingTasksFor(deviceId)
+      }),
+    )
+    const { hadUnavailable, dispatched } = await dispatchPendingQueue({
+      tasks,
+      hasDevice: () => hub.hasDevice(deviceId),
+      sendCancellation,
+      loadTask: (taskId) =>
+        preloaded !== undefined && preloaded.id === taskId
+          ? Promise.resolve({ _tag: "Task", task: preloaded } as const)
+          : loadPendingTask(taskId),
+      dispatchTask,
+    })
+    if (hadUnavailable) retryDispatchDevices.add(deviceId)
+    else retryDispatchDevices.delete(deviceId)
+    return dispatched
+  }
+
+  const dispatch = async (task: Task): Promise<Task> => {
+    if (!hub.hasDevice(task.targetDeviceId)) return task
+    const dispatched = await dispatchPendingTasks(task.targetDeviceId, task)
+    const updated = dispatched.get(task.id)
+    if (updated !== undefined) return updated
+    const store = await run(RelayStore.Service)
+    return Effect.runPromise(store.getTask(task.id)).catch(() => task)
+  }
 
   const dispatchOperation = async (operation: DeviceOperation): Promise<DeviceOperation> => {
     const store = await run(RelayStore.Service)
@@ -684,38 +749,6 @@ export const runRelay = async (): Promise<void> => {
     for (const operation of operations) {
       await dispatchOperation(operation)
     }
-  }
-
-  const loadPendingTask = (taskId: TaskIdType): Promise<PendingTaskLoad<Task>> =>
-    run(
-      Effect.gen(function* () {
-        const store = yield* RelayStore.Service
-        return yield* store.getTask(taskId).pipe(
-          Effect.map((task) => ({ _tag: "Task", task }) as const),
-          Effect.catchTag("RelayStore.PersistenceError", (cause) =>
-            Effect.succeed({
-              _tag: cause.missingRecord === "task" ? "Missing" : "Unavailable",
-            } as const),
-          ),
-        )
-      }),
-    )
-
-  const dispatchPendingTasks = async (deviceId: DeviceIdType): Promise<void> => {
-    if (!hub.hasDevice(deviceId)) return
-    const tasks = await run(
-      Effect.gen(function* () {
-        const store = yield* RelayStore.Service
-        return yield* store.pendingTasksFor(deviceId)
-      }),
-    )
-    await dispatchPendingQueue({
-      tasks,
-      hasDevice: () => hub.hasDevice(deviceId),
-      sendCancellation,
-      loadTask: loadPendingTask,
-      dispatchTask,
-    })
   }
 
   const dispatchPending = async (deviceId: DeviceIdType): Promise<void> => {
@@ -955,6 +988,9 @@ export const runRelay = async (): Promise<void> => {
     if (processed && operationTerminal) {
       settleOperation(event.operationId)
       await dispatchPending(deviceId)
+    }
+    if (processed && event._tag === "DeviceHeartbeat" && retryDispatchDevices.has(deviceId)) {
+      await dispatchPendingTasks(deviceId)
     }
   }
 
@@ -1357,6 +1393,7 @@ export const runRelay = async (): Promise<void> => {
       if (deviceId === undefined) {
         return
       }
+      retryDispatchDevices.delete(deviceId)
       void run(
         Effect.gen(function* () {
           const store = yield* RelayStore.Service
@@ -1426,6 +1463,11 @@ export const runRelay = async (): Promise<void> => {
     const store = yield* RelayStore.Service
     const overdue = yield* store.expireTasks()
     for (const task of overdue) if (task.status === "cancelling") sendCancellation(task)
+    for (const deviceId of [...retryDispatchDevices]) {
+      yield* Effect.tryPromise(() => dispatchPendingTasks(deviceId)).pipe(
+        Effect.catch(() => Effect.void),
+      )
+    }
   }).pipe(
     Effect.catch((cause) => Effect.logError(cause)),
     Effect.repeat({ schedule: Schedule.spaced("1 second") }),

@@ -406,11 +406,7 @@ it.each([
       const task = await Effect.runPromise(
         store.createDelegation({ prompt: "Working" }, device.id, "owner"),
       )
-      const assigned = (
-        await Effect.runPromise(
-          store.assignTask(task.id, { markDispatched: status === "assigned" }),
-        )
-      ).work
+      const assigned = (await Effect.runPromise(store.assignTask(task.id))).work
       if (status === "running" || status === "legacy running")
         await Effect.runPromise(store.acceptTask(task.id, device.id, assigned.runId))
       if (status === "legacy assigned" || status === "legacy running")
@@ -1521,30 +1517,95 @@ it.each(["requeued", "assigned", "running"] as const)(
   },
 )
 
-it("cancels a rolled-back assignment immediately unless dispatch evidence was recorded", () => {
+it("cancels a rolled-back assignment immediately unless dispatch evidence remains", () => {
+  const { store } = openTestRelay()
+  const run = Effect.runSync
+  const botId = BotId.make("research")
+  const device = testDevice({
+    providers: ["codex", "grok-bot"],
+    bots: [{ id: botId, name: "Research" }],
+  })
+  run(store.upsertDevice(device))
+
+  // A pre-send rollback restores the pre-claim dispatch marker for both CLI and Grok Bot tasks.
+  const unsentCli = run(store.createDelegation({ prompt: "Unsent CLI" }, device.id, "owner"))
+  const unsentClaim = run(store.assignTask(unsentCli.id, { markDispatched: true }))
+  expect(unsentClaim.work.runId).toBeDefined()
+  expect(unsentClaim.previousDispatchedAt).toBeNull()
+  expect(
+    run(
+      store.rollbackAssignment(unsentCli.id, {
+        restoreDispatchedAt: unsentClaim.previousDispatchedAt ?? null,
+      }),
+    ).status,
+  ).toBe("queued")
+  expect(run(store.requestCancellation(unsentCli.id)).status).toBe("cancelled")
+
+  const unsentBot = run(store.createDelegation({ prompt: "Unsent Bot", botId }, device.id, "owner"))
+  const botClaim = run(store.assignTask(unsentBot.id, { markDispatched: true }))
+  expect(
+    run(
+      store.rollbackAssignment(unsentBot.id, {
+        restoreDispatchedAt: botClaim.previousDispatchedAt ?? null,
+      }),
+    ).status,
+  ).toBe("queued")
+  expect(run(store.requestCancellation(unsentBot.id)).status).toBe("cancelled")
+
+  // An uncertain send preserves dispatch evidence so cancellation waits for worker confirmation.
+  const uncertain = run(store.createDelegation({ prompt: "Uncertain" }, device.id, "owner"))
+  const uncertainRun = run(store.assignTask(uncertain.id, { markDispatched: true })).work.runId
+  expect(uncertainRun).toBeDefined()
+  expect(run(store.rollbackAssignment(uncertain.id)).status).toBe("queued")
+  expect(run(store.requestCancellation(uncertain.id)).status).toBe("cancelling")
+  expect(run(store.acknowledgeCancellation(uncertain.id, device.id, uncertainRun)).status).toBe(
+    "cancelled",
+  )
+
+  // An oversized assignment fails atomically inside assignTask without stranding the slot.
+  const oversized = run(store.createDelegation({ prompt: "x".repeat(1_000) }, device.id, "owner"))
+  const failed = run(store.assignTask(oversized.id, { markDispatched: true, maxPayloadBytes: 256 }))
+  expect(failed.claimed).toBe(false)
+  expect(failed.work.status).toBe("failed")
+
+  // A pre-upgrade assigned CLI task with a runId and no dispatched_at still gets dispatch evidence on recovery.
+  const preUpgrade = run(store.createDelegation({ prompt: "Pre-upgrade" }, device.id, "owner"))
+  expect(run(store.assignTask(preUpgrade.id)).work.runId).toBeDefined()
+  run(store.recover())
+  expect(run(store.requestCancellation(preUpgrade.id)).status).toBe("cancelling")
+})
+
+it("rolls back assignTask if materializing the claimed row fails before commit", () => {
   const { store } = openTestRelay()
   const run = Effect.runSync
   const device = testDevice()
   run(store.upsertDevice(device))
-
-  const unsent = run(store.createDelegation({ prompt: "Unsent" }, device.id, "owner"))
-  expect(run(store.assignTask(unsent.id)).work.runId).toBeDefined()
-  expect(run(store.rollbackAssignment(unsent.id)).status).toBe("queued")
-  expect(run(store.requestCancellation(unsent.id)).status).toBe("cancelled")
-
-  const dispatched = run(store.createDelegation({ prompt: "Dispatched" }, device.id, "owner"))
-  const dispatchedRun = run(store.assignTask(dispatched.id, { markDispatched: true })).work.runId
-  expect(dispatchedRun).toBeDefined()
-  expect(run(store.rollbackAssignment(dispatched.id)).status).toBe("queued")
-  expect(run(store.requestCancellation(dispatched.id)).status).toBe("cancelling")
-  expect(run(store.acknowledgeCancellation(dispatched.id, device.id, dispatchedRun)).status).toBe(
-    "cancelled",
-  )
-
-  const unmarked = run(store.createDelegation({ prompt: "Unmarked" }, device.id, "owner"))
-  expect(run(store.assignTask(unmarked.id)).work.runId).toBeDefined()
-  run(store.recover())
-  expect(run(store.requestCancellation(unmarked.id)).status).toBe("cancelled")
+  const task = run(store.createDelegation({ prompt: "Work" }, device.id, "owner"))
+  const original = Database.prototype.query
+  let failedAttachmentRead = false
+  const spy = vi.spyOn(Database.prototype, "query").mockImplementation(function (
+    this: Database,
+    sql: string,
+  ) {
+    if (!failedAttachmentRead && sql.includes("FROM task_attachments")) {
+      failedAttachmentRead = true
+      // Let getTask's initial read succeed, fail only the read inside assignTask's transaction.
+      return original.call(this, sql)
+    }
+    if (failedAttachmentRead && sql.includes("FROM task_attachments")) {
+      throw new Error("storage unavailable")
+    }
+    return original.call(this, sql)
+  })
+  try {
+    expect(run(Effect.flip(store.assignTask(task.id, { markDispatched: true }))).message).toContain(
+      "storage unavailable",
+    )
+  } finally {
+    spy.mockRestore()
+  }
+  expect(run(store.getTask(task.id)).status).toBe("queued")
+  expect(run(store.requestCancellation(task.id)).status).toBe("cancelled")
 })
 
 it("lists pending tasks with scheduler fields only, without querying attachments or prompts", () => {
