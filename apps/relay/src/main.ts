@@ -582,8 +582,12 @@ export const runRelay = async (): Promise<void> => {
         }
       }
     }
-    if (!hub.hasDevice(task.targetDeviceId)) return { task, slotOccupied: false }
-    const { work: assigned, claimed } = Effect.runSync(store.assignTask(task.id))
+    const channel = hub.openChannel(task.targetDeviceId)
+    if (channel === undefined) return { task, slotOccupied: false }
+    // Claim and mark dispatched atomically so a storage error cannot leave an unsent assignment stuck.
+    const { work: assigned, claimed } = Effect.runSync(
+      store.assignTask(task.id, { markDispatched: true }),
+    )
     if (!claimed || assigned.status !== "assigned") {
       if (assigned.status === "cancelling") sendCancellation(assigned)
       return {
@@ -609,11 +613,7 @@ export const runRelay = async (): Promise<void> => {
         slotOccupied: false,
       }
     }
-    if (
-      hub.sendToDevice(assigned.targetDeviceId, assignment, () =>
-        Effect.runSync(store.markTaskDispatched(assigned.id)),
-      )
-    ) {
+    if (channel.send(assignment)) {
       return { task: assigned, slotOccupied: true }
     }
     return { task: Effect.runSync(store.rollbackAssignment(task.id)), slotOccupied: false }

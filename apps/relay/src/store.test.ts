@@ -406,7 +406,11 @@ it.each([
       const task = await Effect.runPromise(
         store.createDelegation({ prompt: "Working" }, device.id, "owner"),
       )
-      const assigned = (await Effect.runPromise(store.assignTask(task.id))).work
+      const assigned = (
+        await Effect.runPromise(
+          store.assignTask(task.id, { markDispatched: status === "assigned" }),
+        )
+      ).work
       if (status === "running" || status === "legacy running")
         await Effect.runPromise(store.acceptTask(task.id, device.id, assigned.runId))
       if (status === "legacy assigned" || status === "legacy running")
@@ -1529,10 +1533,18 @@ it("cancels a rolled-back assignment immediately unless dispatch evidence was re
   expect(run(store.requestCancellation(unsent.id)).status).toBe("cancelled")
 
   const dispatched = run(store.createDelegation({ prompt: "Dispatched" }, device.id, "owner"))
-  expect(run(store.assignTask(dispatched.id)).work.runId).toBeDefined()
-  run(store.markTaskDispatched(dispatched.id))
+  const dispatchedRun = run(store.assignTask(dispatched.id, { markDispatched: true })).work.runId
+  expect(dispatchedRun).toBeDefined()
   expect(run(store.rollbackAssignment(dispatched.id)).status).toBe("queued")
   expect(run(store.requestCancellation(dispatched.id)).status).toBe("cancelling")
+  expect(run(store.acknowledgeCancellation(dispatched.id, device.id, dispatchedRun)).status).toBe(
+    "cancelled",
+  )
+
+  const unmarked = run(store.createDelegation({ prompt: "Unmarked" }, device.id, "owner"))
+  expect(run(store.assignTask(unmarked.id)).work.runId).toBeDefined()
+  run(store.recover())
+  expect(run(store.requestCancellation(unmarked.id)).status).toBe("cancelled")
 })
 
 it("lists pending tasks with scheduler fields only, without querying attachments or prompts", () => {

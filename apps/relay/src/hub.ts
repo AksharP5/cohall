@@ -136,6 +136,26 @@ export class Hub {
     return this.#devices.get(deviceId)?.readyState === WebSocket.OPEN
   }
 
+  openChannel(deviceId: DeviceId): { readonly send: (event: SocketEvent) => boolean } | undefined {
+    const socket = this.#devices.get(deviceId)
+    if (socket?.readyState !== WebSocket.OPEN || !this.isAuthorized(socket)) {
+      return undefined
+    }
+    return {
+      send: (event: SocketEvent): boolean => {
+        if (socket.readyState !== WebSocket.OPEN) {
+          return false
+        }
+        try {
+          socket.send(JSON.stringify(event))
+          return true
+        } catch {
+          return false
+        }
+      },
+    }
+  }
+
   sendToDevice(deviceId: DeviceId, event: SocketEvent, beforeSend?: () => void): boolean {
     const socket = this.#devices.get(deviceId)
     if (socket?.readyState !== WebSocket.OPEN || !this.isAuthorized(socket)) {

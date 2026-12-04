@@ -1328,7 +1328,8 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
       .query<{ id: string; status: "queued" | "needs_input" }>(
         `UPDATE tasks SET status = ${interruptedTaskStatus}, updated_at = ?, progress_note = NULL, progress_at = NULL,
        dispatched_at = CASE WHEN provider = 'grok-bot' THEN dispatched_at
-         ELSE COALESCE(dispatched_at, started_at, updated_at) END
+         WHEN run_id IS NULL THEN COALESCE(dispatched_at, started_at, updated_at)
+         ELSE COALESCE(dispatched_at, started_at) END
        WHERE status IN ('assigned', 'running') ${deviceId === undefined ? "" : "AND target_device_id = ?"}
        RETURNING id, status`,
       )
@@ -1799,17 +1800,21 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
 
   const assignTask = Effect.fn("RelayStore.assignTask")(function* (
     taskId: TaskId,
+    options?: { readonly markDispatched?: boolean },
   ): Effect.fn.Return<Assignment<Task>, PersistenceError> {
     const current = yield* getTask(taskId).pipe(Effect.flatMap(expireTask))
     if (current.status !== "queued") {
       return { work: current, claimed: false }
     }
     const timestamp = now()
+    const markDispatched = options?.markDispatched === true ? 1 : 0
     const updated = yield* persist("RelayStore.assignTask", () =>
       db.transaction(() => {
         const result = db
           .query(
-            `UPDATE tasks SET status = 'assigned', updated_at = ?, run_id = CASE
+            `UPDATE tasks SET status = 'assigned', updated_at = ?,
+                 dispatched_at = CASE WHEN ? = 1 THEN COALESCE(dispatched_at, ?) ELSE dispatched_at END,
+                 run_id = CASE
                  WHEN dispatched_at IS NOT NULL OR started_at IS NOT NULL OR (
                    provider = 'grok-bot' AND NOT EXISTS (
                      SELECT 1 FROM devices, json_each(devices.capabilities_json) capability
@@ -1839,6 +1844,8 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
                )`,
           )
           .run(
+            timestamp,
+            markDispatched,
             timestamp,
             crypto.randomUUID(),
             taskId,
