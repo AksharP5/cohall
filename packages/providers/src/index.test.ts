@@ -727,7 +727,7 @@ it.skipIf(process.platform === "win32")(
 const { spawn } = require("node:child_process")
 const { writeFileSync } = require("node:fs")
 process.on("SIGTERM", () => {})
-const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore", detached: true })
+const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: ["ignore", 1, 2], detached: true })
 writeFileSync(process.env.PROVIDER_CHILD_PID, JSON.stringify({ parent: process.pid, child: child.pid }))
 setInterval(() => {}, 1000)
 `,
