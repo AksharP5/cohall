@@ -3,13 +3,13 @@ import { homedir } from "node:os"
 import { dirname, isAbsolute, join } from "node:path"
 import { configurationPath, writePrivateFile } from "./config.ts"
 import {
+  isServiceActive,
   resolvePackageInstallation,
   pnpmServiceDirectories,
   serviceCandidates,
   trustedExecutable,
   type CommandResult,
   type CommandRunner,
-  type ServiceManager,
 } from "./upgrade.ts"
 
 interface ServiceFile {
@@ -258,21 +258,6 @@ export interface DeviceServiceRestart {
   readonly service?: string
 }
 
-const isConfirmedInactive = (manager: ServiceManager, result: CommandResult): boolean => {
-  const stderr = result.stderr.trim()
-  if (manager === "systemd-user" || manager === "systemd-system") {
-    return (result.exitCode === 3 || result.exitCode === 4) && stderr === ""
-  }
-  if (manager === "launchd") {
-    return (
-      (result.exitCode === 113 || result.exitCode === 3) &&
-      (stderr === "" ||
-        /could not find service|service cannot be found|no such process/i.test(stderr))
-    )
-  }
-  return result.exitCode === 3 && stderr === ""
-}
-
 export const restartDeviceService = async (
   options: {
     readonly platform?: NodeJS.Platform
@@ -294,19 +279,7 @@ export const restartDeviceService = async (
       if (cause instanceof Error && cause.message.startsWith("Could not find ")) return undefined
       throw cause
     })
-  if (check === undefined) return { running: false, restarted: false }
-  if (check.exitCode !== 0) {
-    if (isConfirmedInactive(service.manager, check)) {
-      return { running: false, restarted: false }
-    }
-    throw new Error(
-      `Could not inspect ${service.label}: ${check.stderr.trim() || check.stdout.trim() || check.error || `status ${check.exitCode}`}`,
-    )
-  }
-  if (
-    service.activeOutput !== undefined &&
-    !service.activeOutput.test(`${check.stdout}\n${check.stderr}`)
-  ) {
+  if (check === undefined || !isServiceActive(service, check)) {
     return { running: false, restarted: false }
   }
   for (const command of service.restart) {

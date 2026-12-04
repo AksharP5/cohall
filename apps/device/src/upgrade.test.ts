@@ -833,7 +833,7 @@ describe("package installation", () => {
         runner: {
           run: async (command, args) => {
             commands.push([command, ...args])
-            if (command !== "npm") return { ...success(), exitCode: 1 }
+            if (command !== "npm") return { ...success(), exitCode: 3 }
             await writeFile(metadata, JSON.stringify({ name: packageName, version: "1.2.4" }))
             return success()
           },
@@ -915,7 +915,7 @@ describe("package installation", () => {
           await writeFile(metadata, JSON.stringify({ name: packageName, version: "1.2.4" }))
           return success()
         }
-        return { ...success(), exitCode: 1 }
+        return { ...success(), exitCode: 3 }
       },
     }
     await expect(
@@ -1537,6 +1537,7 @@ describe("managed service upgrades", () => {
       const runner: CommandRunner = {
         run: async (command, arguments_) => {
           invocations.push([command, ...arguments_].join(" "))
+          if (arguments_.includes("is-active")) return { ...success(), exitCode: 3 }
           return { exitCode: 1, stdout: "", stderr: "Installation unavailable" }
         },
       }
@@ -1984,4 +1985,43 @@ describe("pnpm service upgrades", () => {
       ).toBe("1.2.3")
     },
   )
+
+  it("stops an upgrade before installation when inspecting a managed service fails", async () => {
+    const root = await temporaryDirectory()
+    const entrypoint = join(root, "lib", "node_modules", "@akshar5", "cohall", "bin", "cohall.js")
+    await mkdir(dirname(entrypoint), { recursive: true })
+    await writeFile(entrypoint, "#!/usr/bin/env node\n")
+    await writeFile(
+      join(dirname(dirname(entrypoint)), "package.json"),
+      JSON.stringify({ name: "@akshar5/cohall", version: "1.2.3" }),
+    )
+    await npmGlobalCommand(entrypoint, "linux")
+    const invocations: Array<string> = []
+    const runner: CommandRunner = {
+      run: async (command, args) => {
+        invocations.push([command, ...args].join(" "))
+        if (args.includes("is-active") && args.includes("cohall-device.service")) {
+          return { exitCode: 1, stdout: "", stderr: "Failed to connect to bus: No medium found" }
+        }
+        if (args.includes("is-active")) {
+          return { exitCode: 3, stdout: "", stderr: "" }
+        }
+        return success()
+      },
+    }
+    await expect(
+      upgrade({
+        currentVersion: "1.2.3",
+        target: "1.2.4",
+        restart: true,
+        dryRun: false,
+        entrypoint,
+        platform: "linux",
+        statePath: join(root, "receipt.json"),
+        runner,
+        resolveExecutable,
+      }),
+    ).rejects.toThrow("Could not inspect cohall-device.service")
+    expect(invocations.some((command) => command.includes(" install "))).toBe(false)
+  })
 })

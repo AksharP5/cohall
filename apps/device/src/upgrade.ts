@@ -692,7 +692,8 @@ const defaultRunner: CommandRunner = {
       stripFinalNewline: false,
     })
     return {
-      exitCode: result.failed ? result.exitCode || 1 : 0,
+      // Non-numeric codes (timeouts, signals, spawn errors) use -1 so probes cannot confuse them with clean exits.
+      exitCode: result.failed ? (result.exitCode ?? -1) : 0,
       stdout: result.stdout,
       stderr: result.stderr,
       ...(result.shortMessage === undefined ? {} : { error: result.shortMessage.slice(0, 16_384) }),
@@ -726,6 +727,36 @@ const checked = async (
   )
 }
 
+const isConfirmedInactive = (manager: ServiceManager, result: CommandResult): boolean => {
+  const stderr = result.stderr.trim()
+  if (manager === "systemd-user" || manager === "systemd-system") {
+    return (result.exitCode === 3 || result.exitCode === 4) && stderr === ""
+  }
+  if (manager === "launchd") {
+    return (
+      (result.exitCode === 113 || result.exitCode === 3) &&
+      (stderr === "" ||
+        /could not find service|service cannot be found|no such process/i.test(stderr))
+    )
+  }
+  return result.exitCode === 3 && stderr === ""
+}
+
+export const isServiceActive = (service: ManagedService, result: CommandResult): boolean => {
+  if (result.exitCode === 0) {
+    return (
+      service.activeOutput === undefined ||
+      service.activeOutput.test(`${result.stdout}\n${result.stderr}`)
+    )
+  }
+  if (isConfirmedInactive(service.manager, result)) {
+    return false
+  }
+  throw new Error(
+    `Could not inspect ${service.label}: ${result.stderr.trim() || result.stdout.trim() || result.error || `status ${result.exitCode}`}`,
+  )
+}
+
 const activeServices = async (
   runner: CommandRunner,
   candidates: ReadonlyArray<ManagedService>,
@@ -733,11 +764,7 @@ const activeServices = async (
   const active: Array<ManagedService> = []
   for (const service of candidates) {
     const result = await runner.run(service.check.command, service.check.arguments, 10_000)
-    if (
-      result.exitCode === 0 &&
-      (service.activeOutput === undefined ||
-        service.activeOutput.test(`${result.stdout}\n${result.stderr}`))
-    ) {
+    if (isServiceActive(service, result)) {
       active.push(service)
     }
   }
