@@ -2515,10 +2515,13 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
     if (row === null || !rolesFromRow(row).includes(role)) {
       return undefined
     }
+    const nowMs = Date.parse(timestamp)
+    const lastSeenAgeMs = nowMs - Date.parse(row.last_seen_at)
     // Clients poll every second, and each renewal is a synchronous disk write on the relay.
     if (
-      Date.parse(row.expires_at) - Date.parse(timestamp) >
-      sessionLifetimeMs - sessionRenewalIntervalMs
+      lastSeenAgeMs >= 0 &&
+      lastSeenAgeMs < sessionRenewalIntervalMs &&
+      Date.parse(row.expires_at) - nowMs > sessionLifetimeMs - sessionRenewalIntervalMs
     ) {
       return yield* authSessionFromRow(row)
     }
