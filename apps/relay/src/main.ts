@@ -911,12 +911,17 @@ export const runRelay = async (): Promise<void> => {
           const store = yield* RelayStore.Service
           const input = yield* body(request, decodeExchangePairingInput)
           return yield* store.exchangePairing(input.token)
-        }),
+        }).pipe(
+          Effect.map((value) => json(value, 201)),
+          Effect.catchTags({
+            "Relay.RequestError": (cause) =>
+              Effect.succeed(json({ error: cause.message }, cause.status)),
+            "RelayStore.InvalidPairingError": (cause) =>
+              Effect.succeed(json({ error: cause.message }, 401)),
+            "RelayStore.PersistenceError": () => Effect.succeed(unavailable()),
+          }),
+        ),
       )
-        .then((value) => json(value, 201))
-        .catch(() =>
-          json({ error: "Pairing credential is invalid, expired, or already used" }, 401),
-        )
     }
 
     if (url.pathname === "/api/device/credential" && request.method === "GET") {

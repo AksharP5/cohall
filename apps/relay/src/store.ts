@@ -86,6 +86,11 @@ export class TaskInputError extends Schema.TaggedErrorClass<TaskInputError>()(
   { status: Schema.Literals([403, 409]), message: Schema.String },
 ) {}
 
+export class InvalidPairingError extends Schema.TaggedErrorClass<InvalidPairingError>()(
+  "RelayStore.InvalidPairingError",
+  { message: Schema.String },
+) {}
+
 export class TaskDeadlineError extends Schema.TaggedErrorClass<TaskDeadlineError>()(
   "RelayStore.TaskDeadlineError",
   { status: Schema.Literals([400, 409]), message: Schema.String },
@@ -2409,7 +2414,7 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
 
   const exchangePairing = Effect.fn("RelayStore.exchangePairing")(function* (
     token: string,
-  ): Effect.fn.Return<PairingResult, PersistenceError> {
+  ): Effect.fn.Return<PairingResult, PersistenceError | InvalidPairingError> {
     const timestamp = now()
     const expiresAt = new Date(Date.parse(timestamp) + sessionLifetimeMs).toISOString()
     const created = yield* persist("RelayStore.exchangePairing", () =>
@@ -2421,7 +2426,7 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
           )
           .get(tokenHash(token), timestamp)
         if (pairing === null) {
-          throw new Error("Pairing credential is invalid, expired, or already used")
+          return undefined
         }
         const roles = Schema.decodeUnknownSync(Schema.Array(ConnectionRole))(
           JSON.parse(pairing.roles_json),
@@ -2431,7 +2436,7 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
           .query("UPDATE auth_pairings SET used_at = ? WHERE token_hash = ? AND used_at IS NULL")
           .run(timestamp, pairing.token_hash)
         if (consumed.changes !== 1) {
-          throw new Error("Pairing credential was already used")
+          return undefined
         }
         return [...new Set(roles)].map((role) => {
           const sessionToken = secret("session")
@@ -2465,6 +2470,11 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
         })
       })(),
     )
+    if (created === undefined) {
+      return yield* new InvalidPairingError({
+        message: "Pairing credential is invalid, expired, or already used",
+      })
+    }
     const credentials = yield* Effect.forEach(created, ({ token: sessionToken, row }) =>
       authSessionFromRow(row).pipe(Effect.map((session) => ({ token: sessionToken, session }))),
     )

@@ -114,11 +114,16 @@ it("reports a storage failure while checking a credential as unavailable, not un
     },
     stdio: "ignore",
   })
+  const exited = once(relay, "exit")
   onTestFinished(async () => {
-    const exited = once(relay, "exit")
-    relay.kill("SIGTERM")
-    await exited
-    await rm(directory, { recursive: true, force: true })
+    try {
+      if (relay.exitCode === null && relay.signalCode === null) {
+        relay.kill("SIGTERM")
+        await exited
+      }
+    } finally {
+      await rm(directory, { recursive: true, force: true })
+    }
   })
   const baseUrl = `http://127.0.0.1:${address.port}`
   const request = (path: string, token: string, body?: unknown) =>
@@ -133,13 +138,21 @@ it("reports a storage failure while checking a credential as unavailable, not un
   const invite = (await (
     await request("/api/auth/pairings", owner, { label: "Client", roles: ["client"] })
   ).json()) as { readonly token: string }
-  const paired = (await (await request("/api/auth/pair", "", { token: invite.token })).json()) as {
+  const database = new Database(join(directory, "cohall.db"))
+  onTestFinished(() => database.close())
+
+  expect((await request("/api/auth/pair", "", {})).status).toBe(400)
+  expect((await request("/api/auth/pair", "", { token: "cohall_pair_invalid" })).status).toBe(401)
+  database.exec("BEGIN IMMEDIATE")
+  expect((await request("/api/auth/pair", "", { token: invite.token })).status).toBe(503)
+  database.exec("ROLLBACK")
+  const pairResponse = await request("/api/auth/pair", "", { token: invite.token })
+  expect(pairResponse.status).toBe(201)
+  const paired = (await pairResponse.json()) as {
     readonly credentials: ReadonlyArray<{ readonly token: string }>
   }
   const token = paired.credentials[0]?.token
   if (token === undefined) throw new Error("Expected a client credential")
-  const database = new Database(join(directory, "cohall.db"))
-  onTestFinished(() => database.close())
   // A credential near expiry must be renewed, which needs the write lock held here.
   database
     .query("UPDATE auth_sessions SET expires_at = ?")
