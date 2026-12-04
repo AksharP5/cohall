@@ -262,6 +262,7 @@ export const restartDeviceService = async (
   options: {
     readonly platform?: NodeJS.Platform
     readonly uid?: number
+    readonly home?: string
     readonly runner?: CommandRunner
   } = {},
 ): Promise<DeviceServiceRestart> => {
@@ -279,7 +280,10 @@ export const restartDeviceService = async (
       if (cause instanceof Error && cause.message.startsWith("Could not find ")) return undefined
       throw cause
     })
-  if (check === undefined || !isServiceActive(service, check)) {
+  if (
+    check === undefined ||
+    !isServiceActive(service, check, options.home === undefined ? {} : { home: options.home })
+  ) {
     return { running: false, restarted: false }
   }
   for (const command of service.restart) {

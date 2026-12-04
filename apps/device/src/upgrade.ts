@@ -1,10 +1,10 @@
 import { compareVersions, parseVersion } from "@cohall/protocol"
 import { Schema } from "effect"
 import { execa } from "execa"
-import { constants } from "node:fs"
+import { constants, existsSync } from "node:fs"
 import { access, readFile, readdir, realpath, rm, stat } from "node:fs/promises"
 import { delimiter, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path"
-import { platform as operatingSystem } from "node:os"
+import { homedir, platform as operatingSystem } from "node:os"
 import { configurationPath, writePrivateConfigurationFile } from "./config.ts"
 
 const packageName = "@akshar5/cohall"
@@ -75,6 +75,7 @@ export interface UpgradeOptions {
   readonly restart: boolean
   readonly dryRun: boolean
   readonly entrypoint?: string
+  readonly home?: string
   readonly platform?: NodeJS.Platform
   readonly uid?: number
   readonly statePath?: string
@@ -727,12 +728,56 @@ const checked = async (
   )
 }
 
-const isConfirmedInactive = (manager: ServiceManager, result: CommandResult): boolean => {
-  const stderr = result.stderr.trim()
-  if (manager === "systemd-user" || manager === "systemd-system") {
-    return (result.exitCode === 3 || result.exitCode === 4) && stderr === ""
+const systemdUnitInstalled = (
+  manager: "systemd-user" | "systemd-system",
+  unit: string,
+  home: string,
+): boolean => {
+  if (manager === "systemd-system") {
+    return [
+      join("/etc/systemd/system", unit),
+      join("/run/systemd/system", unit),
+      join("/usr/local/lib/systemd/system", unit),
+      join("/usr/lib/systemd/system", unit),
+    ].some((path) => existsSync(path))
   }
-  if (manager === "launchd") {
+  const xdgConfig = process.env.XDG_CONFIG_HOME
+  const configBase =
+    xdgConfig !== undefined && isAbsolute(xdgConfig) ? xdgConfig : join(home, ".config")
+  const xdgData = process.env.XDG_DATA_HOME
+  const dataBase =
+    xdgData !== undefined && isAbsolute(xdgData) ? xdgData : join(home, ".local", "share")
+  return [
+    join(configBase, "systemd", "user", unit),
+    join(dataBase, "systemd", "user", unit),
+    join("/etc/systemd/user", unit),
+    join("/run/systemd/user", unit),
+    join("/usr/local/lib/systemd/user", unit),
+    join("/usr/lib/systemd/user", unit),
+  ].some((path) => existsSync(path))
+}
+
+const isConfirmedInactive = (
+  service: ManagedService,
+  result: CommandResult,
+  options: { readonly home: string; readonly mustInspect?: boolean },
+): boolean => {
+  const stderr = result.stderr.trim()
+  if (service.manager === "systemd-user" || service.manager === "systemd-system") {
+    if ((result.exitCode === 3 || result.exitCode === 4) && stderr === "") return true
+    const unavailableBus =
+      service.manager === "systemd-user"
+        ? /failed to connect to bus|system has not been booted with systemd/i
+        : /system has not been booted with systemd/i
+    // A root or headless system-relay host often has no user systemd bus; skip only when no unit is installed.
+    return (
+      result.exitCode === 1 &&
+      unavailableBus.test(stderr) &&
+      options.mustInspect !== true &&
+      !systemdUnitInstalled(service.manager, service.label, options.home)
+    )
+  }
+  if (service.manager === "launchd") {
     return (
       (result.exitCode === 113 || result.exitCode === 3) &&
       (stderr === "" ||
@@ -742,14 +787,23 @@ const isConfirmedInactive = (manager: ServiceManager, result: CommandResult): bo
   return result.exitCode === 3 && stderr === ""
 }
 
-export const isServiceActive = (service: ManagedService, result: CommandResult): boolean => {
+export const isServiceActive = (
+  service: ManagedService,
+  result: CommandResult,
+  options: { readonly home?: string; readonly mustInspect?: boolean } = {},
+): boolean => {
   if (result.exitCode === 0) {
     return (
       service.activeOutput === undefined ||
       service.activeOutput.test(`${result.stdout}\n${result.stderr}`)
     )
   }
-  if (isConfirmedInactive(service.manager, result)) {
+  if (
+    isConfirmedInactive(service, result, {
+      home: options.home ?? homedir(),
+      ...(options.mustInspect === undefined ? {} : { mustInspect: options.mustInspect }),
+    })
+  ) {
     return false
   }
   throw new Error(
@@ -760,11 +814,17 @@ export const isServiceActive = (service: ManagedService, result: CommandResult):
 const activeServices = async (
   runner: CommandRunner,
   candidates: ReadonlyArray<ManagedService>,
+  options: { readonly home: string; readonly mustInspectIds?: ReadonlySet<string> },
 ): Promise<ReadonlyArray<ManagedService>> => {
   const active: Array<ManagedService> = []
   for (const service of candidates) {
     const result = await runner.run(service.check.command, service.check.arguments, 10_000)
-    if (isServiceActive(service, result)) {
+    if (
+      isServiceActive(service, result, {
+        home: options.home,
+        mustInspect: options.mustInspectIds?.has(service.id) === true,
+      })
+    ) {
       active.push(service)
     }
   }
@@ -885,12 +945,14 @@ export const upgrade = async (options: UpgradeOptions): Promise<UpgradeResult> =
   const resolveExecutable = options.resolveExecutable ?? trustedExecutable
   const runtimePlatform = options.platform ?? process.platform
   const uid = options.uid ?? process.getuid?.()
+  const home = options.home ?? homedir()
   const candidates = await trustedServices(
     serviceCandidates(runtimePlatform, uid),
     resolveExecutable,
   )
   const statePath = options.statePath ?? restartReceiptPath()
   const previous = await readReceipt(statePath)
+  const mustInspectIds = new Set(previous?.pendingServices ?? [])
   const entrypoint = options.entrypoint ?? process.argv[1]
   if (entrypoint === undefined) {
     throw new Error("Could not resolve the Cohall executable path")
@@ -908,7 +970,7 @@ export const upgrade = async (options: UpgradeOptions): Promise<UpgradeResult> =
   const pending = resumable
     ? candidates.filter((service) => previous.pendingServices.includes(service.id))
     : []
-  const active = await activeServices(runner, pending)
+  const active = await activeServices(runner, pending, { home, mustInspectIds })
   // A latest upgrade resumes only an unfinished restart; otherwise it must check for a newer release.
   if (resumable && (target === previous.version || active.length > 0)) {
     await assertServiceInstallations(runner, active, installation)
@@ -975,7 +1037,7 @@ export const upgrade = async (options: UpgradeOptions): Promise<UpgradeResult> =
     }
   }
 
-  const services = await activeServices(runner, candidates)
+  const services = await activeServices(runner, candidates, { home, mustInspectIds })
   await assertServiceInstallations(runner, services, installation)
   const pendingServices = [
     ...new Set([...(previous?.pendingServices ?? []), ...services.map((service) => service.id)]),

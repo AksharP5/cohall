@@ -556,17 +556,29 @@ Invoke-Expression $Inspection
     })
 
     it(`surfaces a ${platform} service-manager probe failure instead of assuming the worker is stopped`, async () => {
-      const failure = {
-        linux: { exitCode: 1, stdout: "", stderr: "Failed to connect to bus: No medium found" },
-        darwin: { exitCode: 1, stdout: "", stderr: "Could not find domain for" },
-        win32: { exitCode: 1, stdout: "", stderr: "Access is denied." },
-      }[platform]
-      const runner: CommandRunner = {
-        run: async () => failure,
+      vi.stubEnv("XDG_CONFIG_HOME", undefined)
+      vi.stubEnv("XDG_DATA_HOME", undefined)
+      const home = await mkdtemp(join(tmpdir(), "cohall-service-probe-"))
+      try {
+        if (platform === "linux") {
+          const unitDirectory = join(home, ".config", "systemd", "user")
+          await mkdir(unitDirectory, { recursive: true })
+          await writeFile(join(unitDirectory, "cohall-device.service"), "[Unit]\n")
+        }
+        const failure = {
+          linux: { exitCode: 1, stdout: "", stderr: "Failed to connect to bus: No medium found" },
+          darwin: { exitCode: 1, stdout: "", stderr: "Could not find domain for" },
+          win32: { exitCode: 1, stdout: "", stderr: "Access is denied." },
+        }[platform]
+        const runner: CommandRunner = {
+          run: async () => failure,
+        }
+        await expect(restartDeviceService({ platform, uid: 501, home, runner })).rejects.toThrow(
+          "Could not inspect",
+        )
+      } finally {
+        await rm(home, { recursive: true, force: true })
       }
-      await expect(restartDeviceService({ platform, uid: 501, runner })).rejects.toThrow(
-        "Could not inspect",
-      )
     })
   }
 

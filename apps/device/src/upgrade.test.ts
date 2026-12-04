@@ -1986,8 +1986,13 @@ describe("pnpm service upgrades", () => {
     },
   )
 
-  it("stops an upgrade before installation when inspecting a managed service fails", async () => {
+  it("stops an upgrade before installation when an installed user service cannot be inspected", async () => {
+    vi.stubEnv("XDG_CONFIG_HOME", undefined)
+    vi.stubEnv("XDG_DATA_HOME", undefined)
     const root = await temporaryDirectory()
+    const home = join(root, "home")
+    await mkdir(join(home, ".config", "systemd", "user"), { recursive: true })
+    await writeFile(join(home, ".config", "systemd", "user", "cohall-device.service"), "[Unit]\n")
     const entrypoint = join(root, "lib", "node_modules", "@akshar5", "cohall", "bin", "cohall.js")
     await mkdir(dirname(entrypoint), { recursive: true })
     await writeFile(entrypoint, "#!/usr/bin/env node\n")
@@ -2016,6 +2021,7 @@ describe("pnpm service upgrades", () => {
         restart: true,
         dryRun: false,
         entrypoint,
+        home,
         platform: "linux",
         statePath: join(root, "receipt.json"),
         runner,
@@ -2023,5 +2029,59 @@ describe("pnpm service upgrades", () => {
       }),
     ).rejects.toThrow("Could not inspect cohall-device.service")
     expect(invocations.some((command) => command.includes(" install "))).toBe(false)
+  })
+
+  it("upgrades and restarts the Linux system relay when no user systemd bus or user unit exists", async () => {
+    vi.stubEnv("XDG_CONFIG_HOME", undefined)
+    vi.stubEnv("XDG_DATA_HOME", undefined)
+    const root = await temporaryDirectory()
+    const home = join(root, "empty-home")
+    await mkdir(home, { recursive: true })
+    const entrypoint = join(root, "lib", "node_modules", "@akshar5", "cohall", "bin", "cohall.js")
+    const metadataPath = join(dirname(dirname(entrypoint)), "package.json")
+    await mkdir(dirname(entrypoint), { recursive: true })
+    await writeFile(entrypoint, "#!/usr/bin/env node\n")
+    await writeFile(metadataPath, JSON.stringify({ name: "@akshar5/cohall", version: "1.2.3" }))
+    await npmGlobalCommand(entrypoint, "linux")
+    const restarts: Array<string> = []
+    const runner: CommandRunner = {
+      run: async (command, args) => {
+        if (command === "npm" && args[0] === "install") {
+          await writeFile(
+            metadataPath,
+            JSON.stringify({ name: "@akshar5/cohall", version: "1.2.4" }),
+          )
+          return success()
+        }
+        if (args.includes("--user")) {
+          return { exitCode: 1, stdout: "", stderr: "Failed to connect to bus: No medium found" }
+        }
+        if (args.includes("is-active")) return success()
+        if (args.includes("show")) return success(`{ path=${entrypoint} ; }`)
+        if (args.includes("restart")) {
+          restarts.push(args.at(-1) ?? "")
+          return success()
+        }
+        return success()
+      },
+    }
+    await expect(
+      upgrade({
+        currentVersion: "1.2.3",
+        target: "1.2.4",
+        restart: true,
+        dryRun: false,
+        entrypoint,
+        home,
+        platform: "linux",
+        statePath: join(root, "receipt.json"),
+        runner,
+        resolveExecutable,
+      }),
+    ).resolves.toMatchObject({
+      installed_version: "1.2.4",
+      services_restarted: ["systemd-system:cohall-relay.service"],
+    })
+    expect(restarts).toEqual(["cohall-relay.service"])
   })
 })
