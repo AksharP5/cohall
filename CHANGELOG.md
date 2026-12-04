@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.12.21](https://github.com/AksharP5/cohall/compare/v0.12.20...v0.12.21) (2026-12-04)
+
+
+### Bug Fixes
+
+* harden relay dispatch, provider cancellation, service probes, and CLI bundling ([#385](https://github.com/AksharP5/cohall/issues/385)) ([cbd4b8e](https://github.com/AksharP5/cohall/commit/cbd4b8e3261ed95f2f29979718b8dd65a7f40831))
+
 ## [0.12.20](https://github.com/AksharP5/cohall/compare/v0.12.19...v0.12.20) (2026-12-01)
 
 
