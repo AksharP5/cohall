@@ -1058,10 +1058,9 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
     const requestId = option(arguments_, "request-id")
     if (requestId === undefined)
       throw new Error("--request-id is required; use the input request id from status or inbox")
-    const input = Schema.decodeUnknownSync(AnswerTaskInput)({
-      requestId,
-      answer: await readInput(arguments_, "message"),
-    })
+    const answer = await readInput(arguments_, "message")
+    if (answer === undefined) throw new Error("--message or --message-file is required")
+    const input = Schema.decodeUnknownSync(AnswerTaskInput)({ requestId, answer })
     print(taskResult(await Effect.runPromise(relay.answerTaskInput(id, input))))
     return
   }

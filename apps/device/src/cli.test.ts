@@ -784,6 +784,16 @@ it("names a mistyped command on a machine without client access", async () => {
   await expect(runCli("stauts", [taskId])).rejects.toThrow("Unknown Cohall command: stauts")
 })
 
+it("names the missing answer before contacting the relay", async () => {
+  await temporary()
+  const fetch = vi.fn<typeof globalThis.fetch>()
+  vi.stubGlobal("fetch", fetch)
+  await expect(runCli("answer", [taskId, "--request-id", taskId])).rejects.toThrow(
+    "--message or --message-file is required",
+  )
+  expect(fetch).not.toHaveBeenCalled()
+})
+
 it("preserves UTF-8 short reads and closes the input file on Windows and Unix", async () => {
   const directory = await temporary()
   const path = join(directory, "message.txt")
