@@ -640,11 +640,13 @@ export const runRelay = async (): Promise<void> => {
         return yield* store.pendingTasksFor(deviceId)
       }),
     )
+    // A worker slot runs one task at a time, so the rest of its queue cannot be claimed in this pass.
+    const occupiedSlots = new Set<string>()
     for (const task of tasks) {
       if (task.status === "cancelling") {
         sendCancellation(task)
-      } else {
-        await dispatch(task)
+      } else if (!occupiedSlots.has(taskSlot(task))) {
+        if ((await dispatch(task)).status === "assigned") occupiedSlots.add(taskSlot(task))
       }
     }
   }
