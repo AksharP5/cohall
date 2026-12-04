@@ -22,9 +22,9 @@ const result = await Bun.build({
   format: "esm",
   splitting: true,
   minify: false,
-  // effect is pinned to an exact version, so bundling it ships the same code while
-  // tree-shaking its barrel export: commands load half as many modules.
-  external: ["@modelcontextprotocol/sdk/*", "zod/*", "ws", "execa"],
+  // effect and execa are bundled because every command loads them, and tree-shaking
+  // cuts startup from ~400 node_modules files to a few dozen.
+  external: ["@modelcontextprotocol/sdk/*", "zod/*", "ws"],
   define: { __COHALL_VERSION__: JSON.stringify(metadata.version) },
   loader: { ".md": "text" },
 })
