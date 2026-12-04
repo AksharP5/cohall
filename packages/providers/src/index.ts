@@ -207,11 +207,18 @@ const prepareCommand = async (options: RunOptions): Promise<PreparedCommand> => 
   }
 }
 
+// A group the worker cannot signal, such as a command `sudo` runs as root in its own session,
+// cannot be stopped or waited for, and must not keep the other groups from being stopped.
 const signalGroup = (pid: number, signal: NodeJS.Signals | 0): boolean => {
   try {
     return process.kill(-pid, signal)
   } catch (cause) {
-    if (typeof cause === "object" && cause !== null && "code" in cause && cause.code === "ESRCH") {
+    if (
+      typeof cause === "object" &&
+      cause !== null &&
+      "code" in cause &&
+      (cause.code === "ESRCH" || cause.code === "EPERM")
+    ) {
       return false
     }
     throw cause

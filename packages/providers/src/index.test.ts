@@ -713,6 +713,56 @@ setInterval(() => {}, 1000)
   10_000,
 )
 
+// `sudo` with use_pty runs its command as root in a new session the worker cannot signal.
+it.skipIf(process.platform === "win32")(
+  "cancellation still force-stops the provider when a descendant group cannot be signaled",
+  async () => {
+    const directory = await mkdtemp(join(tmpdir(), "cohall-provider-eperm-"))
+    directories.push(directory)
+    const childPidPath = join(directory, "child.pid")
+    const executable = join(directory, "codex")
+    await writeFile(
+      executable,
+      `#!${process.execPath}
+const { spawn } = require("node:child_process")
+const { writeFileSync } = require("node:fs")
+process.on("SIGTERM", () => {})
+const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore", detached: true })
+writeFileSync(process.env.PROVIDER_CHILD_PID, JSON.stringify({ parent: process.pid, child: child.pid }))
+setInterval(() => {}, 1000)
+`,
+      { mode: 0o755 },
+    )
+    process.env.PATH = directory
+    process.env.PROVIDER_CHILD_PID = childPidPath
+
+    const controller = new AbortController()
+    const running = Effect.runPromise(
+      run({ provider: "codex", threadId: "test", prompt: "test", cwd: directory }),
+      { signal: controller.signal },
+    ).catch(() => undefined)
+    const pids = await waitFor(() =>
+      readFile(childPidPath, "utf8")
+        .then((value) => JSON.parse(value) as { parent: number; child: number })
+        .catch(() => undefined),
+    )
+    const kill = process.kill.bind(process)
+    const signal = vi.spyOn(process, "kill").mockImplementation((pid, sig) => {
+      if (pid === -pids.child) throw Object.assign(new Error("kill EPERM"), { code: "EPERM" })
+      return kill(pid, sig)
+    })
+    try {
+      controller.abort()
+      await running
+      expect(isRunning(pids.parent)).toBe(false)
+    } finally {
+      signal.mockRestore()
+      process.kill(-pids.child, "SIGKILL")
+    }
+  },
+  15_000,
+)
+
 it.skipIf(process.platform === "win32").each(["codex", "claude-code"] as const)(
   "retains the most specific diagnostic when %s closes stdin early",
   async (provider) => {
