@@ -558,6 +558,9 @@ Invoke-Expression $Inspection
     it(`surfaces a ${platform} service-manager probe failure instead of assuming the worker is stopped`, async () => {
       vi.stubEnv("XDG_CONFIG_HOME", undefined)
       vi.stubEnv("XDG_DATA_HOME", undefined)
+      vi.stubEnv("XDG_CONFIG_DIRS", undefined)
+      vi.stubEnv("XDG_DATA_DIRS", undefined)
+      vi.stubEnv("XDG_RUNTIME_DIR", undefined)
       const home = await mkdtemp(join(tmpdir(), "cohall-service-probe-"))
       try {
         if (platform === "linux") {
@@ -581,6 +584,29 @@ Invoke-Expression $Inspection
       }
     })
   }
+
+  it("surfaces a Linux user-bus permission failure even when no user unit is installed", async () => {
+    vi.stubEnv("XDG_CONFIG_HOME", undefined)
+    vi.stubEnv("XDG_DATA_HOME", undefined)
+    vi.stubEnv("XDG_CONFIG_DIRS", undefined)
+    vi.stubEnv("XDG_DATA_DIRS", undefined)
+    vi.stubEnv("XDG_RUNTIME_DIR", undefined)
+    const home = await mkdtemp(join(tmpdir(), "cohall-service-perm-"))
+    try {
+      const runner: CommandRunner = {
+        run: async () => ({
+          exitCode: 1,
+          stdout: "",
+          stderr: "Failed to connect to bus: Permission denied",
+        }),
+      }
+      await expect(
+        restartDeviceService({ platform: "linux", uid: 501, home, runner }),
+      ).rejects.toThrow("Could not inspect")
+    } finally {
+      await rm(home, { recursive: true, force: true })
+    }
+  })
 
   it.skipIf(process.platform === "win32")(
     "reports no running worker on a host without the service manager",

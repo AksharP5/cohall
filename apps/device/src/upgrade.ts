@@ -728,6 +728,20 @@ const checked = async (
   )
 }
 
+const MISSING_USER_BUS =
+  /failed to connect to (?:user scope )?bus(?: via local transport)?:\s*(?:\$DBUS_SESSION_BUS_ADDRESS and \$XDG_RUNTIME_DIR not defined|no medium found|no such file or directory|no such device or address|connection refused|host is down)\b|system has not been booted with systemd/i
+
+const NO_SYSTEMD_INIT = /system has not been booted with systemd/i
+
+const xdgSearchDirectories = (
+  raw: string | undefined,
+  fallback: ReadonlyArray<string>,
+): ReadonlyArray<string> => {
+  if (raw === undefined || raw === "") return fallback
+  const entries = raw.split(":").filter((entry) => isAbsolute(entry))
+  return entries.length > 0 ? entries : fallback
+}
+
 const systemdUnitInstalled = (
   manager: "systemd-user" | "systemd-system",
   unit: string,
@@ -735,11 +749,20 @@ const systemdUnitInstalled = (
 ): boolean => {
   if (manager === "systemd-system") {
     return [
-      join("/etc/systemd/system", unit),
-      join("/run/systemd/system", unit),
-      join("/usr/local/lib/systemd/system", unit),
-      join("/usr/lib/systemd/system", unit),
-    ].some((path) => existsSync(path))
+      "/etc/systemd/system.control",
+      "/run/systemd/system.control",
+      "/run/systemd/transient",
+      "/run/systemd/generator.early",
+      "/etc/systemd/system",
+      "/etc/systemd/system.attached",
+      "/run/systemd/system",
+      "/run/systemd/system.attached",
+      "/run/systemd/generator",
+      "/usr/local/lib/systemd/system",
+      "/usr/lib/systemd/system",
+      "/lib/systemd/system",
+      "/run/systemd/generator.late",
+    ].some((directory) => existsSync(join(directory, unit)))
   }
   const xdgConfig = process.env.XDG_CONFIG_HOME
   const configBase =
@@ -747,14 +770,40 @@ const systemdUnitInstalled = (
   const xdgData = process.env.XDG_DATA_HOME
   const dataBase =
     xdgData !== undefined && isAbsolute(xdgData) ? xdgData : join(home, ".local", "share")
+  const xdgRuntime = process.env.XDG_RUNTIME_DIR
+  const runtimeDirs =
+    xdgRuntime !== undefined && isAbsolute(xdgRuntime)
+      ? [
+          join(xdgRuntime, "systemd", "user.control"),
+          join(xdgRuntime, "systemd", "transient"),
+          join(xdgRuntime, "systemd", "generator.early"),
+          join(xdgRuntime, "systemd", "user"),
+          join(xdgRuntime, "systemd", "generator"),
+          join(xdgRuntime, "systemd", "generator.late"),
+        ]
+      : []
+  const configDirs = xdgSearchDirectories(process.env.XDG_CONFIG_DIRS, ["/etc/xdg"]).map((dir) =>
+    join(dir, "systemd", "user"),
+  )
+  const dataDirs = xdgSearchDirectories(process.env.XDG_DATA_DIRS, [
+    "/usr/local/share",
+    "/usr/share",
+  ]).map((dir) => join(dir, "systemd", "user"))
   return [
-    join(configBase, "systemd", "user", unit),
-    join(dataBase, "systemd", "user", unit),
-    join("/etc/systemd/user", unit),
-    join("/run/systemd/user", unit),
-    join("/usr/local/lib/systemd/user", unit),
-    join("/usr/lib/systemd/user", unit),
-  ].some((path) => existsSync(path))
+    join(configBase, "systemd", "user.control"),
+    join(configBase, "systemd", "user"),
+    ...configDirs,
+    "/etc/systemd/user",
+    ...runtimeDirs,
+    "/run/systemd/user",
+    join(dataBase, "systemd", "user"),
+    ...dataDirs,
+    "/usr/local/share/systemd/user",
+    "/usr/share/systemd/user",
+    "/usr/local/lib/systemd/user",
+    "/usr/lib/systemd/user",
+    "/lib/systemd/user",
+  ].some((directory) => existsSync(join(directory, unit)))
 }
 
 const isConfirmedInactive = (
@@ -765,10 +814,7 @@ const isConfirmedInactive = (
   const stderr = result.stderr.trim()
   if (service.manager === "systemd-user" || service.manager === "systemd-system") {
     if ((result.exitCode === 3 || result.exitCode === 4) && stderr === "") return true
-    const unavailableBus =
-      service.manager === "systemd-user"
-        ? /failed to connect to bus|system has not been booted with systemd/i
-        : /system has not been booted with systemd/i
+    const unavailableBus = service.manager === "systemd-user" ? MISSING_USER_BUS : NO_SYSTEMD_INIT
     // A root or headless system-relay host often has no user systemd bus; skip only when no unit is installed.
     return (
       result.exitCode === 1 &&
