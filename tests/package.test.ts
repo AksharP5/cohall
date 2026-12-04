@@ -1,7 +1,22 @@
 import { execa } from "execa"
-import { expect, it } from "vitest"
+import { spawn, type ChildProcess } from "node:child_process"
+import { once } from "node:events"
+import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises"
+import { createServer } from "node:net"
+import { tmpdir } from "node:os"
+import { delimiter, join } from "node:path"
+import { expect, it, vi } from "vitest"
 import { z } from "zod"
 import metadata from "../package.json" with { type: "json" }
+
+const freePort = async (): Promise<number> => {
+  const server = createServer().listen(0, "127.0.0.1")
+  await once(server, "listening")
+  const address = server.address()
+  await new Promise((resolve) => server.close(resolve))
+  if (address === null || typeof address === "string") throw new Error("Expected a TCP port")
+  return address.port
+}
 
 it("prints the published npm package in each supported agent's launcher", async () => {
   const { stdout } = await execa(process.execPath, ["bin/cohall.js", "integrations"])
@@ -28,3 +43,153 @@ it("prints the published npm package in each supported agent's launcher", async 
     "all",
   ])
 })
+
+it("runs a provider fixture through the bundled CLI subprocess path", async () => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), "cohall-packaged-execa-")))
+  const providers = join(root, "providers")
+  const workspace = join(root, "workspace")
+  const relayData = join(root, "relay-data")
+  await Promise.all([mkdir(providers), mkdir(workspace), mkdir(relayData)])
+
+  const program = `let input = ""
+process.stdin.setEncoding("utf8")
+process.stdin.on("data", (chunk) => input += chunk)
+process.stdin.on("end", () => console.log(JSON.stringify({
+  type: "item.completed",
+  item: { type: "agent_message", text: "packaged:" + input.includes("smoke-check") }
+})))
+`
+  if (process.platform === "win32") {
+    await writeFile(join(providers, "provider.cjs"), program)
+    await writeFile(
+      join(providers, "codex.cmd"),
+      `@ECHO off\r\n"${process.execPath}" "%~dp0provider.cjs" %*\r\n`,
+    )
+  } else {
+    await writeFile(join(providers, "codex"), `#!${process.execPath}\n${program}`, { mode: 0o755 })
+  }
+
+  const port = await freePort()
+  const relayUrl = `http://127.0.0.1:${port}`
+  const ownerToken = "packaged-smoke-owner-token".padEnd(64, "0")
+  const children: Array<{ readonly child: ChildProcess; readonly exited: Promise<unknown[]> }> = []
+  const launch = (args: ReadonlyArray<string>, env: NodeJS.ProcessEnv): void => {
+    const child = spawn(process.execPath, ["bin/cohall.js", ...args], { env, stdio: "ignore" })
+    children.push({ child, exited: once(child, "exit") })
+  }
+
+  const baseEnv: NodeJS.ProcessEnv = Object.fromEntries(
+    Object.entries(process.env).filter(([key]) => !key.toUpperCase().startsWith("COHALL_")),
+  )
+  const pathKey = Object.keys(baseEnv).find((key) => key.toLowerCase() === "path") ?? "PATH"
+
+  try {
+    launch(["relay"], {
+      ...baseEnv,
+      COHALL_RELAY_HOST: "127.0.0.1",
+      COHALL_RELAY_PORT: String(port),
+      COHALL_DATA_DIR: relayData,
+      COHALL_TOKEN: ownerToken,
+    })
+    await vi.waitFor(async () => expect((await fetch(`${relayUrl}/api/health`)).ok).toBe(true), {
+      timeout: 10_000,
+    })
+
+    const inviteResponse = await fetch(`${relayUrl}/api/auth/pairings`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${ownerToken}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ label: "Bundled smoke", roles: ["client", "device"] }),
+    })
+    const invite = z.object({ token: z.string() }).parse(await inviteResponse.json())
+    const pairResponse = await fetch(`${relayUrl}/api/auth/pair`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ token: invite.token }),
+    })
+    const paired = z
+      .object({
+        credentials: z.array(
+          z.object({
+            token: z.string(),
+            session: z.object({
+              role: z.enum(["client", "device"]),
+              deviceId: z.string().optional(),
+            }),
+          }),
+        ),
+      })
+      .parse(await pairResponse.json())
+    const clientToken = paired.credentials.find((c) => c.session.role === "client")?.token
+    const deviceCredential = paired.credentials.find((c) => c.session.role === "device")
+    if (clientToken === undefined || deviceCredential?.session.deviceId === undefined) {
+      throw new Error("Expected paired client and device credentials")
+    }
+
+    const deviceEnv: NodeJS.ProcessEnv = {
+      ...baseEnv,
+      [pathKey]: `${providers}${delimiter}${baseEnv[pathKey] ?? ""}`,
+      COHALL_CONFIG: join(root, "device-config.json"),
+      COHALL_RELAY_URL: relayUrl,
+      COHALL_DEVICE_TOKEN: deviceCredential.token,
+      COHALL_DEVICE_ID: deviceCredential.session.deviceId,
+      COHALL_DEVICE_NAME: "bundled-worker",
+      COHALL_DEVICE_WORKSPACES_JSON: JSON.stringify([workspace]),
+      COHALL_DEVICE_PROVIDERS: "codex",
+    }
+    launch(["device"], deviceEnv)
+
+    await vi.waitFor(
+      async () => {
+        const response = await fetch(`${relayUrl}/api/devices`, {
+          headers: { authorization: `Bearer ${clientToken}` },
+        })
+        const devices = z
+          .array(z.object({ name: z.string(), status: z.string() }))
+          .parse(await response.json())
+        expect(devices).toContainEqual({ name: "bundled-worker", status: "online" })
+      },
+      { timeout: 10_000 },
+    )
+
+    const { stdout } = await execa(
+      process.execPath,
+      [
+        "bin/cohall.js",
+        "delegate",
+        "--target",
+        "@bundled-worker",
+        "--provider",
+        "codex",
+        "--workspace",
+        workspace,
+        "--timeout",
+        "15",
+        "--prompt",
+        "smoke-check",
+      ],
+      {
+        env: {
+          ...baseEnv,
+          COHALL_CONFIG: join(root, "client-config.json"),
+          COHALL_RELAY_URL: relayUrl,
+          COHALL_CLIENT_TOKEN: clientToken,
+        },
+      },
+    )
+    expect(JSON.parse(stdout)).toMatchObject({
+      status: "completed",
+      result: "packaged:true",
+    })
+  } finally {
+    for (const { child, exited } of children.reverse()) {
+      if (child.exitCode === null && child.signalCode === null) {
+        child.kill("SIGTERM")
+        await exited
+      }
+    }
+    await rm(root, { recursive: true, force: true })
+  }
+}, 20_000)
