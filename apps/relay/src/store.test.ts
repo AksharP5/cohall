@@ -1534,3 +1534,39 @@ it("cancels a rolled-back assignment immediately unless dispatch evidence was re
   expect(run(store.rollbackAssignment(dispatched.id)).status).toBe("queued")
   expect(run(store.requestCancellation(dispatched.id)).status).toBe("cancelling")
 })
+
+it("lists pending tasks with scheduler fields only, without querying attachments or prompts", () => {
+  const { store } = openTestRelay()
+  const run = Effect.runSync
+  const device = testDevice()
+  run(store.upsertDevice(device))
+  for (let index = 0; index < 10; index++) {
+    run(
+      store.createDelegation(
+        { prompt: "p".repeat(131_072), context: "c".repeat(131_072) },
+        device.id,
+        "owner",
+      ),
+    )
+  }
+  const queries: Array<string> = []
+  const original = Database.prototype.query
+  const spy = vi.spyOn(Database.prototype, "query").mockImplementation(function (
+    this: Database,
+    sql: string,
+  ) {
+    queries.push(sql)
+    return original.call(this, sql)
+  })
+  try {
+    const pending = run(store.pendingTasksFor(device.id))
+    expect(pending).toHaveLength(10)
+    expect(queries).toHaveLength(1)
+    expect(queries[0]).not.toContain("SELECT *")
+    expect(queries.some((sql) => sql.includes("task_attachments"))).toBe(false)
+    expect(pending[0]).not.toHaveProperty("prompt")
+    expect(pending[0]).not.toHaveProperty("context")
+  } finally {
+    spy.mockRestore()
+  }
+})

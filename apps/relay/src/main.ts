@@ -544,7 +544,7 @@ export const runRelay = async (): Promise<void> => {
     )
   }
 
-  const sendCancellation = (task: Task): void => {
+  const sendCancellation = (task: Pick<Task, "id" | "targetDeviceId" | "runId">): void => {
     hub.sendToDevice(
       task.targetDeviceId,
       SocketEvent.make({
@@ -555,7 +555,9 @@ export const runRelay = async (): Promise<void> => {
     )
   }
 
-  const dispatch = async (task: Task): Promise<Task> => {
+  const dispatchTask = async (
+    task: Task,
+  ): Promise<{ readonly task: Task; readonly slotOccupied: boolean }> => {
     const store = await run(RelayStore.Service)
     if (!canDispatchTaskToDevice(task, undefined)) {
       const devices = await Effect.runPromise(store.listDevices())
@@ -563,44 +565,61 @@ export const runRelay = async (): Promise<void> => {
         task,
         devices.find((device) => device.id === task.targetDeviceId),
       )
-      if (missing === "task-deadlines" || missing === "task-clarification") return task
+      if (missing === "task-deadlines" || missing === "task-clarification") {
+        return { task, slotOccupied: false }
+      }
       if (missing === "task-attachments") {
-        return Effect.runPromise(
-          store.failTask(
-            task.id,
-            task.targetDeviceId,
-            "Target worker no longer supports task file attachments. Upgrade the worker and retry.",
-            task.runId,
+        return {
+          task: await Effect.runPromise(
+            store.failTask(
+              task.id,
+              task.targetDeviceId,
+              "Target worker no longer supports task file attachments. Upgrade the worker and retry.",
+              task.runId,
+            ),
           ),
-        )
+          slotOccupied: false,
+        }
       }
     }
-    if (!hub.hasDevice(task.targetDeviceId)) return task
+    if (!hub.hasDevice(task.targetDeviceId)) return { task, slotOccupied: false }
     const { work: assigned, claimed } = Effect.runSync(store.assignTask(task.id))
     if (!claimed || assigned.status !== "assigned") {
       if (assigned.status === "cancelling") sendCancellation(assigned)
-      return assigned
+      return {
+        task: assigned,
+        slotOccupied:
+          assigned.status === "queued" ||
+          assigned.status === "assigned" ||
+          assigned.status === "running" ||
+          assigned.status === "cancelling",
+      }
     }
     const assignment = SocketEvent.make({ _tag: "TaskAssigned", task: assigned })
     if (Buffer.byteLength(JSON.stringify(assignment)) > maxSocketPayloadBytes) {
-      return Effect.runPromise(
-        store.failTask(
-          assigned.id,
-          assigned.targetDeviceId,
-          "Task prompt, context, and clarification history exceed the 1 MiB transfer limit. Retry with a shorter prompt or context.",
-          assigned.runId,
+      return {
+        task: await Effect.runPromise(
+          store.failTask(
+            assigned.id,
+            assigned.targetDeviceId,
+            "Task prompt, context, and clarification history exceed the 1 MiB transfer limit. Retry with a shorter prompt or context.",
+            assigned.runId,
+          ),
         ),
-      )
+        slotOccupied: false,
+      }
     }
     if (
       hub.sendToDevice(assigned.targetDeviceId, assignment, () =>
         Effect.runSync(store.markTaskDispatched(assigned.id)),
       )
     ) {
-      return assigned
+      return { task: assigned, slotOccupied: true }
     }
-    return Effect.runSync(store.rollbackAssignment(task.id))
+    return { task: Effect.runSync(store.rollbackAssignment(task.id)), slotOccupied: false }
   }
+
+  const dispatch = async (task: Task): Promise<Task> => (await dispatchTask(task)).task
 
   const dispatchOperation = async (operation: DeviceOperation): Promise<DeviceOperation> => {
     const store = await run(RelayStore.Service)
@@ -632,20 +651,33 @@ export const runRelay = async (): Promise<void> => {
   }
 
   const dispatchPendingTasks = async (deviceId: DeviceIdType): Promise<void> => {
+    if (!hub.hasDevice(deviceId)) return
     const tasks = await run(
       Effect.gen(function* () {
         const store = yield* RelayStore.Service
         return yield* store.pendingTasksFor(deviceId)
       }),
     )
-    // A worker slot runs one task at a time, so the rest of its queue cannot be claimed in this pass.
+    // A worker slot runs one task at a time, so skip the rest of its queue without loading prompts.
     const occupiedSlots = new Set<string>()
     for (const task of tasks) {
       if (task.status === "cancelling") {
         sendCancellation(task)
-      } else if (!occupiedSlots.has(taskSlot(task))) {
-        if ((await dispatch(task)).status === "assigned") occupiedSlots.add(taskSlot(task))
+        occupiedSlots.add(taskSlot(task))
+        continue
       }
+      const slot = taskSlot(task)
+      if (occupiedSlots.has(slot)) continue
+      if (!hub.hasDevice(deviceId)) return
+      const full = await run(
+        Effect.gen(function* () {
+          const store = yield* RelayStore.Service
+          return yield* store.getTask(task.id)
+        }),
+      ).catch(() => undefined)
+      if (full === undefined) continue
+      const { slotOccupied } = await dispatchTask(full)
+      if (slotOccupied) occupiedSlots.add(slot)
     }
   }
 

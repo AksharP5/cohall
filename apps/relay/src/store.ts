@@ -1,6 +1,7 @@
 import {
   AuthSession,
   AuthSessionId,
+  BotId,
   ConnectionRole,
   Device,
   DeviceOverview,
@@ -250,6 +251,26 @@ const operationError =
 
 const persist = <A>(operation: string, action: () => A): Effect.Effect<A, PersistenceError> =>
   Effect.try({ try: action, catch: operationError(operation) })
+
+const PendingTaskSchema = Schema.Struct({
+  id: TaskId,
+  targetDeviceId: DeviceId,
+  status: TaskStatus,
+  provider: Provider,
+  botId: Schema.optionalKey(BotId),
+  runId: Schema.optionalKey(TaskRunId),
+})
+
+export type PendingTask = typeof PendingTaskSchema.Type
+
+interface PendingTaskRow {
+  readonly id: string
+  readonly target_device_id: string
+  readonly status: string
+  readonly provider: string
+  readonly bot_id: string | null
+  readonly run_id: string | null
+}
 
 const decode = <S extends Schema.Top & { readonly DecodingServices: never }>(
   operation: string,
@@ -1673,17 +1694,27 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
 
   const pendingTasksFor = Effect.fn("RelayStore.pendingTasksFor")(function* (
     deviceId: DeviceId,
-  ): Effect.fn.Return<ReadonlyArray<Task>, PersistenceError> {
+  ): Effect.fn.Return<ReadonlyArray<PendingTask>, PersistenceError> {
     const rows = yield* persist("RelayStore.pendingTasksFor", () =>
       db
-        .query<TaskRow, [string]>(
-          `SELECT * FROM tasks WHERE target_device_id = ?
+        .query<PendingTaskRow, [string]>(
+          `SELECT id, target_device_id, status, provider, bot_id, run_id
+           FROM tasks WHERE target_device_id = ?
            AND status IN ('queued', 'cancelling')
            ORDER BY dispatched_at IS NULL, created_at, rowid LIMIT 100`,
         )
         .all(deviceId),
     )
-    return yield* Effect.forEach(rows, (row) => taskFromRow(db, row))
+    return yield* Effect.forEach(rows, (row) =>
+      decode("RelayStore.decodePendingTask", PendingTaskSchema, {
+        id: row.id,
+        targetDeviceId: row.target_device_id,
+        status: row.status,
+        provider: row.provider,
+        ...(row.bot_id === null ? {} : { botId: row.bot_id }),
+        ...(row.run_id === null ? {} : { runId: row.run_id }),
+      }),
+    )
   })
 
   const transition = Effect.fn("RelayStore.transition")(function* (
