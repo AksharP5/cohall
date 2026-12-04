@@ -226,10 +226,6 @@ interface AuthSessionRow {
   readonly revoked_at: string | null
 }
 
-export interface TaskUpdate extends Partial<
-  Pick<Task, "status" | "providerSessionId" | "result" | "error" | "startedAt" | "completedAt">
-> {}
-
 interface Assignment<A> {
   readonly work: A
   readonly claimed: boolean
