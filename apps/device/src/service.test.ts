@@ -556,6 +556,22 @@ Invoke-Expression $Inspection
     })
   }
 
+  it.skipIf(process.platform === "win32")(
+    "reports no running worker on a host without the service manager",
+    async () => {
+      const directory = await mkdtemp(join(tmpdir(), "cohall-no-service-manager-"))
+      try {
+        vi.stubEnv("PATH", directory)
+        await expect(restartDeviceService({ platform: process.platform })).resolves.toEqual({
+          running: false,
+          restarted: false,
+        })
+      } finally {
+        await rm(directory, { recursive: true, force: true })
+      }
+    },
+  )
+
   it("restarts a running Windows task even if it stops before the end command", async () => {
     const commands: Array<ReadonlyArray<string>> = []
     const runner: CommandRunner = {

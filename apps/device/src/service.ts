@@ -270,8 +270,15 @@ export const restartDeviceService = async (
   )
   if (service === undefined) return { running: false, restarted: false }
 
-  const check = await runner.run(service.check.command, service.check.arguments, 10_000)
+  const check = await runner
+    .run(service.check.command, service.check.arguments, 10_000)
+    .catch((cause: unknown) => {
+      // A host without the service manager, such as a container, has no service to restart.
+      if (cause instanceof Error && cause.message.startsWith("Could not find ")) return undefined
+      throw cause
+    })
   if (
+    check === undefined ||
     check.exitCode !== 0 ||
     (service.activeOutput !== undefined &&
       !service.activeOutput.test(`${check.stdout}\n${check.stderr}`))
