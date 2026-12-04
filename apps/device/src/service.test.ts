@@ -520,7 +520,7 @@ Invoke-Expression $Inspection
   })
 
   for (const platform of ["linux", "darwin", "win32"] as const) {
-    const inactiveExitCode = { linux: 3, darwin: 113, win32: 1 }[platform]
+    const inactiveExitCode = { linux: 3, darwin: 113, win32: 3 }[platform]
     it(`only restarts an active ${platform} worker when the relay changes`, async () => {
       for (const active of [false, true]) {
         for (const absent of [false, true]) {
@@ -559,7 +559,7 @@ Invoke-Expression $Inspection
       const failure = {
         linux: { exitCode: 1, stdout: "", stderr: "Failed to connect to bus: No medium found" },
         darwin: { exitCode: 1, stdout: "", stderr: "Could not find domain for" },
-        win32: { exitCode: -1, stdout: "", stderr: "", error: "Command timed out" },
+        win32: { exitCode: 1, stdout: "", stderr: "Access is denied." },
       }[platform]
       const runner: CommandRunner = {
         run: async () => failure,
@@ -615,11 +615,24 @@ Invoke-Expression $Inspection
         await writeFile(
           harness,
           `param($Check, $State)
-function Get-ScheduledTask { param($TaskName, $TaskPath, $ErrorAction) if ($State -eq 'missing') { return $null }; return @{ State = $State } }
+function Get-ScheduledTask {
+  [CmdletBinding()]
+  param($TaskName, $TaskPath)
+  if ($State -eq 'missing') { return $null }
+  if ($State -eq 'not-found') {
+    Write-Error -Message 'No MSFT_ScheduledTask objects found' -Category ObjectNotFound
+    return
+  }
+  if ($State -eq 'error') {
+    Write-Error -Message 'Access is denied' -Category PermissionDenied
+    return
+  }
+  return @{ State = $State }
+}
 Invoke-Expression $Check
 `,
         )
-        for (const state of ["Running", "Ready", "Disabled", "missing"]) {
+        for (const state of ["Running", "Ready", "Disabled", "missing", "not-found", "error"]) {
           const restarts: Array<ReadonlyArray<string>> = []
           const runner: CommandRunner = {
             run: async (command, arguments_) => {
@@ -643,7 +656,7 @@ Invoke-Expression $Check
                   (error: ExecFileException | null, stdout, stderr) =>
                     resolveResult({
                       exitCode:
-                        typeof error?.code === "number" ? error.code : error === null ? 0 : 1,
+                        typeof error?.code === "number" ? error.code : error === null ? 0 : -1,
                       stdout,
                       stderr,
                     }),
@@ -652,6 +665,13 @@ Invoke-Expression $Check
             },
           }
 
+          if (state === "error") {
+            await expect(restartDeviceService({ platform: "win32", runner })).rejects.toThrow(
+              "Could not inspect",
+            )
+            expect(restarts).toHaveLength(0)
+            continue
+          }
           const result = await restartDeviceService({ platform: "win32", runner })
           expect(result.running).toBe(state === "Running")
           expect(result.restarted).toBe(state === "Running")

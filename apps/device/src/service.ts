@@ -270,7 +270,7 @@ const isConfirmedInactive = (manager: ServiceManager, result: CommandResult): bo
         /could not find service|service cannot be found|no such process/i.test(stderr))
     )
   }
-  return result.exitCode === 1 && stderr === ""
+  return result.exitCode === 3 && stderr === ""
 }
 
 export const restartDeviceService = async (

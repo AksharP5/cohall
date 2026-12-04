@@ -648,7 +648,7 @@ export const serviceCandidates = (
             "-NoProfile",
             "-NonInteractive",
             "-Command",
-            "if ((Get-ScheduledTask -TaskName 'Cohall Device' -ErrorAction SilentlyContinue).State -eq 'Running') { exit 0 } else { exit 1 }",
+            "try { $task = Get-ScheduledTask -TaskName 'Cohall Device' -TaskPath '\\' -ErrorAction Stop } catch { if ($_.CategoryInfo.Category -eq 'ObjectNotFound') { exit 3 }; throw }; if ($null -eq $task -or $task.State -ne 'Running') { exit 3 }; exit 0",
           ],
         },
         entrypoint: {
