@@ -28,6 +28,8 @@ class Statement<Row, Parameters extends Array<SQLInputValue>> {
 
 export class Database {
   readonly #database: DatabaseSync
+  // Compiling SQL costs more than running most of the relay's statements, and the store uses a fixed set.
+  readonly #statements = new Map<string, StatementSync>()
 
   constructor(path: string) {
     this.#database = new DatabaseSync(path)
@@ -37,7 +39,11 @@ export class Database {
     Row = Record<string, unknown>,
     Parameters extends Array<SQLInputValue> = Array<SQLInputValue>,
   >(sql: string): Statement<Row, Parameters> {
-    return new Statement(this.#database.prepare(sql))
+    const cached = this.#statements.get(sql)
+    if (cached !== undefined) return new Statement(cached)
+    const statement = this.#database.prepare(sql)
+    this.#statements.set(sql, statement)
+    return new Statement(statement)
   }
 
   exec(sql: string): void {
