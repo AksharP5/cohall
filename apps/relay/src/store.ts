@@ -2405,6 +2405,7 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
   })
 
   const sessionLifetimeMs = 90 * 24 * 60 * 60 * 1_000
+  const sessionRenewalIntervalMs = 60 * 1_000
 
   const exchangePairing = Effect.fn("RelayStore.exchangePairing")(function* (
     token: string,
@@ -2492,16 +2493,24 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
     token: string,
     role: ConnectionRoleName,
   ) {
+    const timestamp = now()
     const row = yield* persist("RelayStore.authenticateSession", () =>
       db
         .query<AuthSessionRow, [string, string]>(
           `SELECT * FROM auth_sessions
            WHERE token_hash = ? AND revoked_at IS NULL AND expires_at > ?`,
         )
-        .get(tokenHash(token), now()),
+        .get(tokenHash(token), timestamp),
     )
     if (row === null || !rolesFromRow(row).includes(role)) {
       return undefined
+    }
+    // Clients poll every second, and each renewal is a synchronous disk write on the relay.
+    if (
+      Date.parse(row.expires_at) - Date.parse(timestamp) >
+      sessionLifetimeMs - sessionRenewalIntervalMs
+    ) {
+      return yield* authSessionFromRow(row)
     }
     return yield* renewAuthSession(AuthSessionId.make(row.id))
   })
