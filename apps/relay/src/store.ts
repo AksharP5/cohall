@@ -2842,7 +2842,11 @@ const migrate = (db: Database): Effect.Effect<void, PersistenceError> =>
           run_id TEXT, clarifications_json TEXT, expires_at TEXT
         );
         CREATE INDEX IF NOT EXISTS tasks_thread_created ON tasks(thread_id, created_at);
-        CREATE INDEX IF NOT EXISTS tasks_target_status ON tasks(target_device_id, status);
+        CREATE INDEX IF NOT EXISTS tasks_target_status_provider
+          ON tasks(target_device_id, status, provider);
+        DROP INDEX IF EXISTS tasks_target_status;
+        CREATE INDEX IF NOT EXISTS tasks_parent ON tasks(parent_task_id)
+          WHERE parent_task_id IS NOT NULL;
         CREATE INDEX IF NOT EXISTS tasks_terminal_history
           ON tasks(completed_at DESC, updated_at DESC, id DESC)
           WHERE status IN ('completed', 'failed', 'cancelled');
