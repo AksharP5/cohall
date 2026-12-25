@@ -611,7 +611,20 @@ export const performDeviceOperation = (
     restart: operation.restart,
     dryRun: false,
     delegated: true,
-  }).then((result) => JSON.stringify(result))
+  }).then((result) => {
+    // A service manager replaces this process before or right after it reports its own restart.
+    const replaced =
+      result.installed_version === currentVersion ||
+      result.services_restarted.some((service) => /device/i.test(service))
+    return JSON.stringify(
+      replaced
+        ? result
+        : {
+            ...result,
+            next: `This worker still runs ${currentVersion}. Restart it on the device to use ${result.installed_version}.`,
+          },
+    )
+  })
 
 const schedule = (configuration: DeviceConfiguration, state: State, task: Task): void => {
   if (state.stopping) return

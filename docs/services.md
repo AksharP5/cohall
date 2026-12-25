@@ -279,6 +279,11 @@ files already match the requested version. Socket-activated relays keep acceptin
 new connections while their process is replaced, and delegated upgrades finish
 through durable restart recovery.
 
+Cohall cannot restart a worker that you run yourself, for example on a Grok Bot
+computer without systemd. An all-device upgrade installs the new version there
+and says in `cohall upgrades` that the worker still runs the old one. Restart that
+worker on its device.
+
 Bun upgrades verify and retain the selected manager's configured global directory.
 If that directory is set only by shell environment variables, set
 `BUN_INSTALL_GLOBAL_DIR` in the service environment too; shell overrides are not
