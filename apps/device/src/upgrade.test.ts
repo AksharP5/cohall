@@ -12,6 +12,7 @@ import { installDeviceService } from "./service.ts"
 import {
   deviceVersionWarning,
   isTrustedGroupWritablePath,
+  isTrustedHiddenOwnerPath,
   isTrustedSystemPath,
   normalizeUpgradeTarget,
   packageInstallCommand,
@@ -184,6 +185,18 @@ describe("upgrade target", () => {
     )
     for (const ancestor of ["/", "/usr", "/usr/share", "/home"])
       expect(isTrustedSystemPath("linux", ancestor)).toBe(true)
+  })
+
+  it("lets a sandboxed worker use package managers that root installed", () => {
+    const hidden = { platform: "linux" as const, ownerUid: 65_534, home: "/var/home/user" }
+    const npm = "lib/node_modules/npm/bin/npm-cli.js"
+    for (const path of [`/usr/local/${npm}`, `/opt/node/${npm}`, "/opt", "/var/home", "/var"]) {
+      expect(isTrustedHiddenOwnerPath({ ...hidden, path })).toBe(true)
+      expect(isTrustedHiddenOwnerPath({ ...hidden, path, ownerUid: 1001 })).toBe(false)
+      expect(isTrustedHiddenOwnerPath({ ...hidden, path, platform: "darwin" })).toBe(false)
+    }
+    for (const path of ["/var/home/other", "/srv/node", "/usr/local-tools"])
+      expect(isTrustedHiddenOwnerPath({ ...hidden, path })).toBe(false)
   })
 })
 

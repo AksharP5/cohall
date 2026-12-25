@@ -319,9 +319,10 @@ pending restarts forward if another version is installed.
 
 Upgrade tools use the first PATH candidate that passes ownership and permission
 checks. Unsafe candidates are skipped; an explicit executable path must pass
-those checks itself. Linux user namespaces may hide root ownership of fixed OS
-directories, but user-installed executables still require trusted ownership and
-permissions. On macOS, current-user-owned Homebrew package managers under
+those checks itself. The Linux worker service runs in a user namespace that hides
+who owns files belonging to root. It trusts fixed OS directories, `/usr/local`,
+`/opt`, and the directories above your home there; other executables still
+require trusted ownership and permissions. On macOS, current-user-owned Homebrew package managers under
 `/opt/homebrew` or `/usr/local` may use admin-group-writable paths even when
 Cohall uses a separate global prefix. Other group- or world-writable paths
 remain rejected.
