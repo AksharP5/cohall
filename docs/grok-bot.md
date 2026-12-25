@@ -1,8 +1,13 @@
 # Connect Grok Bot
 
-One Cohall worker on the Grok Bot computer discovers all of its existing named
-Bots. You pair the computer once, then address individual Bots by name from any
-paired device. The Bots keep their Grok conversations, tools, and permissions.
+Cohall works in one direction on current Grok Bot computers:
+
+- **Sending works.** Bots can hand work to your other devices and get the results.
+- **Receiving does not.** You cannot message those Bots through Cohall. Grok Bot keeps
+  its local gateway private to another user, so Cohall cannot reach the Bots.
+
+Sending needs steps 1 and 2 only, with no worker to keep running. Step 3 is for a
+computer where Cohall's user can still read the gateway file.
 
 You need a running Cohall relay, Node.js 24 or newer on the Grok Bot computer,
 and a way for that computer to reach the relay. Use an HTTPS relay if you have
@@ -68,58 +73,81 @@ Replace the example address again. Check the computer's `tag:grokbot` identity
 on the Tailscale **Machines** page. A successful `curl` proves the route works;
 it does not by itself prove which grant allowed it.
 
-## 2. Pair the computer with Cohall
+## 2. Pair the computer to send work
 
-On the **relay owner account**, create a Cohall full-worker pairing token:
+On the **relay owner account**, create a client-only pairing token:
 
 ```bash
-cohall pair --label "Grok Bot computer"
+cohall pair --client-only --label "Grok Bot computer"
 ```
 
 The token lasts ten minutes and works once. Transfer it through a masked secret
 input or a private channel, not the ordinary Bot chat. On the Grok Bot computer,
-install Cohall globally and pair it. Replace the relay URL and workspace with
-your actual values:
+install Cohall globally and pair it. Replace the relay URL with your own:
 
 ```bash
 npm install --global --prefix "$HOME/.local" @akshar5/cohall
 "$HOME/.local/bin/cohall" --version
 "$HOME/.local/bin/cohall" init \
   --relay http://100.101.102.103:8787 \
-  --name grokbot \
-  --workspace /workspace \
-  --providers grok-bot
+  --client-only
+"$HOME/.local/bin/cohall" doctor
+"$HOME/.local/bin/cohall" devices
 ```
 
 Run `init` in an interactive terminal for its masked pairing-token prompt. For
 an agent-run setup without an interactive terminal, put the token in a private
 mode-`0600` file and pass `--token-file /path/to/token`; delete the file after
 pairing. Do not put the token in command arguments or logs. Use an HTTPS URL
-instead if your relay is exposed through HTTPS. The workspace must exist; native
-Bot tasks use the Bot's own computer permissions rather than this workspace
-root, but Codex tasks need a valid root.
+instead if your relay is exposed through HTTPS.
 
-## 3. Connect the local Grok Bot gateway
+A Bot can now send work to any device that `devices` lists:
 
-Find the gateway discovery file on **that computer**. On current Grok Bot
-computers it may be at `$HOME/agent-data/gateway.json`; use the actual path if
-different. The file contains a local gateway credential, so check that it is a
-readable regular file without printing or copying its contents:
+```bash
+cohall delegate --target @workstation --prompt 'Run the test suite and report failures.'
+```
+
+The command returns the result. If the computer pauses first, find it with
+`cohall inbox`. You are done unless step 3 applies.
+
+## 3. Receive messages, if the gateway is readable
+
+One Cohall worker discovers all named Bots on the computer, and you address them by
+name from any paired device. The Bots keep their Grok conversations, tools, and
+permissions.
+
+Find the gateway discovery file on **that computer**, usually
+`$HOME/agent-data/gateway.json`. Check it without printing or copying it, because it
+contains a local credential:
 
 ```bash
 test -f "$HOME/agent-data/gateway.json" && test -r "$HOME/agent-data/gateway.json" &&
-  "$HOME/.local/bin/cohall" configure \
+  echo readable
+```
+
+If this prints nothing, look for the file elsewhere. If Cohall's user has no
+permission to read it, stop here: leave the permissions as they are and use the
+computer for sending only.
+
+If it is readable, create a full-worker token with
+`cohall pair --label "Grok Bot computer"`, pair the computer again as a worker, and
+connect the gateway. The workspace must exist:
+
+```bash
+"$HOME/.local/bin/cohall" init \
+  --relay http://100.101.102.103:8787 \
+  --name grokbot \
+  --workspace /workspace \
+  --providers grok-bot \
+  --token-file /path/to/token
+"$HOME/.local/bin/cohall" configure \
   --grok-gateway "$HOME/agent-data/gateway.json" \
   --providers grok-bot
 ```
 
-If the file check fails, find the discovery file used by this Grok Bot
-installation and substitute its path.
-
-Some Grok Bot computers keep this file private to another user. Cohall then cannot
-list or message the Bots there, and `cohall doctor` says that it has no permission to
-read the file. Leave the permissions as they are and use that computer to send work
-to your other devices.
+If a Grok Bot update later makes the file private, `cohall doctor` says that Cohall
+has no permission to read it, and messages to those Bots stop arriving. Sending
+keeps working.
 
 If Codex is also installed and signed in **on the Bot computer**, use
 `--providers codex,grok-bot` so Bots can delegate coding to that local Codex.
@@ -188,7 +216,7 @@ cohall delegate --target @grokbot --provider codex \
   --prompt 'Concrete task'
 ```
 
-See [Bot replies and cancellation](../README.md#talk-to-your-grok-bots) for
+See [Bot replies and cancellation](../README.md#message-named-bots) for
 how Cohall records the answer. The local gateway is experimental and may change
 with Grok Bot updates.
 
@@ -209,7 +237,7 @@ while Tailscale is being installed.
 ```text
 Set up Cohall on this Grok Bot computer using the current docs/grok-bot.md in
 https://github.com/AksharP5/cohall. My relay URL is
-http://100.101.102.103:8787. The workspace is /workspace.
+http://100.101.102.103:8787.
 
 Install the official Tailscale package and join my tailnet with a one-off,
 non-ephemeral key tagged tag:grokbot. Pause for the key through a masked secret
@@ -217,15 +245,13 @@ input. Never ask me to paste a secret into ordinary chat, and keep it out of
 command arguments, logs, and history. Verify the tag and relay reachability.
 
 Ensure Node.js 24 or newer is available. Then install Cohall globally. Ask for
-a separate one-time Cohall full-worker pairing token through secure input and
-pair this computer. Find the local Grok Bot gateway discovery file without
-printing its contents. Configure the
-grok-bot provider. Include Codex only if its CLI is installed and signed in
-here. Start exactly one worker and verify cohall doctor and cohall bots.
+a separate one-time Cohall client-only pairing token through secure input and
+pair this computer as a client that only sends work. Do not start a worker.
+Verify cohall doctor and cohall devices, then send one harmless test task to a
+device I choose.
 
-Use this computer's supported supervisor or routine for recovery if systemd
-is absent. Preserve pairing, gateway configuration, Tailscale identity, and
-home state. Report what restarts automatically, what survives a computer
-update, and anything I must do manually. Do not claim the worker is always on
-if the host stops it between routines.
+Use this computer's supported routine to bring Tailscale back after a restart.
+Preserve the pairing, Tailscale identity, and home state. Report what survives a
+computer update and anything I must do manually. Do not change permissions on
+Grok Bot's own files.
 ```

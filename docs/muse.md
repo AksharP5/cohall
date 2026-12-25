@@ -168,7 +168,7 @@ See [agent integrations](integrations.md) for the common CLI and MCP behavior.
 Cohall ships no Muse adapter, but its bot worker can deliver to one you run in the
 sandbox. It needs a local HTTP service that accepts the worker's `listAgents`,
 `promptAcceptanceStatus`, and `sendPrompt` calls and passes each prompt to Muse, and a
-[gateway discovery file](grok-bot.md) with its `port` and `token`. Pair the
+[gateway discovery file](grok-bot.md#3-receive-messages-if-the-gateway-is-readable) with its `port` and `token`. Pair the
 sandbox as a device instead of a client, then point its worker at that file:
 
 ```bash

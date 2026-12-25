@@ -6,9 +6,12 @@ command or connect to a stdio MCP server.
 
 One npm package provides a durable self-hosted relay, outbound-only device
 workers, a CLI, an installable agent skill, an optional MCP server, and local
-Codex, Claude Code, and OpenCode adapters, plus an experimental Grok Bot adapter.
-Hosted agents such as [Muse](docs/muse.md) can send work to your devices, and can
-receive it through an adapter you run.
+Codex, Claude Code, and OpenCode adapters. Hosted agents can use it too:
+
+- [Muse](docs/muse.md) sends work to your devices, and receives it through an adapter
+  you run.
+- [Grok Bots](docs/grok-bot.md) send work to your devices. They cannot receive it on
+  current Grok Bot computers.
 
 https://github.com/user-attachments/assets/7db8ebb2-da77-484f-bba9-703a44f95f4a
 
@@ -339,21 +342,21 @@ target that would make them wait on an ancestor. A Bot can still delegate to
 Codex or a different Bot on its own computer. Cancelling a task also cancels its
 unfinished child tasks, though a Bot may still finish the turn it is on.
 
-## Talk to your Grok Bots
+## Message named bots
 
 The experimental `grok-bot` provider sends messages to existing named Bots
-through the local Grok Bot gateway on their computer. It uses each Bot's current
-conversation, tools, and permissions. Grok Bot remains the agent responding;
+through a local gateway on their computer. It uses each Bot's current
+conversation, tools, and permissions. The Bot remains the agent responding;
 Codex is a separate provider that the Bot can delegate to.
 
-For a new computer, follow [Grok Bot setup](docs/grok-bot.md). It covers
-Tailscale access, the suggested `tag:grokbot` identity, secure pairing, gateway
-configuration, and recovery on hosts without systemd. Pair the computer once;
-its Cohall worker discovers every named Bot there. Tailscale policies can
-select the computer by its tag; Cohall does not require one.
+It works with:
 
-On an already paired Grok Bot computer, configure its actual gateway file and
-restart the Cohall worker:
+- **Muse**, through [an adapter you run in its sandbox](docs/muse.md#send-work-to-muse).
+- **Grok Bot computers where Cohall can read the gateway file.** Current ones keep it
+  private to another user, so their Bots can send work but not receive it. Follow
+  [Grok Bot setup](docs/grok-bot.md) for sending.
+
+Where the gateway file is readable, configure it and restart the Cohall worker:
 
 ```bash
 test -f "$HOME/agent-data/gateway.json" && test -r "$HOME/agent-data/gateway.json" &&
@@ -425,9 +428,9 @@ cohall delegate --target @cloud --provider codex \
 ```
 
 Cohall passes the thread and parent task IDs to its spawned CLI agents, and
-includes them in instructions sent to Grok Bots. Tasks for different Bots and
+includes them in instructions sent to named bots. Tasks for different Bots and
 the computer's CLI worker can run concurrently; work for one Bot runs in order.
-The Grok Bot computer, gateway, and Cohall worker must be running. On computers
+The bot's computer, its gateway, and its Cohall worker must be running. On computers
 without a startup service, arrange recovery using the host platform's routines;
 Cohall cannot keep a suspended computer awake or survive erased state by itself.
 
@@ -544,7 +547,7 @@ configuration.
 ## Documentation
 
 - [Installation, pairing, providers, and upgrades](docs/install.md)
-- [Grok Bot computer setup, Tailscale, and recovery](docs/grok-bot.md)
+- [Grok Bot setup, for sending work](docs/grok-bot.md)
 - [Agent skill and MCP integrations](docs/integrations.md)
 - [Muse setup, for sending and receiving work](docs/muse.md)
 - [Linux, macOS, and Windows services](docs/services.md)
