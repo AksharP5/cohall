@@ -1408,36 +1408,37 @@ describe("device relay connection", () => {
   })
 })
 
+const upgradeResult: UpgradeResult = {
+  upgraded: true,
+  from_version: "1.2.2",
+  installed_version: "1.2.3",
+  requested_version: "1.2.3",
+  package_manager: "npm",
+  services_restarted: ["systemd-user:cohall-device.service"],
+  services_pending_restart: [],
+  resumed_after_restart: false,
+  dry_run: false,
+}
+const upgradeOperation = DeviceOperation.make({
+  id: OperationId.make("66666666-6666-4666-8666-666666666666"),
+  kind: "upgrade",
+  status: "assigned",
+  targetDeviceId: DeviceId.make("11111111-1111-4111-8111-111111111111"),
+  requestedVersion: "1.2.3",
+  restart: true,
+  createdAt: now(),
+  updatedAt: now(),
+})
+
 it("maps a typed upgrade operation to the built-in upgrader", async () => {
   let received: UpgradeOptions | undefined
-  const result: UpgradeResult = {
-    upgraded: true,
-    from_version: "1.2.2",
-    installed_version: "1.2.3",
-    requested_version: "1.2.3",
-    package_manager: "npm",
-    services_restarted: ["systemd-user:cohall-device.service"],
-    services_pending_restart: [],
-    resumed_after_restart: false,
-    dry_run: false,
-  }
-  const operation = DeviceOperation.make({
-    id: OperationId.make("66666666-6666-4666-8666-666666666666"),
-    kind: "upgrade",
-    status: "assigned",
-    targetDeviceId: DeviceId.make("11111111-1111-4111-8111-111111111111"),
-    requestedVersion: "1.2.3",
-    restart: true,
-    createdAt: now(),
-    updatedAt: now(),
-  })
 
   await expect(
-    performDeviceOperation(operation, "1.2.2", (options) => {
+    performDeviceOperation(upgradeOperation, "1.2.2", (options) => {
       received = options
-      return Promise.resolve(result)
+      return Promise.resolve(upgradeResult)
     }),
-  ).resolves.toBe(JSON.stringify(result))
+  ).resolves.toBe(JSON.stringify(upgradeResult))
   expect(received).toEqual({
     currentVersion: "1.2.2",
     target: "1.2.3",
@@ -1446,3 +1447,16 @@ it("maps a typed upgrade operation to the built-in upgrader", async () => {
     delegated: true,
   })
 })
+
+it.each([
+  { restarted: ["systemd-user:cohall-relay.service"], told: true },
+  { restarted: ["launchd:com.cohall.device"], told: false },
+])(
+  "says when an upgraded worker keeps running its old version after restarting $restarted",
+  async ({ restarted, told }) => {
+    const reported = await performDeviceOperation(upgradeOperation, "1.2.2", () =>
+      Promise.resolve({ ...upgradeResult, services_restarted: restarted }),
+    )
+    expect(reported.includes("still runs 1.2.2")).toBe(told)
+  },
+)
