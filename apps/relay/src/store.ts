@@ -1094,7 +1094,7 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
         db.query(
           `UPDATE device_operations SET status = 'failed', error = ?, updated_at = ?, completed_at = ?
              WHERE status = 'queued'`,
-        ).run("Replaced by a newer upgrade request before it started", timestamp, timestamp)
+        ).run("Replaced by a newer upgrade request", timestamp, timestamp)
         for (const device of devices) {
           const outstanding = db
             .query<{ readonly count: number }, [string]>(
