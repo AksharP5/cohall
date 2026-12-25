@@ -8,7 +8,7 @@ import {
   makeThreadId,
   Timestamp,
 } from "@cohall/protocol"
-import * as fc from "effect/testing/FastCheck"
+import * as fc from "fast-check"
 import { Effect, ManagedRuntime } from "effect"
 import { expect, it, vi } from "vitest"
 import { Database } from "./database.ts"

@@ -1,6 +1,6 @@
 import { AttachmentName, maxAttachmentBytes, makeTaskId, makeDeviceId } from "@cohall/protocol"
 import { Effect } from "effect"
-import { FastCheck } from "effect/testing"
+import * as FastCheck from "fast-check"
 import { execFileSync } from "node:child_process"
 import { constants } from "node:fs"
 import Filesystem from "node:fs/promises"
@@ -253,13 +253,13 @@ it("stages input bytes and collects selected output before removing temporary fi
             await writeFile(join(files.output, "report.txt"), Buffer.alloc(1_024))
             const prototype = await fileHandlePrototype(join(files.output, "report.txt"))
             const originalStat = prototype.stat
-            const stat = vi
-              .spyOn(prototype, "stat")
-              .mockImplementation(async function (this: FileHandle) {
-                const metadata = await originalStat.call(this)
-                await truncate(join(files.output, "report.txt"), 8 * 1024 * 1024)
-                return metadata
-              })
+            const stat = vi.spyOn(prototype, "stat").mockImplementation(async function (
+              this: FileHandle,
+            ) {
+              const metadata = await originalStat.call(this)
+              await truncate(join(files.output, "report.txt"), 8 * 1024 * 1024)
+              return metadata
+            })
             const readFileSpy = vi.spyOn(prototype, "readFile").mockImplementation(async () => {
               throw new Error("Unbounded file read")
             })

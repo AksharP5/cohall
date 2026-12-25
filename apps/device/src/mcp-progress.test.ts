@@ -1,5 +1,5 @@
 import { makeTaskId } from "@cohall/protocol"
-import { FastCheck } from "effect/testing"
+import * as FastCheck from "fast-check"
 import { expect, it, vi } from "vitest"
 import { reportWaitProgress } from "./mcp.ts"
 

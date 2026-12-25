@@ -1,4 +1,4 @@
-import { FastCheck } from "effect/testing"
+import * as FastCheck from "fast-check"
 import { Readable } from "node:stream"
 import { expect, it } from "vitest"
 import { captureText, missingSession, parseClaude, readOutput } from "./output.ts"

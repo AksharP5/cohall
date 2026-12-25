@@ -1,5 +1,5 @@
 import { Schema } from "effect"
-import { FastCheck as fc } from "effect/testing"
+import * as fc from "fast-check"
 import { expect, it } from "vitest"
 import {
   AttachmentName,

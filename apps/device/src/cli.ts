@@ -691,7 +691,7 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
         : providerInput === "auto"
           ? undefined
           : parseProviders(providerInput)
-    const configuration = StoredConfiguration.make({
+    const configuration = Schema.decodeUnknownSync(StoredConfiguration)({
       version: 1,
       relayUrl,
       deviceId: existing?.deviceId ?? makeDeviceId(),

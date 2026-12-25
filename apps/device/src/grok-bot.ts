@@ -177,6 +177,7 @@ const poll = <A>(pass: (signal: AbortSignal) => Promise<A | undefined>, interval
       schedule: Schedule.spaced(intervalMs),
       until: (value) => value !== undefined,
     }),
+    Effect.filterOrFail((value) => value !== undefined),
   )
 
 const timeoutMessage =

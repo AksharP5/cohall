@@ -40,7 +40,7 @@ type TaskTerminalEvent = Extract<
   { readonly _tag: "TaskFinished" | "TaskFailed" | "TaskCancelled" | "TaskInputRequested" }
 >
 
-export class DeviceConnectionError extends Schema.TaggedErrorClass<DeviceConnectionError>()(
+export class DeviceConnectionError extends Schema.TaggedError<DeviceConnectionError>()(
   "Device.ConnectionError",
   { message: Schema.String },
 ) {}
@@ -350,7 +350,7 @@ const drain = (configuration: DeviceConfiguration, state: State): void => {
     }
   }
   const occupied = new Set([...state.tasks.values()].map(({ task }) => taskSlot(task)))
-  for (let index = 0; index < state.queue.length; ) {
+  for (let index = 0; index < state.queue.length;) {
     const next = state.queue[index]
     if (next === undefined || occupied.has(taskSlot(next))) {
       index += 1

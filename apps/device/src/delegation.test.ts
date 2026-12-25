@@ -16,7 +16,8 @@ import {
   type CreateTaskInput,
 } from "@cohall/protocol"
 import { Effect, Fiber, Schema } from "effect"
-import { FastCheck, TestClock } from "effect/testing"
+import { TestClock } from "effect/testing"
+import * as FastCheck from "fast-check"
 import { createServer } from "node:http"
 import { describe, expect, it, vi } from "vitest"
 import { ClientConfiguration } from "./config.ts"

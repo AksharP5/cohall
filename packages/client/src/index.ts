@@ -40,7 +40,7 @@ export interface RelayClientOptions {
   readonly token: string
 }
 
-export class RelayRequestError extends Schema.TaggedErrorClass<RelayRequestError>()(
+export class RelayRequestError extends Schema.TaggedError<RelayRequestError>()(
   "RelayClient.RequestError",
   {
     operation: Schema.String,
@@ -54,7 +54,7 @@ export const isRelayOutage = (cause: unknown): boolean =>
   cause instanceof RelayRequestError &&
   (cause.status === undefined || [502, 503, 504].includes(cause.status))
 
-export class RelayDecodeError extends Schema.TaggedErrorClass<RelayDecodeError>()(
+export class RelayDecodeError extends Schema.TaggedError<RelayDecodeError>()(
   "RelayClient.DecodeError",
   { operation: Schema.String, message: Schema.String },
 ) {}
