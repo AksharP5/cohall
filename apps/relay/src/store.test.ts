@@ -18,6 +18,7 @@ import {
   taskDeadlineError,
 } from "@cohall/protocol"
 import { Effect, ManagedRuntime, Schema } from "effect"
+import { getEventListeners } from "node:events"
 import { mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -1677,4 +1678,19 @@ it("lists pending tasks with scheduler fields only, without querying attachments
   } finally {
     spy.mockRestore()
   }
+})
+
+it("stops listening for a task once a held wait for it finishes", async () => {
+  const { store } = openTestRelay()
+  const device = testDevice()
+  Effect.runSync(store.upsertDevice(device))
+  const task = Effect.runSync(
+    store.createDelegation({ prompt: "Wait for this" }, device.id, "owner"),
+  )
+  const { signal } = new AbortController()
+  const waiting = Effect.runPromise(store.awaitSettled(task.id, 20, signal))
+  expect(getEventListeners(signal, "abort")).toHaveLength(1)
+  Effect.runSync(store.requestCancellation(task.id))
+  await waiting
+  expect(getEventListeners(signal, "abort")).toHaveLength(0)
 })
