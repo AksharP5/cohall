@@ -57,12 +57,8 @@
     "check": "bun run typecheck && bun run lint && bun run format:check && bun run test && bun run package:check",
     "prepack": "bun run build:package"
   },
-  "dependencies": {
-    "@modelcontextprotocol/sdk": "^1.30.0",
-    "ws": "^8.21.3",
-    "zod": "^4.4.3"
-  },
   "devDependencies": {
+    "@modelcontextprotocol/sdk": "^1.30.0",
     "@types/node": "^24.13.3",
     "@types/ws": "^8.18.1",
     "effect": "4.0.0-beta.102",
@@ -70,7 +66,9 @@
     "oxfmt": "^0.44.0",
     "oxlint": "^1.77.0",
     "typescript": "^7.1.2",
-    "vitest": "^4.1.10"
+    "vitest": "^4.1.10",
+    "ws": "^8.21.3",
+    "zod": "^4.4.3"
   },
   "overrides": {
     "fast-uri": "^3.1.6",

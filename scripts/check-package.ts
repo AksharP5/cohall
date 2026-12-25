@@ -23,7 +23,14 @@ assert(
   "The npm package is missing bin/THIRD_PARTY_LICENSES.txt for bundled dependencies",
 )
 const thirdPartyLicenses = await Bun.file("bin/THIRD_PARTY_LICENSES.txt").text()
-for (const bundled of ["effect", "execa", "human-signals"]) {
+for (const bundled of [
+  "@modelcontextprotocol/sdk",
+  "effect",
+  "execa",
+  "human-signals",
+  "ws",
+  "zod",
+]) {
   assert(
     thirdPartyLicenses.includes(`=== ${bundled}@`),
     `bin/THIRD_PARTY_LICENSES.txt is missing the license notice for bundled dependency ${bundled}`,

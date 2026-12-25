@@ -74,7 +74,7 @@ it("prints the published npm package in each supported agent's launcher", async 
   ])
 })
 
-it("runs a provider fixture from the packed tarball using only declared runtime dependencies", async () => {
+it("runs a provider fixture from the packed tarball without installing dependencies", async () => {
   const root = await realpath(await mkdtemp(join(tmpdir(), "cohall-packaged-execa-")))
   const packDirectory = join(root, "pack")
   const unpacked = join(root, "unpacked")
@@ -111,9 +111,10 @@ it("runs a provider fixture from the packed tarball using only declared runtime 
 
     const packageRoot = join(unpacked, "package")
     const entrypoint = join(packageRoot, "bin", "cohall.js")
-    const packedManifest = z
-      .object({ dependencies: z.record(z.string(), z.string()) })
-      .parse(JSON.parse(await readFile(join(packageRoot, "package.json"), "utf8")))
+    const packedManifest: unknown = JSON.parse(
+      await readFile(join(packageRoot, "package.json"), "utf8"),
+    )
+    expect(packedManifest).not.toHaveProperty("dependencies")
     const licenseNotice = await readFile(
       join(packageRoot, "bin", "THIRD_PARTY_LICENSES.txt"),
       "utf8",
@@ -123,28 +124,20 @@ it("runs a provider fixture from the packed tarball using only declared runtime 
 
     const hookPath = join(root, "prod-deps-hook.mjs")
     const packageRootUrl = `${pathToFileURL(packageRoot).href}/`
-    const repoManifestUrl = pathToFileURL(resolve("package.json")).href
     await writeFile(
       hookPath,
-      `import { registerHooks } from "node:module";
-const allowed = new Set(${JSON.stringify(Object.keys(packedManifest.dependencies))});
+      `import { isBuiltin, registerHooks } from "node:module";
 const packageRootUrl = ${JSON.stringify(packageRootUrl)};
-const repoManifestUrl = ${JSON.stringify(repoManifestUrl)};
 registerHooks({
   resolve(specifier, context, nextResolve) {
     if (
       context.parentURL?.startsWith(packageRootUrl) &&
-      !specifier.startsWith("node:") &&
+      !isBuiltin(specifier) &&
       !specifier.startsWith(".") &&
       !specifier.startsWith("/") &&
       !specifier.startsWith("file:")
     ) {
-      const parts = specifier.split("/");
-      const name = specifier.startsWith("@") ? parts[0] + "/" + parts[1] : parts[0];
-      if (!allowed.has(name)) {
-        throw new Error("Packed package imported non-production dependency: " + specifier);
-      }
-      return nextResolve(specifier, { ...context, parentURL: repoManifestUrl });
+      throw new Error("Packed package imported an unbundled dependency: " + specifier);
     }
     return nextResolve(specifier, context);
   },

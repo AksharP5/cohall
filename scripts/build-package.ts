@@ -1,3 +1,4 @@
+import type { BunPlugin } from "bun"
 import { existsSync } from "node:fs"
 import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises"
 import { dirname, join, resolve } from "node:path"
@@ -94,6 +95,29 @@ if (metadata === undefined) {
   throw new Error("package.json must contain string name and version fields")
 }
 
+// Bun keeps every export of a namespace that reaches it through the "effect" barrel.
+const effectModules: BunPlugin = {
+  name: "effect-modules",
+  setup(build) {
+    build.onLoad(
+      { filter: /[\\/](?:apps|packages)[\\/][^\\/]+[\\/]src[\\/].+\.ts$/ },
+      async ({ path }) => ({
+        loader: "ts",
+        contents: (await Bun.file(path).text()).replace(
+          /^import \{([^}]+)\} from "effect"$/gm,
+          (_statement, names: string) =>
+            names
+              .split(",")
+              .map((name) => name.trim())
+              .filter((name) => name !== "")
+              .map((name) => `import * as ${name} from "effect/${name}"`)
+              .join("; "),
+        ),
+      }),
+    )
+  },
+}
+
 const directory = resolve("bin")
 await rm(directory, { recursive: true, force: true })
 await mkdir(directory, { recursive: true })
@@ -106,11 +130,15 @@ const result = await Bun.build({
   splitting: true,
   minify: false,
   metafile: true,
-  // effect and execa are bundled because every command loads them, and tree-shaking
-  // cuts startup from ~400 node_modules files to a few dozen.
-  external: ["@modelcontextprotocol/sdk/*", "zod/*", "ws"],
-  define: { __COHALL_VERSION__: JSON.stringify(metadata.version) },
+  define: {
+    __COHALL_VERSION__: JSON.stringify(metadata.version),
+    // Reading these globals makes Node load its whole fetch implementation. Only Effect's unused
+    // File and FormData schemas read them, and a constant lets the bundler drop both.
+    "globalThis.File": "undefined",
+    "globalThis.FormData": "undefined",
+  },
   loader: { ".md": "text" },
+  plugins: [effectModules],
 })
 
 if (!result.success) {
