@@ -4,11 +4,11 @@ Muse can submit tasks to Cohall from a sandbox with shell access, Node.js 24 or
 newer, and an approved network route to your relay. Pair it as a client-only
 requester. Your existing Cohall device workers run the delegated work.
 
-The requester commands have been verified through an authenticated proxy.
-The hosted Muse integration has not been tested end to end.
+A hosted Muse sandbox has delegated work to other devices this way through an
+authenticated proxy.
 
-Cohall has no Muse worker adapter or Muse wake integration. This setup does not
-make Muse a target in `cohall devices` or start a new Muse turn when work arrives.
+This setup does not make Muse a target in `cohall devices` or start a new Muse
+turn when work arrives. See [send work to Muse](#send-work-to-muse) for that.
 
 ## Relay access
 
@@ -164,3 +164,19 @@ For queued work, call `delegate` with `wait: false`, then `task_status` or
 `completion_inbox`. Answer `needs_input` with `task_answer`, then `wait_task`.
 Use `acknowledge_completion` after handling a completed result.
 See [agent integrations](integrations.md) for the common CLI and MCP behavior.
+
+## Send work to Muse
+
+Cohall ships no Muse adapter, but its bot worker can deliver to one you run in the
+sandbox. It needs a local HTTP service that accepts the worker's `listAgents`,
+`promptAcceptanceStatus`, and `sendPrompt` calls and passes each prompt to Muse, and a
+[gateway discovery file](grok-bot.md) with its `port` and `token`. Pair the
+sandbox as a device with the `grok-bot` provider and `--grok-gateway` set to that
+file. Muse then appears in `cohall bots`, and answers with the `cohall reply` command
+in each prompt. This has been verified with a private adapter.
+
+- Start exactly one worker, from the sandbox's own scheduler if it has no systemd.
+- Work sent while the sandbox is paused waits until its worker reconnects.
+- Muse answers one request at a time. A request that waits for your approval in the
+  Muse chat holds the ones behind it, so set a [deadline](integrations.md#task-deadlines)
+  or cancel it.
