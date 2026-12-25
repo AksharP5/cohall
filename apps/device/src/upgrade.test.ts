@@ -1,7 +1,8 @@
 import { chmod, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises"
+import { execFileSync } from "node:child_process"
 import { once } from "node:events"
 import { createServer } from "node:http"
-import { homedir, tmpdir } from "node:os"
+import { homedir, tmpdir, userInfo } from "node:os"
 import { dirname, join } from "node:path"
 import { execa } from "execa"
 import * as FastCheck from "fast-check"
@@ -11,6 +12,7 @@ import { performDeviceOperation } from "./daemon.ts"
 import { installDeviceService } from "./service.ts"
 import {
   deviceVersionWarning,
+  isPrivateGroup,
   isTrustedGroupWritablePath,
   isTrustedHiddenOwnerPath,
   isTrustedSystemPath,
@@ -84,6 +86,16 @@ const npmGlobalCommand = async (
   const command = join(prefix, "bin", "cohall")
   await mkdir(dirname(command), { recursive: true })
   await symlink(entrypoint, command, "file")
+}
+
+const groupOfCurrentUser = (): string | undefined => {
+  const { username, uid, gid } = userInfo()
+  const group = execFileSync("getent", ["group", String(gid)], { encoding: "utf8" }).trim()
+  const others = execFileSync("getent", ["passwd"], { encoding: "utf8" })
+    .split("\n")
+    .map((line) => line.split(":"))
+    .filter(([, , id, primary]) => primary === String(gid) && id !== String(uid))
+  return group === `${username}:x:${gid}:` && others.length === 0 ? group : undefined
 }
 
 const success = (stdout = ""): CommandResult => ({ exitCode: 0, stdout, stderr: "" })
@@ -997,7 +1009,7 @@ describe("package installation", () => {
       await expect(trustedExecutable(shim, { preserveSymlink: true })).resolves.toBe(shim)
       const unsafeShim = join(unsafe, "pnpm")
       await symlink(target, unsafeShim)
-      await chmod(unsafe, 0o770)
+      await chmod(unsafe, 0o777)
       await expect(trustedExecutable(unsafeShim, { preserveSymlink: true })).rejects.toThrow(
         "group- or world-writable",
       )
@@ -1055,14 +1067,14 @@ esac
         await mkdir(directory, { mode: 0o700 })
         await writeFile(join(directory, "npm"), "#!/bin/sh\nexit 0\n", { mode: 0o755 })
       }
-      await chmod(unsafe, 0o770)
+      await chmod(unsafe, 0o777)
       vi.stubEnv("PATH", `${unsafe}:${safe}`)
 
       await expect(trustedExecutable("npm")).resolves.toBe(join(safe, "npm"))
       await expect(trustedExecutable(join(unsafe, "npm"))).rejects.toThrow(
         "group- or world-writable",
       )
-      await chmod(safe, 0o770)
+      await chmod(safe, 0o777)
       await expect(trustedExecutable("npm")).rejects.toThrow("group- or world-writable")
     },
   )
@@ -1079,19 +1091,33 @@ esac
     },
   )
 
-  it.skipIf(process.platform === "win32")(
-    "rejects arbitrary group-writable installation prefixes",
+  const ownGroup = process.platform !== "linux" ? undefined : groupOfCurrentUser()
+  it.skipIf(ownGroup === undefined)(
+    "uses package managers installed with Ubuntu's default umask",
     async () => {
-      const root = await mkdtemp(join(process.cwd(), ".cohall-upgrade-trusted-"))
-      temporaryDirectories.push(root)
+      const root = await trustedTemporaryDirectory()
       const executable = join(root, "npm")
       await writeFile(executable, "#!/bin/sh\nexit 0\n")
-      await chmod(root, 0o770)
-      await chmod(executable, 0o755)
+      await chmod(root, 0o775)
+      await chmod(executable, 0o775)
 
-      await expect(trustedExecutable(executable)).rejects.toThrow("group- or world-writable")
+      await expect(trustedExecutable(executable)).resolves.toBe(executable)
     },
   )
+
+  it("trusts a group only when nobody else belongs to it", () => {
+    const user = "root:x:0:0::/root:/bin/sh\nada:x:1000:1000::/home/ada:/bin/sh\n"
+    expect(isPrivateGroup(1000, 1000, user, "ada:x:1000:\n")).toBe(true)
+    expect(isPrivateGroup(1000, 1000, user, "ada:x:1000:ada\n")).toBe(true)
+    expect(isPrivateGroup(1000, 1000, user, "ada:x:1000:grace\n")).toBe(false)
+    expect(isPrivateGroup(1000, 1000, user, "ada:x:1000:ada,grace\n")).toBe(false)
+    expect(isPrivateGroup(1000, 1000, `${user}grace:x:1001:1000::/:\n`, "ada:x:1000:\n")).toBe(
+      false,
+    )
+    expect(isPrivateGroup(1000, 27, user, "sudo:x:27:ada\n")).toBe(false)
+    expect(isPrivateGroup(1000, 1000, user, "")).toBe(false)
+    expect(isPrivateGroup(1000, 1000, "", "ada:x:1000:\n")).toBe(false)
+  })
 
   it.each(["/opt/homebrew", "/usr/local"])(
     "trusts macOS Homebrew package managers in %s independently of the Cohall prefix",

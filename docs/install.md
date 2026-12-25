@@ -324,8 +324,10 @@ who owns files belonging to root. It trusts fixed OS directories, `/usr/local`,
 `/opt`, and the directories above your home there; other executables still
 require trusted ownership and permissions. On macOS, current-user-owned Homebrew package managers under
 `/opt/homebrew` or `/usr/local` may use admin-group-writable paths even when
-Cohall uses a separate global prefix. Other group- or world-writable paths
-remain rejected.
+Cohall uses a separate global prefix. On Linux, paths you own may be writable by
+your private group, as Ubuntu's default umask of `002` makes them, when no other
+account belongs to that group. Other group- or world-writable paths remain
+rejected.
 
 The relay owner can queue the same built-in upgrade across every registered
 device:
