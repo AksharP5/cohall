@@ -212,6 +212,27 @@ it.each(["initial lookup", "poll"] as const)(
   },
 )
 
+it("reports the current status when a wait shorter than a held request times out", async () => {
+  const relay = {
+    ...client(),
+    getTask: (_id: TaskId, waitSeconds = 0) =>
+      Effect.succeed(Task.make({ ...task, status: "running" })).pipe(
+        Effect.delay(`${waitSeconds} seconds`),
+      ),
+  }
+  const failure = await Effect.runPromise(
+    Effect.gen(function* () {
+      const waiting = yield* waitForTask(relay, Task.make({ ...task, status: "assigned" }), 5).pipe(
+        Effect.flip,
+        Effect.forkChild,
+      )
+      yield* TestClock.adjust("5 seconds")
+      return yield* Fiber.join(waiting)
+    }).pipe(Effect.provide(TestClock.layer())),
+  )
+  expect(failure).toMatchObject({ _tag: "Cohall.TaskWaitTimeoutError", status: "running" })
+})
+
 it.each([
   { relay: "an older relay that answers at once", heldMs: 0, polls: 4 },
   { relay: "a relay that holds the request", heldMs: 20_000, polls: 1 },

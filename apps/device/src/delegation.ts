@@ -352,6 +352,7 @@ export const waitForTask = Effect.fn("Cohall.waitForTask")(function* (
   const id = typeof initial === "string" ? initial : initial.id
   let task = typeof initial === "string" ? undefined : initial
   let unreachableSince: string | undefined
+  const deadline = (yield* Clock.currentTimeMillis) + timeoutSeconds * 1_000
   // Known tasks survive relay restarts and proxy outages, so polls keep their last state.
   return yield* Effect.gen(function* () {
     if (task === undefined) {
@@ -362,8 +363,11 @@ export const waitForTask = Effect.fn("Cohall.waitForTask")(function* (
     while (!isSettledTask(task)) {
       const known: Task = task
       const askedAt = yield* Clock.currentTimeMillis
+      // The last answers must arrive before the timeout, or it would report an outdated status.
+      const remainingSeconds = Math.floor((deadline - askedAt) / 1_000) - 1
+      const heldSeconds = Math.max(1, Math.min(heldPollSeconds, remainingSeconds))
       // The wait timeout bounds polling through an outage.
-      task = yield* client.getTask(id, heldPollSeconds).pipe(
+      task = yield* client.getTask(id, heldSeconds).pipe(
         Effect.tap(() => Effect.sync(() => (unreachableSince = undefined))),
         Effect.catchIf(isRelayOutage, () =>
           Effect.sync(() => {
