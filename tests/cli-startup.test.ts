@@ -9,7 +9,7 @@ import metadata from "../package.json" with { type: "json" }
 
 const execute = promisify(execFile)
 
-it("reads configuration without loading MCP diagnostic dependencies", async () => {
+it("reads configuration without loading the MCP SDK or fetch", async () => {
   const directory = await mkdtemp(join(tmpdir(), "cohall-cli-dependencies-"))
   try {
     const hooks = join(directory, "hooks.mjs")
@@ -17,11 +17,17 @@ it("reads configuration without loading MCP diagnostic dependencies", async () =
       hooks,
       `import { registerHooks } from "node:module";
 registerHooks({
-  resolve(specifier, context, nextResolve) {
-    if (specifier.startsWith("@modelcontextprotocol/sdk/")) {
-      throw new Error("MCP diagnostics loaded for a configuration read");
+  load(url, context, nextLoad) {
+    const loaded = nextLoad(url, context);
+    if (String(loaded.source).includes("node_modules/@modelcontextprotocol/sdk/")) {
+      console.error("Loaded the MCP SDK for a configuration read");
     }
-    return nextResolve(specifier, context);
+    return loaded;
+  }
+});
+process.on("exit", () => {
+  if (process.moduleLoadList.some((name) => name.includes("undici/undici"))) {
+    console.error("Loaded fetch for a configuration read");
   }
 });`,
     )
