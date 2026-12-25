@@ -41,7 +41,7 @@ import { platform } from "node:os"
 import { posix, win32 } from "node:path"
 import { WebSocketServer, type RawData } from "ws"
 import { loadEnvironmentConfiguration, type RelayConfiguration } from "./config.ts"
-import { Hub, type ConnectionSocket } from "./hub.ts"
+import { Hub, settleProbe, type ConnectionSocket } from "./hub.ts"
 import { RelayStore, type PendingTask } from "./store.ts"
 
 export type PendingTaskLoad<T> =
@@ -1386,6 +1386,7 @@ export const runRelay = async (): Promise<void> => {
     socket.data = {
       processing: Promise.resolve(),
       stageDeadline: undefined,
+      probeDeadline: undefined,
       preAuthFrameReceived: false,
       queuedMessages: 0,
       closed: false,
@@ -1399,6 +1400,7 @@ export const runRelay = async (): Promise<void> => {
     let alive = true
     socket.on("pong", () => {
       alive = true
+      settleProbe(socket)
     })
     const heartbeat = setInterval(() => {
       if (!hub.isAuthorized(socket)) {

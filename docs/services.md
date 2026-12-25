@@ -20,8 +20,11 @@ tasks should be idempotent.
 Device workers retry the connection after two seconds if the relay does not
 accept it within ten seconds. Once connected, workers reconnect if no relay ping
 arrives for 45 seconds. The relay sends a ping every 30 seconds. This also recovers
-connections that go silent without closing the socket. Active work continues
-during a disconnect, and pending results are sent after reconnecting.
+connections that go silent without closing the socket. When a worker returns while
+its previous connection still looks open, the relay checks that connection and drops
+it after five seconds without an answer. A second live worker with the same
+credential stays refused. Active work continues during a disconnect, and pending
+results are sent after reconnecting.
 
 On macOS and Linux, `cohall device` handles SIGINT and SIGTERM by stopping active
 coding providers and waiting for their process cleanup. It starts no queued work
