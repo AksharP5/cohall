@@ -992,6 +992,47 @@ describe("package installation", () => {
   )
 
   it.skipIf(process.platform === "win32")(
+    "upgrades through an npm link to a launcher that dispatches on its command name",
+    async () => {
+      const root = await trustedTemporaryDirectory()
+      const entrypoint = join(root, "lib", "node_modules", packageName, "bin", "cohall.js")
+      const metadata = join(dirname(dirname(entrypoint)), "package.json")
+      const commands = join(root, "commands")
+      const launcher = join(root, "snap")
+      await mkdir(dirname(entrypoint), { recursive: true })
+      await mkdir(commands)
+      await writeFile(entrypoint, "")
+      await npmGlobalCommand(entrypoint)
+      await writeFile(metadata, JSON.stringify({ name: packageName, version: "1.2.2" }))
+      await writeFile(
+        launcher,
+        `#!/bin/sh
+[ "\${0##*/}" = npm ] || { echo "unknown command $1" >&2; exit 64; }
+case "$1" in
+  view) echo '"1.2.3"' ;;
+  install) echo '{"name":"${packageName}","version":"1.2.3"}' > '${metadata}' ;;
+esac
+`,
+        { mode: 0o755 },
+      )
+      await symlink(launcher, join(commands, "node.npm"))
+      await symlink("node.npm", join(commands, "npm"))
+      vi.stubEnv("PATH", `${commands}:/usr/bin:/bin`)
+
+      await expect(
+        upgrade({
+          currentVersion: "1.2.2",
+          restart: false,
+          dryRun: false,
+          entrypoint,
+          platform: "freebsd",
+          statePath: join(root, "receipt.json"),
+        }),
+      ).resolves.toMatchObject({ upgraded: true, installed_version: "1.2.3" })
+    },
+  )
+
+  it.skipIf(process.platform === "win32")(
     "uses a trusted PATH candidate when an earlier installation is unsafe",
     async () => {
       const root = await trustedTemporaryDirectory()

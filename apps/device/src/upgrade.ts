@@ -3,7 +3,17 @@ import { Schema } from "effect"
 import { execa } from "execa"
 import { constants } from "node:fs"
 import { access, readFile, readdir, realpath, rm, stat } from "node:fs/promises"
-import { delimiter, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path"
+import {
+  basename,
+  delimiter,
+  dirname,
+  extname,
+  isAbsolute,
+  join,
+  relative,
+  resolve,
+  sep,
+} from "node:path"
 import { platform as operatingSystem } from "node:os"
 import { configurationPath, writePrivateConfigurationFile } from "./config.ts"
 
@@ -429,8 +439,10 @@ export const isTrustedGroupWritablePath = (options: {
   )
 }
 
-const validateExecutable = async (candidate: string, preserveSymlink = false): Promise<string> => {
+const validateExecutable = async (candidate: string, keepSymlink = false): Promise<string> => {
   const canonical = await realpath(candidate)
+  // Launchers such as snap choose the command from the name they are run by.
+  const preserveSymlink = keepSymlink || !basename(canonical).startsWith(basename(candidate))
   if (operatingSystem() === "win32") {
     return preserveSymlink ? resolve(candidate) : canonical
   }
