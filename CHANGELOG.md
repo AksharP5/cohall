@@ -1,5 +1,36 @@
 # Changelog
 
+## [0.12.23](https://github.com/AksharP5/cohall/compare/v0.12.22...v0.12.23) (2026-12-25)
+
+
+### Bug Fixes
+
+* **client:** say how to replace a rejected owner token ([#426](https://github.com/AksharP5/cohall/issues/426)) ([d0c8c97](https://github.com/AksharP5/cohall/commit/d0c8c979a9b4297ef98ca9083268d2916c428b09))
+* **client:** say why the relay refused or could not be reached ([#414](https://github.com/AksharP5/cohall/issues/414)) ([61413b7](https://github.com/AksharP5/cohall/commit/61413b7dc6f5c38515ce931d83c69e9e46215727))
+* **cli:** explain how to clear a duplicate device name after pairing again ([#416](https://github.com/AksharP5/cohall/issues/416)) ([858d31d](https://github.com/AksharP5/cohall/commit/858d31dadd9f7e76d1f520c24cbe6244c101edb4))
+* **cli:** make setup errors say what to do next ([#415](https://github.com/AksharP5/cohall/issues/415)) ([e89de6c](https://github.com/AksharP5/cohall/commit/e89de6c153fbaee97a0b6a55f8feccba39d5e8b4))
+* **deps:** update bundled dependencies with known security problems ([#409](https://github.com/AksharP5/cohall/issues/409)) ([3d2a47b](https://github.com/AksharP5/cohall/commit/3d2a47b533808d944e2ba265a823f8080be81db1))
+* **mcp:** accept calls that omit arguments for tools without inputs ([#413](https://github.com/AksharP5/cohall/issues/413)) ([fad2a16](https://github.com/AksharP5/cohall/commit/fad2a164d48cb62824cc6a4b4382268071c54568))
+* **mcp:** say why an ID or file name is refused ([#424](https://github.com/AksharP5/cohall/issues/424)) ([6d24fdb](https://github.com/AksharP5/cohall/commit/6d24fdbe1034c472185aaeeaa36c6c33acbc78b0))
+* **mcp:** show where relative file paths point and why a file name is refused ([#422](https://github.com/AksharP5/cohall/issues/422)) ([06b8010](https://github.com/AksharP5/cohall/commit/06b801028106140d7a21db40f788328f34a21e2a))
+* **providers:** keep OpenCode's answer after it compacts a full context ([#411](https://github.com/AksharP5/cohall/issues/411)) ([b68f5da](https://github.com/AksharP5/cohall/commit/b68f5da6ffe336ec1997b8f5de5708f8d9511bed))
+* **providers:** say how a provider exited when its output does not explain the failure ([#406](https://github.com/AksharP5/cohall/issues/406)) ([2f83bf4](https://github.com/AksharP5/cohall/commit/2f83bf49ffc41c30d4f56f02d1d7f8236abe9529))
+* **relay:** restart within seconds when a connected laptop is asleep ([#419](https://github.com/AksharP5/cohall/issues/419)) ([3708bec](https://github.com/AksharP5/cohall/commit/3708bec34c8b8e508a50378cd68a0d41a1b5f7a3))
+* **relay:** stop held task waits from leaking memory ([#418](https://github.com/AksharP5/cohall/issues/418)) ([7fbc6a4](https://github.com/AksharP5/cohall/commit/7fbc6a4a977fe1c50defe59e368fc06ad5245164))
+* **relay:** stop showing a device as online after it left during a full disk ([#423](https://github.com/AksharP5/cohall/issues/423)) ([4a3fa9c](https://github.com/AksharP5/cohall/commit/4a3fa9c05290a4337cff4ce24cbd4545bbe099b6))
+* **service:** keep fnm and Bun workers starting and upgrading ([#429](https://github.com/AksharP5/cohall/issues/429)) ([db3d0e0](https://github.com/AksharP5/cohall/commit/db3d0e016729e7883564a16f3f8bb7e6ecbde393))
+* **tasks:** report the real status when a proxy cuts a wait short ([#425](https://github.com/AksharP5/cohall/issues/425)) ([5578b82](https://github.com/AksharP5/cohall/commit/5578b823d847652295794e381a5cdeadc22eb5d8))
+* **tasks:** return a finished task even if the computer's clock was set back ([#420](https://github.com/AksharP5/cohall/issues/420)) ([c97777b](https://github.com/AksharP5/cohall/commit/c97777bbe21f74519fb2b0e29d8d299fed8e156e))
+* **tasks:** say that the task continues when a wait times out ([#412](https://github.com/AksharP5/cohall/issues/412)) ([ac019dd](https://github.com/AksharP5/cohall/commit/ac019ddd13af8be95db67f97d1b821be08976116))
+* **upgrade:** install a newer release when an old restart record was left behind ([#405](https://github.com/AksharP5/cohall/issues/405)) ([0cf890a](https://github.com/AksharP5/cohall/commit/0cf890a9a0684890cc03c42de642f551dba6f0f8))
+* **upgrade:** keep Cohall installed when a download stalls or is interrupted ([#427](https://github.com/AksharP5/cohall/issues/427)) ([6dedacb](https://github.com/AksharP5/cohall/commit/6dedacbb3209df4dc71ac1a1e83e98e888c42fb0))
+* **upgrade:** let workers upgrade with Node.js in /usr/local or /opt, nvm or Bun ([#428](https://github.com/AksharP5/cohall/issues/428)) ([c075fa1](https://github.com/AksharP5/cohall/commit/c075fa16a7aa5970287da1904117207950327ab4))
+* **upgrade:** say when an upgraded worker is still running its old version ([#408](https://github.com/AksharP5/cohall/issues/408)) ([fb9981c](https://github.com/AksharP5/cohall/commit/fb9981c2a7d9b553837a0f77cf53d816e7fd59f1))
+* **upgrade:** stop recording a successful worker restart as a failed upgrade ([#431](https://github.com/AksharP5/cohall/issues/431)) ([9bd29e5](https://github.com/AksharP5/cohall/commit/9bd29e598ecda0b8c46c940f09056bac515e2ed1))
+* **upgrade:** stop saying a replaced upgrade never started ([#421](https://github.com/AksharP5/cohall/issues/421)) ([34bf9f5](https://github.com/AksharP5/cohall/commit/34bf9f5c661607b27c59d305a2c7fb5613e61a8c))
+* **upgrade:** stop waiting upgrade requests from downgrading a device or blocking the fleet ([#404](https://github.com/AksharP5/cohall/issues/404)) ([4ad13a0](https://github.com/AksharP5/cohall/commit/4ad13a0c7073e9ad12aaa7bc80e00fe002a1a3a7))
+* **upgrade:** upgrade a worker beside a separately installed relay ([#430](https://github.com/AksharP5/cohall/issues/430)) ([38ebbf6](https://github.com/AksharP5/cohall/commit/38ebbf6f7439c292a92334108b9088827e46a146))
+
 ## [0.12.22](https://github.com/AksharP5/cohall/compare/v0.12.21...v0.12.22) (2026-12-25)
 
 
