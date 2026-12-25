@@ -278,6 +278,38 @@ Invoke-Expression $Inspection
   )
 
   it.skipIf(process.platform === "win32").each(["linux", "darwin"] as const)(
+    "starts an fnm installation on %s after the shell that installed the service is gone",
+    async (platform) => {
+      const directory = await realpath(await mkdtemp(join(tmpdir(), "cohall-service-fnm-")))
+      const prefix = join(directory, "fnm/node-versions/v24.1.0/installation")
+      const packageEntry = join(prefix, "lib/node_modules/@akshar5/cohall/bin/cohall.js")
+      const shell = join(directory, "fnm_multishells/9330_1798185196100")
+      vi.stubEnv("XDG_CONFIG_HOME", join(directory, "config"))
+      vi.stubEnv("COHALL_CONFIG", join(directory, "config/cohall/config.json"))
+      try {
+        await mkdir(dirname(packageEntry), { recursive: true })
+        await mkdir(join(prefix, "bin"))
+        await writeFile(packageEntry, "#!/usr/bin/env node\n")
+        await symlink(packageEntry, join(prefix, "bin/cohall"))
+        await mkdir(dirname(shell))
+        await symlink(prefix, shell)
+        const { installed } = await installDeviceService({
+          platform,
+          entrypoint: join(shell, "bin/cohall"),
+          home: directory,
+          uid: 501,
+          runner: { run: async () => ({ exitCode: 0, stdout: "", stderr: "" }) },
+        })
+        const content = await readFile(installed, "utf8")
+        expect(content).toContain(join(prefix, "bin/cohall"))
+        expect(content).not.toContain("fnm_multishells")
+      } finally {
+        await rm(directory, { recursive: true, force: true })
+      }
+    },
+  )
+
+  it.skipIf(process.platform === "win32").each(["linux", "darwin"] as const)(
     "preserves the existing %s service when a replacement cannot be written",
     async (platform) => {
       const directory = await mkdtemp(join(tmpdir(), "cohall-service-write-"))

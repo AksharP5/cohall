@@ -230,6 +230,10 @@ export const resolvePackageInstallation = async (
       )
         return {
           ...installation,
+          // fnm gives each shell its own link to Node.js, which is gone after a reboot.
+          entrypoint: /\/fnm_multishells\//.test(installation.entrypoint)
+            ? command
+            : installation.entrypoint,
           canonicalEntrypoint,
           pnpmExecutable: undefined,
           globalRoot: undefined,
