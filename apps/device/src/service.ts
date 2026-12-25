@@ -6,6 +6,7 @@ import {
   isServiceActive,
   resolvePackageInstallation,
   pnpmServiceDirectories,
+  restartScheduledTask,
   serviceCandidates,
   trustedExecutable,
   type CommandResult,
@@ -237,6 +238,7 @@ export const installDeviceService = async (
             pnpm.bin,
           ]),
     ])
+    await checked(runner, restartScheduledTask.command, restartScheduledTask.arguments)
     return { installed: "scheduled-task:Cohall Device" }
   }
   const uid = options.uid ?? process.getuid?.()

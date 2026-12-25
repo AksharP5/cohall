@@ -9,14 +9,15 @@ import {
   symlink,
   writeFile,
 } from "node:fs/promises"
-import { execFile, type ExecFileException } from "node:child_process"
+import { execFile, spawn, type ExecFileException } from "node:child_process"
+import { once } from "node:events"
 import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import { promisify } from "node:util"
 import * as fc from "fast-check"
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest"
 import { deviceServicePlan, installDeviceService, restartDeviceService } from "./service.ts"
-import { serviceCandidates, type CommandRunner } from "./upgrade.ts"
+import { restartScheduledTask, serviceCandidates, type CommandRunner } from "./upgrade.ts"
 import { findExecutable } from "@cohall/providers"
 
 afterEach(() => vi.unstubAllEnvs())
@@ -126,8 +127,6 @@ function Register-ScheduledTask {
   $global:CohallTestAction = $Action
   $Settings | Select-Object DisallowStartIfOnBatteries, StopIfGoingOnBatteries | ConvertTo-Json | Set-Content -LiteralPath $SettingsFile -Encoding ASCII
 }
-function Stop-ScheduledTask { param($TaskName, $ErrorAction) $global:CohallTestStopped = $true }
-function Start-ScheduledTask { param($TaskName) if (-not $global:CohallTestStopped) { throw 'Existing task was not stopped before restarting' } }
 function Get-ScheduledTask { param($TaskName, $TaskPath, $ErrorAction) return @{ Actions = @($global:CohallTestAction) } }
 & $Installer -NodeExecutable $NodeExecutable -Entrypoint $Entrypoint -ConfigurationPath $Config -PnpmHome $PnpmHome -PnpmExecutable $PnpmExecutable -PnpmStoreDir $PnpmStoreDir -PnpmGlobalDir $PnpmGlobalDir -PnpmGlobalBinDir $PnpmGlobalBinDir | Out-Null
 Invoke-Expression $Inspection
@@ -533,7 +532,9 @@ Invoke-Expression $Inspection
           },
         },
       })
-      expect(commands).toHaveLength(1)
+      expect(commands.slice(1)).toEqual([
+        [restartScheduledTask.command, ...restartScheduledTask.arguments],
+      ])
       const command = commands[0]
       if (command === undefined) throw new Error("Missing installer command")
       expect(command[command.indexOf("-Entrypoint") + 1]).toBe(entrypoint)
@@ -617,6 +618,66 @@ Invoke-Expression $Inspection
     ).toThrow("supports Linux and macOS")
   })
 
+  it.runIf(process.platform === "win32")(
+    "stops the worker that a restarted Windows task leaves behind, but not one started by hand",
+    async () => {
+      const startWorker = async (command: (worker: string) => ReturnType<typeof spawn>) => {
+        const directory = await mkdtemp(join(tmpdir(), "cohall-task-worker-"))
+        const worker = join(directory, "cohall.js")
+        const pidFile = join(directory, "pid")
+        await writeFile(
+          worker,
+          `require("node:fs").writeFileSync(${JSON.stringify(pidFile)}, String(process.pid))
+setInterval(() => {}, 1000)`,
+        )
+        const parent = command(worker)
+        const pid = await vi.waitFor(
+          async () => {
+            const written = Number(await readFile(pidFile, "utf8"))
+            expect(written).toBeGreaterThan(0)
+            return written
+          },
+          { timeout: 20_000 },
+        )
+        onTestFinished(async () => {
+          if (isRunning(pid)) process.kill(pid)
+          await vi.waitFor(() => expect(isRunning(pid)).toBe(false))
+          await rm(directory, { recursive: true, force: true })
+        })
+        return { parent, pid }
+      }
+      const isRunning = (pid: number): boolean => {
+        try {
+          return process.kill(pid, 0)
+        } catch {
+          return false
+        }
+      }
+      const byHand = await startWorker((worker) => spawn(process.execPath, [worker, "device"]))
+      const left = await startWorker((worker) =>
+        spawn("powershell.exe", [
+          "-NoProfile",
+          "-Command",
+          `& '${process.execPath}' '${worker}' device`,
+        ]),
+      )
+      const wrapperStopped = once(left.parent, "exit")
+      left.parent.kill()
+      await wrapperStopped
+      expect(isRunning(left.pid)).toBe(true)
+
+      const taskScheduler =
+        "function Stop-ScheduledTask { [CmdletBinding()] param($TaskName, $TaskPath) Write-Error 'The task is not running' }; function Start-ScheduledTask {}; function Get-ScheduledTask { @{ State = 'Ready' } }; "
+      await promisify(execFile)(restartScheduledTask.command, [
+        ...restartScheduledTask.arguments.slice(0, -1),
+        `${taskScheduler}${restartScheduledTask.arguments.at(-1)}`,
+      ])
+      await vi.waitFor(() => expect(isRunning(left.pid)).toBe(false))
+      expect(isRunning(byHand.pid)).toBe(true)
+    },
+    60_000,
+  )
+
   for (const platform of ["linux", "darwin", "win32"] as const) {
     const inactiveExitCode = { linux: 3, darwin: 113, win32: 3 }[platform]
     it(`only restarts an active ${platform} worker when the relay changes`, async () => {
@@ -640,10 +701,7 @@ Invoke-Expression $Inspection
           const restarts = {
             linux: [["systemctl", "--user", "restart", "cohall-device.service"]],
             darwin: [["launchctl", "kickstart", "-k", "gui/501/com.cohall.device"]],
-            win32: [
-              ["schtasks.exe", "/End", "/TN", "Cohall Device"],
-              ["schtasks.exe", "/Run", "/TN", "Cohall Device"],
-            ],
+            win32: [[restartScheduledTask.command, ...restartScheduledTask.arguments]],
           }
           expect(commands.slice(1)).toEqual(expected ? restarts[platform] : [])
           expect(commands[0]?.[0]).toBe(
@@ -732,26 +790,6 @@ Invoke-Expression $Inspection
     },
   )
 
-  it("restarts a running Windows task even if it stops before the end command", async () => {
-    const commands: Array<ReadonlyArray<string>> = []
-    const runner: CommandRunner = {
-      run: async (_command, arguments_) => {
-        commands.push(arguments_)
-        return { exitCode: arguments_.includes("/End") ? 1 : 0, stdout: "", stderr: "" }
-      },
-    }
-
-    await expect(restartDeviceService({ platform: "win32", runner })).resolves.toEqual({
-      running: true,
-      restarted: true,
-      service: "Cohall Device",
-    })
-    expect(commands.slice(1)).toEqual([
-      ["/End", "/TN", "Cohall Device"],
-      ["/Run", "/TN", "Cohall Device"],
-    ])
-  })
-
   it.skipIf(process.platform !== "win32")(
     "checks Windows task state through PowerShell before restarting",
     async () => {
@@ -782,7 +820,7 @@ Invoke-Expression $Check
           const restarts: Array<ReadonlyArray<string>> = []
           const runner: CommandRunner = {
             run: async (command, arguments_) => {
-              if (command !== "powershell.exe") {
+              if (arguments_ === restartScheduledTask.arguments) {
                 restarts.push(arguments_)
                 return { exitCode: 0, stdout: "", stderr: "" }
               }
@@ -821,7 +859,7 @@ Invoke-Expression $Check
           const result = await restartDeviceService({ platform: "win32", runner })
           expect(result.running).toBe(state === "Running")
           expect(result.restarted).toBe(state === "Running")
-          expect(restarts).toHaveLength(state === "Running" ? 2 : 0)
+          expect(restarts).toHaveLength(state === "Running" ? 1 : 0)
         }
       } finally {
         await rm(directory, { recursive: true })

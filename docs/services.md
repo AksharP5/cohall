@@ -268,6 +268,10 @@ configuration file and start the exact Node.js and Cohall executables, without
 depending on a `cohall.cmd` or `cohall.ps1` shim. Reinstall the task if these paths
 change. It does not run before that user logs on.
 
+Up to Cohall 0.12.23, restarting the task left the previous worker running beside
+the new one, so upgrades did not take effect. After upgrading from one of those
+versions, run `cohall service install` once to stop leftover workers.
+
 ## Upgrade running services
 
 Run `cohall upgrade` from a verified global npm, Bun, or pnpm installation.

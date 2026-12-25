@@ -20,6 +20,7 @@ import {
   packageInstallCommand,
   packageInstallation,
   resolvePackageInstallation,
+  restartScheduledTask,
   pnpmServiceDirectories,
   serviceCandidates,
   trustedExecutable,
@@ -1329,7 +1330,7 @@ describe("Windows service upgrades", () => {
       installed_version: "1.2.4",
       services_restarted: ["scheduled-task:Cohall Device"],
     })
-    expect(invocations.filter(({ command }) => command === "schtasks.exe")).toHaveLength(2)
+    expect(invocations.at(-1)).toEqual(restartScheduledTask)
     const inspection = invocations.findIndex(({ arguments: arguments_ }) =>
       arguments_.some((argument) => argument.includes("ConvertTo-Json")),
     )
@@ -1373,7 +1374,10 @@ describe("Windows service upgrades", () => {
         scenario === "different installation" ? "uses" : "Could not determine the executable",
       )
       expect(
-        invocations.some(({ command }) => command === "npm" || command === "schtasks.exe"),
+        invocations.some(
+          ({ command, arguments: arguments_ }) =>
+            command === "npm" || arguments_ === restartScheduledTask.arguments,
+        ),
       ).toBe(false)
       expect(JSON.parse(await readFile(metadata, "utf8"))).toMatchObject({ version: "1.2.3" })
     },
@@ -1411,7 +1415,10 @@ describe("Windows service upgrades", () => {
         scenario === "different installation" ? "uses" : "Could not determine the executable",
       )
       expect(
-        invocations.some(({ command }) => command === "npm" || command === "schtasks.exe"),
+        invocations.some(
+          ({ command, arguments: arguments_ }) =>
+            command === "npm" || arguments_ === restartScheduledTask.arguments,
+        ),
       ).toBe(false)
       expect(await readFile(statePath, "utf8")).toBe(receipt)
 
