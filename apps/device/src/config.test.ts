@@ -21,6 +21,7 @@ import {
   chmod,
   mkdir,
   mkdtemp,
+  open,
   readFile,
   realpath,
   rename,
@@ -163,6 +164,35 @@ describe("device workspace configuration", () => {
     vi.stubEnv("COHALL_DEVICE_NAME", undefined)
     await expect(Effect.runPromise(loadDeviceConfiguration)).rejects.toThrow("128")
   })
+
+  it.skipIf(platform() === "win32")(
+    "reads a private configuration when the filesystem refuses permission changes",
+    async () => {
+      const path = join(await temporary(), "config.json")
+      vi.stubEnv("COHALL_CONFIG", path)
+      const configuration = StoredConfiguration.make({
+        version: 1,
+        relayUrl: "https://relay.example",
+        deviceId: DeviceId.make("11111111-1111-4111-8111-111111111111"),
+        deviceName: "workstation",
+        workspaces: [],
+        clientToken: "client-token",
+      })
+      await writeStoredConfiguration(configuration)
+      const handle = await open(path, "r")
+      const refused = vi
+        .spyOn(Object.getPrototypeOf(handle) as typeof handle, "chmod")
+        .mockRejectedValue(new Error("EROFS: read-only file system, fchmod"))
+      await handle.close()
+
+      await expect(readStoredConfiguration()).resolves.toEqual(configuration)
+      await chmod(path, 0o644)
+      await expect(readStoredConfiguration()).rejects.toThrow("EROFS")
+      refused.mockRestore()
+      await expect(readStoredConfiguration()).resolves.toEqual(configuration)
+      expect((await stat(path)).mode & 0o777).toBe(0o600)
+    },
+  )
 
   it("keeps older device names readable for client access and name repair", async () => {
     const directory = await temporary()

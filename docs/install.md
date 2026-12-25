@@ -210,6 +210,7 @@ Configuration locations:
 
 Use `COHALL_CONFIG` to override the path. On Unix, Cohall creates missing
 configuration directories with mode `0700` and protects the file with mode `0600`.
+A file that is already private can be read from a read-only filesystem.
 
 On Linux, `XDG_CONFIG_HOME` and `XDG_DATA_HOME` must be absolute paths. Empty or
 relative values use `~/.config` and `~/.local/share` instead. Relay data defaults
