@@ -18,6 +18,11 @@ export interface RunResult {
   readonly sessionId?: string
 }
 
+export interface ProviderOutput extends RunResult {
+  /** OpenCode answered after compacting a full context, which still makes it exit with status 1. */
+  readonly recovered?: true
+}
+
 type JsonRecord = Readonly<Record<string, unknown>>
 export const maxResultBytes = 131_072
 const maxJsonBytes = 1024 * 1024
@@ -225,7 +230,10 @@ const openCodeError = (event: JsonRecord): string | undefined => {
   return message === undefined ? "OpenCode reported an error" : `OpenCode: ${message}`
 }
 
-const parseOpenCode = async (stdout: Readable, existingSession?: string): Promise<RunResult> => {
+const parseOpenCode = async (
+  stdout: Readable,
+  existingSession?: string,
+): Promise<ProviderOutput> => {
   let result = ""
   let sessionId = existingSession
   let discardedEvent = false
@@ -236,6 +244,9 @@ const parseOpenCode = async (stdout: Readable, existingSession?: string): Promis
   const parts = new Map<string, string>()
   let partBytes = 0
   let oversizedMessage = false
+  // OpenCode reports a full context as an error, then compacts the session and carries on.
+  let overflow: { readonly message: string; readonly messageId: string | undefined } | undefined
+  let recovered = false
   const selectMessage = (id: string | undefined): void => {
     messageId = id
     parts.clear()
@@ -248,7 +259,10 @@ const parseOpenCode = async (stdout: Readable, existingSession?: string): Promis
     (event) => {
       const failure = openCodeError(event)
       if (failure !== undefined) {
-        throw new ProviderRunError({ provider: "opencode", message: failure })
+        if (text(record(event.error)?.name) !== "ContextOverflowError")
+          throw new ProviderRunError({ provider: "opencode", message: failure })
+        overflow = { message: failure, messageId: startedMessageId }
+        return
       }
       sessionId =
         text(event.sessionID) ??
@@ -268,6 +282,16 @@ const parseOpenCode = async (stdout: Readable, existingSession?: string): Promis
       if (event.type !== "text") return
       const content = textFromPart(part) ?? textFromPart(event) ?? text(event.result)
       if (content === undefined) return
+      // The interrupted message can still print its partial text; only a later one shows recovery.
+      if (
+        overflow !== undefined &&
+        content.length > 0 &&
+        nextMessageId !== undefined &&
+        nextMessageId !== overflow.messageId
+      ) {
+        overflow = undefined
+        recovered = true
+      }
       const partId = text(part?.id)
       if (nextMessageId !== undefined && partId !== undefined) {
         const previous = nextMessageId === messageId ? parts.get(partId) : undefined
@@ -301,6 +325,8 @@ const parseOpenCode = async (stdout: Readable, existingSession?: string): Promis
       intactMessageId = undefined
     },
   )
+  if (overflow !== undefined)
+    throw new ProviderRunError({ provider: "opencode", message: overflow.message })
   if (discardedEvent) {
     throw new Error("Provider JSON event exceeded 1 MiB without a later text response")
   }
@@ -312,14 +338,18 @@ const parseOpenCode = async (stdout: Readable, existingSession?: string): Promis
       "OpenCode produced no result; verify its authentication and use a supported project workspace",
     )
   }
-  return { result, ...(sessionId === undefined ? {} : { sessionId }) }
+  return {
+    result,
+    ...(sessionId === undefined ? {} : { sessionId }),
+    ...(recovered ? { recovered } : {}),
+  }
 }
 
 export const readOutput = (
   provider: CliProvider,
   stdout: Readable,
   sessionId?: string,
-): Promise<RunResult | string> => {
+): Promise<ProviderOutput | string> => {
   switch (provider) {
     case "codex":
       return parseCodex(stdout, sessionId)
