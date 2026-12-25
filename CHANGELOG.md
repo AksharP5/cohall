@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.13.0](https://github.com/AksharP5/cohall/compare/v0.12.24...v0.13.0) (2026-12-25)
+
+
+### Features
+
+* **grok:** give bot requests a deadline so one stuck request cannot block the rest ([#440](https://github.com/AksharP5/cohall/issues/440)) ([0837aae](https://github.com/AksharP5/cohall/commit/0837aae5de24ce31ac64ffe7560e4830c1923d30))
+
 ## [0.12.24](https://github.com/AksharP5/cohall/compare/v0.12.23...v0.12.24) (2026-12-25)
 
 
