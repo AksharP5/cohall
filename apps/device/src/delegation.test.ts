@@ -197,7 +197,7 @@ it.each(["initial lookup", "poll"] as const)(
         if (phase === "initial lookup") {
           expect(failure).not.toHaveProperty("status")
           expect(failure).toMatchObject({
-            message: expect.stringContaining("did not return its status"),
+            message: expect.stringContaining("because the relay did not answer"),
           })
         } else {
           expect(failure).toMatchObject({

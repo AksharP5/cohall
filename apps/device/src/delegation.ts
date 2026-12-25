@@ -385,7 +385,7 @@ export const waitForTask = Effect.fn("Cohall.waitForTask")(function* (
         new TaskWaitTimeoutError({
           message:
             task === undefined
-              ? `Task ${id} did not return its status after ${timeoutSeconds} seconds`
+              ? `Task ${id} did not return its status after ${timeoutSeconds} seconds because the relay did not answer. Run cohall doctor to check the connection, then wait for this task again.`
               : unreachableSince === undefined
                 ? `Task ${id} is still ${task.status} after ${timeoutSeconds} seconds. ${continues}`
                 : `Stopped waiting for task ${id} after ${timeoutSeconds} seconds: the relay has been unreachable since ${unreachableSince}, and the task was last ${task.status}. ${continues}`,
