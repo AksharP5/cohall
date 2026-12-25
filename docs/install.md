@@ -342,9 +342,11 @@ shows the 50 newest queued, running, completed, or failed results. A `latest`
 operation applies the same downgrade check on each device when it executes;
 upgrade older daemons individually once to gain this protection. Upgrade devices
 older than Cohall 0.5.0 individually once before using all-device upgrades; the
-relay rejects work that their daemons cannot understand. If a device is permanently
-lost, the owner can abandon its operation so later all-device upgrades are not
-blocked. Abandonment records a failed terminal result; it does not stop an upgrade
+relay rejects work that their daemons cannot understand. A new all-device upgrade
+replaces requests that have not started. A waiting request for an exact version
+is skipped if the device has moved to a newer version in the meantime. If a
+device is lost while its operation is running, the owner can abandon that
+operation so later all-device upgrades are not blocked. Abandonment records a failed terminal result; it does not stop an upgrade
 already executing on a reachable device. Forgetting an offline device also closes
 its outstanding maintenance operation and finishes tasks waiting for it to confirm
 a cancellation. Cancel its other unfinished tasks first; the error lists them. The operation accepts only `latest` or an

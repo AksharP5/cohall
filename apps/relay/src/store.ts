@@ -54,6 +54,8 @@ import {
   isSettledTask,
   isTerminalTask,
   terminalTaskStatuses,
+  compareVersions,
+  parseVersion,
   type AttachmentDirection,
   type AttachmentName as AttachmentNameType,
   type ConnectionRole as ConnectionRoleName,
@@ -1089,11 +1091,15 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
           throw new Error("All-device operations support at most 256 registered devices")
         }
         assertDeviceOperationSupport(devices)
+        db.query(
+          `UPDATE device_operations SET status = 'failed', error = ?, updated_at = ?, completed_at = ?
+             WHERE status = 'queued'`,
+        ).run("Replaced by a newer upgrade request before it started", timestamp, timestamp)
         for (const device of devices) {
           const outstanding = db
             .query<{ readonly count: number }, [string]>(
               `SELECT COUNT(*) AS count FROM device_operations
-                 WHERE target_device_id = ? AND status IN ('queued', 'assigned', 'running')`,
+                 WHERE target_device_id = ? AND status IN ('assigned', 'running')`,
             )
             .get(device.id)
           if ((outstanding?.count ?? 0) > 0) {
@@ -1398,12 +1404,42 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
     )
   })
 
+  // A device upgraded some other way while a request waited must not be taken back to the older version.
+  const skipOlderUpgrades = (device: Device): void => {
+    if (parseVersion(device.version) === undefined) return
+    const timestamp = now()
+    for (const { id, requested_version } of db
+      .query<Pick<DeviceOperationRow, "id" | "requested_version">, [string]>(
+        `SELECT id, requested_version FROM device_operations
+           WHERE target_device_id = ? AND status = 'queued'`,
+      )
+      .all(device.id)) {
+      if (parseVersion(requested_version) === undefined) continue
+      if (compareVersions(requested_version, device.version) >= 0) continue
+      db.query(
+        `UPDATE device_operations SET status = 'failed', error = ?, updated_at = ?, completed_at = ?
+           WHERE id = ?`,
+      ).run(
+        `Skipped because the device moved to ${device.version} while the request waited`,
+        timestamp,
+        timestamp,
+        id,
+      )
+    }
+  }
+
   const upsertDevice = Effect.fn("RelayStore.upsertDevice")(function* (
     device: Device,
   ): Effect.fn.Return<Device, PersistenceError> {
     yield* persist("RelayStore.upsertDevice", () =>
-      db
-        .query(
+      db.transaction(() => {
+        const previous = db
+          .query<Pick<DeviceRow, "version">, [string]>("SELECT version FROM devices WHERE id = ?")
+          .get(device.id)
+        if (previous !== null && previous.version !== device.version) {
+          skipOlderUpgrades(device)
+        }
+        db.query(
           `INSERT INTO devices (
             id, name, hostname, platform, architecture, status, providers_json,
             capabilities_json, workspaces_json, version, last_seen_at, connected_at, bots_json, description,
@@ -1419,8 +1455,7 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
             workspaces_json = excluded.workspaces_json, version = excluded.version,
             last_seen_at = excluded.last_seen_at, connected_at = excluded.connected_at,
             forgotten_at = NULL`,
-        )
-        .run(
+        ).run(
           device.id,
           device.name,
           device.hostname,
@@ -1436,7 +1471,8 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
           device.bots === undefined ? null : JSON.stringify(device.bots),
           device.description ?? null,
           device.botsUnavailable === true ? 1 : 0,
-        ),
+        )
+      })(),
     )
     return device
   })

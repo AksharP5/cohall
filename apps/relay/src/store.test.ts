@@ -1350,10 +1350,6 @@ it("summarizes retained work and runs typed upgrades across registered devices",
   })
 
   await expect(
-    Effect.runPromise(store.createUpgradeOperations({ target: "latest", restart: true })),
-  ).rejects.toMatchObject({ message: expect.stringContaining("already has") })
-
-  await expect(
     Effect.runPromise(store.abandonOperation(laptopOperation.id)),
   ).resolves.toMatchObject({ status: "failed", error: "Abandoned by the relay owner" })
 
@@ -1361,6 +1357,45 @@ it("summarizes retained work and runs typed upgrades across registered devices",
     Effect.runPromise(store.createUpgradeOperations({ target: "latest", restart: true })),
   ).resolves.toHaveLength(2)
 })
+
+it("replaces a waiting upgrade request instead of letting an offline device block the fleet", () => {
+  const { store } = openTestRelay()
+  const run = Effect.runSync
+  run(store.upsertDevice(testDevice({ status: "offline" })))
+  const waiting = run(store.createUpgradeOperations({ target: "0.12.8", restart: true }))[0]
+  if (!waiting) throw new Error("Expected an upgrade operation")
+  const [replacement] = run(store.createUpgradeOperations({ target: "0.12.9", restart: true }))
+  expect(run(store.listOperations()).find(({ id }) => id === waiting.id)).toMatchObject({
+    status: "failed",
+    error: expect.stringContaining("Replaced by a newer upgrade request"),
+  })
+  if (!replacement) throw new Error("Expected a replacement operation")
+  expect(replacement).toMatchObject({ status: "queued", requestedVersion: "0.12.9" })
+
+  run(store.assignOperation(replacement.id))
+  expect(() => run(store.createUpgradeOperations({ target: "latest", restart: true }))).toThrow(
+    "already has an upgrade operation in progress",
+  )
+})
+
+it.each([
+  { requested: "0.12.8", returnsWith: "0.12.14", status: "failed" },
+  { requested: "0.12.20", returnsWith: "0.12.14", status: "queued" },
+  { requested: "latest", returnsWith: "0.12.14", status: "queued" },
+  { requested: "0.6.0", returnsWith: "0.6.2", status: "queued" },
+])(
+  "leaves a waiting upgrade to $requested $status when the device returns with $returnsWith",
+  ({ requested, returnsWith, status }) => {
+    const { store } = openTestRelay()
+    const run = Effect.runSync
+    const device = testDevice({ status: "offline", version: "0.6.2" })
+    run(store.upsertDevice(device))
+    const operation = run(store.createUpgradeOperations({ target: requested, restart: true }))[0]
+    if (!operation) throw new Error("Expected an upgrade operation")
+    run(store.upsertDevice({ ...device, status: "online", version: returnsWith }))
+    expect(run(store.listOperations())[0]?.status).toBe(status)
+  },
+)
 
 it("rejects all-device operations before every daemon supports them", async () => {
   const { store } = openTestRelay()
