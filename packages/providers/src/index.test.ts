@@ -671,6 +671,40 @@ it("recovers an identified OpenCode answer when a new message starts after a dis
   })
 })
 
+const openCodeStep = (type: "step_start" | "step_finish", messageId: string) => ({
+  type,
+  sessionID: "ses_fixture",
+  part: { id: `prt_${type}_${messageId}`, messageID: messageId },
+})
+
+it("keeps OpenCode's answer when its last step ends without text", async () => {
+  await expect(
+    runWithEvents("opencode", [
+      openCodeStep("step_start", "msg_answer"),
+      openCodeText("msg_answer", "prt_answer", "Fixed the failing test."),
+      { type: "tool_use", sessionID: "ses_fixture", part: { messageID: "msg_answer" } },
+      openCodeStep("step_finish", "msg_answer"),
+      openCodeStep("step_start", "msg_empty"),
+      openCodeStep("step_finish", "msg_empty"),
+    ]),
+  ).resolves.toEqual({ result: "Fixed the failing test.", sessionId: "ses_fixture" })
+})
+
+it("does not fall back to an incomplete OpenCode answer when the last step has no text", async () => {
+  await expect(
+    runWithEvents("opencode", [
+      openCodeStep("step_start", "msg_large"),
+      openCodeText("msg_large", "prt_first", "The request failed."),
+      openCodeText("msg_large", "prt_large", "x".repeat(1_126_400)),
+      openCodeStep("step_start", "msg_empty"),
+      openCodeStep("step_finish", "msg_empty"),
+    ]),
+  ).rejects.toMatchObject({
+    _tag: "CohallProvider.RunError",
+    message: "Provider JSON event exceeded 1 MiB without a later text response",
+  })
+})
+
 // OpenCode runs shell commands in their own session, outside the provider's process group.
 it.skipIf(process.platform === "win32").each([false, true])(
   "cancellation waits for the provider process tree to terminate (detached child: %s)",

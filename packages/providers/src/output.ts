@@ -221,6 +221,9 @@ const parseOpenCode = async (stdout: Readable, existingSession?: string): Promis
   let sessionId = existingSession
   let discardedEvent = false
   let messageId: string | undefined
+  // The latest message whose start is visible and which has lost no event since.
+  let intactMessageId: string | undefined
+  let startedMessageId: string | undefined
   const parts = new Map<string, string>()
   let partBytes = 0
   let oversizedMessage = false
@@ -246,14 +249,11 @@ const parseOpenCode = async (stdout: Readable, existingSession?: string): Promis
         sessionId
       const part = record(event.part)
       const nextMessageId = text(part?.messageID)
-      // After a discarded event, only a visible new-message boundary proves its parts are complete.
-      if (
-        event.type === "step_start" &&
-        nextMessageId !== undefined &&
-        nextMessageId !== messageId
-      ) {
-        selectMessage(nextMessageId)
-        discardedEvent = false
+      if (event.type === "step_start") {
+        if (nextMessageId !== startedMessageId && nextMessageId !== messageId) {
+          intactMessageId = nextMessageId
+        }
+        startedMessageId = nextMessageId
         return
       }
       if (event.type !== "text") return
@@ -261,10 +261,15 @@ const parseOpenCode = async (stdout: Readable, existingSession?: string): Promis
       if (content === undefined) return
       const partId = text(part?.id)
       if (nextMessageId !== undefined && partId !== undefined) {
-        if (nextMessageId !== messageId) selectMessage(nextMessageId)
-        if (oversizedMessage) return
-        const previous = parts.get(partId)
+        const previous = nextMessageId === messageId ? parts.get(partId) : undefined
+        // A last step without text must not replace the answer of an earlier message.
         if (content.length === 0 && previous === undefined) return
+        if (nextMessageId !== messageId) {
+          selectMessage(nextMessageId)
+          // After a discarded event, only a visible message start proves its parts are complete.
+          if (nextMessageId === intactMessageId) discardedEvent = false
+        }
+        if (oversizedMessage) return
         partBytes +=
           Buffer.byteLength(content) -
           Buffer.byteLength(previous ?? "") +
@@ -284,6 +289,7 @@ const parseOpenCode = async (stdout: Readable, existingSession?: string): Promis
     },
     () => {
       discardedEvent = true
+      intactMessageId = undefined
     },
   )
   if (discardedEvent) {
