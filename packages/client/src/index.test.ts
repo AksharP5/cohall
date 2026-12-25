@@ -91,6 +91,21 @@ it("explains why every address of a relay host refused the connection", async ()
   }
 })
 
+it("says how to replace a credential the relay no longer accepts", async () => {
+  const fetch = vi
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValue(Response.json({ error: "Unauthorized" }, { status: 401 }))
+  try {
+    const client = make({ baseUrl: "http://relay.test", token: "revoked" })
+    await expect(Effect.runPromise(client.inbox())).rejects.toMatchObject({
+      status: 401,
+      message: expect.stringMatching(/expired or been revoked.*cohall join.*restart/),
+    })
+  } finally {
+    fetch.mockRestore()
+  }
+})
+
 it("reports a redirect as a relay configuration error", async () => {
   const requests: Array<string | undefined> = []
   const server = createServer((request, response) => {

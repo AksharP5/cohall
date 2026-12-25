@@ -154,6 +154,8 @@ const jsonBody = async (
 const responseMessage = async (response: Response, operation: string): Promise<string> => {
   const json = await jsonBody(response, operation).catch(() => undefined)
   const decoded = Schema.decodeUnknownOption(ErrorResponse)(json)
+  if (response.status === 401 && decoded._tag === "Some" && decoded.value.error === "Unauthorized")
+    return "Unauthorized. This Cohall credential may have expired or been revoked. Run cohall pair on the relay computer and cohall join here, then restart the Cohall MCP connection in your agent host."
   return decoded._tag === "Some"
     ? decoded.value.error
     : `${response.status} ${response.statusText}`.trim()
