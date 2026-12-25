@@ -139,8 +139,8 @@ of each worker. An hourly routine can restore availability after an update,
 but does not keep a suspended computer awake or guarantee an immediate restart.
 See [service behavior](services.md#startup-behavior).
 
-After a large forward wall-clock jump, the worker reconnects on its next
-15-second heartbeat instead of waiting for the stale-socket deadline. Read-only
+After a large forward wall-clock jump, the worker reconnects within two seconds
+instead of waiting for the stale-socket deadline. Read-only
 pre-dispatch acceptance and bot-roster checks retry network failures and HTTP 502,
 503, and 504 until the saved six-hour reply deadline. Backoff starts at one second
 and is capped at five seconds so the gateway can recover after a multi-minute VM
