@@ -727,6 +727,48 @@ it("does not fall back to an incomplete OpenCode answer when the last step has n
   })
 })
 
+const openCodeOverflow = {
+  type: "error",
+  sessionID: "ses_fixture",
+  error: { name: "ContextOverflowError", data: { message: "The prompt is too long." } },
+}
+
+it.each([
+  {
+    name: "returns the answer OpenCode gives after compacting a full context",
+    after: [
+      openCodeText("msg_full", "prt_partial", "Reading the"),
+      openCodeStep("step_start", "msg_summary"),
+      openCodeText("msg_summary", "prt_summary", "Summary of the session."),
+      openCodeStep("step_start", "msg_answer"),
+      openCodeText("msg_answer", "prt_answer", "Fixed the failing test."),
+    ],
+    expected: { status: "fulfilled", value: { result: "Fixed the failing test." } },
+  },
+  {
+    name: "reports a full context that OpenCode could not compact",
+    after: [
+      openCodeText("msg_full", "prt_partial", "Reading the"),
+      openCodeStep("step_start", "msg_summary"),
+      openCodeOverflow,
+    ],
+    expected: {
+      status: "rejected",
+      reason: { message: "OpenCode ContextOverflowError: The prompt is too long." },
+    },
+  },
+])("$name", async ({ after, expected }) => {
+  const events = [openCodeStep("step_start", "msg_full"), openCodeOverflow, ...after]
+  // OpenCode 1.19 exits with status 1 after any reported error, even one it recovered from.
+  const directory = await providerFixture(
+    "opencode",
+    `for (const event of ${JSON.stringify(events)}) console.log(JSON.stringify(event))
+process.exitCode = 1`,
+  )
+  const [outcome] = await Promise.allSettled([runIn("opencode", directory)])
+  expect(outcome).toMatchObject(expected)
+})
+
 // OpenCode runs shell commands in their own session, outside the provider's process group.
 it.skipIf(process.platform === "win32").each([false, true])(
   "cancellation waits for the provider process tree to terminate (detached child: %s)",
