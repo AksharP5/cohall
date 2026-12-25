@@ -1434,15 +1434,20 @@ describe("managed service upgrades", () => {
     },
   )
 
-  it.each([true, false])(
-    "verifies device restart recovery with delegated=%s",
-    async (delegated) => {
+  it.each([
+    { delegated: true, latest: "1.2.3" },
+    { delegated: false, latest: "1.2.3" },
+    { delegated: true, latest: "registry unavailable" },
+  ])(
+    "verifies device restart recovery with delegated=$delegated and latest=$latest",
+    async ({ delegated, latest }) => {
       const {
         run,
         statePath,
         seedReceipt,
+        root,
         commands: invocations,
-      } = await linuxUpgradeFixture("1.2.3", linuxServices)
+      } = await linuxUpgradeFixture("1.2.3", linuxServices, latest)
       await seedReceipt({
         version: "1.2.3",
         fromVersion: "1.2.2",
@@ -1462,10 +1467,36 @@ describe("managed service upgrades", () => {
       ])
       expect(invocations).toEqual([
         "/usr/bin/systemctl --user is-active --quiet cohall-device.service",
+        `npm view --global --prefix ${root} @akshar5/cohall@latest version --json`,
         "/usr/bin/systemctl --user show --property=ExecStart --value cohall-device.service",
         ...(delegated ? [] : ["/usr/bin/systemctl --user restart cohall-device.service"]),
       ])
       await expect(readFile(statePath, "utf8")).rejects.toMatchObject({ code: "ENOENT" })
+    },
+  )
+
+  it.each([true, false])(
+    "installs a newer release despite a leftover restart record with delegated=%s",
+    async (delegated) => {
+      const { run, statePath, seedReceipt, installs, restarts } = await linuxUpgradeFixture(
+        "1.2.3",
+        [workerUnit],
+        "1.2.4",
+      )
+      await seedReceipt({
+        version: "1.2.3",
+        fromVersion: "1.2.2",
+        pendingServices: [workerUnit],
+        restartedServices: ["systemd-user:cohall-relay.service"],
+        restartingService: workerUnit,
+      })
+      const result = await run({ target: "latest", delegated })
+      expect(result).toMatchObject({ upgraded: true, installed_version: "1.2.4" })
+      expect(installs).toHaveLength(1)
+      expect(restarts).toEqual([workerUnit])
+      if (!delegated) {
+        await expect(readFile(statePath, "utf8")).rejects.toMatchObject({ code: "ENOENT" })
+      }
     },
   )
 
