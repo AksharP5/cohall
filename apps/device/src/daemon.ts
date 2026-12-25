@@ -32,6 +32,7 @@ import { prepareTaskFiles, type TaskFiles } from "./task-attachments.ts"
 
 const maxQueuedRelayMessages = 8
 const heartbeatIntervalMs = 15_000
+const wakeCheckIntervalMs = 2_000
 const minReconnectDelayMs = 100
 const maxReconnectDelayMs = 2_000
 const stableConnectionMs = 10_000
@@ -751,15 +752,14 @@ const connect = (
               ...(configuration.grokGateway === undefined ? {} : state.roster),
             }),
           )
-        let previousHeartbeat = Date.now()
-        const heartbeat = setInterval(() => {
+        let previousCheck = Date.now()
+        // Timers pause with a sleeping computer while the relay drops its socket.
+        const wakeCheck = setInterval(() => {
           const time = Date.now()
-          // Timer delays can pause with a sleeping VM while the relay drops its socket.
-          if (time - previousHeartbeat > heartbeatIntervalMs * 2) {
-            socket.terminate()
-            return
-          }
-          previousHeartbeat = time
+          if (time - previousCheck > heartbeatIntervalMs * 2) socket.terminate()
+          previousCheck = time
+        }, wakeCheckIntervalMs)
+        const heartbeat = setInterval(() => {
           sendHeartbeat()
           void refreshBots()
         }, heartbeatIntervalMs)
@@ -771,6 +771,7 @@ const connect = (
           closed = true
           discovery.abort()
           clearTimeout(connectionDeadline)
+          clearInterval(wakeCheck)
           clearInterval(heartbeat)
           if (state.socket === socket) {
             state.socket = undefined
