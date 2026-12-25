@@ -254,7 +254,7 @@ export const runGrokBot = async (
     requireTime(deadline)
     return undefined
   }
-  const receipt = poll(readReceipt)
+  const receipt = poll(readReceipt, 250)
   // Acceptance ends reconciliation; only the local reply completes the task.
   const reconcileAcceptance = poll(async (lookupSignal) => {
     const current = await lookup(lookupSignal).catch(() => undefined)
