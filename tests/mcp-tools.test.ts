@@ -1,6 +1,6 @@
 import { Client as McpClient } from "@modelcontextprotocol/sdk/client/index.js"
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
-import { mkdtemp, realpath, rm } from "node:fs/promises"
+import { mkdtemp, readFile, realpath, rm } from "node:fs/promises"
 import { createServer } from "node:http"
 import type { AddressInfo } from "node:net"
 import { tmpdir } from "node:os"
@@ -51,6 +51,32 @@ it("accepts calls without arguments to tools that take none", async () => {
         expect(omitted.isError).not.toBe(true)
         expect(omitted).toEqual(await client.callTool({ name, arguments: {} }))
       }
+    },
+  )
+})
+
+it("shows where a relative file path points", async () => {
+  const taskId = "11111111-1111-4111-8111-111111111111"
+  await withMcp(
+    { [`/api/tasks/${taskId}/attachments/report.txt`]: "report" },
+    async (client, directory) => {
+      const saved = join(directory, "copy.txt")
+      const download = await client.callTool({
+        name: "download_task_attachment",
+        arguments: { task_id: taskId, name: "report.txt", output_path: "copy.txt" },
+      })
+      expect(download).toMatchObject({
+        content: [{ text: expect.stringContaining(JSON.stringify(saved)) }],
+      })
+      expect(await readFile(saved, "utf8")).toBe("report")
+      const missing = await client.callTool({
+        name: "delegate",
+        arguments: { prompt: "Read it", attachment_paths: ["missing.txt"] },
+      })
+      expect(missing).toMatchObject({
+        isError: true,
+        content: [{ text: expect.stringContaining(join(directory, "missing.txt")) }],
+      })
     },
   )
 })
