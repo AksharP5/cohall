@@ -975,6 +975,66 @@ const reportedRestartServices = (receipt: RestartReceipt): ReadonlyArray<string>
     ? receipt.restartedServices
     : [...receipt.restartedServices, receipt.restartingService]
 
+const lookUpLatest = async (
+  runner: CommandRunner,
+  installation: Awaited<ReturnType<typeof resolvePackageInstallation>>,
+  packageManagerExecutable: string,
+): Promise<string> => {
+  let lookupFlags = ["--global"]
+  if (installation.manager === "bun") {
+    const information = await checked(
+      runner,
+      { command: packageManagerExecutable, arguments: ["--version"] },
+      10_000,
+    )
+    if (compareVersions(information.stdout.trim(), minimumBunLookupVersion) < 0) {
+      throw new Error(
+        `Latest upgrades require Bun ${minimumBunLookupVersion} or newer; upgrade Bun or use --to <exact-version>`,
+      )
+    }
+  }
+  if (installation.manager === "pnpm") {
+    const information = await checked(
+      runner,
+      {
+        command: packageManagerExecutable,
+        arguments: ["--ignore-workspace", "--version"],
+        environment: pnpmEnvironment(),
+        ...(installation.globalRoot === undefined ? {} : { cwd: installation.globalRoot }),
+      },
+      10_000,
+    )
+    // pnpm 10 forwards view arguments to npm; pnpm 11 implements view itself.
+    lookupFlags =
+      compareVersions(information.stdout.trim(), "11.0.0") < 0 ? [] : ["--ignore-workspace"]
+  }
+  const lookup = await checked(
+    runner,
+    {
+      command: packageManagerExecutable,
+      arguments: [
+        ...(installation.manager === "bun" ? ["pm"] : []),
+        "view",
+        ...lookupFlags,
+        ...(installation.prefix === undefined ? [] : ["--prefix", installation.prefix]),
+        `${packageName}@latest`,
+        "version",
+        "--json",
+      ],
+      ...(installation.manager === "pnpm" ? { environment: pnpmEnvironment() } : {}),
+      ...(installation.globalRoot === undefined ? {} : { cwd: installation.globalRoot }),
+    },
+    30_000,
+  )
+  const response: unknown = JSON.parse(lookup.stdout)
+  // npm 12 wraps even a single field result in an array.
+  const latest: unknown = Array.isArray(response) && response.length === 1 ? response[0] : response
+  if (typeof latest !== "string" || parseVersion(latest) === undefined) {
+    throw new Error(`Could not resolve ${packageName}@latest to an exact semantic version`)
+  }
+  return latest
+}
+
 export const upgrade = async (options: UpgradeOptions): Promise<UpgradeResult> => {
   const target = normalizeUpgradeTarget(options.target)
   const runner = options.runner ?? defaultRunner
@@ -998,6 +1058,8 @@ export const upgrade = async (options: UpgradeOptions): Promise<UpgradeResult> =
     ...(options.resolveExecutable === undefined ? {} : { resolveExecutable }),
   })
 
+  const resolvePackageManager = async () =>
+    installation.pnpmExecutable ?? resolveExecutable(installation.manager)
   const resumable =
     previous?.version === options.currentVersion &&
     (target === previous.version || (target === "latest" && options.restart)) &&
@@ -1009,8 +1071,19 @@ export const upgrade = async (options: UpgradeOptions): Promise<UpgradeResult> =
     ...(uid === undefined ? {} : { uid }),
     mustInspectIds,
   })
-  // A latest upgrade resumes only an unfinished restart; otherwise it must check for a newer release.
-  if (resumable && (target === previous.version || active.length > 0)) {
+  // A worker restarted by its own upgrade can leave that record behind, so a newer release replaces it.
+  // Without a registry answer, finish the recorded restart.
+  const superseded =
+    resumable &&
+    target === "latest" &&
+    active.length > 0 &&
+    (await resolvePackageManager()
+      .then((executable) => lookUpLatest(runner, installation, executable))
+      .then(
+        (latest) => compareVersions(latest, previous.version) > 0,
+        () => false,
+      ))
+  if (resumable && !superseded && (target === previous.version || active.length > 0)) {
     await assertServiceInstallations(runner, active, installation)
     if (options.dryRun || !options.restart) {
       return {
@@ -1084,66 +1157,11 @@ export const upgrade = async (options: UpgradeOptions): Promise<UpgradeResult> =
     ...new Set([...(previous?.pendingServices ?? []), ...services.map((service) => service.id)]),
   ]
 
-  const resolvePackageManager = async () =>
-    installation.pnpmExecutable ?? resolveExecutable(installation.manager)
   let packageManagerExecutable: string | undefined
   let resolvedTarget = target
   if (target === "latest") {
     packageManagerExecutable = await resolvePackageManager()
-    let lookupFlags = ["--global"]
-    if (installation.manager === "bun") {
-      const information = await checked(
-        runner,
-        { command: packageManagerExecutable, arguments: ["--version"] },
-        10_000,
-      )
-      if (compareVersions(information.stdout.trim(), minimumBunLookupVersion) < 0) {
-        throw new Error(
-          `Latest upgrades require Bun ${minimumBunLookupVersion} or newer; upgrade Bun or use --to <exact-version>`,
-        )
-      }
-    }
-    if (installation.manager === "pnpm") {
-      const information = await checked(
-        runner,
-        {
-          command: packageManagerExecutable,
-          arguments: ["--ignore-workspace", "--version"],
-          environment: pnpmEnvironment(),
-          ...(installation.globalRoot === undefined ? {} : { cwd: installation.globalRoot }),
-        },
-        10_000,
-      )
-      // pnpm 10 forwards view arguments to npm; pnpm 11 implements view itself.
-      lookupFlags =
-        compareVersions(information.stdout.trim(), "11.0.0") < 0 ? [] : ["--ignore-workspace"]
-    }
-    const lookup = await checked(
-      runner,
-      {
-        command: packageManagerExecutable,
-        arguments: [
-          ...(installation.manager === "bun" ? ["pm"] : []),
-          "view",
-          ...lookupFlags,
-          ...(installation.prefix === undefined ? [] : ["--prefix", installation.prefix]),
-          `${packageName}@latest`,
-          "version",
-          "--json",
-        ],
-        ...(installation.manager === "pnpm" ? { environment: pnpmEnvironment() } : {}),
-        ...(installation.globalRoot === undefined ? {} : { cwd: installation.globalRoot }),
-      },
-      30_000,
-    )
-    const response: unknown = JSON.parse(lookup.stdout)
-    // npm 12 wraps even a single field result in an array.
-    const latest: unknown =
-      Array.isArray(response) && response.length === 1 ? response[0] : response
-    if (typeof latest !== "string" || parseVersion(latest) === undefined) {
-      throw new Error(`Could not resolve ${packageName}@latest to an exact semantic version`)
-    }
-    resolvedTarget = latest
+    resolvedTarget = await lookUpLatest(runner, installation, packageManagerExecutable)
   }
   let nextVersion = await installedVersion(installation.entrypoint).catch((cause: unknown) => {
     if (target === "latest") {
