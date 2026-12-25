@@ -15,7 +15,7 @@ import {
   Timestamp,
   type CreateTaskInput,
 } from "@cohall/protocol"
-import { Effect, Fiber, Schema } from "effect"
+import { Deferred, Effect, Fiber, Schema } from "effect"
 import { TestClock } from "effect/testing"
 import * as FastCheck from "fast-check"
 import { createServer } from "node:http"
@@ -250,6 +250,30 @@ it.each([
       )
       yield* TestClock.adjust("3500 millis")
       expect(asked).toBe(polls)
+      yield* Fiber.interrupt(waiting)
+    }).pipe(Effect.provide(TestClock.layer())),
+  )
+})
+
+it("keeps polling every second after the computer's clock steps back during a request", async () => {
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const running = Task.make({ ...task, status: "running" })
+      yield* TestClock.setTime(7_200_000)
+      const held = yield* Deferred.make<void>()
+      let asked = 0
+      const getTask = () => {
+        asked += 1
+        return Deferred.await(held).pipe(Effect.as(running))
+      }
+      const waiting = yield* waitForTask({ ...client(), getTask }, running, 60).pipe(
+        Effect.forkChild,
+      )
+      yield* TestClock.adjust(0)
+      yield* TestClock.setTime(3_600_000)
+      yield* Deferred.succeed(held, undefined)
+      yield* TestClock.adjust("3500 millis")
+      expect(asked).toBe(4)
       yield* Fiber.interrupt(waiting)
     }).pipe(Effect.provide(TestClock.layer())),
   )
