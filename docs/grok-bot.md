@@ -116,6 +116,11 @@ test -f "$HOME/agent-data/gateway.json" && test -r "$HOME/agent-data/gateway.jso
 If the file check fails, find the discovery file used by this Grok Bot
 installation and substitute its path.
 
+Some Grok Bot computers keep this file private to another user. Cohall then cannot
+list or message the Bots there, and `cohall doctor` says that it has no permission to
+read the file. Leave the permissions as they are and use that computer to send work
+to your other devices.
+
 If Codex is also installed and signed in **on the Bot computer**, use
 `--providers codex,grok-bot` so Bots can delegate coding to that local Codex.
 Cohall does not transfer a Codex login, GitHub login, or skills from another
