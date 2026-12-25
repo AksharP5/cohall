@@ -40,7 +40,7 @@ describe("MCP doctor check", () => {
     })
     const report = z.object({ warnings: z.array(z.string()) }).parse(JSON.parse(stdout))
     const gatewayWarning =
-      "Configured Grok Bot gateway is unavailable; check its discovery file and host process"
+      "Configured Grok Bot gateway is unavailable: Cannot read Grok Bot gateway discovery; check its configured file and running gateway"
 
     expect(report.warnings.includes(gatewayWarning)).toBe(warning)
   })

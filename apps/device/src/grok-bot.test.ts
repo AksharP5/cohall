@@ -2,7 +2,7 @@ import { BotId, Task, makeDeviceId, makeTaskId, makeThreadId, now } from "@cohal
 import { Schema } from "effect"
 import { execFileSync } from "node:child_process"
 import { constants } from "node:fs"
-import { mkdtemp, open, rm, symlink, writeFile } from "node:fs/promises"
+import { chmod, mkdtemp, open, rm, symlink, writeFile } from "node:fs/promises"
 import { createServer, type Server, type ServerResponse } from "node:http"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
@@ -152,6 +152,19 @@ describe("Grok Bot gateway", () => {
           }
         }
       }
+    },
+  )
+
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+    "fails at once, with the reason, when it may not read the discovery file",
+    async () => {
+      const fixture = await gateway(() => [bot])
+      await chmod(fixture.path, 0o000)
+      const reason = "no permission to read the Grok Bot gateway discovery file"
+      await expect(discoverGrokBots(fixture.path)).rejects.toThrow(reason)
+      await expect(
+        runGrokBot(fixture.path, makeTask(), new AbortController().signal),
+      ).rejects.toThrow(reason)
     },
   )
 

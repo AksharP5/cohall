@@ -791,7 +791,9 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
     const grokBots =
       grokGateway === undefined
         ? undefined
-        : await discoverGrokBots(grokGateway).catch(() => undefined)
+        : await discoverGrokBots(grokGateway).catch((cause: unknown) =>
+            cause instanceof Error ? cause : new Error(String(cause)),
+          )
     const clientToken = await clientCredentialForRelay(configuration, relayUrl)
     const mcpHost = await readMcpHostDiagnostics()
     const mcp =
@@ -909,10 +911,10 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
         (provider) =>
           provider === "grok-bot"
             ? grokBots === undefined
-              ? [
-                  "Configured Grok Bot gateway is unavailable; check its discovery file and host process",
-                ]
-              : []
+              ? ["Provider grok-bot is selected but no Grok Bot gateway is configured"]
+              : grokBots instanceof Error
+                ? [`Configured Grok Bot gateway is unavailable: ${grokBots.message}`]
+                : []
             : providerExecutables[provider] === "not found"
               ? [`Configured provider ${provider} is not installed or not on PATH`]
               : [],
@@ -950,8 +952,8 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
         : {
             grok_gateway: {
               path: grokGateway,
-              reachable: grokBots !== undefined,
-              bots: grokBots?.length ?? 0,
+              reachable: Array.isArray(grokBots),
+              bots: Array.isArray(grokBots) ? grokBots.length : 0,
             },
           }),
       provider_selection: selectedProviders ?? "auto",

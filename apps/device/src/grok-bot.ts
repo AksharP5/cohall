@@ -72,7 +72,11 @@ const readConnection = async (path: string) => {
     } finally {
       await file.close()
     }
-  })().catch(() => {
+  })().catch((cause: unknown) => {
+    if (cause instanceof Error && "code" in cause && cause.code === "EACCES")
+      throw new GatewayError(
+        "Cohall's user has no permission to read the Grok Bot gateway discovery file",
+      )
     throw new DiscoveryError(
       "Cannot read Grok Bot gateway discovery; check its configured file and running gateway",
     )

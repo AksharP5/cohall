@@ -67,6 +67,7 @@ interface State {
   readonly completedOperations: Set<OperationId>
   // Unknown until the first discovery, so a restarted worker does not report having no bots.
   roster: BotRoster | undefined
+  gatewayProblem: string | undefined
 }
 
 const socketUrl = (configuration: DeviceConfiguration): string => {
@@ -732,8 +733,16 @@ const connect = (
           }
           refreshing = true
           const roster = await discoverGrokBots(configuration.grokGateway, discovery.signal).then(
-            (bots) => ({ bots }),
-            () => ({ bots: [], botsUnavailable: true }),
+            (bots) => {
+              state.gatewayProblem = undefined
+              return { bots }
+            },
+            (cause: unknown) => {
+              const problem = cause instanceof Error ? cause.message : String(cause)
+              if (!closed && problem !== state.gatewayProblem) console.error(problem)
+              state.gatewayProblem = problem
+              return { bots: [], botsUnavailable: true }
+            },
           )
           refreshing = false
           // Losing the relay stops the lookup, which says nothing about the gateway.
@@ -918,6 +927,7 @@ export const runDaemon = (
     operationTerminal: new Map(),
     completedOperations: new Set(),
     roster: undefined,
+    gatewayProblem: undefined,
   }
   let delayMs = minReconnectDelayMs
   let attemptedAt = Date.now()
