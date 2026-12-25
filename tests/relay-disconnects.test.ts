@@ -66,3 +66,29 @@ it("stops within seconds while a worker sleeps and another connection stays sile
   relay.kill("SIGTERM")
   expect(await exited).toEqual([0, null])
 })
+
+it("records a departed worker as offline once storage recovers", async () => {
+  const { client, device, directory, worker } = await connectedRelay()
+  const task = await Effect.runPromise(
+    client.createTask({ prompt: "Interrupted", targetDeviceId: device.id }),
+  )
+  const database = new Database(join(directory, "cohall.db"))
+  onTestFinished(() => database.close())
+  database.exec(`CREATE TRIGGER disk_full BEFORE UPDATE ON tasks BEGIN
+    SELECT RAISE(FAIL, 'injected full disk');
+  END`)
+  const closed = once(worker, "close")
+  worker.close()
+  await closed
+  // The relay finishes its side of the close before it answers a new request.
+  await Effect.runPromise(client.devices())
+  database.exec("DROP TRIGGER disk_full")
+  expect((await Effect.runPromise(client.getTask(task.id))).status).toBe("assigned")
+
+  await vi.waitFor(
+    async () =>
+      expect(await Effect.runPromise(client.devices())).toMatchObject([{ status: "offline" }]),
+    { timeout: 10_000 },
+  )
+  expect((await Effect.runPromise(client.getTask(task.id))).status).toBe("queued")
+})
