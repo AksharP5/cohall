@@ -69,7 +69,7 @@ cohall --version
 The relay owner creates a token valid for ten minutes and one exchange:
 
 ```bash
-read -rsp 'Owner token: ' owner_token; printf '\n'
+printf 'Owner token: '; read -rs owner_token; printf '\n'
 COHALL_RELAY_URL=https://cohall.example.com \
 COHALL_TOKEN="$owner_token" \
 npx -y @akshar5/cohall pair --label "Workstation"
@@ -82,7 +82,7 @@ configuration, and installs the Cohall skill. Provide the token through stdin
 so it does not appear in process arguments or shell history:
 
 ```bash
-read -rsp 'Pairing token: ' pairing_token; printf '\n'
+printf 'Pairing token: '; read -rs pairing_token; printf '\n'
 printf '%s' "$pairing_token" | npx -y @akshar5/cohall init \
   --relay https://cohall.example.com \
   --name workstation \
@@ -118,7 +118,7 @@ For a client that submits work but never runs a device worker:
 
 ```bash
 npx -y @akshar5/cohall pair --client-only --label "Automation client"
-read -rsp 'Pairing token: ' pairing_token; printf '\n'
+printf 'Pairing token: '; read -rs pairing_token; printf '\n'
 printf '%s' "$pairing_token" | npx -y @akshar5/cohall init \
   --relay https://cohall.example.com \
   --client-only
