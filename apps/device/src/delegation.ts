@@ -338,6 +338,9 @@ export const createDelegation = Effect.fn("Cohall.createDelegation")(function* (
   )
 })
 
+const continues =
+  "Only the wait ended; the task continues. Wait for this task again or cancel it; sending the work again could run it twice."
+
 // Below the client's 30-second request limit and common proxy idle limits.
 const heldPollSeconds = 20
 
@@ -349,6 +352,7 @@ export const waitForTask = Effect.fn("Cohall.waitForTask")(function* (
   const id = typeof initial === "string" ? initial : initial.id
   let task = typeof initial === "string" ? undefined : initial
   let unreachableSince: string | undefined
+  const deadline = (yield* Clock.currentTimeMillis) + timeoutSeconds * 1_000
   // Known tasks survive relay restarts and proxy outages, so polls keep their last state.
   return yield* Effect.gen(function* () {
     if (task === undefined) {
@@ -359,8 +363,11 @@ export const waitForTask = Effect.fn("Cohall.waitForTask")(function* (
     while (!isSettledTask(task)) {
       const known: Task = task
       const askedAt = yield* Clock.currentTimeMillis
+      // The last answers must arrive before the timeout, or it would report an outdated status.
+      const remainingSeconds = Math.floor((deadline - askedAt) / 1_000) - 1
+      const heldSeconds = Math.max(1, Math.min(heldPollSeconds, remainingSeconds))
       // The wait timeout bounds polling through an outage.
-      task = yield* client.getTask(id, heldPollSeconds).pipe(
+      task = yield* client.getTask(id, heldSeconds).pipe(
         Effect.tap(() => Effect.sync(() => (unreachableSince = undefined))),
         Effect.catchIf(isRelayOutage, () =>
           Effect.sync(() => {
@@ -382,10 +389,10 @@ export const waitForTask = Effect.fn("Cohall.waitForTask")(function* (
         new TaskWaitTimeoutError({
           message:
             task === undefined
-              ? `Task ${id} did not return its status after ${timeoutSeconds} seconds`
+              ? `Task ${id} did not return its status after ${timeoutSeconds} seconds because the relay did not answer. Run cohall doctor to check the connection, then wait for this task again.`
               : unreachableSince === undefined
-                ? `Task ${id} is still ${task.status} after ${timeoutSeconds} seconds`
-                : `Stopped waiting for task ${id} after ${timeoutSeconds} seconds: the relay has been unreachable since ${unreachableSince}, and the task was last ${task.status}`,
+                ? `Task ${id} is still ${task.status} after ${timeoutSeconds} seconds. ${continues}`
+                : `Stopped waiting for task ${id} after ${timeoutSeconds} seconds: the relay has been unreachable since ${unreachableSince}, and the task was last ${task.status}. ${continues}`,
           taskId: id,
           ...(task === undefined ? {} : { status: task.status }),
         }),
