@@ -139,7 +139,9 @@ pairing token and write configuration.
 Full-worker pairings associate both credentials with the same device. Once the
 worker registers, its client requests record the source device and automatic
 routing prefers an equally suitable peer. Older pairings keep working; pair the
-worker again to enable source attribution and that routing preference. Forgetting
+worker again to enable source attribution and that routing preference. Pairing a
+worker again registers it as a new device. Once the old entry is offline, remove it
+with `cohall forget <device-id>` so its name stays unique. Forgetting
 a device revokes both associated credentials. Client-only pairings have no worker
 identity.
 
