@@ -5,6 +5,7 @@ import { RelayClient } from "../packages/client/src/index.ts"
 import { Effect } from "effect"
 import { once } from "node:events"
 import { mkdtemp, rm } from "node:fs/promises"
+import { connect } from "node:net"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { expect, it, onTestFinished, vi } from "vitest"
@@ -49,4 +50,19 @@ it("records connected workers as offline and requeues their tasks before the rel
   onTestFinished(() => database.close())
   expect(database.query("SELECT status FROM devices").get()).toEqual({ status: "offline" })
   expect(database.query("SELECT status FROM tasks").get()).toEqual({ status: "queued" })
+})
+
+it("stops within seconds while a worker sleeps and another connection stays silent", async () => {
+  const { port, relay, worker } = await connectedRelay()
+  // A paused socket never answers the relay's close, like a laptop with its lid shut.
+  worker.pause()
+  const silent = connect(port, "127.0.0.1")
+  onTestFinished(() => {
+    silent.destroy()
+  })
+  await once(silent, "connect")
+
+  const exited = once(relay, "exit", { signal: AbortSignal.timeout(10_000) })
+  relay.kill("SIGTERM")
+  expect(await exited).toEqual([0, null])
 })
