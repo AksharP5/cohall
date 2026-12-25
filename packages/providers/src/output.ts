@@ -59,16 +59,25 @@ export const captureText = async (
   return { text: Buffer.concat(chunks, captured).toString("utf8"), truncated }
 }
 
+export const exitStatus = (command: string, exitCode: number): string =>
+  `${command} exited with status ${exitCode}`
+
 export const failureMessage = (
   command: string,
   stderr: CapturedText,
   exitCode: number | undefined,
 ): string => {
-  const fallback =
-    exitCode === undefined ? `${command} failed` : `${command} exited with status ${exitCode}`
-  const suffix = stderr.truncated ? "\n[stderr truncated after 64 KiB]" : ""
-  const available = 16_384 - suffix.length
-  return `${(stderr.text.trim() || fallback).slice(0, available)}${suffix}`
+  const status = exitCode === undefined ? undefined : exitStatus(command, exitCode)
+  const diagnostic = stderr.text.trim()
+  if (diagnostic.length === 0) return status ?? `${command} failed`
+  // A launcher such as mise can fill stderr with its own output, so always say how the CLI ended.
+  const suffix = [
+    ...(stderr.truncated ? ["[stderr truncated after 64 KiB]"] : []),
+    ...(status === undefined ? [] : [status]),
+  ]
+    .map((line) => `\n${line}`)
+    .join("")
+  return `${diagnostic.slice(0, 16_384 - suffix.length)}${suffix}`
 }
 
 const forEachJsonEvent = async (

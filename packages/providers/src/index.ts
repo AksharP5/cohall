@@ -9,6 +9,7 @@ import { execFile } from "node:child_process"
 import {
   captureText,
   claudeFailureMessage,
+  exitStatus,
   failureMessage,
   maxResultBytes,
   missingSession,
@@ -389,15 +390,16 @@ const runOnce = (options: RunOptions): Effect.Effect<RunResult, ProviderError> =
               output._tag === "Success" && typeof output.value === "string"
                 ? claudeFailureMessage(output.value)
                 : undefined
-            let diagnostic: CapturedText =
-              claudeMessage === undefined ? stderr : { text: claudeMessage, truncated: false }
+            let diagnostic: CapturedText = stderr
             const io = output._tag === "Failure" ? output : input
             if (!diagnostic.text.trim() && io._tag === "Failure") {
               diagnostic = { text: messageOf(io.error), truncated: false }
             }
             throw new ProviderRunError({
               provider: options.provider,
-              message: failureMessage(executables[options.provider], diagnostic, exitCode),
+              message:
+                claudeMessage?.slice(0, 16_384) ??
+                failureMessage(executables[options.provider], diagnostic, exitCode),
               ...(exitCode === undefined ? {} : { exitCode }),
             })
           }
@@ -526,7 +528,14 @@ export const run = (options: RunOptions): Effect.Effect<RunResult, ProviderError
                 error._tag === "CohallProvider.RunError" &&
                 // A structured turn failure can quote the same text after work has started.
                 error.exitCode !== undefined &&
-                missingSession(options.provider, error.message, sessionId),
+                missingSession(
+                  options.provider,
+                  error.message.replace(
+                    `\n${exitStatus(executables[options.provider], error.exitCode)}`,
+                    "",
+                  ),
+                  sessionId,
+                ),
               () => startOver,
             ),
           )
