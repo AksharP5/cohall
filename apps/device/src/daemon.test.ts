@@ -900,6 +900,34 @@ describe("device relay connection", () => {
     },
   )
 
+  it("runs a settled turn again when a relay restored from a backup assigns it", async () => {
+    const { server, relayUrl } = await startServer()
+    const task = assignedTask("Unfinished in the backup", {
+      runId: TaskRunId.make(crypto.randomUUID()),
+    })
+    const provider = vi
+      .spyOn(Providers, "run")
+      .mockImplementation(() => Effect.succeed({ result: "Done" }))
+    const finished: Array<number> = []
+    let connections = 0
+    server.on("connection", (socket) => {
+      const connection = ++connections
+      socket.once("message", () => sendConnected(socket))
+      socket.on("message", (message) => {
+        const event = Schema.decodeUnknownSync(SocketEvent)(JSON.parse(message.toString()))
+        if (event._tag === "DeviceHello")
+          socket.send(JSON.stringify({ _tag: "TaskAssigned", task }))
+        if (event._tag !== "TaskFinished") return
+        finished.push(connection)
+        socket.send(JSON.stringify({ _tag: "TaskSettled", taskId: task.id, runId: task.runId }))
+        if (connection === 1) socket.close()
+      })
+    })
+    void run(relayUrl)
+    await vi.waitFor(() => expect(finished).toEqual([1, 2]), { timeout: 8_000 })
+    expect(provider).toHaveBeenCalledTimes(2)
+  })
+
   it("replays the completed result and file after reconnecting", async () => {
     const { server, relayUrl } = await startServer()
     const task = assignedTask("Return a report file")
