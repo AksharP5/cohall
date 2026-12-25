@@ -1,5 +1,30 @@
 # Changelog
 
+## [0.12.22](https://github.com/AksharP5/cohall/compare/v0.12.21...v0.12.22) (2026-12-25)
+
+
+### Bug Fixes
+
+* **bots:** accept bot and device names that contain a slash ([#395](https://github.com/AksharP5/cohall/issues/395)) ([872c2f2](https://github.com/AksharP5/cohall/commit/872c2f21a52a66546bac9ab60cea761151c68f06))
+* **config:** read a private configuration on a read-only filesystem ([#388](https://github.com/AksharP5/cohall/issues/388)) ([13377f9](https://github.com/AksharP5/cohall/commit/13377f9567153b057da66a2134cf886c373e695a))
+* **device:** keep a task's answer when its temporary files cannot be removed ([#394](https://github.com/AksharP5/cohall/issues/394)) ([3373e45](https://github.com/AksharP5/cohall/commit/3373e45bae2eaaf4fa55f67f7d86bfcc27991826))
+* **device:** run settled work again when a restored relay reassigns it ([#392](https://github.com/AksharP5/cohall/issues/392)) ([dd911ae](https://github.com/AksharP5/cohall/commit/dd911ae2fa58f487908aac3192ce0141a818f107))
+* **providers:** keep OpenCode's answer when its last step has no text ([#393](https://github.com/AksharP5/cohall/issues/393)) ([85418f2](https://github.com/AksharP5/cohall/commit/85418f204ea897cb009cbf7ead192b0c43bd249b))
+* **relay:** explain blocked requests instead of showing only the HTTP status ([#397](https://github.com/AksharP5/cohall/issues/397)) ([9eddf75](https://github.com/AksharP5/cohall/commit/9eddf75405e20eac7438a1de7ced5c8757e5dc78))
+* **relay:** keep running work intact when a second relay starts ([#396](https://github.com/AksharP5/cohall/issues/396)) ([0af9e0d](https://github.com/AksharP5/cohall/commit/0af9e0d8c5424b68eefb98e679c9bb9db3afef65))
+* **service:** keep Linux workers running after a Node.js snap update ([#390](https://github.com/AksharP5/cohall/issues/390)) ([8b5b971](https://github.com/AksharP5/cohall/commit/8b5b97139586c9e7fe329846c72c4e20e94a343f))
+* **service:** start Windows workers from paths with typographic apostrophes ([#391](https://github.com/AksharP5/cohall/issues/391)) ([0e697a4](https://github.com/AksharP5/cohall/commit/0e697a44082051c88920181ae11993b1171c489a))
+* **upgrade:** support npm from the Node.js snap ([#389](https://github.com/AksharP5/cohall/issues/389)) ([92f0d6f](https://github.com/AksharP5/cohall/commit/92f0d6ffb07fb216f5c0e3f4605d847cf327e036))
+
+
+### Performance Improvements
+
+* **bots:** return a bot's answer up to a second sooner ([#401](https://github.com/AksharP5/cohall/issues/401)) ([36b2adb](https://github.com/AksharP5/cohall/commit/36b2adbe23be215d74a4592c3abcb8ae1dfb7265))
+* **cli:** start commands up to twice as fast and install a single package ([#398](https://github.com/AksharP5/cohall/issues/398)) ([aa21df9](https://github.com/AksharP5/cohall/commit/aa21df94d6592771bd4306e9e3d1ab44868c8c9b))
+* **device:** reconnect workers within half a second of a relay restart ([#399](https://github.com/AksharP5/cohall/issues/399)) ([494a8f6](https://github.com/AksharP5/cohall/commit/494a8f6703d94717c20bccb4ddd3b05d7b5e6d57))
+* **relay:** cancel tasks and report usage without scanning every task ([#400](https://github.com/AksharP5/cohall/issues/400)) ([c9206e0](https://github.com/AksharP5/cohall/commit/c9206e00d06cc247a9702dd240cc4ecae61b94ed))
+* **tasks:** return a finished task to its caller within 100 ms ([#402](https://github.com/AksharP5/cohall/issues/402)) ([7c411f4](https://github.com/AksharP5/cohall/commit/7c411f4db2bc5cf5458fcdf8fc4174ad71577e40))
+
 ## [0.12.21](https://github.com/AksharP5/cohall/compare/v0.12.20...v0.12.21) (2026-12-04)
 
 
