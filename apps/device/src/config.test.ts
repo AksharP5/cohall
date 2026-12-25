@@ -6,6 +6,7 @@ import {
   loadClientConfiguration,
   loadDeviceConfiguration,
   loadOwnerConfiguration,
+  normalizeRelayUrl,
   makeStoredConfiguration,
   readStoredConfiguration,
   relayDataDirectory,
@@ -297,6 +298,13 @@ describe("device workspace configuration", () => {
       }
     }
   })
+
+  it.each(["cohall.example.com", "100.101.102.103:8787", "localhost:8787"])(
+    "says that the relay URL %s needs a scheme",
+    (relayUrl) => {
+      expect(() => normalizeRelayUrl(relayUrl)).toThrow("must start with http:// or https://")
+    },
+  )
 
   it("requires explicit credentials when the environment changes relays", async () => {
     const directory = await temporary()

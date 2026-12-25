@@ -99,9 +99,11 @@ export const configurationPath = (): string =>
   resolve(process.env.COHALL_CONFIG ?? join(defaultConfigDirectory(), "config.json"))
 
 export const normalizeRelayUrl = (input: string): string => {
-  const url = new URL(input)
-  if (url.protocol !== "http:" && url.protocol !== "https:") {
-    throw new Error("Relay URL must use http or https")
+  const url = URL.parse(input)
+  if (url === null || (url.protocol !== "http:" && url.protocol !== "https:")) {
+    throw new Error(
+      "Relay URL must start with http:// or https://, such as https://cohall.example.com",
+    )
   }
   if (
     url.username.length > 0 ||
