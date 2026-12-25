@@ -386,7 +386,8 @@ export const waitForTask = Effect.fn("Cohall.waitForTask")(function* (
       if (isSettledTask(task)) break
       // An older or unreachable relay answers at once instead of holding the request.
       const elapsed = (yield* Clock.currentTimeMillis) - askedAt
-      yield* Effect.sleep(Math.max(0, 1_000 - elapsed))
+      // The clock can step back during a held request, so never pause for more than a second.
+      yield* Effect.sleep(Math.min(1_000, Math.max(0, 1_000 - elapsed)))
     }
     return task
   }).pipe(
