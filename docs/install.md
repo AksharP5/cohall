@@ -303,6 +303,9 @@ prereleases and ignores build metadata. A failed or invalid lookup, or unreadabl
 installed package metadata, stops the upgrade before installation. Use an exact
 `--to` version to repair damaged metadata.
 
+npm and pnpm downloads finish before the installed version is replaced, so a slow
+or interrupted download leaves the installed version working.
+
 Use `cohall upgrade --to 1.2.3` for an exact version, including an intentional
 rollback. Use `--dry-run` to inspect the plan, or `--no-restart` to leave services
 pending a manual restart. Back up a
