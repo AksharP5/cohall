@@ -200,7 +200,10 @@ it.each(["initial lookup", "poll"] as const)(
             message: expect.stringContaining("did not return its status"),
           })
         } else {
-          expect(failure).toMatchObject({ status: "running" })
+          expect(failure).toMatchObject({
+            status: "running",
+            message: expect.stringContaining("the task continues. Wait for this task again"),
+          })
         }
         expect(interrupted).toBe(true)
         yield* Fiber.join(waiting)

@@ -338,6 +338,9 @@ export const createDelegation = Effect.fn("Cohall.createDelegation")(function* (
   )
 })
 
+const continues =
+  "Only the wait ended; the task continues. Wait for this task again or cancel it; sending the work again could run it twice."
+
 // Below the client's 30-second request limit and common proxy idle limits.
 const heldPollSeconds = 20
 
@@ -384,8 +387,8 @@ export const waitForTask = Effect.fn("Cohall.waitForTask")(function* (
             task === undefined
               ? `Task ${id} did not return its status after ${timeoutSeconds} seconds`
               : unreachableSince === undefined
-                ? `Task ${id} is still ${task.status} after ${timeoutSeconds} seconds`
-                : `Stopped waiting for task ${id} after ${timeoutSeconds} seconds: the relay has been unreachable since ${unreachableSince}, and the task was last ${task.status}`,
+                ? `Task ${id} is still ${task.status} after ${timeoutSeconds} seconds. ${continues}`
+                : `Stopped waiting for task ${id} after ${timeoutSeconds} seconds: the relay has been unreachable since ${unreachableSince}, and the task was last ${task.status}. ${continues}`,
           taskId: id,
           ...(task === undefined ? {} : { status: task.status }),
         }),
