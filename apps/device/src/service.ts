@@ -53,6 +53,7 @@ export const deviceServicePlan = (options: {
   readonly home: string
   readonly nodeExecutable: string
   readonly npmPrefix?: string
+  readonly bunExecutable?: string
   readonly pnpm?: {
     readonly home: string
     readonly executable: string
@@ -70,6 +71,7 @@ export const deviceServicePlan = (options: {
     join(options.home, ".local", "bin"),
     join(options.home, ".npm-global", "bin"),
     join(options.home, ".bun", "bin"),
+    ...(options.bunExecutable === undefined ? [] : [dirname(options.bunExecutable)]),
     ...(options.pnpm === undefined ? [] : [options.pnpm.bin]),
     join(pnpmHome, "bin"),
     pnpmHome,
@@ -247,6 +249,9 @@ export const installDeviceService = async (
     ...(installation.manager === "npm" && installation.prefix !== undefined
       ? { npmPrefix: installation.prefix }
       : {}),
+    ...(installation.bunExecutable === undefined
+      ? {}
+      : { bunExecutable: installation.bunExecutable }),
     ...(pnpm === undefined ? {} : { pnpm }),
     ...(uid === undefined ? {} : { uid }),
   })

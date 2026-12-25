@@ -278,6 +278,42 @@ Invoke-Expression $Inspection
   )
 
   it.skipIf(process.platform === "win32").each(["linux", "darwin"] as const)(
+    "lets a %s service find the Bun executable that installed Cohall",
+    async (platform) => {
+      const directory = await realpath(await mkdtemp(join(tmpdir(), "cohall-service-bun-")))
+      const globalDir = join(directory, ".bun/install/global")
+      const entrypoint = join(globalDir, "node_modules/@akshar5/cohall/bin/cohall.js")
+      const bun = join(directory, "mise/installs/bun/1.4.4/bin/bun")
+      vi.stubEnv("XDG_CONFIG_HOME", join(directory, "config"))
+      vi.stubEnv("COHALL_CONFIG", join(directory, "config/cohall/config.json"))
+      try {
+        await mkdir(dirname(entrypoint), { recursive: true })
+        await writeFile(entrypoint, "#!/usr/bin/env node\n")
+        const { installed } = await installDeviceService({
+          platform,
+          entrypoint,
+          home: directory,
+          uid: 501,
+          resolveExecutable: async () => bun,
+          runner: {
+            run: async () => ({
+              exitCode: 0,
+              stdout: `${globalDir} node_modules (1 installed)`,
+              stderr: "",
+            }),
+          },
+        })
+        const servicePath = (await readFile(installed, "utf8")).match(
+          platform === "linux" ? /"PATH=(.+)"/ : /<key>PATH<\/key>\s*<string>(.+)<\/string>/,
+        )?.[1]
+        expect(servicePath?.split(":")).toContain(dirname(bun))
+      } finally {
+        await rm(directory, { recursive: true, force: true })
+      }
+    },
+  )
+
+  it.skipIf(process.platform === "win32").each(["linux", "darwin"] as const)(
     "starts an fnm installation on %s after the shell that installed the service is gone",
     async (platform) => {
       const directory = await realpath(await mkdtemp(join(tmpdir(), "cohall-service-fnm-")))
