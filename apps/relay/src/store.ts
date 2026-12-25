@@ -697,7 +697,15 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
   /** Resolves when the task settles, `signal` aborts, or the time passes. */
   const awaitSettled = (taskId: TaskId, seconds: number, signal: AbortSignal) =>
     Effect.callback<void>((resume) => {
-      const finish = () => resume(Effect.void)
+      // Effect runs the returned cleanup only when the wait is interrupted, not when it finishes.
+      const stopListening = () => {
+        taskChanges.off(taskId, check)
+        signal.removeEventListener("abort", finish)
+      }
+      const finish = () => {
+        stopListening()
+        resume(Effect.void)
+      }
       const check = () => {
         try {
           const task = db
@@ -713,10 +721,7 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
       signal.addEventListener("abort", finish, { once: true })
       if (signal.aborted) finish()
       else check()
-      return Effect.sync(() => {
-        taskChanges.off(taskId, check)
-        signal.removeEventListener("abort", finish)
-      })
+      return Effect.sync(stopListening)
     }).pipe(Effect.timeoutOption(seconds * 1_000), Effect.asVoid)
 
   const listAttachments = Effect.fn("RelayStore.listAttachments")(function* (
