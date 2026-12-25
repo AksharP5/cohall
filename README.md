@@ -125,7 +125,7 @@ configures the device and installs the agent skill. It defaults the device name
 to the hostname and prompts for omitted values when run interactively:
 
 ```bash
-read -rsp 'Pairing token: ' pairing_token; printf '\n'
+printf 'Pairing token: '; read -rs pairing_token; printf '\n'
 printf '%s' "$pairing_token" | npx -y @akshar5/cohall init \
   --relay https://cohall.example.com \
   --providers codex \
