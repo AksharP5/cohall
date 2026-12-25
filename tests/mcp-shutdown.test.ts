@@ -56,7 +56,7 @@ it.each(["delegate", "wait_task"] as const)(
       if (request.url === "/api/tasks" && request.method === "POST")
         return void json(response, task)
       if (request.method !== "GET") mutations.push(`${request.method} ${request.url}`)
-      if (request.url === `/api/tasks/${task.id}`) {
+      if (request.url?.split("?")[0] === `/api/tasks/${task.id}`) {
         polls += 1
         if (tool === "wait_task" && polls === 1) return void json(response, task)
         poll.resolve(response)

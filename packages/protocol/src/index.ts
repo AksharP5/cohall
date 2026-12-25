@@ -663,7 +663,15 @@ export const terminalTaskStatuses: ReadonlySet<TaskStatus> = new Set([
   "failed",
   "cancelled",
 ])
-export const isTerminalTask = (task: Task): boolean => terminalTaskStatuses.has(task.status)
+export const isTerminalTask = (task: Pick<Task, "status">): boolean =>
+  terminalTaskStatuses.has(task.status)
+/** The worker's turn is over: the task finished or waits for an answer. */
+export const isSettledTask = (task: Pick<Task, "status">): boolean =>
+  isTerminalTask(task) || task.status === "needs_input"
+export const TaskWaitSeconds = Schema.NumberFromString.check(
+  Schema.isInt(),
+  Schema.isBetween({ minimum: 1, maximum: 25 }),
+)
 export const now = (): Timestamp => Timestamp.make(new Date().toISOString())
 export const makeDeviceId = (): DeviceId => DeviceId.make(crypto.randomUUID())
 export const makeThreadId = (): ThreadId => ThreadId.make(crypto.randomUUID())

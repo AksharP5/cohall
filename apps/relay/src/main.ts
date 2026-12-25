@@ -10,6 +10,7 @@ import {
   maxAuthTokenBytes,
   maxAttachmentBytes,
   TaskId,
+  TaskWaitSeconds,
   ThreadId,
   decodeCreatePairingInput,
   decodeCreateTaskInput,
@@ -565,6 +566,7 @@ export const runRelay = async (): Promise<void> => {
   }
 
   const hub = new Hub()
+  const stopping = new AbortController()
   let connections = 0
 
   const tokenDigest = (token: string): Buffer => createHash("sha256").update(token).digest()
@@ -1016,7 +1018,7 @@ export const runRelay = async (): Promise<void> => {
     }
   }
 
-  const api = async (request: Request, url: URL): Promise<Response> => {
+  const api = async (request: Request, url: URL, disconnected: AbortSignal): Promise<Response> => {
     if (url.pathname === "/api/health" && request.method === "GET") {
       return json({
         ok: true,
@@ -1229,7 +1231,21 @@ export const runRelay = async (): Promise<void> => {
       }
       const task = url.pathname.match(/^\/api\/tasks\/([^/]+)$/)
       if (request.method === "GET" && task?.[1] !== undefined) {
-        return json(yield* store.getTask(yield* pathId(TaskId, task[1])))
+        const id = yield* pathId(TaskId, task[1])
+        const wait = url.searchParams.get("wait")
+        if (wait !== null) {
+          const seconds = yield* Schema.decodeUnknownEffect(TaskWaitSeconds)(wait).pipe(
+            Effect.mapError(
+              () => new RequestError({ status: 400, message: "wait must be 1 to 25 seconds" }),
+            ),
+          )
+          yield* store.awaitSettled(id, seconds, AbortSignal.any([disconnected, stopping.signal]))
+          // The session may have been revoked while the request was held.
+          const current = yield* Effect.promise(() => principalFor(request))
+          if (current === "unavailable") return unavailable()
+          if (current === undefined) return json({ error: "Unauthorized" }, 401)
+        }
+        return json(yield* store.getTask(id))
       }
       const trace = url.pathname.match(/^\/api\/tasks\/([^/]+)\/trace$/)
       if (request.method === "GET" && trace?.[1] !== undefined) {
@@ -1428,14 +1444,20 @@ export const runRelay = async (): Promise<void> => {
   })
 
   const server = createServer((incoming, outgoing) => {
+    const disconnected = new AbortController()
+    outgoing.once("close", () => disconnected.abort())
     void webRequest(incoming)
       .then((request) => {
         const url = new URL(request.url)
         return url.pathname.startsWith("/api/")
-          ? api(request, url)
+          ? api(request, url, disconnected.signal)
           : json({ name: "Cohall relay", version, status: "running" })
       })
-      .then((response) => sendResponse(outgoing, response))
+      .then((response) => {
+        // An idle keep-alive connection would hold up shutdown.
+        if (stopping.signal.aborted) outgoing.setHeader("connection", "close")
+        return sendResponse(outgoing, response)
+      })
       .catch((cause: unknown) =>
         sendResponse(
           outgoing,
@@ -1480,7 +1502,6 @@ export const runRelay = async (): Promise<void> => {
         ? `[${address.address}]:${address.port}`
         : `${address?.address ?? configuration.host}:${address?.port ?? configuration.port}`
   console.log(`Cohall relay listening on http://${listener}`)
-  const deadlineController = new AbortController()
   const enforceDeadlines = Effect.gen(function* () {
     const store = yield* RelayStore.Service
     const overdue = yield* store.expireTasks()
@@ -1496,20 +1517,18 @@ export const runRelay = async (): Promise<void> => {
     Effect.repeat({ schedule: Schedule.spaced("1 second") }),
   )
   const deadlineWork = runtime
-    .runPromise(enforceDeadlines, { signal: deadlineController.signal })
+    .runPromise(enforceDeadlines, { signal: stopping.signal })
     .catch((cause: unknown) => {
-      if (!deadlineController.signal.aborted)
+      if (!stopping.signal.aborted)
         console.error(
           `Task deadline enforcement failed: ${cause instanceof Error ? cause.message : String(cause)}`,
         )
     })
-  let stopping = false
   const shutdown = async (): Promise<void> => {
-    if (stopping) {
+    if (stopping.signal.aborted) {
       return
     }
-    stopping = true
-    deadlineController.abort()
+    stopping.abort()
     await deadlineWork
     for (const socket of websocketServer.clients) {
       socket.close(1001, "Relay shutting down")

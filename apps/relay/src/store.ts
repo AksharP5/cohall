@@ -51,6 +51,7 @@ import {
   taskDeadlineError,
   now,
   taskSlot,
+  isSettledTask,
   isTerminalTask,
   terminalTaskStatuses,
   type AttachmentDirection,
@@ -67,6 +68,7 @@ import {
 } from "@cohall/protocol"
 import { Context, Effect, Layer, Schema } from "effect"
 import { createHash, randomBytes } from "node:crypto"
+import { EventEmitter } from "node:events"
 import { Database } from "./database.ts"
 
 export class PersistenceError extends Schema.TaggedErrorClass<PersistenceError>()(
@@ -531,6 +533,8 @@ const interruptedTaskStatus = `CASE
   ELSE 'queued' END`
 
 const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
+  const taskChanges = new EventEmitter().setMaxListeners(0)
+
   const requestHash = (input: CreateTaskInput): string => {
     const { requestId: _requestId, attachments, ...fields } = input
     const normalized = {
@@ -614,6 +618,8 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
          SELECT id FROM task_trace_events WHERE task_id = ? ORDER BY id DESC LIMIT 1000
        )`,
     ).run(taskId, taskId)
+    // Every status change records an event. Transactions are synchronous, so this runs after commit.
+    if (taskChanges.listenerCount(taskId) > 0) setImmediate(() => taskChanges.emit(taskId))
   }
 
   const pruneTerminalHistory = (preserveTaskId?: TaskId): void => {
@@ -685,6 +691,31 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
     }
     return yield* taskFromRow(db, row)
   })
+
+  /** Resolves when the task settles, `signal` aborts, or the time passes. */
+  const awaitSettled = (taskId: TaskId, seconds: number, signal: AbortSignal) =>
+    Effect.callback<void>((resume) => {
+      const finish = () => resume(Effect.void)
+      const check = () => {
+        try {
+          const task = db
+            .query<Pick<Task, "status">, [string]>("SELECT status FROM tasks WHERE id = ?")
+            .get(taskId)
+          if (task === null || isSettledTask(task)) finish()
+        } catch {
+          // The caller reads the task next and reports the storage failure.
+          finish()
+        }
+      }
+      taskChanges.on(taskId, check)
+      signal.addEventListener("abort", finish, { once: true })
+      if (signal.aborted) finish()
+      else check()
+      return Effect.sync(() => {
+        taskChanges.off(taskId, check)
+        signal.removeEventListener("abort", finish)
+      })
+    }).pipe(Effect.timeoutOption(seconds * 1_000), Effect.asVoid)
 
   const listAttachments = Effect.fn("RelayStore.listAttachments")(function* (
     taskId: TaskId,
@@ -2691,6 +2722,7 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
     expireTasks,
     findDelegation,
     getTask,
+    awaitSettled,
     reportTaskProgress,
     requestTaskInput: (taskId: TaskId, deviceId: DeviceId, input: RequestTaskInput) =>
       recordQuestion(taskId, deviceId, input),

@@ -1,0 +1,78 @@
+import { testDevice } from "../apps/relay/src/test-fixtures.ts"
+import { availablePort, startRelay, stop } from "./relay-fixture.ts"
+import { RelayClient, exchangePairing } from "../packages/client/src/index.ts"
+import { Effect } from "effect"
+import { once } from "node:events"
+import { mkdtemp, rm } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { expect, it, onTestFinished, vi } from "vitest"
+import { WebSocket } from "ws"
+
+it("holds a task request until the worker finishes, the session is revoked, or the relay stops", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "cohall-held-wait-"))
+  const port = await availablePort()
+  const token = "held-wait-owner-token".padEnd(64, "0")
+  const baseUrl = `http://127.0.0.1:${port}`
+  const relay = startRelay(directory, port, token)
+  onTestFinished(async () => {
+    await stop(relay)
+    await rm(directory, { recursive: true, force: true })
+  })
+  await vi.waitFor(async () => expect((await fetch(`${baseUrl}/api/health`)).ok).toBe(true), {
+    timeout: 10_000,
+  })
+  const owner = RelayClient.make({ baseUrl, token })
+  const device = testDevice({ name: "held-worker" })
+  const socket = new WebSocket(`${baseUrl.replace("http", "ws")}/ws/device`)
+  onTestFinished(() => socket.terminate())
+  await once(socket, "open")
+  const connected = once(socket, "message")
+  socket.send(JSON.stringify({ _tag: "Authenticate", token }))
+  await connected
+  socket.send(JSON.stringify({ _tag: "DeviceHello", device }))
+  await vi.waitFor(async () =>
+    expect((await Effect.runPromise(owner.devices()))[0]?.status).toBe("online"),
+  )
+
+  const task = await Effect.runPromise(
+    owner.createTask({ prompt: "Finish while a client waits", targetDeviceId: device.id }),
+  )
+  let answered = false
+  const waiting = Effect.runPromise(owner.getTask(task.id, 20)).finally(() => (answered = true))
+  const run = { taskId: task.id, ...(task.runId === undefined ? {} : { runId: task.runId }) }
+  socket.send(JSON.stringify({ _tag: "TaskAccepted", ...run }))
+  await vi.waitFor(async () =>
+    expect((await Effect.runPromise(owner.getTask(task.id))).status).toBe("running"),
+  )
+  expect(answered).toBe(false)
+  socket.send(JSON.stringify({ _tag: "TaskFinished", ...run, result: "Done" }))
+  await expect(waiting).resolves.toMatchObject({ status: "completed", result: "Done" })
+  await expect(Effect.runPromise(owner.getTask(task.id, 20))).resolves.toMatchObject({
+    status: "completed",
+  })
+  await expect(Effect.runPromise(owner.getTask(task.id, 60))).rejects.toMatchObject({ status: 400 })
+
+  const open = await Effect.runPromise(
+    owner.createTask({ prompt: "Never finishes", targetDeviceId: device.id }),
+  )
+  const invite = await Effect.runPromise(
+    owner.createPairing({ label: "Laptop", roles: ["client"] }),
+  )
+  const [credential] = (await Effect.runPromise(exchangePairing(baseUrl, { token: invite.token })))
+    .credentials
+  if (credential === undefined) throw new Error("Expected a client credential")
+  const revoked = Effect.runPromise(
+    RelayClient.make({ baseUrl, token: credential.token }).getTask(open.id, 2),
+  )
+  const rejected = expect(revoked).rejects.toMatchObject({ status: 401 })
+  await Effect.runPromise(owner.revokeAuthSession(credential.session.id))
+  await rejected
+
+  const held = Effect.runPromise(owner.getTask(open.id, 20))
+  await Effect.runPromise(owner.devices())
+  const exited = once(relay, "exit", { signal: AbortSignal.timeout(2_000) })
+  relay.kill("SIGTERM")
+  await expect(held).resolves.toMatchObject({ status: "assigned" })
+  await exited
+})
