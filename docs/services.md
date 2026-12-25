@@ -54,7 +54,8 @@ also include the verified global prefix's `bin` directory so providers installed
 alongside Cohall remain available, including with a custom prefix. Linux and macOS
 services also include the pnpm home and its `bin` subdirectory, using `PNPM_HOME`,
 then `$XDG_DATA_HOME/pnpm` when `XDG_DATA_HOME` is absolute, then the platform default, regardless of how Cohall
-was installed. For pnpm installations,
+was installed. For Bun installations, services also include the directory of the
+`bun` executable that installed Cohall. For pnpm installations,
 services also save the selected pnpm executable, global package directory, global
 bin directory, and store directory.
 This preserves custom paths supplied through shell configuration and prevents a
@@ -63,7 +64,7 @@ ignore the current project’s Corepack manager specification.
 
 The service records the resolved configuration file, including `COHALL_CONFIG` or
 `XDG_CONFIG_HOME` overrides. Reinstall it after moving that file or replacing a
-Node.js or pnpm executable at a different path. Reinstalling restarts an existing
+Node.js, Bun, or pnpm executable at a different path. Reinstalling restarts an existing
 worker to apply the changes. Linux services also include `/snap/bin`, so snap
 updates to Node.js need no reinstall.
 

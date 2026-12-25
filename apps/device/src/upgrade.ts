@@ -196,7 +196,14 @@ export const resolvePackageInstallation = async (
     readonly resolveExecutable?: (command: string) => Promise<string>
     readonly platform?: NodeJS.Platform
   } = {},
-) => {
+): Promise<
+  PackageInstallation & {
+    readonly canonicalEntrypoint: string
+    readonly bunExecutable?: string
+    readonly pnpmExecutable: string | undefined
+    readonly globalRoot: string | undefined
+  }
+> => {
   const canonicalEntrypoint = await realpath(entrypoint)
   const runtimePlatform = options.platform ?? process.platform
   const installation = packageInstallation(
@@ -230,6 +237,10 @@ export const resolvePackageInstallation = async (
       )
         return {
           ...installation,
+          // fnm gives each shell its own link to Node.js, which is gone after a reboot.
+          entrypoint: /\/fnm_multishells\//.test(installation.entrypoint)
+            ? command
+            : installation.entrypoint,
           canonicalEntrypoint,
           pnpmExecutable: undefined,
           globalRoot: undefined,
@@ -258,6 +269,7 @@ export const resolvePackageInstallation = async (
           entrypoint: resolve(entrypoint),
           canonicalEntrypoint,
           globalDir: root,
+          bunExecutable: bun,
           pnpmExecutable: undefined,
           globalRoot: undefined,
         }
