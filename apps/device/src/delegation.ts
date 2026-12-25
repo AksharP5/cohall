@@ -98,28 +98,31 @@ export const gatewayWarnings = (devices: ReadonlyArray<Device>): ReadonlyArray<s
         `Grok Bot gateway unavailable on ${device.name}; its bots cannot be listed or messaged until that computer can read its gateway`,
     )
 
+const matchingBots = (devices: ReadonlyArray<Device>, name: string) => {
+  const bots = listBots(devices)
+  const byId = bots.filter((bot) => bot.id === name)
+  return byId.length > 0
+    ? byId
+    : bots.filter((bot) => bot.name.toLowerCase() === name.toLowerCase())
+}
+
 const selectTarget = Effect.fn("Cohall.selectTarget")(function* (
   devices: ReadonlyArray<Device>,
   target: string,
 ) {
   const value = target.replace(/^@/, "")
   const separator = value.indexOf("/")
-  const qualified = separator !== -1
-  const deviceMatches = matchingDevices(devices, qualified ? value.slice(0, separator) : value)
-  const botValue = qualified ? value.slice(separator + 1) : value
-  const bots = listBots(qualified ? deviceMatches : devices)
-  const botsById = bots.filter((bot) => bot.id === botValue)
-  const botMatches =
-    botsById.length > 0
-      ? botsById
-      : bots.filter((bot) => bot.name.toLowerCase() === botValue.toLowerCase())
+  const hosts = separator === -1 ? [] : matchingDevices(devices, value.slice(0, separator))
+  const hostedBots = matchingBots(hosts, value.slice(separator + 1))
+  // A slash can belong to the name itself, such as a bot named UI/UX.
+  const qualified = hostedBots.length > 0
+  const deviceMatches = qualified ? [] : matchingDevices(devices, value)
+  const botMatches = qualified ? hostedBots : matchingBots(devices, value)
   // An exact device ID remains a direct device target, even if a bot uses it as a name.
-  const exactDevice = qualified ? undefined : deviceMatches.find((device) => device.id === value)
+  const exactDevice = deviceMatches.find((device) => device.id === value)
   if (exactDevice !== undefined) return { deviceId: exactDevice.id, botId: undefined }
   const matches = [
-    ...(qualified
-      ? []
-      : deviceMatches.map((device) => ({ deviceId: device.id, botId: undefined }))),
+    ...deviceMatches.map((device) => ({ deviceId: device.id, botId: undefined })),
     ...botMatches.map((bot) => ({ deviceId: bot.device_id, botId: bot.id })),
   ]
   const selected = matches[0]
@@ -133,7 +136,7 @@ const selectTarget = Effect.fn("Cohall.selectTarget")(function* (
           ].join(". ")
         : `${target} is ambiguous; use a device ID or @device-id/bot-id from cohall bots`,
     devices: [
-      ...deviceMatches.map((device) => `${device.name} (@${device.id})`),
+      ...[...hosts, ...deviceMatches].map((device) => `${device.name} (@${device.id})`),
       ...botMatches.map((bot) => `${bot.name} on ${bot.device_name} (${bot.target})`),
     ],
   })

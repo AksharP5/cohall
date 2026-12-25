@@ -686,6 +686,31 @@ describe("bot delegation", () => {
     expect(relay.createTask).toHaveBeenLastCalledWith({ prompt: "Hello", targetDeviceId: other.id })
   })
 
+  it("selects bots and devices whose own names contain a slash", async () => {
+    const studio = Device.make({
+      ...device,
+      id: DeviceId.make("44444444-4444-4444-8444-444444444444"),
+      name: "Mac/Studio",
+      hostname: "studio.local",
+      bots: [{ id: BotId.make("design-id"), name: "UI/UX" }],
+    })
+    const relay = client([device, studio])
+    for (const target of ["@UI/UX", "@studio.local/UI/UX"]) {
+      await delegate(relay, { prompt: "Hello", target })
+      expect(relay.createTask, target).toHaveBeenLastCalledWith({
+        prompt: "Hello",
+        targetDeviceId: studio.id,
+        provider: "grok-bot",
+        botId: "design-id",
+      })
+    }
+    await delegate(relay, { prompt: "Hello", target: "@Mac/Studio" })
+    expect(relay.createTask).toHaveBeenLastCalledWith({
+      prompt: "Hello",
+      targetDeviceId: studio.id,
+    })
+  })
+
   it("requires a specific bot and rejects an incompatible provider", async () => {
     const relay = client()
     for (const [selection, error] of [
