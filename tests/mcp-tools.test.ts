@@ -80,3 +80,20 @@ it("shows where a relative file path points", async () => {
     },
   )
 })
+
+it("says what is wrong with an ID that Cohall did not issue", async () => {
+  await withMcp({}, async (client) => {
+    const id = "01941f29-7c00-7a80-8000-000000000001"
+    for (const [name, input] of [
+      ["task_status", { task_id: id }],
+      ["wait_task", { task_id: id }],
+      ["thread_context", { thread_id: id }],
+      ["delegate", { prompt: "Follow up", thread_id: id }],
+    ] as const) {
+      expect(await client.callTool({ name, arguments: input })).toMatchObject({
+        isError: true,
+        content: [{ text: expect.stringContaining("Expected a UUID v4") }],
+      })
+    }
+  })
+})

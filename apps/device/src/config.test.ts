@@ -143,6 +143,9 @@ describe("device workspace configuration", () => {
     })
     vi.stubEnv("COHALL_DEVICE_DESCRIPTION", "x".repeat(513))
     await expect(Effect.runPromise(loadDeviceConfiguration)).rejects.toThrow("512")
+    vi.stubEnv("COHALL_DEVICE_DESCRIPTION", undefined)
+    vi.stubEnv("COHALL_DEVICE_ID", "workstation")
+    await expect(Effect.runPromise(loadDeviceConfiguration)).rejects.toThrow("UUID v4")
   })
 
   it("applies environment credentials and a name override before validating unsaved defaults", async () => {

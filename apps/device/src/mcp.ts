@@ -286,8 +286,12 @@ export const runMcp = async (configuration: ClientConfiguration): Promise<void> 
           ...(provider === undefined ? {} : { provider }),
           ...(target === undefined ? {} : { target }),
           ...(context === undefined ? {} : { context }),
-          ...(thread_id === undefined ? {} : { threadId: ThreadId.make(thread_id) }),
-          ...(parent_task_id === undefined ? {} : { parentTaskId: TaskId.make(parent_task_id) }),
+          ...(thread_id === undefined
+            ? {}
+            : { threadId: Schema.decodeUnknownSync(ThreadId)(thread_id) }),
+          ...(parent_task_id === undefined
+            ? {}
+            : { parentTaskId: Schema.decodeUnknownSync(TaskId)(parent_task_id) }),
           ...(workspace === undefined ? {} : { workspace }),
           ...(attachments.length === 0 ? {} : { attachments }),
           ...(deadline === undefined
@@ -322,7 +326,10 @@ export const runMcp = async (configuration: ClientConfiguration): Promise<void> 
     },
     async ({ task_id }, { signal }) =>
       output(
-        await Effect.runPromise(client.acknowledgeCompletion(TaskId.make(task_id)), { signal }),
+        await Effect.runPromise(
+          client.acknowledgeCompletion(Schema.decodeUnknownSync(TaskId)(task_id)),
+          { signal },
+        ),
       ),
   )
 
@@ -334,7 +341,13 @@ export const runMcp = async (configuration: ClientConfiguration): Promise<void> 
       inputSchema: { task_id: z.string().uuid() },
     },
     async ({ task_id }, { signal }) =>
-      output(taskResult(await Effect.runPromise(client.getTask(TaskId.make(task_id)), { signal }))),
+      output(
+        taskResult(
+          await Effect.runPromise(client.getTask(Schema.decodeUnknownSync(TaskId)(task_id)), {
+            signal,
+          }),
+        ),
+      ),
   )
 
   server.registerTool(
@@ -345,7 +358,11 @@ export const runMcp = async (configuration: ClientConfiguration): Promise<void> 
       inputSchema: { task_id: z.string().uuid() },
     },
     async ({ task_id }, { signal }) =>
-      output(await Effect.runPromise(client.listAttachments(TaskId.make(task_id)), { signal })),
+      output(
+        await Effect.runPromise(client.listAttachments(Schema.decodeUnknownSync(TaskId)(task_id)), {
+          signal,
+        }),
+      ),
   )
 
   server.registerTool(
@@ -369,7 +386,7 @@ export const runMcp = async (configuration: ClientConfiguration): Promise<void> 
           ? undefined
           : Schema.decodeUnknownSync(AttachmentDirection)(direction)
       const data = await Effect.runPromise(
-        client.readAttachment(TaskId.make(task_id), safeName, safeDirection),
+        client.readAttachment(Schema.decodeUnknownSync(TaskId)(task_id), safeName, safeDirection),
         { signal },
       )
       signal.throwIfAborted()
@@ -388,7 +405,11 @@ export const runMcp = async (configuration: ClientConfiguration): Promise<void> 
       inputSchema: { task_id: z.string().uuid() },
     },
     async ({ task_id }, { signal }) =>
-      output(await Effect.runPromise(client.traceTask(TaskId.make(task_id)), { signal })),
+      output(
+        await Effect.runPromise(client.traceTask(Schema.decodeUnknownSync(TaskId)(task_id)), {
+          signal,
+        }),
+      ),
   )
 
   server.registerTool(
@@ -406,7 +427,11 @@ export const runMcp = async (configuration: ClientConfiguration): Promise<void> 
       output(
         await acknowledgedTaskResult(
           client,
-          await waitReportingProgress(TaskId.make(task_id), timeout_seconds, extra),
+          await waitReportingProgress(
+            Schema.decodeUnknownSync(TaskId)(task_id),
+            timeout_seconds,
+            extra,
+          ),
           extra.signal,
         ),
       ),
@@ -422,7 +447,11 @@ export const runMcp = async (configuration: ClientConfiguration): Promise<void> 
     },
     async ({ task_id }, { signal }) =>
       output(
-        taskResult(await Effect.runPromise(client.cancelTask(TaskId.make(task_id)), { signal })),
+        taskResult(
+          await Effect.runPromise(client.cancelTask(Schema.decodeUnknownSync(TaskId)(task_id)), {
+            signal,
+          }),
+        ),
       ),
   )
 
@@ -437,7 +466,10 @@ export const runMcp = async (configuration: ClientConfiguration): Promise<void> 
     async ({ thread_id }, { signal }) =>
       // Long threads can exceed host tool-output limits.
       output(
-        await Effect.runPromise(threadContext(client, ThreadId.make(thread_id)), { signal }),
+        await Effect.runPromise(
+          threadContext(client, Schema.decodeUnknownSync(ThreadId)(thread_id)),
+          { signal },
+        ),
         0,
       ),
   )
