@@ -101,6 +101,16 @@ it("says how to replace a credential the relay no longer accepts", async () => {
       status: 401,
       message: expect.stringMatching(/expired or been revoked.*cohall join.*restart/),
     })
+    for (const ownerRequest of [
+      Effect.asVoid(client.createPairing({ label: "Laptop", roles: ["client"] })),
+      Effect.asVoid(client.operations()),
+      Effect.asVoid(client.forgetDevice(makeDeviceId())),
+    ]) {
+      fetch.mockResolvedValueOnce(Response.json({ error: "Unauthorized" }, { status: 401 }))
+      await expect(Effect.runPromise(ownerRequest)).rejects.toMatchObject({
+        message: expect.stringMatching(/owner token.*COHALL_TOKEN/),
+      })
+    }
   } finally {
     fetch.mockRestore()
   }
