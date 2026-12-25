@@ -17,7 +17,7 @@ import {
   type RequestTaskInput,
 } from "@cohall/protocol"
 import * as Providers from "@cohall/providers"
-import { Effect, Schedule, Schema } from "effect"
+import { Effect, Schema } from "effect"
 import { constants } from "node:fs"
 import { open, realpath, stat } from "node:fs/promises"
 import { arch, hostname, platform } from "node:os"
@@ -31,6 +31,9 @@ import { prepareTaskFiles, type TaskFiles } from "./task-attachments.ts"
 
 const maxQueuedRelayMessages = 8
 const heartbeatIntervalMs = 15_000
+const minReconnectDelayMs = 100
+const maxReconnectDelayMs = 2_000
+const stableConnectionMs = 10_000
 
 type TaskTerminalEvent = Extract<
   SocketEvent,
@@ -884,8 +887,19 @@ export const runDaemon = (
     operationTerminal: new Map(),
     completedOperations: new Set(),
   }
+  let delayMs = minReconnectDelayMs
+  let attemptedAt = Date.now()
+  // A brief relay restart should not hold up work, but a relay that keeps refusing must not be hammered.
+  const reconnectDelay = (): number => {
+    const stable = Date.now() - attemptedAt > stableConnectionMs
+    const delay = stable ? minReconnectDelayMs : delayMs
+    delayMs = Math.min(delay * 2, maxReconnectDelayMs)
+    attemptedAt = Date.now() + delay
+    return delay
+  }
   return connect(configuration, state).pipe(
-    Effect.repeat({ schedule: Schedule.spaced("2 seconds") }),
+    Effect.andThen(Effect.suspend(() => Effect.sleep(reconnectDelay()))),
+    Effect.forever,
     Effect.ensuring(
       Effect.promise(async () => {
         state.stopping = true
