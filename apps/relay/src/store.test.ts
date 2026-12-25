@@ -311,6 +311,30 @@ it("pages Bot rosters by UUID without skipping a renamed device", async () => {
   expect((await Effect.runPromise(store.listDevices()))[0]?.name).toBe("Aardvark")
 })
 
+it("keeps a computer's bots while its gateway is unavailable or its worker restarts", () => {
+  const { store } = openTestRelay()
+  const run = Effect.runSync
+  const bots = [{ id: BotId.make("research"), name: "Research" }]
+  const device = testDevice({ providers: ["grok-bot"] })
+  const listed = () => run(store.listDevices())[0]
+  run(store.upsertDevice(device))
+  run(store.heartbeat(device.id, "online", bots))
+  expect(listed()?.bots).toEqual(bots)
+
+  run(store.heartbeat(device.id, "online", [], true))
+  expect(listed()).toMatchObject({ bots, botsUnavailable: true })
+  run(store.upsertDevice(device))
+  expect(listed()).toMatchObject({ bots, botsUnavailable: true })
+
+  run(store.heartbeat(device.id, "online", []))
+  expect(listed()?.bots).toEqual([])
+  expect(listed()?.botsUnavailable).toBeUndefined()
+
+  run(store.heartbeat(device.id, "online", bots))
+  run(store.upsertDevice(Device.make({ ...device, providers: ["codex"] })))
+  expect(listed()?.bots).toBeUndefined()
+})
+
 it("continues after one device merges near-limit hello and heartbeat frames", async () => {
   const { store } = openTestRelay()
   const first = testDevice({

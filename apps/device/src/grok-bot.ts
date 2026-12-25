@@ -41,6 +41,10 @@ class GatewayError extends Error {
   }
 }
 class GatewayNetworkError extends GatewayError {}
+class DiscoveryError extends GatewayError {}
+
+// A computer that has just started may run this worker before its gateway writes the discovery file.
+const discoveryStartupMs = 2 * 60_000
 
 const decode = <S extends Schema.ConstraintDecoder<unknown>>(
   schema: S,
@@ -69,7 +73,7 @@ const readConnection = async (path: string) => {
       await file.close()
     }
   })().catch(() => {
-    throw new Error(
+    throw new DiscoveryError(
       "Cannot read Grok Bot gateway discovery; check its configured file and running gateway",
     )
   })
@@ -272,6 +276,7 @@ export const runGrokBot = async (
   if (dispatched) return waitForReply(true)
   if (path === undefined)
     throw new Error("Configure this device's Grok Bot gateway discovery file first")
+  const startupDeadline = Date.now() + discoveryStartupMs
   const readBeforeDispatch = <A>(read: (readSignal: AbortSignal) => Promise<A>) =>
     Effect.runPromise(
       Effect.tryPromise({
@@ -285,6 +290,7 @@ export const runGrokBot = async (
           schedule: Schedule.min([Schedule.exponential("1 second"), Schedule.spaced("5 seconds")]),
           while: (cause) =>
             cause instanceof GatewayNetworkError ||
+            (cause instanceof DiscoveryError && Date.now() < startupDeadline) ||
             (cause instanceof GatewayError &&
               (cause.status === 502 || cause.status === 503 || cause.status === 504)),
         }),

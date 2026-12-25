@@ -139,7 +139,9 @@ After a large forward wall-clock jump, the worker reconnects on its next
 pre-dispatch acceptance and bot-roster checks retry network failures and HTTP 502,
 503, and 504 until the saved six-hour reply deadline. Backoff starts at one second
 and is capped at five seconds so the gateway can recover after a multi-minute VM
-freeze. Gateway discovery is reread on each attempt. The task has already reached
+freeze. Gateway discovery is reread on each attempt. A missing or incomplete
+discovery file is retried for two minutes, because a computer that has just started
+may run the worker first. The task has already reached
 the worker, so Cohall cannot cancel it during this wait, and the prompt is sent
 once the gateway recovers.
 Other pre-dispatch HTTP errors, invalid responses, and unknown acceptance durability

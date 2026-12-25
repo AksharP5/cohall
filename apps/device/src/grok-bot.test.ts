@@ -327,6 +327,47 @@ describe("Grok Bot gateway", () => {
     },
   )
 
+  it.each([true, false])(
+    "waits for a starting gateway to write its discovery file, but not forever (appears: %s)",
+    async (appears) => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] })
+      const task = makeTask()
+      const fixture = await gateway(({ method }) => {
+        if (method === "promptAcceptanceStatus") return { outcome: "not-found" }
+        if (method === "listAgents") return [bot]
+        replies.receipts.set(task.id, { result: "Gateway started" })
+        return { accepted: true }
+      })
+      await writeFile(fixture.path, "")
+      let settled: unknown
+      void runGrokBot(fixture.path, task, new AbortController().signal).then(
+        (value) => {
+          settled = value
+        },
+        (error: unknown) => {
+          settled = String(error)
+        },
+      )
+      const elapse = async (seconds: number) => {
+        for (let step = 0; step < seconds && settled === undefined; step += 1) {
+          await vi.advanceTimersByTimeAsync(1000)
+          await new Promise((resolve) => setImmediate(resolve))
+        }
+      }
+      await elapse(60)
+      expect(settled).toBeUndefined()
+      if (appears) await writeFile(fixture.path, JSON.stringify(fixture.discovery))
+      await elapse(120)
+      await vi.waitFor(() =>
+        expect(settled).toEqual(
+          appears
+            ? { result: "Gateway started" }
+            : expect.stringContaining("Cannot read Grok Bot gateway discovery"),
+        ),
+      )
+    },
+  )
+
   it.each(["promptAcceptanceStatus", "listAgents"] as const)(
     "recovers after a five-minute freeze during %s and sends only once on redelivery",
     async (blockedRead) => {

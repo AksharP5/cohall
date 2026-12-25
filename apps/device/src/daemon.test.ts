@@ -1178,11 +1178,37 @@ describe("device relay connection", () => {
     })
     void run(relayUrl, "/fake/gateway.json")
     await vi.waitFor(() => expect(events.some((event) => event._tag === "DeviceHello")).toBe(true))
-    expect(events.find((event) => event._tag === "DeviceHello")?.device?.bots).toEqual([])
+    expect(events.find((event) => event._tag === "DeviceHello")?.device).not.toHaveProperty("bots")
     finishDiscovery?.(bots)
     await vi.waitFor(() =>
       expect(events.find((event) => event._tag === "DeviceHeartbeat")?.bots).toEqual(bots),
     )
+  })
+
+  it("keeps its bots when the relay drops it, even in the middle of a lookup", async () => {
+    const { server, relayUrl } = await startServer()
+    const bots = [{ id: BotId.make("bot-a"), name: "Research" }]
+    vi.spyOn(Grok, "discoverGrokBots")
+      .mockResolvedValueOnce(bots)
+      .mockImplementation(
+        (_path, signal) =>
+          new Promise((_resolve, reject) => {
+            signal?.addEventListener("abort", () => reject(new Error("Lookup stopped")))
+          }),
+      )
+    const hellos: Array<unknown> = []
+    server.on("connection", (socket) => {
+      socket.once("message", () => sendConnected(socket))
+      socket.on("message", (message) => {
+        const event = JSON.parse(message.toString())
+        if (event._tag !== "DeviceHello") return
+        hellos.push(event.device.bots)
+        setTimeout(() => socket.close(), 50)
+      })
+    })
+    void run(relayUrl, "/fake/gateway.json")
+    await vi.waitFor(() => expect(hellos.length).toBeGreaterThanOrEqual(3), { timeout: 5_000 })
+    expect(hellos.slice(0, 3)).toEqual([undefined, bots, bots])
   })
 
   it("tells the relay when its Grok Bot gateway cannot be read", async () => {
