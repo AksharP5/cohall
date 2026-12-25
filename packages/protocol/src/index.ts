@@ -9,6 +9,7 @@ export const maxAuthTokenBytes = 512
 export const maxAttachmentBytes = 256 * 1024
 export const maxTaskAttachments = 2
 export const maxProgressNoteBytes = 1024
+export const maxErrorMessageLength = 2048
 
 const bounded = (maxLength: number) =>
   Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(maxLength))
@@ -649,12 +650,12 @@ export const SocketEvent = Schema.TaggedUnion({
   OperationFinished: { operationId: OperationId, result: optionalText(16_384) },
   OperationFailed: { operationId: OperationId, error: bounded(16_384) },
   OperationSettled: { operationId: OperationId },
-  Error: { code: bounded(64), message: bounded(2048) },
+  Error: { code: bounded(64), message: bounded(maxErrorMessageLength) },
 })
 export type SocketEvent = typeof SocketEvent.Type
 
 export const ErrorResponse = Schema.Struct({
-  error: bounded(2048),
+  error: bounded(maxErrorMessageLength),
 })
 export interface ErrorResponse extends Schema.Schema.Type<typeof ErrorResponse> {}
 
