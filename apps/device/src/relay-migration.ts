@@ -388,7 +388,9 @@ export const switchRelay = async (options: {
   }
   const updated = configuration.relayUrl !== relayUrl
   if (updated) {
-    await writeStoredConfiguration(StoredConfiguration.make({ ...configuration, relayUrl }))
+    await writeStoredConfiguration(
+      Schema.decodeUnknownSync(StoredConfiguration)({ ...configuration, relayUrl }),
+    )
   }
   let service: DeviceServiceRestart = { running: false, restarted: false }
   let warning: string | undefined

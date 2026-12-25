@@ -1,4 +1,4 @@
-import { FastCheck as fc } from "effect/testing"
+import * as fc from "fast-check"
 import { DatabaseSync } from "node:sqlite"
 import { createServer } from "node:http"
 import { type AddressInfo } from "node:net"

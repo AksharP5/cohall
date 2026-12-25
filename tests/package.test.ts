@@ -28,7 +28,7 @@ const extractTgz = async (archivePath: string, destination: string): Promise<voi
       .subarray(start, end === -1 || end > start + length ? start + length : end)
       .toString("utf8")
   }
-  for (let offset = 0; offset + 512 <= tar.length; ) {
+  for (let offset = 0; offset + 512 <= tar.length;) {
     const name = readString(offset, 100)
     if (name === "") break
     const prefix = readString(offset + 345, 155)

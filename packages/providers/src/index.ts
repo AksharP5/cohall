@@ -22,7 +22,7 @@ import {
 } from "./output.ts"
 export { ProviderRunError, type RunResult } from "./output.ts"
 
-export class ProviderUnavailableError extends Schema.TaggedErrorClass<ProviderUnavailableError>()(
+export class ProviderUnavailableError extends Schema.TaggedError<ProviderUnavailableError>()(
   "CohallProvider.Unavailable",
   { provider: Provider, message: Schema.String },
 ) {}

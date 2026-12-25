@@ -1,6 +1,6 @@
 import { openTestRelay, testDevice } from "../apps/relay/src/test-fixtures.ts"
 import { Effect, ManagedRuntime, Schema } from "effect"
-import * as fc from "effect/testing/FastCheck"
+import * as fc from "fast-check"
 import { expect, it, onTestFinished, vi } from "vitest"
 import { once } from "node:events"
 import { mkdtemp, rm } from "node:fs/promises"

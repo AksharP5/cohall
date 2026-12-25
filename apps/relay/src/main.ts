@@ -104,7 +104,7 @@ export const dispatchPendingQueue = async <T>(options: {
 
 type RelayListenOptions = ListenOptions | { readonly fd: number }
 
-class RequestError extends Schema.TaggedErrorClass<RequestError>()("Relay.RequestError", {
+class RequestError extends Schema.TaggedError<RequestError>()("Relay.RequestError", {
   status: Schema.Int,
   message: Schema.String,
 }) {}

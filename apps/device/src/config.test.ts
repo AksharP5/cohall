@@ -14,7 +14,7 @@ import {
 import { allowedWorkspace, openAllowedWorkspace, selectProviders } from "./daemon.ts"
 import { DeviceId, Provider } from "@cohall/protocol"
 import { Effect } from "effect"
-import { FastCheck } from "effect/testing"
+import * as FastCheck from "fast-check"
 import { execFile } from "node:child_process"
 import { syncBuiltinESMExports } from "node:module"
 import {

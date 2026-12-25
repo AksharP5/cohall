@@ -4,7 +4,7 @@ import type { Readable } from "node:stream"
 import { stripVTControlCharacters } from "node:util"
 import type { CliProvider } from "./index.ts"
 
-export class ProviderRunError extends Schema.TaggedErrorClass<ProviderRunError>()(
+export class ProviderRunError extends Schema.TaggedError<ProviderRunError>()(
   "CohallProvider.RunError",
   {
     provider: Provider,
@@ -114,7 +114,7 @@ const forEachJsonEvent = async (
   for await (const chunk of stdout) {
     const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk))
     let start = 0
-    for (let newline = bytes.indexOf(0x0a, start); newline !== -1; ) {
+    for (let newline = bytes.indexOf(0x0a, start); newline !== -1;) {
       append(bytes.subarray(start, newline))
       emit()
       start = newline + 1

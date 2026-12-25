@@ -73,7 +73,7 @@ import { createHash, randomBytes } from "node:crypto"
 import { EventEmitter } from "node:events"
 import { Database } from "./database.ts"
 
-export class PersistenceError extends Schema.TaggedErrorClass<PersistenceError>()(
+export class PersistenceError extends Schema.TaggedError<PersistenceError>()(
   "RelayStore.PersistenceError",
   {
     operation: Schema.String,
@@ -82,27 +82,27 @@ export class PersistenceError extends Schema.TaggedErrorClass<PersistenceError>(
   },
 ) {}
 
-export class TaskProgressError extends Schema.TaggedErrorClass<TaskProgressError>()(
+export class TaskProgressError extends Schema.TaggedError<TaskProgressError>()(
   "RelayStore.TaskProgressError",
   { status: Schema.Literals([403, 409]), message: Schema.String },
 ) {}
 
-export class TaskInputError extends Schema.TaggedErrorClass<TaskInputError>()(
+export class TaskInputError extends Schema.TaggedError<TaskInputError>()(
   "RelayStore.TaskInputError",
   { status: Schema.Literals([403, 409]), message: Schema.String },
 ) {}
 
-export class InvalidPairingError extends Schema.TaggedErrorClass<InvalidPairingError>()(
+export class InvalidPairingError extends Schema.TaggedError<InvalidPairingError>()(
   "RelayStore.InvalidPairingError",
   { message: Schema.String },
 ) {}
 
-export class TaskDeadlineError extends Schema.TaggedErrorClass<TaskDeadlineError>()(
+export class TaskDeadlineError extends Schema.TaggedError<TaskDeadlineError>()(
   "RelayStore.TaskDeadlineError",
   { status: Schema.Literals([400, 409]), message: Schema.String },
 ) {}
 
-export class TaskRequestError extends Schema.TaggedErrorClass<TaskRequestError>()(
+export class TaskRequestError extends Schema.TaggedError<TaskRequestError>()(
   "RelayStore.TaskRequestError",
   { status: Schema.Literals([409, 410]), message: Schema.String },
 ) {}

@@ -153,7 +153,7 @@ export const parseWorkspaces = (
   })
 
 export const parseProviders = (input: string): ReadonlyArray<ProviderName> =>
-  Schema.decodeUnknownSync(ProviderList)([
+  Schema.decodeUnknownSync(ProviderList, { reportInput: true })([
     ...new Set(
       input
         .split(",")
@@ -242,7 +242,7 @@ export const makeStoredConfiguration = async (input: {
   const clientToken = input.clientToken ?? retained.clientToken
   const deviceToken = input.deviceToken ?? retained.deviceToken
   const providers = input.providers === "auto" ? undefined : (input.providers ?? savedProviders)
-  return StoredConfiguration.make({
+  return Schema.decodeUnknownSync(StoredConfiguration)({
     ...settings,
     relayUrl,
     deviceName: input.deviceName ?? settings.deviceName,
@@ -290,7 +290,7 @@ const storedOrDefaults = async (): Promise<StoredConfiguration> => {
   const stored = await readStoredConfiguration()
   return (
     stored ??
-    ReadableConfiguration.make({
+    Schema.decodeUnknownSync(ReadableConfiguration)({
       version: 1,
       relayUrl: "http://127.0.0.1:8787",
       deviceId: makeDeviceId(),
@@ -332,7 +332,7 @@ export const loadClientConfiguration = Effect.tryPromise({
         `No client credential. Run cohall join with a pairing token on stdin, set COHALL_CLIENT_TOKEN, or run this command on the relay host.`,
       )
     }
-    return ClientConfiguration.make({
+    return Schema.decodeUnknownSync(ClientConfiguration)({
       relayUrl,
       token,
       ...(process.env.COHALL_THREAD_ID === undefined
@@ -359,7 +359,7 @@ export const loadOwnerConfiguration = Effect.tryPromise({
         "No owner credential. Use a loopback relay URL on the relay host or set COHALL_TOKEN.",
       )
     }
-    return ClientConfiguration.make({
+    return Schema.decodeUnknownSync(ClientConfiguration)({
       relayUrl,
       token,
     })
@@ -387,7 +387,7 @@ export const loadDeviceConfiguration = Effect.tryPromise({
     const providers = environmentProviders(stored)
     const grokGateway = process.env.COHALL_GROK_GATEWAY ?? stored.grokGateway
     const description = process.env.COHALL_DEVICE_DESCRIPTION ?? stored.deviceDescription
-    return DeviceConfiguration.make({
+    return Schema.decodeUnknownSync(DeviceConfiguration)({
       relayUrl,
       token,
       id:

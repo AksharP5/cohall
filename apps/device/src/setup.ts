@@ -55,7 +55,7 @@ export const joinRelay = async (options: JoinOptions): Promise<JoinResult> => {
   } = draft
   // A client-only pairing repairs client access; it must not disconnect this machine's worker.
   const deviceToken = options.clientOnly ? retainedDeviceToken : deviceCredential?.token
-  const configuration = StoredConfiguration.make({
+  const configuration = Schema.decodeUnknownSync(StoredConfiguration)({
     ...configurationDraft,
     deviceId: options.clientOnly
       ? configurationDraft.deviceId

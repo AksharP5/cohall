@@ -27,12 +27,12 @@ import {
 import { Clock, Effect, Schedule, Schema } from "effect"
 import type { ClientConfiguration } from "./config.ts"
 
-export class DeviceSelectionError extends Schema.TaggedErrorClass<DeviceSelectionError>()(
+export class DeviceSelectionError extends Schema.TaggedError<DeviceSelectionError>()(
   "Cohall.DeviceSelectionError",
   { message: Schema.String, devices: Schema.Array(Schema.String) },
 ) {}
 
-export class TaskWaitTimeoutError extends Schema.TaggedErrorClass<TaskWaitTimeoutError>()(
+export class TaskWaitTimeoutError extends Schema.TaggedError<TaskWaitTimeoutError>()(
   "Cohall.TaskWaitTimeoutError",
   { message: Schema.String, taskId: TaskId, status: Schema.optionalKey(TaskStatus) },
 ) {}

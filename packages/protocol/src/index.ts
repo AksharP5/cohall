@@ -32,14 +32,7 @@ export const assertOwnerToken = (token: string): void => {
   }
 }
 
-const uuid = <Name extends string>(name: Name) =>
-  Schema.String.check(Schema.isUUID(4)).pipe(Schema.brand(name))
-const isoTimestamp = <Name extends string>(name: Name) =>
-  Schema.String.check(
-    Schema.isPattern(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?Z$/, {
-      expected: "an ISO-8601 UTC timestamp",
-    }),
-  ).pipe(Schema.brand(name))
+const Uuid = Schema.String.check(Schema.isUUID(4))
 
 export const BotId = bounded(256).pipe(Schema.brand("BotId"))
 export type BotId = typeof BotId.Type
@@ -51,25 +44,29 @@ export const Bot = Schema.Struct({
 })
 export interface Bot extends Schema.Schema.Type<typeof Bot> {}
 
-export const DeviceId = uuid("DeviceId")
+export const DeviceId = Uuid.pipe(Schema.brand("DeviceId"))
 export type DeviceId = typeof DeviceId.Type
-export const ThreadId = uuid("ThreadId")
+export const ThreadId = Uuid.pipe(Schema.brand("ThreadId"))
 export type ThreadId = typeof ThreadId.Type
-export const MessageId = uuid("MessageId")
+export const MessageId = Uuid.pipe(Schema.brand("MessageId"))
 export type MessageId = typeof MessageId.Type
-export const TaskId = uuid("TaskId")
+export const TaskId = Uuid.pipe(Schema.brand("TaskId"))
 export type TaskId = typeof TaskId.Type
-export const TaskRequestId = uuid("TaskRequestId")
+export const TaskRequestId = Uuid.pipe(Schema.brand("TaskRequestId"))
 export type TaskRequestId = typeof TaskRequestId.Type
-export const TaskRunId = uuid("TaskRunId")
+export const TaskRunId = Uuid.pipe(Schema.brand("TaskRunId"))
 export type TaskRunId = typeof TaskRunId.Type
-export const ClarificationId = uuid("ClarificationId")
+export const ClarificationId = Uuid.pipe(Schema.brand("ClarificationId"))
 export type ClarificationId = typeof ClarificationId.Type
-export const AuthSessionId = uuid("AuthSessionId")
+export const AuthSessionId = Uuid.pipe(Schema.brand("AuthSessionId"))
 export type AuthSessionId = typeof AuthSessionId.Type
-export const OperationId = uuid("OperationId")
+export const OperationId = Uuid.pipe(Schema.brand("OperationId"))
 export type OperationId = typeof OperationId.Type
-export const Timestamp = isoTimestamp("Timestamp")
+export const Timestamp = Schema.String.check(
+  Schema.isPattern(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?Z$/, {
+    expected: "an ISO-8601 UTC timestamp",
+  }),
+).pipe(Schema.brand("Timestamp"))
 export type Timestamp = typeof Timestamp.Type
 
 export const TaskDeadline = Timestamp.check(
@@ -689,11 +686,10 @@ export const decodeExchangePairingInput = Schema.decodeUnknownEffect(ExchangePai
 export const decodeCreateTaskInput = (input: unknown) =>
   Schema.decodeUnknownEffect(CreateTaskInput)(input).pipe(
     // The relay resolves an omitted coding provider, from the thread for a follow-up.
-    Effect.map(
-      (task): CreateTaskInput =>
-        task.provider !== undefined || task.botId === undefined
-          ? task
-          : { ...task, provider: "grok-bot" },
+    Effect.map((task): CreateTaskInput =>
+      task.provider !== undefined || task.botId === undefined
+        ? task
+        : { ...task, provider: "grok-bot" },
     ),
   )
 export const decodeCreateUpgradeOperationsInput = Schema.decodeUnknownEffect(
