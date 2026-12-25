@@ -251,7 +251,7 @@ export const runMcp = async (configuration: ClientConfiguration): Promise<void> 
           .string()
           .optional()
           .describe(
-            "Absolute ISO-8601 UTC deadline for coding work, preserved through clarification. Overdue work stops; timeout_seconds only limits waiting.",
+            "Absolute ISO-8601 UTC deadline, preserved through clarification. Overdue coding work stops; for a named bot, Cohall stops waiting so its next request can start. timeout_seconds only limits this wait.",
           ),
       },
     },

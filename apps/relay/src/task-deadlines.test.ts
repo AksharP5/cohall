@@ -2,7 +2,6 @@ import { openTestRelay, testDevice } from "./test-fixtures.ts"
 import {
   AnswerTaskInput,
   RequestTaskInput,
-  BotId,
   makeDeviceId,
   Timestamp,
   taskDeadlineError,
@@ -249,7 +248,7 @@ it("records a worker's own deadline stop as a deadline failure when its clock ru
   ).toMatchObject({ status: "failed", error: taskDeadlineError })
 })
 
-it("rejects past deadlines and Bot deadlines before creating work", async () => {
+it("rejects past deadlines before creating work", async () => {
   const { store } = openTestRelay()
   await expect(
     Effect.runPromise(
@@ -260,18 +259,4 @@ it("rejects past deadlines and Bot deadlines before creating work", async () => 
       ),
     ),
   ).rejects.toMatchObject({ status: 400, message: "Task deadline must be in the future" })
-  await expect(
-    Effect.runPromise(
-      store.createDelegation(
-        {
-          prompt: "Bot",
-          provider: "grok-bot",
-          botId: BotId.make("test-bot"),
-          expiresAt: Timestamp.make("2100-01-01T00:00:00Z"),
-        },
-        makeDeviceId(),
-        "owner",
-      ),
-    ),
-  ).rejects.toMatchObject({ status: 400, message: "Task deadlines require a coding provider" })
 })

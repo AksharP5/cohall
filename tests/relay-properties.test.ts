@@ -28,7 +28,12 @@ import {
   type TaskId,
 } from "../packages/protocol/src/index.ts"
 
-const capabilities = ["task-deadlines", "task-clarification", "task-attachments"] as const
+const capabilities = [
+  "task-deadlines",
+  "bot-cancellation",
+  "task-clarification",
+  "task-attachments",
+] as const
 
 const subsets = <A>(values: readonly A[]): A[][] =>
   values.reduce<A[][]>((sets, value) => sets.concat(sets.map((set) => [...set, value])), [[]])
@@ -57,7 +62,9 @@ it.each(Provider.literals)(
         inputAttachmentNames: features.includes("files") ? [file] : [],
       }
       const required = [
-        ...(task.expiresAt ? ["task-deadlines"] : []),
+        ...(task.expiresAt
+          ? [provider === "grok-bot" ? "bot-cancellation" : "task-deadlines"]
+          : []),
         ...(task.inputAttachmentNames.length ? ["task-attachments"] : []),
         ...(task.clarifications.length || (task.runId && provider === "grok-bot")
           ? ["task-clarification"]
@@ -322,10 +329,10 @@ it("shows only each requester's retained, unacknowledged results after settlemen
   }
 })
 
-it("cancels only unfinished descendants and lets in-flight Bot turns finish", async () => {
+it("cancels only unfinished descendants and lets Bot turns on older workers finish", async () => {
   const branch = fc.record({
     parent: fc.nat({ max: 30 }),
-    state: fc.constantFrom("queued", "running", "completed", "bot"),
+    state: fc.constantFrom("queued", "running", "completed", "bot", "bot on older worker"),
   })
   await fc.assert(
     fc.asyncProperty(fc.array(branch, { minLength: 3, maxLength: 12 }), async (steps) => {
@@ -346,7 +353,14 @@ it("cancels only unfinished descendants and lets in-flight Bot turns finish", as
         for (const { parent, state } of steps) {
           const entry = parents[parent % parents.length]
           if (!entry) throw new Error("Missing parent")
-          const target = worker()
+          const current = worker()
+          const target =
+            state === "bot on older worker"
+              ? {
+                  ...current,
+                  capabilities: current.capabilities.filter(({ id }) => id !== "bot-cancellation"),
+                }
+              : current
           run(store.upsertDevice(target))
           let task = run(
             store.createDelegation(
@@ -354,7 +368,7 @@ it("cancels only unfinished descendants and lets in-flight Bot turns finish", as
                 prompt: "Child",
                 threadId: entry.task.threadId,
                 parentTaskId: entry.task.id,
-                ...(state === "bot" ? { botId: BotId.make("research") } : {}),
+                ...(state.startsWith("bot") ? { botId: BotId.make("research") } : {}),
               },
               target.id,
               "owner",
@@ -369,7 +383,7 @@ it("cancels only unfinished descendants and lets in-flight Bot turns finish", as
           const expected =
             entry.affected && state === "queued"
               ? "cancelled"
-              : entry.affected && state === "running"
+              : entry.affected && (state === "running" || state === "bot")
                 ? "cancelling"
                 : task.status
           children.push({ task, expected })
