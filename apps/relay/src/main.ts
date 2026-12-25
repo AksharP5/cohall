@@ -9,6 +9,7 @@ import {
   maxSocketPayloadBytes,
   maxAuthTokenBytes,
   maxAttachmentBytes,
+  maxErrorMessageLength,
   TaskId,
   ThreadId,
   decodeCreatePairingInput,
@@ -236,7 +237,10 @@ const body = <A, E, R>(
         ? cause
         : new RequestError({
             status: 400,
-            message: (cause instanceof Error ? cause.message : String(cause)).slice(0, 2_048),
+            message: (cause instanceof Error ? cause.message : String(cause)).slice(
+              0,
+              maxErrorMessageLength,
+            ),
           }),
     ),
   )
@@ -779,7 +783,7 @@ export const runRelay = async (): Promise<void> => {
         SocketEvent.make({
           _tag: "Error",
           code: code.slice(0, 64),
-          message: message.slice(0, 2_048),
+          message: message.slice(0, maxErrorMessageLength),
         }),
       ),
     )
@@ -1325,7 +1329,12 @@ export const runRelay = async (): Promise<void> => {
     return run(effect).catch((cause: unknown) =>
       cause instanceof RequestError
         ? json(
-            { error: cause.status === 500 ? "Relay request failed" : cause.message },
+            {
+              error:
+                cause.status === 500
+                  ? "Relay request failed"
+                  : cause.message.slice(0, maxErrorMessageLength),
+            },
             cause.status,
           )
         : json({ error: "Relay request failed" }, 500),

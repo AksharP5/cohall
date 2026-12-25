@@ -9,6 +9,7 @@ import { join } from "node:path"
 import { WebSocket } from "ws"
 import { availablePort, startRelay, stop } from "./relay-fixture.ts"
 import { RelayStore } from "../apps/relay/src/store.ts"
+import { RelayClient } from "../packages/client/src/index.ts"
 import { canDispatchTaskToDevice, resolveDelegation } from "../apps/relay/src/main.ts"
 import {
   AttachmentName,
@@ -503,6 +504,23 @@ it("names exactly the incompatible devices and returns a conflict for every bloc
       expect(error.includes(device.name)).toBe(blockers.includes(device))
     expect(Effect.runSync(store.listOperations())).toEqual([])
   }
+})
+
+it("still explains which tasks block forgetting a device whose queue is nearly full", async () => {
+  const { store, url, token } = await liveRelay()
+  const device = testDevice({ status: "offline" })
+  Effect.runSync(store.upsertDevice(device))
+  for (let index = 0; index < 100; index += 1)
+    Effect.runSync(
+      store.createDelegation({ prompt: "Wait for the lost device" }, device.id, "owner"),
+    )
+  const error = await Effect.runPromise(
+    Effect.flip(RelayClient.make({ baseUrl: url, token }).forgetDevice(device.id)),
+  )
+  expect(error).toMatchObject({
+    status: 409,
+    message: expect.stringContaining("still has outstanding tasks; cancel them first: "),
+  })
 })
 
 it("acknowledges every kind of replayed terminal message after the original history is pruned", async () => {
