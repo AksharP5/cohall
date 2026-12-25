@@ -14,6 +14,7 @@ import {
   type RequestTaskInput,
   ThreadId,
   terminalTaskStatuses,
+  isSettledTask,
   isTerminalTask,
   type Device,
   type CreateTaskInput,
@@ -23,7 +24,7 @@ import {
   type TaskTrace,
   type ThreadId as ThreadIdType,
 } from "@cohall/protocol"
-import { Effect, Schedule, Schema } from "effect"
+import { Clock, Effect, Schedule, Schema } from "effect"
 import type { ClientConfiguration } from "./config.ts"
 
 export class DeviceSelectionError extends Schema.TaggedErrorClass<DeviceSelectionError>()(
@@ -337,6 +338,9 @@ export const createDelegation = Effect.fn("Cohall.createDelegation")(function* (
   )
 })
 
+// Below the client's 30-second request limit and common proxy idle limits.
+const heldPollSeconds = 20
+
 export const waitForTask = Effect.fn("Cohall.waitForTask")(function* (
   client: RelayClient,
   initial: Task | TaskId,
@@ -352,11 +356,11 @@ export const waitForTask = Effect.fn("Cohall.waitForTask")(function* (
         .getTask(id)
         .pipe(Effect.retry({ while: isRelayOutage, schedule: Schedule.spaced("1 second") }))
     }
-    while (!isTerminalTask(task) && task.status !== "needs_input") {
-      yield* Effect.sleep("1 second")
+    while (!isSettledTask(task)) {
       const known: Task = task
+      const askedAt = yield* Clock.currentTimeMillis
       // The wait timeout bounds polling through an outage.
-      task = yield* client.getTask(id).pipe(
+      task = yield* client.getTask(id, heldPollSeconds).pipe(
         Effect.tap(() => Effect.sync(() => (unreachableSince = undefined))),
         Effect.catchIf(isRelayOutage, () =>
           Effect.sync(() => {
@@ -365,6 +369,10 @@ export const waitForTask = Effect.fn("Cohall.waitForTask")(function* (
           }),
         ),
       )
+      if (isSettledTask(task)) break
+      // An older or unreachable relay answers at once instead of holding the request.
+      const elapsed = (yield* Clock.currentTimeMillis) - askedAt
+      yield* Effect.sleep(Math.max(0, 1_000 - elapsed))
     }
     return task
   }).pipe(

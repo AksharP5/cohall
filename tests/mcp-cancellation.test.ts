@@ -92,7 +92,7 @@ const withRelay = async (
     }
     if (request.url === "/api/devices") return void json(outgoing, [device])
     if (request.url === "/api/tasks" && request.method === "POST") return void json(outgoing, task)
-    if (request.url === `/api/tasks/${task.id}`) {
+    if (request.url?.split("?")[0] === `/api/tasks/${task.id}`) {
       polls += 1
       if (tool === "wait_task" && polls === 1) return void json(outgoing, task)
       response = outgoing

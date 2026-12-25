@@ -208,6 +208,28 @@ it.each(["initial lookup", "poll"] as const)(
   },
 )
 
+it.each([
+  { relay: "an older relay that answers at once", heldMs: 0, polls: 4 },
+  { relay: "a relay that holds the request", heldMs: 20_000, polls: 1 },
+])("polls $relay without hammering it", async ({ heldMs, polls }) => {
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const running = Task.make({ ...task, status: "running" })
+      let asked = 0
+      const getTask = () => {
+        asked += 1
+        return Effect.succeed(running).pipe(Effect.delay(heldMs))
+      }
+      const waiting = yield* waitForTask({ ...client(), getTask }, running, 60).pipe(
+        Effect.forkChild,
+      )
+      yield* TestClock.adjust("3500 millis")
+      expect(asked).toBe(polls)
+      yield* Fiber.interrupt(waiting)
+    }).pipe(Effect.provide(TestClock.layer())),
+  )
+})
+
 it("waits through transient outages at any poll but stops at a definitive response", async () => {
   await FastCheck.assert(
     FastCheck.asyncProperty(

@@ -366,8 +366,13 @@ export const make = (options: RelayClientOptions) => {
         Task,
         { method: "POST", body: JSON.stringify(input) },
       ),
-    getTask: (taskId: TaskId): Result<Task> =>
-      request("RelayClient.getTask", `/api/tasks/${encodeURIComponent(taskId)}`, Task),
+    /** With `waitSeconds`, the relay answers once the task settles or that time passes. */
+    getTask: (taskId: TaskId, waitSeconds?: number): Result<Task> =>
+      request(
+        "RelayClient.getTask",
+        `/api/tasks/${encodeURIComponent(taskId)}${waitSeconds === undefined ? "" : `?wait=${waitSeconds}`}`,
+        Task,
+      ),
     reportTaskProgress: (taskId: TaskId, input: TaskProgressInput): Result<TaskProgress> =>
       Effect.gen(function* () {
         const health = yield* request(
