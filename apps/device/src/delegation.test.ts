@@ -324,6 +324,31 @@ it("waits through transient outages at any poll but stops at a definitive respon
   )
 })
 
+it("reports the current status when a proxy cuts held requests short", async () => {
+  const cut = new RelayRequestError({ operation: "getTask", message: "Timed out", status: 504 })
+  const relay = {
+    ...client(),
+    getTask: (_id: TaskId, waitSeconds?: number) =>
+      waitSeconds === undefined
+        ? Effect.succeed(Task.make({ ...task, status: "running" }))
+        : Effect.sleep("3 seconds").pipe(Effect.andThen(Effect.fail(cut))),
+  }
+  const failure = await Effect.runPromise(
+    Effect.gen(function* () {
+      const waiting = yield* waitForTask(relay, Task.make({ ...task, status: "queued" }), 10).pipe(
+        Effect.flip,
+        Effect.forkChild,
+      )
+      yield* TestClock.adjust("10 seconds")
+      return yield* Fiber.join(waiting)
+    }).pipe(Effect.provide(TestClock.layer())),
+  )
+  expect(failure).toMatchObject({
+    status: "running",
+    message: expect.stringContaining("is still running after 10 seconds"),
+  })
+})
+
 it.each(["queued", "assigned", "running", "cancelling"] as const)(
   "reports the last known %s state during an outage",
   async (status) => {

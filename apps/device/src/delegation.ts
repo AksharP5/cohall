@@ -375,6 +375,8 @@ export const waitForTask = Effect.fn("Cohall.waitForTask")(function* (
       const heldSeconds = Math.max(1, Math.min(heldPollSeconds, remainingSeconds))
       // The wait timeout bounds polling through an outage.
       task = yield* client.getTask(id, heldSeconds).pipe(
+        // A proxy can end a held request early although the relay is up, so ask once without holding.
+        Effect.catchIf(isRelayOutage, () => client.getTask(id)),
         Effect.tap(() => Effect.sync(() => (unreachableSince = undefined))),
         Effect.catchIf(isRelayOutage, () =>
           Effect.sync(() => {
