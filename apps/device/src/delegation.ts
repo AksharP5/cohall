@@ -135,7 +135,14 @@ const selectTarget = Effect.fn("Cohall.selectTarget")(function* (
             `No Cohall device or bot matches ${target}; use cohall devices or cohall bots`,
             ...gatewayWarnings(devices),
           ].join(". ")
-        : `${target} is ambiguous; use a device ID or @device-id/bot-id from cohall bots`,
+        : [
+            `${target} is ambiguous; use a device ID from cohall devices or a bot target from cohall bots`,
+            ...(deviceMatches.length > 1
+              ? [
+                  "If one is an old pairing of the same computer, the relay owner can remove it with cohall forget <device-id>",
+                ]
+              : []),
+          ].join(". "),
     devices: [
       ...[...hosts, ...deviceMatches].map((device) => `${device.name} (@${device.id})`),
       ...botMatches.map((bot) => `${bot.name} on ${bot.device_name} (${bot.target})`),

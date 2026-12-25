@@ -700,6 +700,20 @@ describe("bot delegation", () => {
     },
   )
 
+  it("explains how to resolve a device name left behind by an earlier pairing", async () => {
+    const earlier = Device.make({
+      ...device,
+      id: DeviceId.make("44444444-4444-4444-8444-444444444444"),
+      status: "offline",
+    })
+    const failure = await delegate(client([device, earlier]), {
+      prompt: "Hello",
+      target: `@${device.name}`,
+    }).catch((cause: unknown) => cause)
+    expect(String(failure)).toContain("use a device ID from cohall devices")
+    expect(String(failure)).toContain("cohall forget <device-id>")
+  })
+
   it("rejects name collisions and accepts an unambiguous bot or device ID", async () => {
     const other = Device.make({
       ...device,
