@@ -86,7 +86,15 @@ export const prepareTaskFiles = Effect.fn("TaskFiles.prepare")(function* (
       try: () => mkdtemp(join(tmpdir(), "cohall-task-")),
       catch: (cause) => cause,
     }),
-    (root) => Effect.promise(() => rm(root, { recursive: true, force: true })),
+    (root) =>
+      // A read-only directory left by the provider must not turn its finished answer into a failure.
+      Effect.promise(() =>
+        rm(root, { recursive: true, force: true }).catch((cause: unknown) => {
+          console.error(
+            `Could not remove temporary task files at ${root}: ${cause instanceof Error ? cause.message : String(cause)}`,
+          )
+        }),
+      ),
   )
   const input = join(root, "input")
   const output = join(root, "output")

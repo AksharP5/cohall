@@ -1051,6 +1051,55 @@ describe("device relay connection", () => {
     expect(terminal[0]?.attachments).toBeUndefined()
   })
 
+  // Removing files from a read-only directory only fails for unprivileged POSIX users.
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+    "keeps the answer and session when the task's temporary files cannot be removed",
+    async () => {
+      const { server, relayUrl } = await startServer()
+      const task = assignedTask("Extract the archive")
+      let locked: string | undefined
+      vi.spyOn(Providers, "run").mockImplementation((options) =>
+        Effect.promise(async () => {
+          const output = options.prompt.match(/^Output directory: (.+)$/m)?.[1]
+          if (output === undefined) throw new Error("Missing output directory")
+          locked = join(output, "module@v1.0.0")
+          await Filesystem.mkdir(locked)
+          await writeFile(join(locked, "go.mod"), "module example")
+          await Filesystem.chmod(locked, 0o555)
+          return { result: "Done", sessionId: "provider-session" }
+        }),
+      )
+      const logged = vi.spyOn(console, "error").mockImplementation(() => undefined)
+      const terminal: Array<Record<string, unknown>> = []
+      server.once("connection", (socket) => {
+        socket.once("message", () => sendConnected(socket, { taskAttachments: true }))
+        socket.on("message", (message) => {
+          const event = JSON.parse(message.toString()) as Record<string, unknown>
+          if (event._tag === "DeviceHello")
+            socket.send(JSON.stringify({ _tag: "TaskAssigned", task }))
+          if (event._tag === "TaskFinished" || event._tag === "TaskFailed") terminal.push(event)
+        })
+      })
+      try {
+        void run(relayUrl)
+        await vi.waitFor(() => expect(terminal).toHaveLength(1), { timeout: 8_000 })
+        expect(terminal[0]).toMatchObject({
+          _tag: "TaskFinished",
+          result: expect.stringContaining("Done"),
+          providerSessionId: "provider-session",
+        })
+        expect(logged).toHaveBeenCalledWith(
+          expect.stringContaining("Could not remove temporary task files"),
+        )
+      } finally {
+        if (locked !== undefined) {
+          await Filesystem.chmod(locked, 0o755)
+          await Filesystem.rm(dirname(dirname(locked)), { recursive: true })
+        }
+      }
+    },
+  )
+
   it("does not invite file output when an older relay omits attachment support", async () => {
     const { server, relayUrl } = await startServer()
     const task = assignedTask("Answer")
