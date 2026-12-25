@@ -1291,6 +1291,42 @@ describe("device relay connection", () => {
     await vi.waitFor(() => expect(upgrade).toHaveBeenCalledOnce())
   })
 
+  it("leaves the result of an upgrade that restarts this worker to its replacement", async () => {
+    const { server, relayUrl } = await startServer()
+    const disconnected = Promise.withResolvers<void>()
+    const restart = Promise.withResolvers<UpgradeResult>()
+    const upgrade = vi.spyOn(Upgrades, "upgrade").mockImplementation(() => restart.promise)
+    const events: Array<string> = []
+    server.once("connection", (socket) => {
+      socket.once("close", () => disconnected.resolve())
+      socket.on("message", (message) => {
+        const event = Schema.decodeUnknownSync(SocketEvent)(JSON.parse(message.toString()))
+        events.push(event._tag)
+        if (event._tag === "Authenticate") sendConnected(socket)
+        if (event._tag !== "DeviceHello") return
+        const operation = DeviceOperation.make({
+          id: OperationId.make(crypto.randomUUID()),
+          kind: "upgrade",
+          status: "assigned",
+          targetDeviceId: event.device.id,
+          requestedVersion: "latest",
+          restart: true,
+          createdAt: now(),
+          updatedAt: now(),
+        })
+        socket.send(JSON.stringify({ _tag: "OperationAssigned", operation }))
+      })
+    })
+    const stopped = run(relayUrl)
+    await vi.waitFor(() => expect(upgrade).toHaveBeenCalledOnce())
+    restart.reject(new Error("systemctl --user restart failed: killed with SIGTERM"))
+    await new Promise((resolve) => setImmediate(resolve))
+    controllers.at(-1)?.abort()
+    await Promise.all([stopped, disconnected.promise])
+    expect(events).toContain("OperationAccepted")
+    expect(events).not.toContain("OperationFailed")
+  })
+
   it("skips an abandoned queued upgrade after the active upgrade exits", async () => {
     const { server, relayUrl } = await startServer()
     const firstUpgrade = Promise.withResolvers<UpgradeResult>()

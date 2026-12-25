@@ -22,6 +22,7 @@ import { constants } from "node:fs"
 import { open, realpath, stat } from "node:fs/promises"
 import { arch, hostname, platform } from "node:os"
 import { basename, isAbsolute, relative, sep } from "node:path"
+import { setTimeout as sleep } from "node:timers/promises"
 import { WebSocket, type RawData } from "ws"
 import type { DeviceConfiguration } from "./config.ts"
 import { discoverGrokBots, runGrokBot } from "./grok-bot.ts"
@@ -559,7 +560,11 @@ const executeOperation = (
         }),
       )
     })
-    .catch((cause: unknown) => {
+    .catch(async (cause: unknown) => {
+      // systemd stops this worker and the restart command it is waiting for at the same moment.
+      // Its replacement reports the upgrade, so do not call the stopped command a failure.
+      await sleep(250, undefined, { ref: false })
+      if (state.stopping) return
       sendOperationTerminal(
         state,
         operation.id,
