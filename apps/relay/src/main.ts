@@ -549,12 +549,7 @@ export const runRelay = async (): Promise<void> => {
   )
   const run = <A, E>(effect: Effect.Effect<A, E, RelayStore.Service>): Promise<A> =>
     runtime.runPromise(effect)
-  await run(
-    Effect.gen(function* () {
-      const store = yield* RelayStore.Service
-      yield* store.recover()
-    }),
-  )
+  const store = await run(RelayStore.Service)
   if (
     platform() !== "win32" &&
     (await access(configuration.databasePath)
@@ -1471,6 +1466,13 @@ export const runRelay = async (): Promise<void> => {
       resolve()
     })
   })
+  // Bind first so a duplicate relay exits before it can reset work the running relay owns.
+  try {
+    Effect.runSync(store.recover())
+  } catch (cause) {
+    server.close()
+    throw cause
+  }
 
   const address = server.address()
   const listener =
