@@ -313,7 +313,7 @@ export const createDelegation = Effect.fn("Cohall.createDelegation")(function* (
       ? { threadId: options.threadId }
       : inheritedThread === undefined
         ? {}
-        : { threadId: ThreadId.make(inheritedThread) }),
+        : { threadId: Schema.decodeUnknownSync(ThreadId)(inheritedThread) }),
     ...(options.context === undefined ? {} : { context: options.context }),
     ...(options.workspace === undefined ? {} : { workspace: options.workspace }),
     ...(provider === undefined ? {} : { provider }),

@@ -397,7 +397,7 @@ export const loadDeviceConfiguration = Effect.tryPromise({
       id:
         process.env.COHALL_DEVICE_ID === undefined
           ? stored.deviceId
-          : DeviceId.make(process.env.COHALL_DEVICE_ID),
+          : Schema.decodeUnknownSync(DeviceId)(process.env.COHALL_DEVICE_ID),
       name: process.env.COHALL_DEVICE_NAME ?? stored.deviceName,
       ...(description === undefined ? {} : { description }),
       workspaces,
