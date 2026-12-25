@@ -6,9 +6,11 @@ import { Hub, type ConnectionSocket } from "./hub.ts"
 const socket = (): ConnectionSocket =>
   ({
     readyState: WebSocket.OPEN,
+    ping: () => {},
     data: {
       processing: Promise.resolve(),
       stageDeadline: undefined,
+      probeDeadline: undefined,
       preAuthFrameReceived: false,
       queuedMessages: 0,
       closed: false,

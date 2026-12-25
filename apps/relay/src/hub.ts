@@ -4,6 +4,7 @@ import { WebSocket } from "ws"
 export interface ConnectionData {
   processing: Promise<void>
   stageDeadline: ReturnType<typeof setTimeout> | undefined
+  probeDeadline: ReturnType<typeof setTimeout> | undefined
   preAuthFrameReceived: boolean
   queuedMessages: number
   closed: boolean
@@ -18,6 +19,20 @@ interface Principal {
 }
 
 export type SendOutcome = "sent" | "not_sent" | "uncertain"
+
+const probeTimeoutMs = 5_000
+
+export const settleProbe = (socket: ConnectionSocket): void => {
+  clearTimeout(socket.data.probeDeadline)
+  socket.data.probeDeadline = undefined
+}
+
+// A worker that lost power or its network leaves an open socket that would lock out its return.
+const probe = (socket: ConnectionSocket): void => {
+  if (socket.data.probeDeadline !== undefined) return
+  socket.data.probeDeadline = setTimeout(() => socket.terminate(), probeTimeoutMs)
+  socket.ping()
+}
 
 export class Hub {
   readonly #principals = new Map<ConnectionSocket, Principal>()
@@ -36,6 +51,7 @@ export class Hub {
     } else {
       const existing = this.#sessions.get(principal.sessionId)
       if (existing !== undefined && existing.readyState === WebSocket.OPEN) {
+        probe(existing)
         return false
       }
       this.#sessions.set(principal.sessionId, socket)
@@ -84,6 +100,7 @@ export class Hub {
     }
     const previous = this.#devices.get(deviceId)
     if (previous !== undefined && previous !== socket && previous.readyState === WebSocket.OPEN) {
+      probe(previous)
       return false
     }
     this.#devices.set(deviceId, socket)
@@ -100,6 +117,7 @@ export class Hub {
   }
 
   detach(socket: ConnectionSocket): DeviceId | undefined {
+    settleProbe(socket)
     if (socket.data.stageDeadline !== undefined) {
       clearTimeout(socket.data.stageDeadline)
     }
