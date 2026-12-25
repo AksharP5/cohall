@@ -867,13 +867,17 @@ const activeServices = async (
   return active
 }
 
-const assertServiceInstallations = async (
+// A relay installed for its own account is upgraded separately, so it must not block the worker beside it.
+const servicesOfInstallation = async (
   runner: CommandRunner,
   services: ReadonlyArray<ManagedService>,
   installation: Awaited<ReturnType<typeof resolvePackageInstallation>>,
-): Promise<void> => {
+): Promise<ReadonlyArray<ManagedService>> => {
+  const matching: Array<ManagedService> = []
+  let mismatch: Error | undefined
   for (const service of services) {
     if (service.entrypoint === undefined) {
+      matching.push(service)
       continue
     }
     const result = await checked(runner, service.entrypoint.inspect, 10_000)
@@ -884,10 +888,12 @@ const assertServiceInstallations = async (
       )
     }
     const canonicalServiceEntrypoint = await realpath(serviceEntrypoint).catch((cause: unknown) => {
-      throw new Error(
+      mismatch ??= new Error(
         `Could not resolve the executable used by active ${service.label}: ${cause instanceof Error ? cause.message : String(cause)}`,
       )
+      return undefined
     })
+    if (canonicalServiceEntrypoint === undefined) continue
     if (canonicalServiceEntrypoint === installation.canonicalEntrypoint) {
       const servicePath = resolve(serviceEntrypoint)
       const sameEntrypoint =
@@ -902,12 +908,15 @@ const assertServiceInstallations = async (
               : `Update the relay service executable to ${installation.entrypoint} before upgrading.`
           }`,
         )
+      matching.push(service)
       continue
     }
-    throw new Error(
+    mismatch ??= new Error(
       `Active ${service.label} uses ${serviceEntrypoint}, but this Cohall CLI uses ${installation.entrypoint}. Run the service executable's upgrade command so its installation is updated before restart.`,
     )
   }
+  if (mismatch !== undefined && matching.length === 0) throw mismatch
+  return matching
 }
 
 const readReceipt = async (path: string): Promise<RestartReceipt | undefined> =>
@@ -1067,7 +1076,7 @@ export const upgrade = async (options: UpgradeOptions): Promise<UpgradeResult> =
   const pending = resumable
     ? candidates.filter((service) => previous.pendingServices.includes(service.id))
     : []
-  const active = await activeServices(runner, pending, {
+  let active = await activeServices(runner, pending, {
     ...(uid === undefined ? {} : { uid }),
     mustInspectIds,
   })
@@ -1084,7 +1093,7 @@ export const upgrade = async (options: UpgradeOptions): Promise<UpgradeResult> =
         () => false,
       ))
   if (resumable && !superseded && (target === previous.version || active.length > 0)) {
-    await assertServiceInstallations(runner, active, installation)
+    active = await servicesOfInstallation(runner, active, installation)
     if (options.dryRun || !options.restart) {
       return {
         upgraded: previous.fromVersion !== previous.version,
@@ -1148,11 +1157,14 @@ export const upgrade = async (options: UpgradeOptions): Promise<UpgradeResult> =
     }
   }
 
-  const services = await activeServices(runner, candidates, {
-    ...(uid === undefined ? {} : { uid }),
-    mustInspectIds,
-  })
-  await assertServiceInstallations(runner, services, installation)
+  const services = await servicesOfInstallation(
+    runner,
+    await activeServices(runner, candidates, {
+      ...(uid === undefined ? {} : { uid }),
+      mustInspectIds,
+    }),
+    installation,
+  )
   const pendingServices = [
     ...new Set([...(previous?.pendingServices ?? []), ...services.map((service) => service.id)]),
   ]

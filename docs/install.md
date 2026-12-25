@@ -281,9 +281,9 @@ cohall upgrade
 ```
 
 Cohall uses the package manager and global prefix that installed it, verifies
-the new version, and restarts only active Cohall services. If a service points
-to another global installation, Cohall stops and reports the correct executable
-instead of restarting the wrong job.
+the new version, and restarts only the active Cohall services that use it. If
+every active service points to another global installation, Cohall stops and
+reports the correct executable instead.
 
 Upgrades and device service installation require a verified global installation.
 Project dependencies and package-runner caches are rejected before making changes.

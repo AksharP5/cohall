@@ -296,9 +296,11 @@ the affected service, then rerun the same upgrade command. Recovery verifies eac
 active service's installation before restarting it. Changing the target version
 retains unfinished restarts under the new version, including with `--no-restart`.
 
-Before changing files, Cohall verifies that active systemd jobs, launchd jobs,
+Before changing files, Cohall checks which active systemd jobs, launchd jobs,
 and Windows scheduled tasks use the same global installation as the invoked
-CLI. If they differ, use the executable named in the error or reinstall the
+CLI, and restarts only those. A relay and a worker installed separately on one
+computer are upgraded separately, each with its own executable. If no active
+service uses this installation, use the executable named in the error or reinstall the
 device service with `cohall service install`. Windows tasks with unrecognized or
 multiple actions must also be reinstalled before upgrading.
 
