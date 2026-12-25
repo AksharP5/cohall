@@ -292,7 +292,7 @@ export const AttachmentName = Schema.String.check(
     new TextEncoder().encode(name).byteLength <= 128 &&
     [...name].every((character) => character.charCodeAt(0) >= 32 && character.charCodeAt(0) !== 127)
       ? undefined
-      : "Use a valid Unicode file name without path separators or control characters",
+      : `Rename ${JSON.stringify(name)}: use at most 128 UTF-8 bytes, no control characters or any of < > : " / \\ | ? *, no dot or space at the end, and no reserved Windows name such as CON`,
   ),
 )
 export type AttachmentName = typeof AttachmentName.Type

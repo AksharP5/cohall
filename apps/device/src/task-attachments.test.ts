@@ -56,6 +56,15 @@ it("reads explicit local files within the size bound", async () => {
   }
 })
 
+it.each([
+  ["report: final.txt", ': " /'],
+  [`${"報告書".repeat(16)}.txt`, "128 UTF-8 bytes"],
+])("says which attachment to rename and why: %s", async (name, reason) => {
+  const failure = await readInputAttachments([join(tmpdir(), name)]).catch(String)
+  expect(failure).toContain(`Rename "${name}"`)
+  expect(failure).toContain(reason)
+})
+
 it.each([512, 8 * 1024 * 1024])(
   "rejects an input resized to %s bytes after its size check",
   async (size) => {

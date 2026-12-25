@@ -23,6 +23,7 @@ import { Effect, Schema } from "effect"
 import * as z from "zod/v4"
 import { once } from "node:events"
 import { writeFile } from "node:fs/promises"
+import { resolve } from "node:path"
 import type { ClientConfiguration } from "./config.ts"
 import {
   acknowledgedTaskResult,
@@ -242,7 +243,7 @@ export const runMcp = async (configuration: ClientConfiguration): Promise<void> 
           .max(2)
           .optional()
           .describe(
-            "Local files to send with the task, up to 2 files of 256 KiB each. Coding providers only.",
+            "Absolute paths of local files to send with the task, up to 2 files of 256 KiB each. Coding providers only.",
           ),
         wait: z.boolean().default(true),
         timeout_seconds: z.number().int().min(5).max(86_400).default(900),
@@ -272,7 +273,9 @@ export const runMcp = async (configuration: ClientConfiguration): Promise<void> 
       extra,
     ) => {
       const { signal } = extra
-      const attachments = await readInputAttachments(attachment_paths ?? [])
+      const attachments = await readInputAttachments(
+        (attachment_paths ?? []).map((path) => resolve(path)),
+      )
       signal.throwIfAborted()
       const task = await Effect.runPromise(
         createDelegation(client, configuration, {
@@ -353,7 +356,9 @@ export const runMcp = async (configuration: ClientConfiguration): Promise<void> 
       inputSchema: {
         task_id: z.string().uuid(),
         name: z.string(),
-        output_path: z.string(),
+        output_path: z
+          .string()
+          .describe("Absolute path; a relative one starts at the MCP server's own directory."),
         direction: z.enum(["input", "output"]).optional(),
       },
     },
@@ -368,8 +373,9 @@ export const runMcp = async (configuration: ClientConfiguration): Promise<void> 
         { signal },
       )
       signal.throwIfAborted()
-      await writeFile(output_path, data, { flag: "wx", mode: 0o600, signal })
-      return output({ task_id, name: safeName, output_path, bytes: data.length })
+      const savedPath = resolve(output_path)
+      await writeFile(savedPath, data, { flag: "wx", mode: 0o600, signal })
+      return output({ task_id, name: safeName, output_path: savedPath, bytes: data.length })
     },
   )
 
