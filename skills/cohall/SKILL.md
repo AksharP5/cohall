@@ -211,8 +211,8 @@ while it is offline. Without a deadline, stop work explicitly:
 cohall cancel <task-id>
 ```
 
-For coding agents, cancellation after possible dispatch stays `cancelling` until
-the target confirms termination, including paused tasks and tasks requeued after
+Cancellation after possible dispatch stays `cancelling` until
+the target confirms that it stopped, including paused tasks and tasks requeued after
 a disconnect. Tasks awaiting their first dispatch cancel immediately. A bot takes
 one request at a time, and one that waits for its owner's approval holds up every
 later request for as long as six hours. Give a bot request a deadline unless it may

@@ -33,7 +33,7 @@ timeout on progress, including OpenCode, keep waiting past their 60-second defau
 Cancelling an MCP `delegate` or `wait_task` request stops its wait and polling.
 Closing the host's MCP input stream also stops active waits and shuts down the
 Cohall MCP process.
-Accepted work continues. To stop coding work, use `cancel_task` or a task deadline.
+Accepted work continues. To stop it, use `cancel_task` or a task deadline.
 Later completions stay in the inbox.
 
 ## Retrying submissions
@@ -131,8 +131,8 @@ prompt, including after a restart. An offline target waits in the queue. Each
 task permits ten questions; each question and answer must be nonblank and at most
 4096 UTF-8 bytes. Cancel a paused task with `cohall cancel <task-id>`.
 Undispatched turns cancel immediately, including when a clarification answer is
-still queued. Coding tasks that may have reached a worker stay `cancelling` until
-it confirms termination, including tasks requeued after a disconnect and paused
+still queued. Tasks that may have reached a worker stay `cancelling` until
+it confirms that it stopped, including tasks requeued after a disconnect and paused
 tasks. An offline worker acknowledges the cancellation after reconnecting.
 
 The assigned task, including its prompt, context, and clarification history,
@@ -154,7 +154,7 @@ and waits poll the relay; Cohall does not wake a requester to deliver a question
 The limit covers task-status lookup and polling, including slow responses.
 After the first status, polling continues through relay restarts and gateway errors.
 Timing out stops the wait; accepted work continues and later completions stay in the inbox.
-To stop coding work at a fixed time, give `delegate` a future UTC timestamp:
+To stop work at a fixed time, give `delegate` a future UTC timestamp:
 
 ```bash
 cohall delegate --target @linux --no-wait \
@@ -173,7 +173,7 @@ fails with `Task deadline exceeded`. Turns that have not been dispatched or
 are paused for clarification fail on the relay. Turns that may still be running
 stay `cancelling` until the worker confirms termination.
 An offline worker acknowledges after reconnecting; its local timer stops active
-coding work even while disconnected. A manual cancellation requested before the
+work even while disconnected. A manual cancellation requested before the
 deadline still finishes as `cancelled`.
 
 Upgrade the requester, relay, and target worker before using deadlines. Cohall
@@ -369,8 +369,8 @@ Add to `opencode.json`:
 
 ## Isolated environments
 
-For a hosted Muse sandbox, see [Muse requester setup](muse.md) for client-only
-pairing, proxy access, and collecting delegated results.
+For a hosted Muse sandbox, see [Muse setup](muse.md) for client-only pairing, proxy
+access, collecting delegated results, and sending work to Muse.
 
 The MCP subprocess reads the current user's Cohall configuration. If a harness
 uses an isolated environment, pass `COHALL_CONFIG` with an absolute path to that

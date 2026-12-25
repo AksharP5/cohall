@@ -66,7 +66,8 @@ Read them through a hidden terminal prompt, stdin, or a private token file.
    Confirm provider login on this machine. Use `--providers codex`,
    `--providers claude-code`, or `--providers opencode` to limit selection;
    `auto` enables every detected provider. Grok Bots have a separate
-   [gateway setup](https://github.com/AksharP5/cohall/blob/main/docs/grok-bot.md).
+   [gateway setup](https://github.com/AksharP5/cohall/blob/main/docs/grok-bot.md), and
+   hosted Muse sandboxes have [their own guide](https://github.com/AksharP5/cohall/blob/main/docs/muse.md).
 3. Run guided setup with the confirmed address:
 
    ```bash

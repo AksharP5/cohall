@@ -1,14 +1,12 @@
-# Muse requester setup
+# Connect Muse
+
+A hosted Muse sandbox can send work to your devices and receive work from them.
+Sending needs only the Cohall CLI. [Receiving](#send-work-to-muse) also needs an
+adapter that you run in the sandbox.
 
 Muse can submit tasks to Cohall from a sandbox with shell access, Node.js 24 or
 newer, and an approved network route to your relay. Pair it as a client-only
 requester. Your existing Cohall device workers run the delegated work.
-
-A hosted Muse sandbox has delegated work to other devices this way through an
-authenticated proxy.
-
-This setup does not make Muse a target in `cohall devices` or start a new Muse
-turn when work arrives. See [send work to Muse](#send-work-to-muse) for that.
 
 ## Relay access
 
@@ -135,8 +133,8 @@ The same task resumes on its worker. Questions appear in `inbox` as
 the requester, relay, and worker first; see
 [clarification and resume](integrations.md#clarification-and-resume).
 
-`wait <task-id> --timeout <seconds>` polls a specific task; it does not listen
-for incoming requests or wake Muse. A wait timeout leaves the task running.
+`wait <task-id> --timeout <seconds>` polls a specific task; it does not receive
+incoming requests. A wait timeout leaves the task running.
 If the host ends long commands or does not deliver background output, check
 `status` or `inbox` during subsequent turns. Scheduling and background command
 notifications depend on the host.
@@ -171,10 +169,19 @@ Cohall ships no Muse adapter, but its bot worker can deliver to one you run in t
 sandbox. It needs a local HTTP service that accepts the worker's `listAgents`,
 `promptAcceptanceStatus`, and `sendPrompt` calls and passes each prompt to Muse, and a
 [gateway discovery file](grok-bot.md) with its `port` and `token`. Pair the
-sandbox as a device with the `grok-bot` provider and `--grok-gateway` set to that
-file. Muse then appears in `cohall bots`, and answers with the `cohall reply` command
-in each prompt. This has been verified with a private adapter.
+sandbox as a device instead of a client, then point its worker at that file:
 
+```bash
+npx -y @akshar5/cohall configure \
+  --grok-gateway /absolute/private/path/gateway.json --providers grok-bot
+npx -y @akshar5/cohall device
+```
+
+Muse then appears in `cohall bots`, and answers with the `cohall reply` command in
+each prompt. This has been verified with a private adapter.
+
+- The worker connects over a WebSocket, which does not use the proxy settings above.
+  A sandbox that reaches the relay only through a proxy needs a local tunnel to it.
 - Start exactly one worker, from the sandbox's own scheduler if it has no systemd.
 - Work sent while the sandbox is paused waits until its worker reconnects.
 - Muse answers one request at a time. A request that waits for your approval in the

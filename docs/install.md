@@ -201,6 +201,8 @@ authentication and valid device heartbeats renew their own credentials for anoth
 90 days. No re-pairing is needed while they remain active; expiry, revocation, and
 device forgetting still prevent access. This requires an updated relay, but no
 client or worker update. Already expired credentials require a fresh pairing.
+The relay owner lists credentials with `cohall sessions` and ends one with
+`cohall revoke <session-id>`.
 
 Configuration locations:
 

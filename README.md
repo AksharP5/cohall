@@ -7,6 +7,8 @@ command or connect to a stdio MCP server.
 One npm package provides a durable self-hosted relay, outbound-only device
 workers, a CLI, an installable agent skill, an optional MCP server, and local
 Codex, Claude Code, and OpenCode adapters, plus an experimental Grok Bot adapter.
+Hosted agents such as [Muse](docs/muse.md) can send work to your devices, and can
+receive it through an adapter you run.
 
 https://github.com/user-attachments/assets/7db8ebb2-da77-484f-bba9-703a44f95f4a
 
@@ -330,8 +332,8 @@ session only in the directory where it started, so an OpenCode follow-up in a
 different workspace, or one whose session is no longer among that project's 100
 most recently updated, also starts a new session.
 
-Delegated child tasks inherit their parent's thread. Coding children also inherit
-the parent's deadline unless they set an earlier one. Cohall routes them away
+Delegated child tasks inherit their parent's thread, and its deadline unless they
+set an earlier one. Cohall routes them away
 from unfinished ancestors using the same worker slot, and rejects an explicit
 target that would make them wait on an ancestor. A Bot can still delegate to
 Codex or a different Bot on its own computer. Cancelling a task also cancels its
@@ -544,7 +546,7 @@ configuration.
 - [Installation, pairing, providers, and upgrades](docs/install.md)
 - [Grok Bot computer setup, Tailscale, and recovery](docs/grok-bot.md)
 - [Agent skill and MCP integrations](docs/integrations.md)
-- [Muse requester setup and proxy access](docs/muse.md)
+- [Muse setup, for sending and receiving work](docs/muse.md)
 - [Linux, macOS, and Windows services](docs/services.md)
 - [Contributing](CONTRIBUTING.md)
 
