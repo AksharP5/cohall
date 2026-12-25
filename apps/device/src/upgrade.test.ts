@@ -249,6 +249,7 @@ const linuxUpgradeFixture = async (
         run: async (command, args) => {
           commands.push([command, ...args].join(" "))
           if (command === "npm" && args[0] === "view") return success(JSON.stringify(latest))
+          if (command === "npm" && args[0] === "cache") return success()
           if (command === "npm" && args[0] === "install") {
             const spec = args.at(-1)
             if (!spec?.startsWith(packageName + "@"))
@@ -558,6 +559,42 @@ describe("latest upgrades", () => {
     },
   )
 
+  it.each(["npm", "pnpm"] as const)(
+    "keeps Cohall installed when %s cannot finish downloading the new version",
+    async (manager) => {
+      const { root, entrypoint, metadata } = await installation("1.2.3", manager)
+      const invocations: Array<string> = []
+      const runner: CommandRunner = {
+        run: async (command, arguments_) => {
+          invocations.push([command, ...arguments_].join(" "))
+          if (command === "pnpm" && arguments_[0] === "root")
+            return success(join(root, "pnpm", "global", "5", "node_modules"))
+          if (command !== manager) return { ...success(), exitCode: 3 }
+          // Both managers remove the installed package before they download its replacement.
+          if (arguments_[0] === "install" || arguments_[0] === "add")
+            await rm(dirname(dirname(entrypoint)), { recursive: true })
+          return { ...success(), exitCode: -1, error: "Command timed out" }
+        },
+      }
+
+      await expect(
+        upgrade({
+          currentVersion: "1.2.3",
+          target: "1.2.4",
+          restart: true,
+          dryRun: false,
+          platform: "linux",
+          entrypoint,
+          statePath: join(root, "receipt.json"),
+          runner,
+          resolveExecutable,
+        }),
+      ).rejects.toThrow("Command timed out")
+      expect(invocations.at(-1)).toContain("@akshar5/cohall@1.2.4")
+      expect(JSON.parse(await readFile(metadata, "utf8"))).toMatchObject({ version: "1.2.3" })
+    },
+  )
+
   it.each(["1.2.14", "1.2.15-rc.1"])(
     "refuses a latest lookup on unsupported Bun %s",
     async (bunVersion) => {
@@ -841,6 +878,15 @@ describe("package installation", () => {
       }),
     ).resolves.toMatchObject({ installed_version: "1.2.4", package_manager: "npm" })
     expect(commands.filter(([command]) => command === "npm")).toEqual([
+      [
+        "npm",
+        "cache",
+        "add",
+        "--global",
+        "--prefix",
+        (await realpath(prefix)).replaceAll("\\", "/"),
+        `${packageName}@1.2.4`,
+      ],
       [
         "npm",
         "install",
@@ -1917,6 +1963,7 @@ describe("pnpm service upgrades", () => {
           if (args.includes("show"))
             return { ...success(), stdout: `{ path=${bootPath} ; argv[]=${bootPath} device ; }` }
           if (command === corepack) throw new Error("Used the shadowing Corepack shim")
+          if (command === managerExecutable && args.includes("store")) return success()
           if (command === managerExecutable) {
             expect(args[args.indexOf("--global-dir") + 1]).toBe(setup.globalDir)
             if (delegated) expect(args[args.indexOf("--global-bin-dir") + 1]).toBe(globalBin)

@@ -388,6 +388,37 @@ export const packageInstallCommand = (
   }
 }
 
+// npm and pnpm 10 remove the installed package before downloading its replacement, so a stalled
+// download that gets killed would leave no Cohall to restart or to upgrade again.
+const packageDownloadCommand = (
+  installation: PackageInstallation & { readonly globalRoot?: string | undefined },
+  target: string,
+): CommandInvocation | undefined => {
+  const specification = `${packageName}@${target}`
+  switch (installation.manager) {
+    case "bun":
+      return undefined
+    case "pnpm":
+      return {
+        command: "pnpm",
+        arguments: ["--ignore-workspace", "store", "add", specification],
+        environment: pnpmEnvironment(),
+        ...(installation.globalRoot === undefined ? {} : { cwd: installation.globalRoot }),
+      }
+    case "npm":
+      return {
+        command: "npm",
+        arguments: [
+          "cache",
+          "add",
+          "--global",
+          ...(installation.prefix === undefined ? [] : ["--prefix", installation.prefix]),
+          specification,
+        ],
+      }
+  }
+}
+
 const executableNames = (command: string): ReadonlyArray<string> => {
   if (operatingSystem() !== "win32" || extname(command).length > 0) {
     return [command]
@@ -1207,6 +1238,8 @@ export const upgrade = async (options: UpgradeOptions): Promise<UpgradeResult> =
   if (nextVersion === undefined || resolvedTarget !== nextVersion) {
     const install = packageInstallCommand(installation, resolvedTarget)
     const installExecutable = packageManagerExecutable ?? (await resolvePackageManager())
+    const download = packageDownloadCommand(installation, resolvedTarget)
+    if (download !== undefined) await checked(runner, { ...download, command: installExecutable })
     await checked(runner, { ...install, command: installExecutable })
     nextVersion = await installedVersion(installation.entrypoint)
   }
