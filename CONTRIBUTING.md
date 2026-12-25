@@ -19,7 +19,7 @@ Issues and focused pull requests are welcome.
 Requirements:
 
 - Node.js 24 or newer
-- [Bun](https://bun.sh/) 1.3.13
+- [Bun](https://bun.sh/) 1.4.4
 
 Install dependencies and run the full local validation suite:
 

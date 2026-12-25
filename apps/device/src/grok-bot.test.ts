@@ -526,7 +526,10 @@ describe("Grok Bot gateway", () => {
       })
       try {
         await vi.waitFor(
-          () => expect(failure).toMatchObject({ message: expect.stringContaining("rejected") }),
+          async () => {
+            await vi.advanceTimersByTimeAsync(1_000)
+            expect(failure).toMatchObject({ message: expect.stringContaining("rejected") })
+          },
           { timeout: 10_000 },
         )
         expect(fixture.calls.filter((call) => call.method === "sendPrompt")).toHaveLength(
@@ -734,7 +737,13 @@ describe("Grok Bot gateway", () => {
       )
       try {
         await vi.waitFor(() => expect(fixture.calls.length).toBeGreaterThanOrEqual(fresh ? 2 : 1))
-        await vi.waitFor(() => expect(done).toBe(true), { timeout: 5000 })
+        await vi.waitFor(
+          async () => {
+            await vi.advanceTimersByTimeAsync(250)
+            expect(done).toBe(true)
+          },
+          { timeout: 5000 },
+        )
         await expect(observed).resolves.toMatchObject({
           error: expect.objectContaining({
             message: expect.stringContaining(

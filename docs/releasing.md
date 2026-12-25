@@ -14,6 +14,8 @@ npm pack --dry-run
 The Check workflow runs when manually dispatched or when a non-draft pull
 request is opened, reopened, updated, or marked ready for review. New commits
 cancel an earlier run for the same pull request and start a fresh check.
+Static checks, two halves of the test suite, and two Windows groups run as
+separate jobs. All five must pass.
 
 After releasable conventional commits reach `main`, Release Please opens or
 updates one release pull request. Merging it creates the version tag and GitHub

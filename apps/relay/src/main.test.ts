@@ -150,9 +150,14 @@ it("reports a storage failure while checking a credential as unavailable, not un
 
   expect((await request("/api/auth/pair", "", {})).status).toBe(400)
   expect((await request("/api/auth/pair", "", { token: "cohall_pair_invalid" })).status).toBe(401)
-  database.exec("BEGIN IMMEDIATE")
-  expect((await request("/api/auth/pair", "", { token: invite.token })).status).toBe(503)
-  database.exec("ROLLBACK")
+  const whileSessionsAreMissing = async (check: () => Promise<void>) => {
+    database.exec("ALTER TABLE auth_sessions RENAME TO unavailable_sessions")
+    await check()
+    database.exec("ALTER TABLE unavailable_sessions RENAME TO auth_sessions")
+  }
+  await whileSessionsAreMissing(async () =>
+    expect((await request("/api/auth/pair", "", { token: invite.token })).status).toBe(503),
+  )
   const pairResponse = await request("/api/auth/pair", "", { token: invite.token })
   expect(pairResponse.status).toBe(201)
   const paired = (await pairResponse.json()) as {
@@ -160,13 +165,9 @@ it("reports a storage failure while checking a credential as unavailable, not un
   }
   const token = paired.credentials[0]?.token
   if (token === undefined) throw new Error("Expected a client credential")
-  // A credential near expiry must be renewed, which needs the write lock held here.
-  database
-    .query("UPDATE auth_sessions SET expires_at = ?")
-    .run(new Date(Date.now() + 60_000).toISOString())
-  database.exec("BEGIN IMMEDIATE")
-  expect((await request("/api/inbox", token)).status).toBe(503)
-  database.exec("ROLLBACK")
+  await whileSessionsAreMissing(async () =>
+    expect((await request("/api/inbox", token)).status).toBe(503),
+  )
   expect((await request("/api/inbox", token)).status).toBe(200)
 })
 
