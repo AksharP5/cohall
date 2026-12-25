@@ -1157,8 +1157,10 @@ esac
   it("refuses temporary package runners and source checkouts", () => {
     expect(() =>
       packageInstallation("/home/user/.npm/_npx/123/node_modules/@akshar5/cohall/bin/cohall.js"),
-    ).toThrow("temporary package-runner cache")
-    expect(() => packageInstallation("/work/cohall/bin/cohall.js")).toThrow("requires a global")
+    ).toThrow("before using cohall upgrade or cohall service install")
+    expect(() => packageInstallation("/work/cohall/bin/cohall.js")).toThrow(
+      "device services require a global",
+    )
     expect(() =>
       packageInstallation(
         "/home/user/.local/share/pnpm/store/v11/links/package/node_modules/@akshar5/cohall/bin/cohall.js",

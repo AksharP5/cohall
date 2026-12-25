@@ -6,6 +6,7 @@ import {
   loadClientConfiguration,
   loadDeviceConfiguration,
   loadOwnerConfiguration,
+  normalizeRelayUrl,
   makeStoredConfiguration,
   readStoredConfiguration,
   relayDataDirectory,
@@ -298,6 +299,13 @@ describe("device workspace configuration", () => {
     }
   })
 
+  it.each(["cohall.example.com", "100.101.102.103:8787", "localhost:8787"])(
+    "says that the relay URL %s needs a scheme",
+    (relayUrl) => {
+      expect(() => normalizeRelayUrl(relayUrl)).toThrow("must start with http:// or https://")
+    },
+  )
+
   it("requires explicit credentials when the environment changes relays", async () => {
     const directory = await temporary()
     vi.stubEnv("COHALL_CONFIG", join(directory, "config.json"))
@@ -386,6 +394,15 @@ describe("device workspace configuration", () => {
 
     await expect(Effect.runPromise(loadOwnerConfiguration)).rejects.toThrow("No owner credential")
     await expect(Effect.runPromise(loadClientConfiguration)).rejects.toThrow("No client credential")
+    await expect(Effect.runPromise(loadOwnerConfiguration)).rejects.toThrow(
+      "set COHALL_TOKEN from the owner-token file",
+    )
+    vi.stubEnv("COHALL_RELAY_URL", "http://127.0.0.1:8787")
+    vi.stubEnv("COHALL_DATA_DIR", join(directory, "unused"))
+    await expect(Effect.runPromise(loadOwnerConfiguration)).rejects.toThrow(
+      `${join(directory, "unused", "owner-token")}. Set COHALL_DATA_DIR`,
+    )
+    vi.stubEnv("COHALL_RELAY_URL", "https://another-relay.example")
     vi.stubEnv("COHALL_TOKEN", "y".repeat(32))
     await expect(Effect.runPromise(loadClientConfiguration)).resolves.toMatchObject({
       relayUrl: "https://another-relay.example",

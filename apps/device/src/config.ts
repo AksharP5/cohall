@@ -99,9 +99,11 @@ export const configurationPath = (): string =>
   resolve(process.env.COHALL_CONFIG ?? join(defaultConfigDirectory(), "config.json"))
 
 export const normalizeRelayUrl = (input: string): string => {
-  const url = new URL(input)
-  if (url.protocol !== "http:" && url.protocol !== "https:") {
-    throw new Error("Relay URL must use http or https")
+  const url = URL.parse(input)
+  if (url === null || (url.protocol !== "http:" && url.protocol !== "https:")) {
+    throw new Error(
+      "Relay URL must start with http:// or https://, such as https://cohall.example.com",
+    )
   }
   if (
     url.username.length > 0 ||
@@ -356,7 +358,9 @@ export const loadOwnerConfiguration = Effect.tryPromise({
     const token = await ownerTokenForRelay(relayUrl)
     if (token === undefined) {
       throw new Error(
-        "No owner credential. Use a loopback relay URL on the relay host or set COHALL_TOKEN.",
+        isLoopback(new URL(relayUrl))
+          ? `No owner credential. No owner token could be read at ${join(relayDataDirectory(), "owner-token")}. Set COHALL_DATA_DIR to the data directory the relay uses, or COHALL_TOKEN if the relay was started with it.`
+          : `No owner credential for ${relayUrl}. On the relay host, set COHALL_TOKEN from the owner-token file in the relay's data directory or from the relay's own COHALL_TOKEN setting. If the relay also listens on loopback, use that relay URL there instead.`,
       )
     }
     return Schema.decodeUnknownSync(ClientConfiguration)({

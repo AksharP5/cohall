@@ -152,7 +152,7 @@ export const packageInstallation = (
   const packageIndex = path.lastIndexOf(marker)
   if (packageIndex === -1) {
     throw new Error(
-      "cohall upgrade requires a global npm, Bun, or pnpm installation; package-runner and source-checkout executions cannot upgrade themselves",
+      "Upgrades and device services require a global npm, Bun, or pnpm installation of Cohall; package-runner and source-checkout executions cannot be used",
     )
   }
   if (
@@ -164,7 +164,7 @@ export const packageInstallation = (
     )
   ) {
     throw new Error(
-      "This Cohall process is running from a temporary package-runner cache; install it globally before using cohall upgrade",
+      "This Cohall process is running from a temporary package-runner cache; install it globally before using cohall upgrade or cohall service install",
     )
   }
   if (path.includes("/.bun/install/global/node_modules/")) {
