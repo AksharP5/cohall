@@ -64,7 +64,8 @@ ignore the current project’s Corepack manager specification.
 The service records the resolved configuration file, including `COHALL_CONFIG` or
 `XDG_CONFIG_HOME` overrides. Reinstall it after moving that file or replacing a
 Node.js or pnpm executable at a different path. Reinstalling restarts an existing
-worker to apply the changes.
+worker to apply the changes. Linux services also include `/snap/bin`, so snap
+updates to Node.js need no reinstall.
 
 Some Grok Bot cloud computers have no systemd user manager. On those hosts,
 follow [Grok Bot computer setup](grok-bot.md) for a supported supervisor or

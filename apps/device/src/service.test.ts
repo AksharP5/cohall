@@ -49,6 +49,19 @@ describe("device service plans", () => {
     },
   )
 
+  it("finds Node.js after a snap update removes the revision that installed the service", () => {
+    const { content } = deviceServicePlan({
+      platform: "linux",
+      entrypoint: "/home/user/.local/bin/cohall",
+      home: "/home/user",
+      nodeExecutable: "/snap/node/12346/bin/node",
+      configPath: "/home/user/.config/cohall/config.json",
+    }).file
+    const servicePath = content.match(/^Environment="PATH=(.+)"$/m)?.[1]?.split(":")
+    expect(servicePath?.[0]).toBe("/snap/node/12346/bin")
+    expect(servicePath?.at(-1)).toBe("/snap/bin")
+  })
+
   it("ignores relative XDG data directories in Linux service definitions", () => {
     const plan = () =>
       deviceServicePlan({
