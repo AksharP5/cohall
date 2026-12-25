@@ -73,6 +73,15 @@ describe("relay migration", () => {
     },
   )
 
+  it("says which setting points a backup at a relay with its own service environment", async () => {
+    const root = await temporary()
+    vi.stubEnv("COHALL_TOKEN", undefined)
+    vi.stubEnv("COHALL_DATA_DIR", root)
+    await expect(backupRelay(join(root, "backup"))).rejects.toThrow("Set COHALL_DATA_DIR")
+    new DatabaseSync(join(root, "cohall.db")).close()
+    await expect(backupRelay(join(root, "backup"))).rejects.toThrow("Set COHALL_TOKEN")
+  })
+
   it("refuses to overwrite an existing relay data directory", async () => {
     const root = await temporary()
     const source = join(root, "source")

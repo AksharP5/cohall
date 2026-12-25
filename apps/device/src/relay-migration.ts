@@ -105,7 +105,9 @@ const ownerToken = async (dataDirectory: string): Promise<string> => {
     return configured
   }
   if (!(await exists(path))) {
-    throw new Error(`Relay owner token was not found at ${path}`)
+    throw new Error(
+      `Relay owner token was not found at ${path}. Set COHALL_TOKEN to the token the relay runs with.`,
+    )
   }
   if ((await stat(path)).size > maxAuthTokenBytes + 2) {
     throw new Error("Relay owner token file exceeds its size limit")
@@ -136,7 +138,9 @@ export const backupRelay = async (destinationInput: string): Promise<RelayBackup
   const sourceDirectory = relayDataDirectory()
   const sourceDatabase = join(sourceDirectory, "cohall.db")
   if (!(await exists(sourceDatabase))) {
-    throw new Error(`Relay database was not found at ${sourceDatabase}`)
+    throw new Error(
+      `Relay database was not found at ${sourceDatabase}. Set COHALL_DATA_DIR to the data directory the relay uses.`,
+    )
   }
   const destination = resolve(destinationInput)
   if (await exists(destination)) {
