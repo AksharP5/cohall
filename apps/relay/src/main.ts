@@ -779,6 +779,23 @@ export const runRelay = async (): Promise<void> => {
     await dispatchPendingTasks(deviceId)
   }
 
+  const recordDisconnect = (deviceId: DeviceIdType): void => {
+    run(
+      Effect.gen(function* () {
+        const store = yield* RelayStore.Service
+        yield* store.requeueTasksFor(deviceId)
+        yield* store.requeueOperationsFor(deviceId)
+        yield* store.markDeviceOffline(deviceId)
+      }),
+    ).catch((cause: unknown) => {
+      console.error(cause)
+      // A full disk or locked database can clear up while the device stays away, and only its return would fix this.
+      setTimeout(() => {
+        if (!stopping.signal.aborted && !hub.hasDevice(deviceId)) recordDisconnect(deviceId)
+      }, 5_000).unref()
+    })
+  }
+
   const sendError = (socket: ConnectionSocket, code: string, message: string): void => {
     socket.send(
       JSON.stringify(
@@ -1436,14 +1453,7 @@ export const runRelay = async (): Promise<void> => {
         return
       }
       retryDispatchDevices.delete(deviceId)
-      void run(
-        Effect.gen(function* () {
-          const store = yield* RelayStore.Service
-          yield* store.requeueTasksFor(deviceId)
-          yield* store.requeueOperationsFor(deviceId)
-          yield* store.markDeviceOffline(deviceId)
-        }),
-      ).catch((cause: unknown) => console.error(cause))
+      recordDisconnect(deviceId)
     })
   })
 
