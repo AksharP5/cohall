@@ -60,6 +60,4 @@ Register-ScheduledTask `
   -Settings $settings `
   -Force | Out-Null
 
-Stop-ScheduledTask -TaskName "Cohall Device" -ErrorAction SilentlyContinue
-Start-ScheduledTask -TaskName "Cohall Device"
 Write-Output "Cohall Device scheduled task installed."
