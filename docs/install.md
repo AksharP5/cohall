@@ -322,12 +322,15 @@ pending restarts forward if another version is installed.
 
 Upgrade tools use the first PATH candidate that passes ownership and permission
 checks. Unsafe candidates are skipped; an explicit executable path must pass
-those checks itself. Linux user namespaces may hide root ownership of fixed OS
-directories, but user-installed executables still require trusted ownership and
-permissions. On macOS, current-user-owned Homebrew package managers under
+those checks itself. The Linux worker service runs in a user namespace that hides
+who owns files belonging to root. It trusts fixed OS directories, `/usr/local`,
+`/opt`, and the directories above your home there; other executables still
+require trusted ownership and permissions. On macOS, current-user-owned Homebrew package managers under
 `/opt/homebrew` or `/usr/local` may use admin-group-writable paths even when
-Cohall uses a separate global prefix. Other group- or world-writable paths
-remain rejected.
+Cohall uses a separate global prefix. On Linux, paths you own may be writable by
+your private group, as Ubuntu's default umask of `002` makes them, when no other
+account belongs to that group. Other group- or world-writable paths remain
+rejected.
 
 The relay owner can queue the same built-in upgrade across every registered
 device:

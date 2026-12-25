@@ -14,7 +14,7 @@ import {
   resolve,
   sep,
 } from "node:path"
-import { platform as operatingSystem } from "node:os"
+import { homedir, platform as operatingSystem } from "node:os"
 import { configurationPath, writePrivateConfigurationFile } from "./config.ts"
 
 const packageName = "@akshar5/cohall"
@@ -451,6 +451,20 @@ export const isTrustedSystemPath = (platform: NodeJS.Platform, path: string): bo
   (path === "/home" ||
     linuxSystemExecutableRoots.some((root) => containsPath(root, path) || containsPath(path, root)))
 
+// The worker service runs in a user namespace that reports root, and every other user, as this owner.
+const hiddenOwnerUid = 65_534
+
+export const isTrustedHiddenOwnerPath = (options: {
+  readonly platform: NodeJS.Platform
+  readonly path: string
+  readonly ownerUid: number
+  readonly home: string
+}): boolean =>
+  options.platform === "linux" &&
+  options.ownerUid === hiddenOwnerUid &&
+  (["/usr/local", "/opt"].some((root) => containsPath(root, options.path)) ||
+    containsPath(options.path, options.home))
+
 export const isTrustedGroupWritablePath = (options: {
   readonly platform: NodeJS.Platform
   readonly canonical: string
@@ -470,6 +484,36 @@ export const isTrustedGroupWritablePath = (options: {
   )
 }
 
+// Ubuntu, Debian, and Fedora give each user a group of their own, and Ubuntu makes new files writable by it.
+export const isPrivateGroup = (
+  uid: number,
+  gid: number,
+  passwd: string,
+  group: string,
+): boolean => {
+  const users = passwd.split("\n").map((line) => line.split(":"))
+  const groups = group
+    .split("\n")
+    .map((line) => line.split(":"))
+    .filter(([, , id]) => id === String(gid))
+  const members = users.filter(([, , , primary]) => primary === String(gid))
+  const [name] = members[0] ?? []
+  return (
+    groups.length > 0 &&
+    members.length > 0 &&
+    members.every(([, , id]) => id === String(uid)) &&
+    groups.every(([, , , extra = ""]) => extra === "" || extra === name)
+  )
+}
+
+const ownsPrivateGroup = async (uid: number, gid: number): Promise<boolean> => {
+  const files = await Promise.all([
+    readFile("/etc/passwd", "utf8"),
+    readFile("/etc/group", "utf8"),
+  ]).catch(() => undefined)
+  return files !== undefined && isPrivateGroup(uid, gid, ...files)
+}
+
 const validateExecutable = async (candidate: string, keepSymlink = false): Promise<string> => {
   const canonical = await realpath(candidate)
   // Launchers such as snap choose the command from the name they are run by.
@@ -478,6 +522,7 @@ const validateExecutable = async (candidate: string, keepSymlink = false): Promi
     return preserveSymlink ? resolve(candidate) : canonical
   }
   const uid = process.getuid?.()
+  const home = await realpath(homedir()).catch(() => homedir())
   for (const executablePath of preserveSymlink ? [canonical, resolve(candidate)] : [canonical]) {
     for (let path = executablePath; ; path = dirname(path)) {
       const metadata = await stat(path)
@@ -493,17 +538,25 @@ const validateExecutable = async (candidate: string, keepSymlink = false): Promi
       })
       if (
         (metadata.mode & 0o002) !== 0 ||
-        ((metadata.mode & 0o020) !== 0 && !trustedGroupWritablePath)
+        ((metadata.mode & 0o020) !== 0 &&
+          !trustedGroupWritablePath &&
+          !(metadata.uid === uid && (await ownsPrivateGroup(metadata.uid, metadata.gid))))
       ) {
         throw new Error(`Refusing executable beneath group- or world-writable path ${path}`)
       }
-      // User namespaces can hide host-root ownership. Only fixed OS paths are trusted this way;
-      // user-installed executables and their private ancestors must still belong to this user.
+      // User namespaces can hide host-root ownership. Only fixed OS paths and the directories above
+      // this user's home are trusted this way; other executables must still belong to this user.
       if (
         uid !== undefined &&
         metadata.uid !== 0 &&
         metadata.uid !== uid &&
-        !isTrustedSystemPath(operatingSystem(), path)
+        !isTrustedSystemPath(operatingSystem(), path) &&
+        !isTrustedHiddenOwnerPath({
+          platform: operatingSystem(),
+          path,
+          ownerUid: metadata.uid,
+          home,
+        })
       ) {
         throw new Error(`Refusing executable owned by another user at ${path}`)
       }
