@@ -10,7 +10,7 @@ import { createServer } from "node:http"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { promisify } from "node:util"
-import { expect, it } from "vitest"
+import { expect, it, vi } from "vitest"
 
 const executeFile = promisify(execFile)
 const Prompt = Schema.Struct({
@@ -66,6 +66,7 @@ it("routes native bot replies, child delegation, follow-ups, and clarification t
     const threadId = Schema.decodeUnknownSync(ThreadId)(
       /Thread: ([0-9a-f-]+)\. Task:/.exec(input.prompt)?.[1],
     )
+    if (input.prompt.startsWith("Never answer")) return
     expect(input.prompt).toContain(`Task: ${taskId}.`)
     expect(input.prompt).toContain(`--parent ${taskId}`)
     for (const command of ["devices", "delegate", "reply"]) {
@@ -358,14 +359,32 @@ console.log(JSON.stringify({ type: 'item.completed', item: { type: 'agent_messag
       task_id: writerQuestion.task_id,
       thread_id: writerQuestion.thread_id,
     })
+    const silent = taskResult(
+      await run(["send", "@Research", "Never answer", "--no-wait"], callerEnvironment),
+    )
+    await vi.waitFor(() => expect(prompts).toHaveLength(5), { timeout: 10_000 })
+    await run(["cancel", silent.task_id], callerEnvironment)
+    const afterSilence = taskResult(
+      await run(["send", "@Research", "Continue", "--timeout", "15"], callerEnvironment),
+    )
+    expect(afterSilence).toMatchObject({ status: "completed" })
+    expect(
+      taskResult(
+        await run(["wait", silent.task_id, "--timeout", "15"], callerEnvironment).catch(
+          (cause: { stdout: string }) => cause.stdout,
+        ),
+      ),
+    ).toMatchObject({ status: "cancelled" })
     await Promise.all(nativeRuns)
     expect(prompts.map((prompt) => replyCommand(prompt)[1])).toEqual([
       research.task_id,
       followup.task_id,
       writer.task_id,
       writer.task_id,
+      silent.task_id,
+      afterSilence.task_id,
     ])
-    expect(new Set(prompts.map((prompt) => prompt.clientNonce)).size).toBe(4)
+    expect(new Set(prompts.map((prompt) => prompt.clientNonce)).size).toBe(6)
     expect(errors).toEqual([])
   } finally {
     await Promise.all(nativeRuns)

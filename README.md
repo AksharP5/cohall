@@ -334,7 +334,7 @@ the parent's deadline unless they set an earlier one. Cohall routes them away
 from unfinished ancestors using the same worker slot, and rejects an explicit
 target that would make them wait on an ancestor. A Bot can still delegate to
 Codex or a different Bot on its own computer. Cancelling a task also cancels its
-unfinished child tasks; a running Bot child finishes its current turn.
+unfinished child tasks, though a Bot may still finish the turn it is on.
 
 ## Talk to your Grok Bots
 
@@ -386,14 +386,13 @@ and `delegate` tools; the Bot target selects the provider automatically.
 A Cohall thread records the exchange and lets follow-ups find the same Bot.
 It does not create an isolated Grok Bot conversation: messages sent in the
 Grok Bot app share that Bot's history. Bot tasks use the Bot's own permissions
-and computer context, so omit `--workspace`. Queued Bot tasks that have never
-been dispatched and tasks paused for clarification can be cancelled. Active Bot
-turns must be stopped in Grok Bot because
-the gateway cannot safely cancel a specific Cohall turn.
-A dispatched Bot request remains non-cancellable through Cohall if a disconnect
-or relay restart puts it back in the queue, even if its acceptance message was lost.
-When upgrading an older relay without dispatch records, outstanding Bot requests
-are conservatively treated as potentially dispatched.
+and computer context, so omit `--workspace`.
+
+Each Bot takes one Cohall request at a time. If a Bot never answers, `cohall cancel <task-id>`
+stops waiting and lets the next request through. The gateway cannot stop a single turn,
+so the Bot may keep working on the cancelled one until you stop it in Grok Bot. Workers
+older than 0.12.24 can cancel only Bot requests that were never dispatched or that wait
+for clarification.
 
 Cohall includes a local callback command in each Bot request. After finishing,
 the Bot hands its result back by running the supplied command,

@@ -170,7 +170,7 @@ it("runs bot and local CLI tasks in separate slots while upgrades wait for every
   })
 })
 
-it("cancels queued bot work without claiming to stop a running Grok Bot", async () => {
+it("cancels only queued bot work when the worker cannot give up on a running bot", async () => {
   await withStore(async (store) => {
     const device = grokComputer()
     await Effect.runPromise(store.upsertDevice(device))
@@ -183,7 +183,8 @@ it("cancels queued bot work without claiming to stop a running Grok Bot", async 
     )
     await Effect.runPromise(store.assignTask(active.id))
     await expect(Effect.runPromise(store.requestCancellation(active.id))).rejects.toMatchObject({
-      message: "Stop this bot in Grok Bot; its gateway cannot cancel an individual Cohall request",
+      message:
+        "The worker on this bot's computer is too old to cancel a request the bot may have received; upgrade it first",
     })
     expect((await Effect.runPromise(store.getTask(active.id))).status).toBe("assigned")
     await Effect.runPromise(store.acceptTask(active.id, device.id))
@@ -191,13 +192,44 @@ it("cancels queued bot work without claiming to stop a running Grok Bot", async 
     await Effect.runPromise(store.requeueTasksFor(device.id))
     expect((await Effect.runPromise(store.getTask(active.id))).status).toBe("queued")
     await expect(Effect.runPromise(store.requestCancellation(active.id))).rejects.toMatchObject({
-      message: "Stop this bot in Grok Bot; its gateway cannot cancel an individual Cohall request",
+      message:
+        "The worker on this bot's computer is too old to cancel a request the bot may have received; upgrade it first",
     })
     await Effect.runPromise(store.assignTask(active.id))
     await Effect.runPromise(store.recover())
     await expect(Effect.runPromise(store.requestCancellation(active.id))).rejects.toBeDefined()
     await Effect.runPromise(store.finishTask(active.id, device.id, "Answer"))
     expect((await Effect.runPromise(store.requestCancellation(active.id))).status).toBe("completed")
+  })
+})
+
+it("frees a bot once a capable worker gives up on its request, even across a disconnect", async () => {
+  await withStore(async (store) => {
+    const computer = grokComputer()
+    const device = Device.make({
+      ...computer,
+      capabilities: [
+        ...computer.capabilities,
+        { id: "bot-cancellation", label: "Bot cancellation" },
+      ],
+    })
+    await Effect.runPromise(store.upsertDevice(device))
+    const [stuck, next] = await Promise.all(
+      ["Never answered", "Next"].map((prompt) =>
+        Effect.runPromise(
+          store.createDelegation({ prompt, botId: reacher.id }, device.id, "owner"),
+        ),
+      ),
+    )
+    if (stuck === undefined || next === undefined) throw new Error("Missing bot tasks")
+    await Effect.runPromise(store.assignTask(stuck.id))
+    await Effect.runPromise(store.acceptTask(stuck.id, device.id))
+    expect((await Effect.runPromise(store.requestCancellation(stuck.id))).status).toBe("cancelling")
+    await Effect.runPromise(store.requeueTasksFor(device.id))
+    expect((await Effect.runPromise(store.assignTask(next.id))).work.status).toBe("queued")
+    await Effect.runPromise(store.acknowledgeCancellation(stuck.id, device.id))
+    expect((await Effect.runPromise(store.getTask(stuck.id))).status).toBe("cancelled")
+    expect((await Effect.runPromise(store.assignTask(next.id))).work.status).toBe("assigned")
   })
 })
 

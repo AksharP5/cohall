@@ -1463,7 +1463,7 @@ it.each(["assigned", "accepted"] as const)(
         run(store.markDeviceOffline(device.id))
       }
       expect(run(Effect.flip(store.requestCancellation(task.id))).message).toContain(
-        "Stop this bot in Grok Bot",
+        "too old to cancel",
       )
       run(store.forgetDevice(device.id))
       expect(run(store.getTask(task.id))).toMatchObject({
