@@ -74,6 +74,23 @@ it("explains why the relay could not be reached", async () => {
   )
 })
 
+it("explains why every address of a relay host refused the connection", async () => {
+  const refused = ["::1", "127.0.0.1"].map(
+    (address) => new Error(`connect ECONNREFUSED ${address}:8787`),
+  )
+  const fetch = vi
+    .spyOn(globalThis, "fetch")
+    .mockRejectedValue(new TypeError("fetch failed", { cause: new AggregateError(refused) }))
+  try {
+    const client = make({ baseUrl: "http://localhost:8787", token: "test" })
+    await expect(Effect.runPromise(client.devices())).rejects.toThrow(
+      "fetch failed: connect ECONNREFUSED ::1:8787; connect ECONNREFUSED 127.0.0.1:8787",
+    )
+  } finally {
+    fetch.mockRestore()
+  }
+})
+
 it("reports a redirect as a relay configuration error", async () => {
   const requests: Array<string | undefined> = []
   const server = createServer((request, response) => {
