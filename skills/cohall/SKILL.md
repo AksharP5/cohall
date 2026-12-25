@@ -213,10 +213,10 @@ cohall cancel <task-id>
 
 For coding agents, cancellation after possible dispatch stays `cancelling` until
 the target confirms termination, including paused tasks and tasks requeued after
-a disconnect. Tasks awaiting their first dispatch cancel immediately. Paused
-bot tasks and bot tasks awaiting their first dispatch can be cancelled.
-Stop an active bot in Grok Bot; its gateway
-cannot safely cancel an individual Cohall request.
+a disconnect. Tasks awaiting their first dispatch cancel immediately. A bot takes
+one request at a time, so cancel a request it never answers to let the next one
+through. The bot may keep working on the cancelled request until it is stopped in
+Grok Bot.
 
 ## Read shared context
 

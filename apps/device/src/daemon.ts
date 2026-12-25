@@ -103,6 +103,13 @@ const capabilities = (providers: ReadonlyArray<Provider>): Device["capabilities"
   }
   values.push({ id: "task-clarification", label: "Task clarification and resume" })
   values.push({ id: "task-deadlines", label: "Task deadlines" })
+  if (providers.includes("grok-bot")) {
+    values.push({
+      id: "bot-cancellation",
+      label: "Bot cancellation",
+      detail: "Stops waiting for a bot's reply; the bot itself may keep working",
+    })
+  }
   if (
     Providers.findExecutable("google-chrome") !== undefined ||
     Providers.findExecutable("chromium") !== undefined ||
@@ -673,9 +680,7 @@ const schedule = (configuration: DeviceConfiguration, state: State, task: Task):
 const cancel = (state: State, taskId: TaskId, runId?: TaskRunId): void => {
   const running = state.tasks.get(taskId)
   if (running !== undefined && (runId === undefined || running.task.runId === runId)) {
-    if (running.task.provider !== "grok-bot") {
-      running.controller.abort()
-    }
+    running.controller.abort()
     return
   }
   const index = state.queue.findIndex(

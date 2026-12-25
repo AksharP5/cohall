@@ -123,7 +123,8 @@ it("isolates invalid connections and requeues work when a device connection fail
       expect((await Effect.runPromise(client.getTask(uncertain.id))).status).toBe("queued")
     })
     await expect(Effect.runPromise(client.cancelTask(uncertain.id))).rejects.toMatchObject({
-      message: "Stop this bot in Grok Bot; its gateway cannot cancel an individual Cohall request",
+      message:
+        "The worker on this bot's computer is too old to cancel a request the bot may have received; upgrade it first",
     })
     const unsent = await Effect.runPromise(
       client.createTask({

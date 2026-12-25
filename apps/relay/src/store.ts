@@ -92,6 +92,11 @@ export class TaskInputError extends Schema.TaggedError<TaskInputError>()(
   { status: Schema.Literals([403, 409]), message: Schema.String },
 ) {}
 
+export class BotCancellationError extends Schema.TaggedError<BotCancellationError>()(
+  "RelayStore.BotCancellationError",
+  { status: Schema.Literal(409), message: Schema.String },
+) {}
+
 export class InvalidPairingError extends Schema.TaggedError<InvalidPairingError>()(
   "RelayStore.InvalidPairingError",
   { message: Schema.String },
@@ -517,7 +522,7 @@ const derivedTraceEvents = (task: Task): ReadonlyArray<TaskTraceEvent> => {
   return events
 }
 
-// Once a Bot request may have reached Grok Bot, only its gateway can finish it; Cohall cannot cancel it.
+// Once a Bot request may have reached Grok Bot, only its worker can settle it.
 const botRequestInFlight = (
   provider: string,
   status: string,
@@ -2429,6 +2434,18 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
     )
   })
 
+  const cancelsBotRequests = (deviceId: DeviceId) =>
+    persist(
+      "RelayStore.cancelsBotRequests",
+      () =>
+        db
+          .query(
+            `SELECT 1 FROM devices, json_each(devices.capabilities_json) capability
+             WHERE devices.id = ? AND json_extract(capability.value, '$.id') = 'bot-cancellation'`,
+          )
+          .get(deviceId) !== null,
+    )
+
   const requestCancellation = Effect.fn("RelayStore.requestCancellation")(function* (
     taskId: TaskId,
   ) {
@@ -2443,12 +2460,13 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
         current.status,
         current.startedAt !== undefined,
         dispatched,
-      )
+      ) &&
+      !(yield* cancelsBotRequests(current.targetDeviceId))
     ) {
-      return yield* new PersistenceError({
-        operation: "RelayStore.requestCancellation",
+      return yield* new BotCancellationError({
+        status: 409,
         message:
-          "Stop this bot in Grok Bot; its gateway cannot cancel an individual Cohall request",
+          "The worker on this bot's computer is too old to cancel a request the bot may have received; upgrade it first",
       })
     }
     if (current.status === "cancelling") {
@@ -2498,13 +2516,8 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
       taskFromRow(db, row).pipe(
         Effect.flatMap((task) =>
           requestCancellation(task.id).pipe(
-            // The Grok Bot gateway cannot stop a single request; a running Bot child finishes.
-            Effect.catchIf(
-              (cause) =>
-                task.provider === "grok-bot" &&
-                cause.message.startsWith("Stop this bot in Grok Bot"),
-              () => Effect.succeed(task),
-            ),
+            // A Bot child on an older worker finishes instead.
+            Effect.catchTag("RelayStore.BotCancellationError", () => Effect.succeed(task)),
           ),
         ),
       ),

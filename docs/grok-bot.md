@@ -141,9 +141,8 @@ pre-dispatch acceptance and bot-roster checks retry network failures and HTTP 50
 and is capped at five seconds so the gateway can recover after a multi-minute VM
 freeze. Gateway discovery is reread on each attempt. A missing or incomplete
 discovery file is retried for two minutes, because a computer that has just started
-may run the worker first. The task has already reached
-the worker, so Cohall cannot cancel it during this wait, and the prompt is sent
-once the gateway recovers.
+may run the worker first. The prompt is sent once
+the gateway recovers, unless you cancel the task first.
 Other pre-dispatch HTTP errors, invalid responses, and unknown acceptance durability
 still fail without sending the prompt. If the gateway refuses the prompt itself
 with an HTTP 4xx other than 408, 409, or 429, the task fails at once. After other
