@@ -77,6 +77,8 @@ export const deviceServicePlan = (options: {
     "/usr/local/bin",
     "/usr/bin",
     "/bin",
+    // Snap updates delete the versioned directory that holds nodeExecutable.
+    ...(options.platform === "linux" ? ["/snap/bin"] : []),
   ].join(":")
   const environment = Object.entries({
     PATH: servicePath,
