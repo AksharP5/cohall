@@ -1492,6 +1492,26 @@ describe("managed service upgrades", () => {
     },
   )
 
+  it.each(["readable", "unreadable"])(
+    "upgrades a worker beside a system relay from another installation that is %s",
+    async (access) => {
+      const systemRelay = "systemd-system:cohall-relay.service"
+      const fixture = await linuxUpgradeFixture("1.2.3", [workerUnit])
+      const other = await installation("1.2.3", "npm", "linux")
+      fixture.units.set(
+        systemRelay,
+        access === "readable" ? other.entrypoint : join(other.root, "missing", "cohall"),
+      )
+      await expect(fixture.run({ target: "1.2.4" })).resolves.toMatchObject({
+        installed_version: "1.2.4",
+        services_restarted: [workerUnit],
+        services_pending_restart: [],
+      })
+      expect(fixture.restarts).toEqual([workerUnit])
+      expect(JSON.parse(await readFile(other.metadata, "utf8"))).toMatchObject({ version: "1.2.3" })
+    },
+  )
+
   it.each([0, 1, 2, 3])(
     "restarts a delegated worker once after any combination of relay restarts (mask %i)",
     async (mask) => {
