@@ -1,4 +1,9 @@
-import { isRelayOutage, RelayRequestError, type Interface as RelayClient } from "@cohall/client"
+import {
+  isRelayOutage,
+  outageRetry,
+  RelayRequestError,
+  type Interface as RelayClient,
+} from "@cohall/client"
 import {
   BotId,
   DeviceId,
@@ -252,7 +257,7 @@ export const createDelegation = Effect.fn("Cohall.createDelegation")(function* (
   })()
   const needsDiscovery =
     directTarget === undefined && (options.requestId === undefined || options.target !== undefined)
-  const devices = needsDiscovery ? yield* client.devices() : []
+  const devices = needsDiscovery ? yield* client.devices().pipe(Effect.retry(outageRetry)) : []
   if (needsDiscovery && devices.length === 0) {
     return yield* new DeviceSelectionError({
       message: "No Cohall devices are registered",
@@ -270,7 +275,7 @@ export const createDelegation = Effect.fn("Cohall.createDelegation")(function* (
     options.parentTaskId === undefined &&
     configuration.mcpTaskId === undefined
   ) {
-    const context = yield* client.threadContext(options.threadId)
+    const context = yield* client.threadContext(options.threadId).pipe(Effect.retry(outageRetry))
     const previous =
       context.latestRootTask ?? context.tasks.findLast((task) => task.parentTaskId === undefined)
     if (previous === undefined && context.truncated) {

@@ -674,6 +674,7 @@ export const makeDeviceId = (): DeviceId => DeviceId.make(crypto.randomUUID())
 export const makeThreadId = (): ThreadId => ThreadId.make(crypto.randomUUID())
 export const makeMessageId = (): MessageId => MessageId.make(crypto.randomUUID())
 export const makeTaskId = (): TaskId => TaskId.make(crypto.randomUUID())
+export const makeTaskRequestId = (): TaskRequestId => TaskRequestId.make(crypto.randomUUID())
 export const makeAuthSessionId = (): AuthSessionId => AuthSessionId.make(crypto.randomUUID())
 export const makeOperationId = (): OperationId => OperationId.make(crypto.randomUUID())
 

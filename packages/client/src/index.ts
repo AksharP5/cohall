@@ -23,6 +23,7 @@ import {
   TaskInbox,
   TaskInboxItem,
   TaskTrace,
+  makeTaskRequestId,
   ThreadContext,
   UsageSummary,
   type AuthSessionId,
@@ -33,7 +34,7 @@ import {
   type TaskId,
   type ThreadId,
 } from "@cohall/protocol"
-import { Context, Effect, Layer, Schema } from "effect"
+import { Context, Effect, Layer, Schedule, Schema } from "effect"
 
 export interface RelayClientOptions {
   readonly baseUrl: string
@@ -53,6 +54,12 @@ export class RelayRequestError extends Schema.TaggedError<RelayRequestError>()(
 export const isRelayOutage = (cause: unknown): boolean =>
   cause instanceof RelayRequestError &&
   (cause.status === undefined || [502, 503, 504].includes(cause.status))
+
+/** Long enough for a relay restart or a returning tunnel, short enough to report a real outage. */
+export const outageRetry = {
+  while: isRelayOutage,
+  schedule: Schedule.spaced("1 second").pipe(Schedule.upTo({ duration: "15 seconds" })),
+}
 
 export class RelayDecodeError extends Schema.TaggedError<RelayDecodeError>()(
   "RelayClient.DecodeError",
@@ -323,19 +330,21 @@ export const make = (options: RelayClientOptions) => {
         Device,
         { method: "POST" },
       ),
+    /** Waits out a brief relay outage without creating the task twice. */
     createTask: (input: CreateTaskInput): Result<Task> =>
       Effect.gen(function* () {
+        const support = request(
+          "RelayClient.taskSupport",
+          "/api/health",
+          Schema.Struct({
+            taskIdempotency: Schema.optionalKey(Schema.Boolean),
+            taskDeadlines: Schema.optionalKey(Schema.Boolean),
+            taskAttachments: Schema.optionalKey(Schema.Boolean),
+          }),
+        ).pipe(Effect.retry(outageRetry))
         const hasAttachments = (input.attachments?.length ?? 0) > 0
         if (input.requestId !== undefined || input.expiresAt !== undefined || hasAttachments) {
-          const health = yield* request(
-            "RelayClient.taskSupport",
-            "/api/health",
-            Schema.Struct({
-              taskIdempotency: Schema.optionalKey(Schema.Boolean),
-              taskDeadlines: Schema.optionalKey(Schema.Boolean),
-              taskAttachments: Schema.optionalKey(Schema.Boolean),
-            }),
-          )
+          const health = yield* support
           if (input.requestId !== undefined && health.taskIdempotency !== true) {
             return yield* new RelayRequestError({
               operation: "RelayClient.createTask",
@@ -354,10 +363,24 @@ export const make = (options: RelayClientOptions) => {
             })
           }
         }
-        return yield* request("RelayClient.createTask", "/api/tasks", Task, {
+        const requestId = input.requestId ?? makeTaskRequestId()
+        const submit = request("RelayClient.createTask", "/api/tasks", Task, {
           method: "POST",
-          body: JSON.stringify(input),
+          body: JSON.stringify({ ...input, requestId }),
         })
+        return yield* submit.pipe(
+          Effect.catchIf(isRelayOutage, (cause) =>
+            support.pipe(
+              Effect.mapError(() => cause),
+              // The relay may have accepted the task already; an older one would create it again.
+              Effect.flatMap((health) =>
+                health.taskIdempotency === true
+                  ? submit.pipe(Effect.retry(outageRetry))
+                  : Effect.fail(cause),
+              ),
+            ),
+          ),
+        )
       }),
     requestTaskInput: (taskId: TaskId, input: RequestTaskInput): Result<TaskClarification> =>
       Effect.gen(function* () {

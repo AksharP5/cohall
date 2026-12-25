@@ -577,7 +577,12 @@ it("submits an ordinary device ID to a legacy relay without requesting newer end
     const chunks: Array<Buffer> = []
     for await (const chunk of request) chunks.push(chunk)
     const input = JSON.parse(Buffer.concat(chunks).toString()) as unknown
-    expect(input).toEqual({ prompt: "Review", targetDeviceId: device.id, provider: "opencode" })
+    expect(input).toEqual({
+      requestId: expect.any(String),
+      prompt: "Review",
+      targetDeviceId: device.id,
+      provider: "opencode",
+    })
     response.end(
       JSON.stringify({ ...task, provider: "opencode", botId: undefined, status: "queued" }),
     )

@@ -17,7 +17,7 @@ import { join } from "node:path"
 import { promisify } from "node:util"
 import { expect, it, vi } from "vitest"
 
-it("recovers an accepted task after a lost HTTP response and restart with its original requester", async () => {
+it("returns an accepted task despite a lost HTTP response or restart, to its original requester only", async () => {
   const directory = await mkdtemp(join(tmpdir(), "cohall-retry-"))
   const token = "retry-owner-token-that-is-at-least-thirty-two-characters"
   const target = testDevice({
@@ -56,9 +56,7 @@ it("recovers an accepted task after a lost HTTP response and restart with its or
   let relay = start()
   let accepted: Task | undefined
   let lost = false
-  let supportChecks = 0
   const proxy = createServer(async (request, response) => {
-    if (request.url === "/api/health") supportChecks += 1
     const chunks: Array<Buffer> = []
     for await (const chunk of request) chunks.push(Buffer.from(chunk))
     const upstream = await fetch(`${relayUrl}${request.url}`, {
@@ -109,13 +107,16 @@ it("recovers an accepted task after a lost HTTP response and restart with its or
       targetDeviceId: target.id,
       expiresAt: Timestamp.make(new Date(Date.now() + 2_000).toISOString()),
     }
-    await expect(Effect.runPromise(client.createTask(input))).rejects.toMatchObject({
-      _tag: "RelayClient.RequestError",
-    })
+    const original = await Effect.runPromise(client.createTask(input))
     if (accepted === undefined) throw new Error("Relay did not accept the lost request")
-    expect(supportChecks).toBe(1)
-    const original = accepted
+    expect(original.id).toBe(accepted.id)
     expect((await Effect.runPromise(client.createTask(input))).id).toBe(original.id)
+    lost = false
+    const unidentified = await Effect.runPromise(
+      client.createTask({ prompt: "Sent without an ID", targetDeviceId: target.id }),
+    )
+    expect(lost).toBe(true)
+    expect(unidentified.id).toBe(accepted.id)
     const separate = await Effect.runPromise(
       other.createTask({ ...input, prompt: "Other sender work" }),
     )
@@ -141,7 +142,7 @@ it("recovers an accepted task after a lost HTTP response and restart with its or
     const botContext = await Effect.runPromise(client.threadContext(botTask.threadId))
     expect(botContext.tasks).toHaveLength(1)
     expect(botContext.messages).toHaveLength(1)
-    for (const current of [original, separate, ownerTask, botTask])
+    for (const current of [original, unidentified, separate, ownerTask, botTask])
       await Effect.runPromise(owner.cancelTask(current.id))
     await vi.waitFor(() => expect(Date.now()).toBeGreaterThan(Date.parse(input.expiresAt)), {
       timeout: 10_000,
