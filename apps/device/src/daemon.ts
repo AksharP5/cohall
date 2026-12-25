@@ -65,6 +65,8 @@ interface State {
   readonly operationQueue: Array<DeviceOperation>
   readonly operationTerminal: Map<OperationId, string>
   readonly completedOperations: Set<OperationId>
+  // Unknown until the first discovery, so a restarted worker does not report having no bots.
+  roster: BotRoster | undefined
 }
 
 const socketUrl = (configuration: DeviceConfiguration): string => {
@@ -130,7 +132,7 @@ type BotRoster = Pick<Device, "botsUnavailable"> & { readonly bots: ReadonlyArra
 const describeDevice = (
   configuration: DeviceConfiguration,
   status: "online" | "busy",
-  roster: BotRoster,
+  roster: BotRoster | undefined,
 ): Device => {
   const operatingSystem = platform()
   const platformName =
@@ -714,7 +716,6 @@ const connect = (
         }
         socket.on("ping", resetConnectionDeadline)
         const discovery = new AbortController()
-        let roster: BotRoster = { bots: [] }
         let refreshing = false
         const refreshBots = async (): Promise<void> => {
           if (
@@ -725,12 +726,15 @@ const connect = (
             return
           }
           refreshing = true
-          roster = await discoverGrokBots(configuration.grokGateway, discovery.signal).then(
+          const roster = await discoverGrokBots(configuration.grokGateway, discovery.signal).then(
             (bots) => ({ bots }),
             () => ({ bots: [], botsUnavailable: true }),
           )
           refreshing = false
-          if (!closed) sendHeartbeat()
+          // Losing the relay stops the lookup, which says nothing about the gateway.
+          if (closed) return
+          state.roster = roster
+          sendHeartbeat()
         }
         const sendHeartbeat = (): void =>
           send(
@@ -739,7 +743,7 @@ const connect = (
               _tag: "DeviceHeartbeat",
               deviceId: configuration.id,
               status: deviceStatus(state),
-              ...(configuration.grokGateway === undefined ? {} : roster),
+              ...(configuration.grokGateway === undefined ? {} : state.roster),
             }),
           )
         let previousHeartbeat = Date.now()
@@ -816,7 +820,7 @@ const connect = (
                   JSON.stringify(
                     SocketEvent.make({
                       _tag: "DeviceHello",
-                      device: describeDevice(configuration, deviceStatus(state), roster),
+                      device: describeDevice(configuration, deviceStatus(state), state.roster),
                     }),
                   ),
                 )
@@ -908,6 +912,7 @@ export const runDaemon = (
     operationQueue: [],
     operationTerminal: new Map(),
     completedOperations: new Set(),
+    roster: undefined,
   }
   let delayMs = minReconnectDelayMs
   let attemptedAt = Date.now()

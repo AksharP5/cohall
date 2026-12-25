@@ -1433,17 +1433,24 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
     }
   }
 
+  // A gateway that cannot be read says nothing about which bots exist, so the last known ones stay.
+  const botsJson = (bots: Device["bots"], unavailable: boolean | undefined): string | null =>
+    bots === undefined || unavailable === true ? null : JSON.stringify(bots)
+
   const upsertDevice = Effect.fn("RelayStore.upsertDevice")(function* (
     device: Device,
   ): Effect.fn.Return<Device, PersistenceError> {
     yield* persist("RelayStore.upsertDevice", () =>
       db.transaction(() => {
         const previous = db
-          .query<Pick<DeviceRow, "version">, [string]>("SELECT version FROM devices WHERE id = ?")
+          .query<Pick<DeviceRow, "version" | "bots_json" | "bots_unavailable">, [string]>(
+            "SELECT version, bots_json, bots_unavailable FROM devices WHERE id = ?",
+          )
           .get(device.id)
         if (previous !== null && previous.version !== device.version) {
           skipOlderUpgrades(device)
         }
+        const known = device.providers.includes("grok-bot") ? previous : null
         db.query(
           `INSERT INTO devices (
             id, name, hostname, platform, architecture, status, providers_json,
@@ -1473,9 +1480,13 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
           device.version,
           device.lastSeenAt,
           device.connectedAt ?? null,
-          device.bots === undefined ? null : JSON.stringify(device.bots),
+          botsJson(device.bots, device.botsUnavailable) ?? known?.bots_json ?? null,
           device.description ?? null,
-          device.botsUnavailable === true ? 1 : 0,
+          device.bots === undefined
+            ? (known?.bots_unavailable ?? 0)
+            : device.botsUnavailable === true
+              ? 1
+              : 0,
         )
       })(),
     )
@@ -1498,7 +1509,7 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
         .run(
           status,
           timestamp,
-          bots === undefined ? null : JSON.stringify(bots),
+          botsJson(bots, botsUnavailable),
           // A heartbeat without a roster says nothing about the gateway.
           bots === undefined ? null : botsUnavailable === true ? 1 : 0,
           deviceId,
