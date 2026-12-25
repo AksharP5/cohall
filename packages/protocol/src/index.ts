@@ -281,7 +281,6 @@ export interface Message extends Schema.Schema.Type<typeof Message> {}
 
 export const AttachmentName = Schema.String.check(
   Schema.isMinLength(1),
-  Schema.isMaxLength(128),
   Schema.makeFilter((name) =>
     name.isWellFormed() &&
     name !== "." &&
