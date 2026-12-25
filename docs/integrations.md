@@ -167,7 +167,7 @@ accepts `expiresAt`. Task results return `expires_at`; relay task records and
 traces use `expiresAt`. Omit the field for work without a deadline.
 
 The deadline covers queueing, execution, and time awaiting clarification.
-Coding tasks delegated from it inherit the deadline unless they set an earlier
+Tasks delegated from it inherit the deadline unless they set an earlier
 one. Restarting or resuming a task keeps its original deadline. An expired task
 fails with `Task deadline exceeded`. Turns that have not been dispatched or
 are paused for clarification fail on the relay. Turns that may still be running
@@ -179,8 +179,10 @@ deadline still finishes as `cancelled`.
 Upgrade the requester, relay, and target worker before using deadlines. Cohall
 rejects older relays and targets that do not advertise deadline support. Saved
 deadline tasks stay queued if their worker is downgraded, and still expire.
-Deadlines apply to coding providers only. The Grok Bot gateway cannot safely
-stop a specific turn, so Bot deadline requests are rejected.
+
+At the deadline of a bot request, the worker stops waiting for the reply, so the
+bot's next request can start. The bot may keep working, and a late reply is refused.
+The bot's worker must advertise `bot-cancellation`.
 
 ## Worker progress
 

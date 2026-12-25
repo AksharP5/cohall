@@ -375,6 +375,31 @@ console.log(JSON.stringify({ type: 'item.completed', item: { type: 'agent_messag
         ),
       ),
     ).toMatchObject({ status: "cancelled" })
+    const overdue = taskResult(
+      await run(
+        [
+          "send",
+          "@Research",
+          "Never answer before the deadline",
+          "--deadline",
+          new Date(Date.now() + 3_000).toISOString(),
+          "--no-wait",
+        ],
+        callerEnvironment,
+      ),
+    )
+    await vi.waitFor(() => expect(prompts).toHaveLength(7), { timeout: 3_000 })
+    const afterDeadline = taskResult(
+      await run(["send", "@Research", "Continue", "--timeout", "15"], callerEnvironment),
+    )
+    expect(afterDeadline).toMatchObject({ status: "completed" })
+    expect(
+      taskResult(
+        await run(["wait", overdue.task_id, "--timeout", "15"], callerEnvironment).catch(
+          (cause: { stdout: string }) => cause.stdout,
+        ),
+      ),
+    ).toMatchObject({ status: "failed", error: "Task deadline exceeded" })
     await Promise.all(nativeRuns)
     expect(prompts.map((prompt) => replyCommand(prompt)[1])).toEqual([
       research.task_id,
@@ -383,8 +408,10 @@ console.log(JSON.stringify({ type: 'item.completed', item: { type: 'agent_messag
       writer.task_id,
       silent.task_id,
       afterSilence.task_id,
+      overdue.task_id,
+      afterDeadline.task_id,
     ])
-    expect(new Set(prompts.map((prompt) => prompt.clientNonce)).size).toBe(6)
+    expect(new Set(prompts.map((prompt) => prompt.clientNonce)).size).toBe(8)
     expect(errors).toEqual([])
   } finally {
     await Promise.all(nativeRuns)

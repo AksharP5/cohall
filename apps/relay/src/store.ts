@@ -1562,18 +1562,11 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
         db.transaction(() => {
           const existing = requestedTask(requestedInput, principal)
           if (existing !== null) return { existing }
-          if (input.expiresAt !== undefined) {
-            if (input.provider === "grok-bot" || input.botId !== undefined)
-              throw new TaskDeadlineError({
-                status: 400,
-                message: "Task deadlines require a coding provider",
-              })
-            if (taskDeadlinePassed(input))
-              throw new TaskDeadlineError({
-                status: 400,
-                message: "Task deadline must be in the future",
-              })
-          }
+          if (taskDeadlinePassed(input))
+            throw new TaskDeadlineError({
+              status: 400,
+              message: "Task deadline must be in the future",
+            })
           const timestamp = now()
           const threadId = input.threadId ?? makeThreadId()
           const task = Task.make({

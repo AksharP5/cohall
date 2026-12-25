@@ -323,6 +323,39 @@ it("checks retained ancestors while allowing separate bot and CLI slots on one d
   ).rejects.toMatchObject({ status: 409 })
 })
 
+it("gives a bot request a deadline only on a worker that can stop waiting for the bot", () => {
+  const { runtime, store } = openTestRelay()
+  const run = Effect.runSync
+  const deadlines = { id: "task-deadlines", label: "Deadlines" }
+  const older = Device.make({ ...device("older-worker"), capabilities: [deadlines] })
+  run(store.upsertDevice(older))
+  const expiresAt = Timestamp.make(new Date(Date.now() + 60_000).toISOString())
+  const request = { prompt: "Ask", botId, expiresAt }
+  for (const input of [request, { ...request, targetDeviceId: older.id }])
+    expect(runtime.runSync(Effect.flip(resolveDelegation(input)))).toMatchObject({
+      status: 409,
+      message: expect.stringContaining("upgrade"),
+    })
+  run(
+    store.upsertDevice(
+      Device.make({
+        ...older,
+        capabilities: [deadlines, { id: "bot-cancellation", label: "Bot cancellation" }],
+      }),
+    ),
+  )
+  expect(runtime.runSync(resolveDelegation(request))).toMatchObject({
+    targetDeviceId: older.id,
+    input: { expiresAt },
+  })
+  const parent = run(
+    store.createDelegation({ prompt: "Parent", provider: "codex", expiresAt }, older.id, "owner"),
+  )
+  expect(
+    runtime.runSync(resolveDelegation({ prompt: "Child", botId, parentTaskId: parent.id })).input,
+  ).toMatchObject({ expiresAt })
+})
+
 it("bounds a coding child by its parent's deadline", async () => {
   const { runtime, store } = openTestRelay()
   try {

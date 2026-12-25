@@ -256,6 +256,10 @@ const pathId = <S extends Schema.Top & { readonly DecodingServices: never }>(
     ),
   )
 
+// Workers without bot cancellation keep waiting for a bot past any deadline.
+const deadlineCapability = (provider: Task["provider"]) =>
+  provider === "grok-bot" ? "bot-cancellation" : "task-deadlines"
+
 const scoreDevice = (
   device: Device,
   input: CreateTaskInput,
@@ -356,15 +360,9 @@ export const resolveDelegation = (
         : undefined
     const provider =
       input.provider ?? (input.botId === undefined ? (threadTurn?.provider ?? "codex") : "grok-bot")
-    if (input.expiresAt !== undefined && provider === "grok-bot")
-      return yield* new RequestError({
-        status: 400,
-        message: "Task deadlines require a coding provider",
-      })
-    // Coding children cannot outlive their parent's deadline; Bots cannot be stopped at one.
+    // Children cannot outlive their parent's deadline.
     const expiresAt =
       parent?.expiresAt === undefined ||
-      provider === "grok-bot" ||
       (input.expiresAt !== undefined && Date.parse(input.expiresAt) <= Date.parse(parent.expiresAt))
         ? input.expiresAt
         : parent.expiresAt
@@ -418,7 +416,7 @@ export const resolveDelegation = (
       }
       if (
         expiresAt !== undefined &&
-        !target.capabilities.some((capability) => capability.id === "task-deadlines")
+        !target.capabilities.some((capability) => capability.id === deadlineCapability(provider))
       )
         return yield* new RequestError({
           status: 409,
@@ -451,7 +449,9 @@ export const resolveDelegation = (
       (device) =>
         device.providers.includes(provider) &&
         (expiresAt === undefined ||
-          device.capabilities.some((capability) => capability.id === "task-deadlines")) &&
+          device.capabilities.some(
+            (capability) => capability.id === deadlineCapability(provider),
+          )) &&
         (input.botId === undefined || device.bots?.some((bot) => bot.id === input.botId)),
     )
     const candidates = hasAttachments
@@ -529,7 +529,8 @@ type DispatchDevice = Pick<Device, "capabilities">
 // Hold deadline and resumed work for a capable worker. Losing file support alone fails the task.
 const missingDispatchCapability = (task: DispatchTask, device?: DispatchDevice) => {
   const supports = (id: string) => device?.capabilities.some((capability) => capability.id === id)
-  if (task.expiresAt !== undefined && !supports("task-deadlines")) return "task-deadlines"
+  if (task.expiresAt !== undefined && !supports(deadlineCapability(task.provider)))
+    return "task-deadlines"
   if (
     ((task.clarifications?.length ?? 0) > 0 ||
       (task.provider === "grok-bot" && task.runId !== undefined)) &&

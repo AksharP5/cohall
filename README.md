@@ -305,14 +305,15 @@ keep their last-text behavior.
 the command waits; the task continues after that. Invalid timeout values are
 rejected before any work is sent, including with `--no-wait`.
 
-To stop coding work at a fixed time, pass `--deadline <UTC-ISO-timestamp>` to
+To stop work at a fixed time, pass `--deadline <UTC-ISO-timestamp>` to
 `delegate`, or `deadline` to the MCP tool. The future deadline is saved on the
 task and stays unchanged through retries and clarification. Expired tasks fail
 with `Task deadline exceeded`. Undispatched turns and tasks paused for
 clarification fail on the relay. Work that may still be running stays
 `cancelling` until the worker confirms termination, including after a disconnect.
-Upgrade the requester, relay, and worker before using deadlines. Named Grok Bots
-do not support them.
+At the deadline of a bot request, Cohall stops waiting for the reply and the bot's
+next request goes through; the bot itself may keep working.
+Upgrade the requester, relay, and worker before using deadlines.
 See [task deadlines](docs/integrations.md#task-deadlines) for details.
 
 Reuse the returned `thread_id` for follow-ups so the target resumes its provider

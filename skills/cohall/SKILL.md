@@ -198,11 +198,11 @@ uses at-least-once delivery and may run again, so make consequential prompts saf
 to retry.
 
 The timeout error includes the task ID and last known status. A wait timeout
-leaves the task running. When the user requires coding work to stop by a fixed
+leaves the task running. When the user requires work to stop by a fixed
 time, pass `--deadline <future-UTC-ISO-timestamp>` to `delegate`, or `deadline`
 to MCP. The task's deadline includes queueing and clarification and remains
-unchanged on resume. Upgrade the requester, relay, and worker first. Named bots
-cannot use deadlines. An expired task fails with `Task deadline exceeded`.
+unchanged on resume. Upgrade the requester, relay, and worker first.
+An expired task fails with `Task deadline exceeded`.
 Tasks awaiting their first dispatch fail on the relay. Tasks that may have
 reached a worker stay `cancelling` until it acknowledges termination, including
 while it is offline. Without a deadline, stop work explicitly:
@@ -214,9 +214,10 @@ cohall cancel <task-id>
 For coding agents, cancellation after possible dispatch stays `cancelling` until
 the target confirms termination, including paused tasks and tasks requeued after
 a disconnect. Tasks awaiting their first dispatch cancel immediately. A bot takes
-one request at a time, so cancel a request it never answers to let the next one
-through. The bot may keep working on the cancelled request until it is stopped in
-Grok Bot.
+one request at a time, and one that waits for its owner's approval holds up every
+later request for as long as six hours. Give a bot request a deadline unless it may
+wait that long, and cancel one that never gets an answer. The bot may keep working
+on a cancelled or overdue request until it is stopped in its own app.
 
 ## Read shared context
 
