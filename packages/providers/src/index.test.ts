@@ -73,8 +73,8 @@ const runIn = (
 ) => Effect.runPromise(run({ provider, threadId: "test", prompt: "test", cwd, ...options }))
 
 it.each([
-  ["claude-code", "", 1, "Not logged in.", "Not logged in."],
-  ["claude-code", "not JSON", 1, "Not logged in.", "Not logged in."],
+  ["claude-code", "", 1, "Not logged in.", "Not logged in.\nclaude exited with status 1"],
+  ["claude-code", "not JSON", 1, "Not logged in.", "Not logged in.\nclaude exited with status 1"],
   ["claude-code", "{}", 0, "", "Claude Code returned JSON without a result"],
   ["claude-code", '{"is_error":true,"result":"Not logged in."}', 1, "", "Not logged in."],
   ["claude-code", '{"is_error":true,"result":"Turn limit reached."}', 0, "", "Turn limit reached."],
@@ -92,8 +92,27 @@ it.each([
     "",
     "First error\nSecond error",
   ],
-  ["opencode", "", 2, "Authentication failed.", "Authentication failed."],
-  ["codex", "not JSON", 2, "Authentication failed.", "Authentication failed."],
+  [
+    "opencode",
+    "",
+    2,
+    "Authentication failed.",
+    "Authentication failed.\nopencode exited with status 2",
+  ],
+  [
+    "codex",
+    "",
+    101,
+    "mise codex@0.159.1 already installed",
+    "mise codex@0.159.1 already installed\ncodex exited with status 101",
+  ],
+  [
+    "codex",
+    "not JSON",
+    2,
+    "Authentication failed.",
+    "Authentication failed.\ncodex exited with status 2",
+  ],
 ] as const)(
   "preserves %s failures for stdout %j and status %i",
   async (provider, stdout, exitCode, stderr, message) => {
@@ -408,7 +427,10 @@ it.each([
       process.exitCode = 2
     }`,
   )
-  await expect(runIn(provider, directory, { sessionId: "gone" })).rejects.toMatchObject({ message })
+  await expect(runIn(provider, directory, { sessionId: "gone" })).rejects.toMatchObject({
+    message: expect.stringContaining(message),
+    exitCode: 1,
+  })
 })
 
 it("resumes an OpenCode session only in the directory that created it", async () => {
