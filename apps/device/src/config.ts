@@ -170,8 +170,9 @@ export const readStoredConfiguration = async (): Promise<StoredConfiguration | u
   })
   if (file === undefined) return undefined
   try {
-    if (!(await file.stat()).isFile()) throw new Error("Configuration must be a regular file")
-    if (platform() !== "win32") await file.chmod(0o600)
+    const metadata = await file.stat()
+    if (!metadata.isFile()) throw new Error("Configuration must be a regular file")
+    if (platform() !== "win32" && (metadata.mode & 0o077) !== 0) await file.chmod(0o600)
     return Schema.decodeUnknownSync(ReadableConfiguration)(JSON.parse(await file.readFile("utf8")))
   } catch (cause) {
     throw new Error(`Invalid Cohall configuration at ${path}: ${String(cause)}`)
