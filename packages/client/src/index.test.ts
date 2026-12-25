@@ -3,7 +3,7 @@ import { DatabaseSync } from "node:sqlite"
 import { createServer } from "node:http"
 import { type AddressInfo } from "node:net"
 import { Effect } from "effect"
-import { expect, it, vi } from "vitest"
+import { expect, it, onTestFinished, vi } from "vitest"
 import { exchangePairing, make } from "./index.ts"
 import {
   AttachmentName,
@@ -645,6 +645,37 @@ it("refuses progress, clarification, and keyed submissions against older relays"
     await new Promise<void>((resolve) => server.close(() => resolve()))
   }
 })
+
+it.each([true, false])(
+  "waits out an unavailable relay when it can recognise a repeated task (%s)",
+  async (taskIdempotency) => {
+    const submitted: Array<unknown> = []
+    const server = createServer(async (request, response) => {
+      response.setHeader("content-type", "application/json")
+      if (request.url === "/api/health") {
+        response.end(JSON.stringify({ ok: true, taskIdempotency }))
+        return
+      }
+      let body = ""
+      for await (const chunk of request) body += String(chunk)
+      submitted.push(JSON.parse(body))
+      if (submitted.length === 3) {
+        response.writeHead(409).end(JSON.stringify({ error: "Reached the relay" }))
+        return
+      }
+      response.writeHead(503).end(JSON.stringify({ error: "Restarting" }))
+    })
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve))
+    onTestFinished(() => new Promise<void>((resolve) => server.close(() => resolve())))
+    const { port } = server.address() as AddressInfo
+    const client = make({ baseUrl: `http://127.0.0.1:${port}`, token: "test" })
+    await expect(Effect.runPromise(client.createTask({ prompt: "Build" }))).rejects.toMatchObject({
+      message: taskIdempotency ? "Reached the relay" : "Restarting",
+    })
+    expect(submitted).toHaveLength(taskIdempotency ? 3 : 1)
+    expect(new Set(submitted.map((task) => JSON.stringify(task))).size).toBe(1)
+  },
+)
 
 it("rejects files before submitting to a relay without attachment support", async () => {
   let created = false

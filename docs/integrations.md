@@ -54,7 +54,7 @@ execution remains at least once: a run interrupted by a disconnect can restart.
 If the worker is still running that turn, it confirms the active run after
 reconnecting so progress and clarification continue without starting it again.
 The task keeps its original start time; its trace records the new acknowledgment.
-Requests without an ID continue to create a new task each time.
+Separate commands without an ID each create a new task.
 
 Use a device UUID or `@device-uuid/bot-id` from `cohall bots` for retries. These
 targets bypass live name discovery, including submissions without a request ID.
@@ -64,7 +64,11 @@ relay's target error. Names need discovery on each call. Qualified Bot names suc
 `@device-uuid/Research` also work with request IDs while the Bot is still advertised.
 With a request ID, a thread follow-up must select a target or provider explicitly.
 Select the Bot explicitly
-for a Bot follow-up. Cohall does not retry network failures automatically.
+for a Bot follow-up.
+
+Sending already waits out a relay or network outage of about 15 seconds. It repeats the
+submission with one ID, so a lost response does not create a second task. Use your own
+ID to retry across longer outages or separate commands.
 
 IDs belong to the original requester credential. Another pairing or the relay
 owner has a separate ID namespace. Keep all task input unchanged, including
