@@ -1,11 +1,11 @@
 ---
 name: cohall
-description: Delegate through Cohall to another user-owned device or an existing Grok Bot. Use when the user names a Cohall target, asks to message one of their bots, or needs another machine's tools, files, or signed-in services. Carry relevant conversation context into the handoff.
+description: Delegate through Cohall to another user-owned device or a named bot such as Muse. Use when the user names a Cohall target, asks to message one of their bots, or needs another machine's tools, files, or signed-in services. Carry relevant conversation context into the handoff.
 ---
 
 # Cohall
 
-Cohall sends a focused task to a coding agent or an existing named Grok Bot. The target
+Cohall sends a focused task to a coding agent or an existing named bot. The target
 keeps its local files, credentials, browser state, provider login, skills, and
 permissions. The relay carries prompts, questions and answers, final results,
 task state, and explicitly attached files.
@@ -137,7 +137,8 @@ turn immediately; Cohall resumes the same task after the sender answers.
 ## Message named bots
 
 1. Run `cohall bots` and choose a listed target. Use its qualified target when
-   names collide; discovery includes every available bot on configured hosts.
+   names collide. Only listed bots can receive work. Bots on current Grok Bot
+   computers can send through Cohall but not receive, so reach those another way.
 2. Send the prompt and relevant context:
 
    ```bash
@@ -145,9 +146,9 @@ turn immediately; Cohall resumes the same task after the sender answers.
    cohall send '@cloud/Video ideas' --prompt 'Suggest an opening for the video.'
    ```
 
-   Named bots use their existing Grok conversation and permissions. Omit
+   Named bots use their existing conversation and permissions. Omit
    `--workspace`. A Cohall thread records the exchange; it does not create an
-   isolated Grok conversation.
+   isolated conversation.
 
 3. Reuse `--thread <thread-id>` for follow-ups. With an explicit thread and no
    target, Cohall resumes its most recent root bot task. Select a computer
@@ -161,7 +162,7 @@ turn immediately; Cohall resumes the same task after the sender answers.
 Different bots and the computer's coding agent can run concurrently. Each
 individual bot processes one Cohall request at a time.
 
-When receiving a Cohall request inside a Grok Bot, finish with the `cohall reply`
+When receiving a Cohall request as a named bot, finish with the `cohall reply`
 command supplied in the handoff, including its `--run-id`. Pass the final answer
 through `--message-file` or `--message -` on stdin, then reply normally in chat. Use `--error` if unable
 to finish. This local receipt is what returns the result to the sending device;

@@ -65,9 +65,9 @@ Read them through a hidden terminal prompt, stdin, or a private token file.
 2. Choose existing workspace roots and installed providers for a worker.
    Confirm provider login on this machine. Use `--providers codex`,
    `--providers claude-code`, or `--providers opencode` to limit selection;
-   `auto` enables every detected provider. Grok Bots have a separate
-   [gateway setup](https://github.com/AksharP5/cohall/blob/main/docs/grok-bot.md), and
-   hosted Muse sandboxes have [their own guide](https://github.com/AksharP5/cohall/blob/main/docs/muse.md).
+   `auto` enables every detected provider. Grok Bot computers normally only send
+   work, so pair them as clients with the [Grok Bot guide](https://github.com/AksharP5/cohall/blob/main/docs/grok-bot.md).
+   Hosted Muse sandboxes have [their own guide](https://github.com/AksharP5/cohall/blob/main/docs/muse.md).
 3. Run guided setup with the confirmed address:
 
    ```bash
@@ -89,7 +89,7 @@ Read them through a hidden terminal prompt, stdin, or a private token file.
 4. For a worker, run `cohall device` in the foreground or install its service
    after a global package installation. `cohall init --service` can install the
    worker service during setup. A client-only installation needs no device
-   service. For Grok Bots, use the gateway instructions to verify availability.
+   service.
 5. Use the CLI and installed skill in a harness that can run commands. If the
    owner prefers MCP, run `cohall integrations` and follow the entry for the
    actual harness in [agent integrations](https://github.com/AksharP5/cohall/blob/main/docs/integrations.md). Configure exactly
@@ -113,8 +113,8 @@ Read them through a hidden terminal prompt, stdin, or a private token file.
    ```
 
    Require a completed result containing `cohall-ready`. Provider detection
-   alone does not prove authentication or execution works. For a Grok Bot,
-   use its target from `cohall bots` and `--provider grok-bot`.
+   alone does not prove authentication or execution works. For a named bot,
+   use its target from `cohall bots`.
 
 4. Report the relay host/address, this machine's role, selected providers and
    workspaces, autostart state, integration used, and checks that passed.

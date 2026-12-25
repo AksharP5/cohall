@@ -153,9 +153,9 @@ when delegated work starts.
 | Claude Code | `claude`         | `claude --resume`        |
 | OpenCode    | `opencode`       | `opencode run --session` |
 
-The experimental `grok-bot` provider connects to named Bots through their
-computer's local gateway. Follow [Grok Bot computer setup](grok-bot.md) for
-Tailscale access, pairing, provider configuration, and recovery. A worker
+The experimental `grok-bot` provider delivers messages to named Bots through a local
+gateway on their computer. Current [Grok Bot computers](grok-bot.md) keep that gateway
+private, so Bots there can send work but not receive it. A worker
 configured with `--providers grok-bot` advertises all Bots found by that
 gateway. Add `codex` only when its CLI is installed and signed in on that
 computer. Bot model selection and permissions remain with Grok Bot.

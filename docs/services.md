@@ -71,9 +71,10 @@ Node.js, Bun, or pnpm executable at a different path. Reinstalling restarts an e
 worker to apply the changes. Linux services also include `/snap/bin`, so snap
 updates to Node.js need no reinstall.
 
-Some Grok Bot cloud computers have no systemd user manager. On those hosts,
-follow [Grok Bot computer setup](grok-bot.md) for a supported supervisor or
-recovery routine; `cohall service install` cannot register a service there.
+Some cloud computers, including Grok Bot's, have no systemd user manager, so
+`cohall service install` cannot register a service there. Start the worker from the
+host's own supervisor or a recurring routine. A computer that only sends work needs
+no worker.
 
 Other environment overrides are not copied from your shell. Save device settings
 with `cohall configure`, or set them explicitly in the service environment.
@@ -287,7 +288,7 @@ files already match the requested version. Socket-activated relays keep acceptin
 new connections while their process is replaced, and delegated upgrades finish
 through durable restart recovery.
 
-Cohall cannot restart a worker that you run yourself, for example on a Grok Bot
+Cohall cannot restart a worker that you run yourself, for example on a cloud
 computer without systemd. An all-device upgrade installs the new version there
 and says in `cohall upgrades` that the worker still runs the old one. Restart that
 worker on its device.

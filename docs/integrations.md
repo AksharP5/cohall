@@ -280,11 +280,10 @@ a version that reports it.
 Any other harness with shell access can invoke the CLI directly. No Cohall UI
 extension is required.
 
-Use `cohall bots` to discover named Grok Bots and `cohall send @BotName` to
+Use `cohall bots` to discover named bots that can receive work and `cohall send @BotName` to
 message one. MCP exposes the same discovery through `list_bots`; `delegate`
-infers `grok-bot` from a Bot target. See [Grok Bot setup](../README.md#talk-to-your-grok-bots)
-for messaging details, and [computer setup](grok-bot.md) for Tailscale, pairing,
-and the local gateway.
+infers `grok-bot` from a Bot target. See [named bots](../README.md#message-named-bots)
+for messaging details. Bots on current [Grok Bot computers](grok-bot.md) can only send.
 
 Device discovery uses `GET /api/devices/page`, returning `devices` and an
 optional `nextCursor`. Pass that cursor as `after` on the next request; an absent
