@@ -70,7 +70,7 @@ describe("device service plans", () => {
   it.skipIf(process.platform !== "win32").each([false, true])(
     "installs a Windows task with the selected runtime, configuration and battery operation (custom pnpm: %s)",
     async (customPnpm) => {
-      const directory = await mkdtemp(join(tmpdir(), "cohall Windows ' & 100%-"))
+      const directory = await mkdtemp(join(tmpdir(), "cohall Windows ' \u2019 & 100%-"))
       for (const variable of [
         "PNPM_HOME",
         "COHALL_PNPM_EXECUTABLE",
@@ -382,6 +382,23 @@ Invoke-Expression $Inspection
       }
     },
   )
+
+  it("recognizes a Windows task whose path contains typographic apostrophes", () => {
+    const bootstrap = [
+      "$ErrorActionPreference = 'Stop'",
+      "$env:COHALL_CONFIG = 'C:\\Users\\O\u2019\u2019Brien\\config.json'",
+      "$env:PATH = 'C:\\node' + ';' + $env:PATH",
+      "& 'C:\\node\\node.exe' 'C:\\Users\\O\u2019\u2019Brien\\cohall.js' device",
+      "exit $LASTEXITCODE",
+    ].join("\r\n")
+    const action = JSON.stringify({
+      Execute: "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+      Arguments: `-NoLogo -NoProfile -NonInteractive -EncodedCommand ${Buffer.from(bootstrap, "utf16le").toString("base64")}`,
+    })
+    expect(serviceCandidates("win32", undefined)[0]?.entrypoint?.parse(action)).toBe(
+      "C:\\Users\\O\u2019Brien\\cohall.js",
+    )
+  })
 
   it.each([false, true])(
     "recognizes a Windows task with a selected pnpm executable and default home, custom directories=%s",

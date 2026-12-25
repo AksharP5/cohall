@@ -547,7 +547,9 @@ const ScheduledTaskAction = Schema.Struct({
   Execute: Schema.NonEmptyString,
   Arguments: Schema.NonEmptyString,
 })
-const powershellLiteral = "(?:[^'\\r\\n]|'')+"
+// PowerShell also ends single-quoted strings at typographic apostrophes.
+const powershellLiteral = "(?:[^'\\u2018-\\u201B\\r\\n]|(?:['\\u2018-\\u201B]{2}))+"
+const unquotePowershell = (value: string): string => value.replace(/(['\u2018-\u201B])\1/g, "$1")
 const scheduledTaskBootstrap = new RegExp(
   [
     "^\\$ErrorActionPreference = 'Stop'",
@@ -578,9 +580,14 @@ const scheduledTaskEntrypoint = (output: string): string | undefined => {
   if (bytes.length % 2 !== 0 || bytes.toString("base64") !== encoded) return undefined
   // Recognize the complete installer bootstrap without executing the saved script.
   const bootstrap = scheduledTaskBootstrap.exec(bytes.toString("utf16le"))
-  const node = bootstrap?.[1]?.replaceAll("''", "'")
-  if (node === undefined || !/(?:^|[/\\])node\.exe$/i.test(node)) return undefined
-  return bootstrap?.[2]?.replaceAll("''", "'")
+  const [, node, entrypoint] = bootstrap ?? []
+  if (
+    node === undefined ||
+    entrypoint === undefined ||
+    !/(?:^|[/\\])node\.exe$/i.test(unquotePowershell(node))
+  )
+    return undefined
+  return unquotePowershell(entrypoint)
 }
 
 const systemdLocaleEnvironment = { LC_ALL: "C", LANG: "C", LANGUAGE: "" } as const

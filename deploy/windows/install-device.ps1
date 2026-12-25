@@ -12,7 +12,7 @@ param(
 $ErrorActionPreference = "Stop"
 
 function Quote-Literal([string]$Value) {
-  return "'" + $Value.Replace("'", "''") + "'"
+  return "'" + ($Value -replace "(['\u2018-\u201B])", '$1$1') + "'"
 }
 
 $pnpmEnvironment = if ($PnpmHome) {
