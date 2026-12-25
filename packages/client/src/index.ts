@@ -154,6 +154,8 @@ const jsonBody = async (
 const responseMessage = async (response: Response, operation: string): Promise<string> => {
   const json = await jsonBody(response, operation).catch(() => undefined)
   const decoded = Schema.decodeUnknownOption(ErrorResponse)(json)
+  if (response.status === 401 && decoded._tag === "Some" && decoded.value.error === "Unauthorized")
+    return "Unauthorized. This Cohall credential may have expired or been revoked. Run cohall pair on the relay computer and cohall join here, then restart the Cohall MCP connection in your agent host."
   return decoded._tag === "Some"
     ? decoded.value.error
     : `${response.status} ${response.statusText}`.trim()
@@ -163,7 +165,16 @@ const requestError = (operation: string, cause: unknown): RelayClientError => {
   if (cause instanceof RelayRequestError || cause instanceof RelayDecodeError) return cause
   if (!(cause instanceof Error)) return new RelayRequestError({ operation, message: String(cause) })
   // fetch reports every network failure as "fetch failed" and keeps the reason in its cause.
-  const reason = cause.cause instanceof Error ? cause.cause.message : ""
+  // A host with several addresses, such as localhost, fails with one error for each and no message.
+  const failure = cause.cause
+  const reason =
+    failure instanceof AggregateError
+      ? failure.errors
+          .map((error: unknown) => (error instanceof Error ? error.message : error))
+          .join("; ")
+      : failure instanceof Error
+        ? failure.message
+        : ""
   return new RelayRequestError({
     operation,
     message: reason === "" ? cause.message : `${cause.message}: ${reason}`,
