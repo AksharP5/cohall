@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.12.24](https://github.com/AksharP5/cohall/compare/v0.12.23...v0.12.24) (2026-12-25)
+
+
+### Bug Fixes
+
+* **client:** ride out a brief relay outage when sending a task ([#436](https://github.com/AksharP5/cohall/issues/436)) ([41883c7](https://github.com/AksharP5/cohall/commit/41883c7b0b03da66eb3257c5aa6f0b02aef387fe))
+* **device:** reconnect within seconds of the computer waking up ([#439](https://github.com/AksharP5/cohall/issues/439)) ([ea09fd1](https://github.com/AksharP5/cohall/commit/ea09fd165a000754985e4aa012dbeec0a6ef5186))
+* **grok:** keep bots reachable while their gateway or worker restarts ([#435](https://github.com/AksharP5/cohall/issues/435)) ([4f395df](https://github.com/AksharP5/cohall/commit/4f395df76006c92bef1c51c7fe2289dc0e725e14))
+* **grok:** let cohall cancel free a bot that never answers ([#437](https://github.com/AksharP5/cohall/issues/437)) ([aafb470](https://github.com/AksharP5/cohall/commit/aafb470eb462e24283d3e705a2d6c35f24ab93fa))
+* **grok:** say when the bot gateway file is not readable ([#438](https://github.com/AksharP5/cohall/issues/438)) ([0c25bca](https://github.com/AksharP5/cohall/commit/0c25bca8751fca91edee2fea5b90eef3df79e33e))
+* **relay:** let a worker that lost its connection back in within seconds ([#434](https://github.com/AksharP5/cohall/issues/434)) ([8053d6f](https://github.com/AksharP5/cohall/commit/8053d6f7efd061b00161bc048ac1525a90207034))
+* **service:** stop the old worker when Windows restarts the service ([#432](https://github.com/AksharP5/cohall/issues/432)) ([f6155dd](https://github.com/AksharP5/cohall/commit/f6155dd51dd2c555790bccac426ff41b5b08a9c2))
+
 ## [0.12.23](https://github.com/AksharP5/cohall/compare/v0.12.22...v0.12.23) (2026-12-25)
 
 
