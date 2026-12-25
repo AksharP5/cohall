@@ -1544,8 +1544,11 @@ export const runRelay = async (): Promise<void> => {
     for (const socket of websocketServer.clients) {
       socket.close(1001, "Relay shutting down")
     }
-    await new Promise<void>((resolve) => server.close(() => resolve()))
-    websocketServer.close()
+    await Promise.all([
+      new Promise<void>((resolve) => server.close(() => resolve())),
+      // Calls back after every socket's disconnect cleanup, which still needs the database.
+      new Promise<void>((resolve) => websocketServer.close(() => resolve())),
+    ])
     await runtime.dispose()
   }
   process.once("SIGINT", () => void shutdown())

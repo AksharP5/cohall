@@ -1,0 +1,52 @@
+import { Database } from "../apps/relay/src/database.ts"
+import { testDevice } from "../apps/relay/src/test-fixtures.ts"
+import { availablePort, startRelay, stop } from "./relay-fixture.ts"
+import { RelayClient } from "../packages/client/src/index.ts"
+import { Effect } from "effect"
+import { once } from "node:events"
+import { mkdtemp, rm } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { expect, it, onTestFinished, vi } from "vitest"
+import { WebSocket } from "ws"
+
+const connectedRelay = async () => {
+  const directory = await mkdtemp(join(tmpdir(), "cohall-relay-disconnects-"))
+  const port = await availablePort()
+  const token = "relay-disconnects-owner-token".padEnd(64, "0")
+  const baseUrl = `http://127.0.0.1:${port}`
+  const relay = startRelay(directory, port, token)
+  onTestFinished(async () => {
+    await stop(relay)
+    await rm(directory, { recursive: true, force: true })
+  })
+  await vi.waitFor(async () => expect((await fetch(`${baseUrl}/api/health`)).ok).toBe(true), {
+    timeout: 10_000,
+  })
+  const client = RelayClient.make({ baseUrl, token })
+  const device = testDevice()
+  const worker = new WebSocket(`${baseUrl.replace("http", "ws")}/ws/device`)
+  onTestFinished(() => worker.terminate())
+  await once(worker, "open")
+  const connected = once(worker, "message")
+  worker.send(JSON.stringify({ _tag: "Authenticate", token }))
+  await connected
+  worker.send(JSON.stringify({ _tag: "DeviceHello", device }))
+  await vi.waitFor(async () =>
+    expect(await Effect.runPromise(client.devices())).toMatchObject([{ status: "online" }]),
+  )
+  return { client, device, directory, port, relay, worker }
+}
+
+it("records connected workers as offline and requeues their tasks before the relay exits", async () => {
+  const { client, device, directory, relay } = await connectedRelay()
+  await Effect.runPromise(client.createTask({ prompt: "Still running", targetDeviceId: device.id }))
+  const exited = once(relay, "exit", { signal: AbortSignal.timeout(5_000) })
+  relay.kill("SIGTERM")
+  await exited
+
+  const database = new Database(join(directory, "cohall.db"))
+  onTestFinished(() => database.close())
+  expect(database.query("SELECT status FROM devices").get()).toEqual({ status: "offline" })
+  expect(database.query("SELECT status FROM tasks").get()).toEqual({ status: "queued" })
+})
