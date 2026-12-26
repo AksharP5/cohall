@@ -52,9 +52,11 @@ const isMissing = (cause: unknown) =>
 const alreadyExists = (cause: unknown) =>
   cause instanceof Error && "code" in cause && cause.code === "EEXIST"
 
+const replyDirectory = () => join(dirname(configurationPath()), "bot-replies")
+
 const paths = (taskId: TaskId, runId?: TaskRunId) => {
   const id = Schema.decodeUnknownSync(TaskId)(taskId)
-  const directory = join(dirname(configurationPath()), "bot-replies")
+  const directory = replyDirectory()
   const key = runId === undefined ? id : `${id}.${Schema.decodeUnknownSync(TaskRunId)(runId)}`
   return {
     directory,
@@ -82,11 +84,10 @@ const readJson = async (path: string, limit: number): Promise<unknown | undefine
   }
 }
 
-const retainedDelivery = async (path: string) => {
+const readDelivery = async (path: string) => {
   const decoded = Schema.decodeUnknownOption(Delivered)(await readJson(path, 4096))
-  if (decoded._tag === "Some" && Date.now() - decoded.value.settledAt < replyLifetimeMs)
-    return decoded.value
-  return undefined
+  if (decoded._tag === "None") return undefined
+  return { ...decoded.value, expired: Date.now() - decoded.value.settledAt >= replyLifetimeMs }
 }
 
 const pendingReply = async (taskId: TaskId, runId?: TaskRunId) => {
@@ -205,8 +206,8 @@ export const writeBotReply = async (
   }
   const pending = await pendingReply(taskId, runId)
   if (pending === undefined) {
-    const delivered = await retainedDelivery(paths(taskId, runId).delivered)
-    if (delivered?.taskId === taskId) {
+    const delivered = await readDelivery(paths(taskId, runId).delivered)
+    if (delivered?.taskId === taskId && !delivered.expired) {
       if (delivered.digest === replyDigest(decoded.success)) return
       throw new Error("This task already finished with a different reply")
     }
@@ -238,10 +239,22 @@ export const cleanupBotReply = async (taskId: TaskId, runId?: TaskRunId): Promis
       if (!isMissing(cause)) throw cause
     })
   }
-  const names = await readdir(files.directory).catch(() => [])
-  for (const name of names.filter((entry) => entry.endsWith(".delivered.json"))) {
-    const path = join(files.directory, name)
-    if (await retainedDelivery(path).catch(() => undefined)) continue
-    await unlink(path).catch(() => undefined)
+}
+
+export const cleanupExpiredBotReplies = async (signal?: AbortSignal): Promise<void> => {
+  const directory = replyDirectory()
+  const names = await readdir(directory).catch((cause: unknown) => {
+    if (!isMissing(cause)) console.error("Could not list local bot replies", cause)
+    return []
+  })
+  for (const name of names) {
+    if (signal?.aborted) return
+    if (!name.endsWith(".delivered.json")) continue
+    const path = join(directory, name)
+    try {
+      if ((await readDelivery(path))?.expired) await unlink(path)
+    } catch (cause) {
+      if (!isMissing(cause)) console.error("Could not check or remove an expired bot reply", cause)
+    }
   }
 }

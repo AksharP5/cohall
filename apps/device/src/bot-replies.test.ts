@@ -18,6 +18,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import {
   claimBotDispatch,
   cleanupBotReply,
+  cleanupExpiredBotReplies,
   prepareBotReply,
   readBotReply,
   writeBotReply,
@@ -174,8 +175,15 @@ describe("local bot replies", () => {
     )
     vi.stubEnv("COHALL_CONFIG", join(directory, "config.json"))
     await writeFile(join(records, "keep.txt"), "unrelated")
+    const expired = TaskId.make(crypto.randomUUID())
+    await writeFile(
+      join(records, `${expired}.delivered.json`),
+      JSON.stringify({ taskId: expired, digest: "old", settledAt: 0 }),
+    )
     await cleanupBotReply(task.id)
     await cleanupBotReply(task.id)
+    expect(await readdir(records)).toContain(`${expired}.delivered.json`)
+    await cleanupExpiredBotReplies()
     expect((await readdir(records)).sort()).toEqual([`${task.id}.delivered.json`, "keep.txt"])
   })
 
@@ -202,7 +210,7 @@ describe("local bot replies", () => {
           else await expect(attempt).rejects.toThrow("already finished with a different reply")
         }
       }
-      await cleanupBotReply(id)
+      await cleanupExpiredBotReplies()
       expect(await readdir(records)).not.toContain(`${id}.delivered.json`)
     }
   })
