@@ -192,7 +192,7 @@ Pair the sandbox as a device, then point its worker at the discovery file.
 ```bash
 cohall configure \
   --grok-gateway /absolute/private/path/gateway.json --providers grok-bot
-cohall device
+"$HOME/.local/bin/cohall" device
 ```
 
 Check that Muse appears in `cohall bots`. Receiving has been
@@ -205,3 +205,43 @@ verified with a private sandbox adapter.
 - Muse answers one request at a time. A request that waits for your approval in the
   Muse chat holds the ones behind it, so set a [deadline](integrations.md#task-deadlines)
   or cancel it.
+
+## Upgrade the worker
+
+An install request in a task reaches Muse as text from another system.
+[Muse checks connected content for prompt injection](https://www.meta.com/help/superintelligence/1047255454427887/)
+and may ask you to confirm an action even if you approved an earlier upgrade.
+Use Cohall's built-in upgrade operation from the relay owner's machine. It
+goes directly to the worker without a bot prompt or shell command. Keep the
+owner token out of the sandbox.
+
+**Check the launcher once.** A worker started from `node_modules/.bin/cohall`
+or a temporary `npx` cache cannot upgrade itself. Installing a global copy
+leaves that running worker unchanged. In the sandbox, verify the global copy
+from [the setup above](#send-work-to-muse) without installing anything:
+
+```bash
+cli="$HOME/.local/bin/cohall"
+"$cli" upgrade --to "$("$cli" --version)" --dry-run
+```
+
+When the worker is idle, have the sandbox operator switch its scheduler to
+`"$HOME/.local/bin/cohall" device`. Keep the existing configuration, gateway,
+and network environment. Stop the previous worker before starting the new
+one. Check that the same device ID is online and that the bot appears in
+`cohall bots`.
+
+**For each update**, use a CLI and relay that support `--device`. On the
+owner's machine, copy the sandbox's device ID from `cohall versions`:
+
+```bash
+cohall versions
+cohall upgrade --device <device-id> --dry-run
+cohall upgrade --device <device-id>
+cohall upgrades
+```
+
+The remote preview checks registration and worker version only. The worker
+verifies its installation when it runs the operation. If the sandbox uses a
+custom supervisor, restart the worker through that supervisor after the
+installation finishes. Check the running version with `cohall versions`.

@@ -39,6 +39,7 @@ Usage:
   cohall versions
   cohall usage
   cohall upgrade [--to version|latest] [--no-restart] [--dry-run]
+  cohall upgrade --device <device-id> [--to version|latest] [--no-restart] [--dry-run]
   cohall upgrade --all [--to version|latest] [--no-restart] [--dry-run]
   cohall upgrades [abandon <operation-id>]
   cohall service install

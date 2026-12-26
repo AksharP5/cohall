@@ -197,12 +197,17 @@ export const Device = Schema.Struct({
 })
 export interface Device extends Schema.Schema.Type<typeof Device> {}
 
-export const DeviceOverview = Schema.Struct({
+export const DeviceVersion = Schema.Struct({
   id: Device.fields.id,
   name: Device.fields.name,
-  description: Device.fields.description,
   status: Device.fields.status,
   version: Device.fields.version,
+})
+export interface DeviceVersion extends Schema.Schema.Type<typeof DeviceVersion> {}
+
+export const DeviceOverview = Schema.Struct({
+  ...DeviceVersion.fields,
+  description: Device.fields.description,
   lastSeenAt: Device.fields.lastSeenAt,
   queued: count,
   active: count,
@@ -260,7 +265,7 @@ export const assertDeviceOperationSupport = (
     return
   }
   throw new Error(
-    `All-device upgrades require Cohall ${minimumDeviceOperationVersion} or newer on every device. Upgrade individually first: ${unsupported.map((device) => `${device.name} (${device.version})`).join(", ")}`,
+    `Remote upgrades require Cohall ${minimumDeviceOperationVersion} or newer on each selected device. Upgrade individually first: ${unsupported.map((device) => `${device.name} (${device.version})`).join(", ")}`,
   )
 }
 
@@ -701,6 +706,7 @@ export const decodeCreateTaskInput = (input: unknown) =>
   )
 export const decodeCreateUpgradeOperationsInput = Schema.decodeUnknownEffect(
   CreateUpgradeOperationsInput,
+  { onExcessProperty: "error" },
 )
 export const decodeDevice = Schema.decodeUnknownEffect(Device)
 export const decodeSocketEvent = Schema.decodeUnknownEffect(SocketEvent)

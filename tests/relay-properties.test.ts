@@ -1,5 +1,6 @@
 import { openTestRelay, testDevice } from "../apps/relay/src/test-fixtures.ts"
 import { Effect, ManagedRuntime, Schema } from "effect"
+import { execa } from "execa"
 import * as fc from "fast-check"
 import { expect, it, onTestFinished, vi } from "vitest"
 import { once } from "node:events"
@@ -479,8 +480,81 @@ const liveRelay = async () => {
       headers: { authorization: "Bearer " + token, "content-type": "application/json" },
       body: JSON.stringify(body),
     })
-  return { store, url, token, post }
+  return { store, url, token, post, directory }
 }
+
+it("previews and replaces only the selected worker's upgrade, even with duplicate names", async () => {
+  const { store, url, token, directory } = await liveRelay()
+  const run = Effect.runSync
+  const target = testDevice({ status: "offline" })
+  const peer = testDevice({ status: "offline" })
+  for (const device of [target, peer]) run(store.upsertDevice(device))
+  const initial = run(store.createUpgradeOperations({ target: "latest", restart: true }))
+  const original = initial.find((op) => op.targetDeviceId === target.id)
+  const other = initial.find((op) => op.targetDeviceId === peer.id)
+  if (!original || !other) throw new Error("Expected both workers to have queued upgrades")
+  run(store.upsertDevice(testDevice({ version: "0.4.10" })))
+  const upgrade = (...args: string[]) =>
+    execa(process.execPath, ["bin/cohall.js", "upgrade", ...args], {
+      env: {
+        COHALL_CONFIG: join(directory, "client.json"),
+        COHALL_RELAY_URL: url,
+        COHALL_TOKEN: token,
+      },
+    })
+  await expect(upgrade("--device", "worker")).rejects.toThrow("device ID")
+  await expect(upgrade("--all", "--device", target.id)).rejects.toThrow("either --device or --all")
+  const args = ["--device", target.id, "--to", "v1.2.3", "--no-restart"]
+  const preview = await upgrade(...args, "--dry-run")
+  expect(JSON.parse(preview.stdout)).toEqual({
+    dry_run: true,
+    requested_version: "1.2.3",
+    restart: false,
+    devices: [{ id: target.id, name: target.name, version: target.version, status: "offline" }],
+  })
+  expect(run(store.listOperations())).toEqual(expect.arrayContaining([...initial]))
+  const result = await upgrade(...args)
+  expect(JSON.parse(result.stdout)).toMatchObject({
+    queued: 1,
+    operations: [
+      { targetDeviceId: target.id, requestedVersion: "1.2.3", restart: false, status: "queued" },
+    ],
+  })
+  const operations = run(store.listOperations())
+  expect(operations.find(({ id }) => id === original.id)?.status).toBe("failed")
+  expect(operations).toContainEqual(other)
+})
+
+it("rejects unprivileged, forgotten and ambiguous upgrade targets without queuing work", async () => {
+  const { store, url, token, post } = await liveRelay()
+  const run = Effect.runSync
+  const device = testDevice({ status: "offline" })
+  run(store.upsertDevice(device))
+  const input = { target: "latest", restart: true }
+  const invite = run(store.createPairing({ label: "Requester", roles: ["client"] }))
+  const [credential] = run(store.exchangePairing(invite.token)).credentials
+  if (!credential) throw new Error("Expected a client token")
+  const client = RelayClient.make({ baseUrl: url, token: credential.token })
+  await expect(Effect.runPromise(client.previewDeviceUpgrade(device.id))).rejects.toMatchObject({
+    status: 403,
+  })
+  await expect(
+    Effect.runPromise(client.createUpgradeOperations(input, device.id)),
+  ).rejects.toMatchObject({ status: 403 })
+  expect((await post("/api/operations/upgrades", { ...input, deviceId: device.id })).status).toBe(
+    400,
+  )
+  run(store.forgetDevice(device.id))
+  const owner = RelayClient.make({ baseUrl: url, token })
+  await expect(Effect.runPromise(owner.previewDeviceUpgrade(device.id))).rejects.toMatchObject({
+    status: 404,
+    message: expect.stringContaining("Unknown device"),
+  })
+  await expect(
+    Effect.runPromise(owner.createUpgradeOperations(input, device.id)),
+  ).rejects.toMatchObject({ status: 404 })
+  expect(run(store.listOperations())).toEqual([])
+})
 
 it("returns the field error without an exception wrapper for invalid relay requests", async () => {
   const { post } = await liveRelay()

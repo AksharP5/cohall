@@ -487,10 +487,13 @@ terminal tasks do not count as queued. Queue fields are absent with older relays
 including forgotten devices whose tasks are still retained. Provider token counts
 and billing are not available to the relay.
 
-From the relay owner account, queue a Cohall upgrade for every registered
-device and inspect progress:
+The relay owner can upgrade one worker by its ID from `cohall versions`
+or use `--all` for every registered device:
 
 ```bash
+cohall upgrade --device <device-id> --dry-run
+cohall upgrade --device <device-id>
+# To upgrade the whole fleet instead:
 cohall upgrade --all
 cohall upgrades
 # If a lost device can never finish its queued operation:
@@ -498,9 +501,9 @@ cohall upgrades abandon <operation-id>
 ```
 
 Upgrade requests are durable for offline devices and run after active delegated
-work. This is a typed owner-only maintenance operation, not remote shell access.
-Every device must already run Cohall 0.5.0 or newer; upgrade older installations
-individually once before using all-device upgrades.
+work. The worker receives a version and restart preference directly, without a
+bot prompt. Upgrade the CLI and relay first for `--device`. Each selected
+worker must run Cohall 0.5.0 or newer.
 Each target must use a global npm, Bun, or pnpm installation that can upgrade
 itself. Preview the targets with `cohall upgrade --all --dry-run`, or pin an
 exact release with `--to 1.2.3`. Updated daemons leave newer installations untouched
