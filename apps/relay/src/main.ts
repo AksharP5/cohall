@@ -1310,14 +1310,10 @@ export const runRelay = async (): Promise<void> => {
       if (request.method === "POST" && progress?.[1] !== undefined) {
         const id = yield* pathId(TaskId, progress[1])
         const input = yield* body(request, decodeTaskProgressInput)
-        const task = yield* store.getTaskTarget(id)
-        const deviceId = principal === "owner" ? task.targetDeviceId : principal.deviceId
-        if (deviceId === undefined) {
-          return yield* new RequestError({
-            status: 403,
-            message: "Only the target device can report progress",
-          })
-        }
+        const deviceId =
+          principal === "owner"
+            ? (yield* store.getTaskTarget(id)).targetDeviceId
+            : principal.deviceId
         return json(yield* store.reportTaskProgress(id, deviceId, input.note))
       }
       const cancel = url.pathname.match(/^\/api\/tasks\/([^/]+)\/cancel$/)

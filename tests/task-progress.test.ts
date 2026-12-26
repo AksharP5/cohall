@@ -192,6 +192,13 @@ it("reports progress through CLI and MCP only for the authenticated target worke
         body: JSON.stringify({ note }),
       })
     expect((await post(otherClient.token, "Wrong worker")).status).toBe(403)
+    const reader = await Effect.runPromise(
+      owner.createPairing({ label: "Reader", roles: ["client"] }),
+    )
+    const [unbound] = (await Effect.runPromise(exchangePairing(relayUrl, { token: reader.token })))
+      .credentials
+    if (!unbound) throw new Error("Missing client credential")
+    expect((await post(unbound.token, "No worker")).status).toBe(403)
     const oversized = await post(clientCredential.token, "😀".repeat(257))
     expect(oversized.status).toBe(400)
     expect(await oversized.json()).toEqual({ error: expect.not.stringMatching(/^SchemaError/) })

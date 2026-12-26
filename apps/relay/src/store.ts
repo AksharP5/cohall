@@ -2403,9 +2403,27 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
 
   const reportTaskProgress = Effect.fn("RelayStore.reportTaskProgress")(function* (
     taskId: TaskId,
-    deviceId: DeviceId,
+    deviceId: DeviceId | undefined,
     note: TaskProgressInput["note"],
   ): Effect.fn.Return<TaskProgress, PersistenceError | TaskProgressError> {
+    if (deviceId !== undefined) {
+      const progress = TaskProgress.make({ note, at: now() })
+      const changed = yield* persist(
+        "RelayStore.reportTaskProgress",
+        () =>
+          db
+            .query(
+              `UPDATE tasks SET progress_note = ?, progress_at = ?, updated_at = ?
+               WHERE id = ? AND target_device_id = ? AND status = 'running'`,
+            )
+            .run(note, progress.at, progress.at, taskId, deviceId).changes,
+      )
+      if (changed === 1) {
+        traceChanges.emit(taskId)
+        return progress
+      }
+    }
+    // Look up the target only to explain why the update failed.
     const task = yield* getTaskTarget(taskId)
     if (task.targetDeviceId !== deviceId) {
       return yield* new TaskProgressError({
@@ -2413,25 +2431,10 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
         message: "Only the target device can report progress",
       })
     }
-    const progress = TaskProgress.make({ note, at: now() })
-    const changed = yield* persist(
-      "RelayStore.reportTaskProgress",
-      () =>
-        db
-          .query(
-            `UPDATE tasks SET progress_note = ?, progress_at = ?, updated_at = ?
-         WHERE id = ? AND target_device_id = ? AND status = 'running'`,
-          )
-          .run(note, progress.at, progress.at, taskId, deviceId).changes,
-    )
-    if (changed !== 1) {
-      return yield* new TaskProgressError({
-        status: 409,
-        message: "Task must be running to report progress",
-      })
-    }
-    traceChanges.emit(taskId)
-    return progress
+    return yield* new TaskProgressError({
+      status: 409,
+      message: "Task must be running to report progress",
+    })
   })
 
   const clarificationState = Effect.fn("RelayStore.clarificationState")(function* (taskId: TaskId) {
