@@ -176,8 +176,7 @@ export class Hub {
           socket.send(JSON.stringify(event))
           return "sent"
         } catch {
-          // The worker might have received the assignment. Reconcile on reconnect before
-          // the next queued task can take its slot.
+          // The worker may have received the event. Reconcile pending work on reconnect.
           socket.terminate()
           return "uncertain"
         }
@@ -185,19 +184,7 @@ export class Hub {
     }
   }
 
-  sendToDevice(deviceId: DeviceId, event: SocketEvent, beforeSend?: () => void): boolean {
-    const socket = this.#devices.get(deviceId)
-    if (socket?.readyState !== WebSocket.OPEN || !this.isAuthorized(socket)) {
-      return false
-    }
-    const payload = JSON.stringify(event)
-    // Persist dispatch without yielding between the live-connection check and the send attempt.
-    beforeSend?.()
-    try {
-      socket.send(payload)
-      return true
-    } catch {
-      return false
-    }
+  sendToDevice(deviceId: DeviceId, event: SocketEvent): boolean {
+    return this.openChannel(deviceId)?.send(event) === "sent"
   }
 }
