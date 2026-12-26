@@ -736,6 +736,7 @@ const connect = (
         const discovery = new AbortController()
         let refreshing = false
         let reportedStatus: Device["status"]
+        let resendRoster = false
         const refreshBots = async (): Promise<void> => {
           if (
             refreshing ||
@@ -760,12 +761,12 @@ const connect = (
           refreshing = false
           // Losing the relay stops the lookup, which says nothing about the gateway.
           if (closed) return
-          if (reportedStatus === deviceStatus(state) && isDeepStrictEqual(state.roster, roster))
-            return
+          const changed = !isDeepStrictEqual(state.roster, roster)
+          if (!changed && reportedStatus === deviceStatus(state)) return
           state.roster = roster
-          sendHeartbeat()
+          sendHeartbeat(changed ? roster : undefined)
         }
-        const sendHeartbeat = (): void => {
+        const sendHeartbeat = (roster?: BotRoster): void => {
           reportedStatus = deviceStatus(state)
           send(
             state,
@@ -773,9 +774,10 @@ const connect = (
               _tag: "DeviceHeartbeat",
               deviceId: configuration.id,
               status: reportedStatus,
-              ...(configuration.grokGateway === undefined ? {} : state.roster),
+              ...(resendRoster ? state.roster : roster),
             }),
           )
+          resendRoster = false
         }
         let previousCheck = Date.now()
         // Timers pause with a sleeping computer while the relay drops its socket.
@@ -896,6 +898,8 @@ const connect = (
                 return
               }
               if (event._tag === "Error") {
+                // The relay may have failed to save the latest roster. Retry on the next heartbeat.
+                resendRoster = true
                 console.error(`Relay error: ${event.message}`)
               }
             })

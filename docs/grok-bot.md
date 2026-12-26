@@ -173,6 +173,12 @@ of each worker. An hourly routine can restore availability after an update,
 but does not keep a suspended computer awake or guarantee an immediate restart.
 See [service behavior](services.md#startup-behavior).
 
+The worker checks the gateway every 15 seconds. Regular heartbeats update
+device status without resending an unchanged bot list. The worker sends the
+list when it changes, when the gateway becomes unavailable or recovers,
+on reconnect, and after a relay error. The relay keeps the last known bots
+during a gateway outage. A successful lookup returning no bots clears the list.
+
 After a large forward wall-clock jump, the worker reconnects within two seconds
 instead of waiting for the stale-socket deadline. Read-only
 pre-dispatch acceptance and bot-roster checks retry network failures and HTTP 502,

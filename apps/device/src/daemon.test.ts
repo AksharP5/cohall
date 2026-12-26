@@ -1185,7 +1185,7 @@ describe("device relay connection", () => {
     )
   })
 
-  it("keeps regular heartbeats and promptly reports roster and availability changes", async () => {
+  it("omits unchanged rosters but resends them after relay errors and gateway changes", async () => {
     vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] })
     const { server, relayUrl } = await startServer()
     const bot = { id: BotId.make("bot-a"), name: "Research" }
@@ -1219,11 +1219,14 @@ describe("device relay connection", () => {
         await pong
         return reports.splice(0)
       }
-      expect(await tick()).toEqual([[bot]])
-      expect(await tick()).toEqual([[bot], [updated]])
+      expect(await tick()).toEqual([undefined])
+      expect(await tick()).toEqual([undefined, [updated]])
+      const error = vi.spyOn(console, "error").mockImplementation(() => undefined)
+      socket.send(JSON.stringify({ _tag: "Error", code: "event_failed", message: "Write failed" }))
+      await vi.waitFor(() => expect(error).toHaveBeenCalledWith("Relay error: Write failed"))
       expect(await tick()).toEqual([[updated], "offline"])
-      expect(await tick()).toEqual(["offline", []])
-      expect(await tick()).toEqual([[]])
+      expect(await tick()).toEqual([undefined, []])
+      expect(await tick()).toEqual([undefined])
     } finally {
       vi.useRealTimers()
     }
