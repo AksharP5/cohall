@@ -244,7 +244,8 @@ The CLI and MCP use `GET /api/tasks/<task-id>?view=status` for status checks
 and waits. This returns task and target IDs, provider, status, deadline, progress,
 result or error, and the current question in `clarifications` when input is
 needed. Add `&wait=20` to hold the request for up to 20 seconds (allowed range
-1 to 25).
+1 to 25). The relay responds early when the task finishes or pauses for input.
+For live progress notes, use `cohall trace <task-id> --follow`.
 
 The CLI and MCP also request `?view=status` when posting to `/api/tasks`,
 `/api/tasks/<task-id>/answer` and `/api/tasks/<task-id>/cancel`. This keeps the

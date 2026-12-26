@@ -1868,6 +1868,37 @@ it("lists pending tasks with scheduler fields only, without querying attachments
   }
 })
 
+it("keeps progress writes independent of result waiters and wakes them for a question", async () => {
+  const { store } = openTestRelay()
+  const run = Effect.runSync
+  const device = testDevice({ capabilities: [{ id: "task-clarification", label: "Questions" }] })
+  run(store.upsertDevice(device))
+  const task = run(store.createDelegation({ prompt: "Build" }, device.id, "owner"))
+  const { runId } = run(store.assignTask(task.id)).work
+  if (!runId) throw new Error("Missing turn")
+  run(store.acceptTask(task.id, device.id, runId))
+  const progress = (note: string) =>
+    run(store.reportTaskProgress(task.id, device.id, TaskProgressInput.fields.note.make(note)))
+  const controller = new AbortController()
+  const query = vi.spyOn(Database.prototype, "query")
+  try {
+    progress("Started")
+    const baseline = query.mock.calls.length
+    const waiting = Effect.runPromise(store.awaitTaskChange(task.id, 5, controller.signal))
+    query.mockClear()
+    progress("Building")
+    expect(query.mock.calls).toHaveLength(baseline)
+    const input = Schema.decodeUnknownSync(RequestTaskInput)({ runId, question: "Which branch?" })
+    run(store.requestTaskInput(task.id, device.id, input))
+    run(store.finishTask(task.id, device.id, "Paused", undefined, undefined, runId))
+    expect((await waiting)._tag).toBe("Some")
+    expect(run(store.getTaskStatus(task.id)).status).toBe("needs_input")
+  } finally {
+    query.mockRestore()
+    controller.abort()
+  }
+})
+
 it("stops listening for a task once a held wait for it finishes", async () => {
   const { store } = openTestRelay()
   const device = testDevice()
