@@ -117,7 +117,9 @@ worker identity.
 Explicit `join --workspace` changes still require existing directories.
 `--providers` can override the provider selection. An explicit
 `--token-file` requests a new pairing exchange even when credentials are saved.
-`cohall join` remains the non-guided configuration primitive.
+`cohall join` remains the non-guided configuration primitive. In a terminal it
+prompts for a hidden pairing token; otherwise it reads one from stdin or
+`--token-file`.
 `--client-only` and `--service` cannot be combined.
 
 Worker setup accepts up to 64 existing workspace directories. Cohall resolves
