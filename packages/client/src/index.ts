@@ -4,7 +4,10 @@ import {
   CreateTaskInput,
   CreateUpgradeOperationsInput,
   Device,
-  DevicePage,
+  devicePageSchema,
+  BotHost,
+  DeviceTarget,
+  type DeviceView,
   DeviceOverview,
   DeviceOperation,
   DeviceVersion,
@@ -73,7 +76,9 @@ type Result<A> = Effect.Effect<A, RelayClientError>
 
 const normalizeBaseUrl = (url: string): string => url.replace(/\/+$/, "")
 
-const compareDevices = (left: Device, right: Device): number => {
+type NamedDevice = Pick<Device, "id" | "name">
+
+const compareDevices = (left: NamedDevice, right: NamedDevice): number => {
   // SQLite NOCASE folds ASCII, stops at NUL, then compares the original byte lengths.
   const key = (name: string) =>
     Buffer.from(name.replace(/[A-Z]/g, (letter) => letter.toLowerCase()))
@@ -273,14 +278,47 @@ export const make = (options: RelayClientOptions) => {
       maxBytes,
     )
 
-  const devicePage = (after?: DeviceId) =>
-    request(
-      "RelayClient.devices",
-      `/api/devices/page${after === undefined ? "" : `?after=${encodeURIComponent(after)}`}`,
-      DevicePage,
-      undefined,
-      maxDevicePageResponseBytes,
-    )
+  const listDevices = <D extends NamedDevice>(view: DeviceView, entry: Schema.Decoder<D>) => {
+    const schema = devicePageSchema(entry, view)
+    const devicePage = (after?: DeviceId) => {
+      const params = new URLSearchParams()
+      if (view !== "full") params.set("view", view)
+      if (after !== undefined) params.set("after", after)
+      return request(
+        "RelayClient.devices",
+        `/api/devices/page${params.size ? `?${params}` : ""}`,
+        schema,
+        undefined,
+        maxDevicePageResponseBytes,
+      )
+    }
+    return (): Result<ReadonlyArray<D>> =>
+      Effect.gen(function* () {
+        const first = yield* devicePage().pipe(
+          Effect.catch((cause) =>
+            cause instanceof RelayRequestError && cause.status === 404
+              ? request("RelayClient.devices", "/api/devices", Schema.Array(entry))
+              : Effect.fail(cause),
+          ),
+        )
+        if (!("devices" in first)) return first
+        const devices = [...first.devices]
+        let cursor = first.nextCursor
+        while (cursor !== undefined) {
+          const page = yield* devicePage(cursor)
+          const next = page.devices[0]
+          if (next === undefined) break
+          if (next.id <= cursor)
+            return yield* new RelayDecodeError({
+              operation: "RelayClient.devices",
+              message: "Relay device page did not advance",
+            })
+          devices.push(...page.devices)
+          cursor = page.nextCursor
+        }
+        return devices.sort(compareDevices)
+      })
+  }
 
   // Older relays discard unknown body fields on the fleet route.
   const deviceUpgradePath = (id: DeviceId) =>
@@ -309,32 +347,10 @@ export const make = (options: RelayClientOptions) => {
         "/api/device/credential",
         Schema.Struct({ ok: Schema.Literal(true) }),
       ).pipe(Effect.asVoid),
-    devices: (): Result<ReadonlyArray<Device>> =>
-      Effect.gen(function* () {
-        const first = yield* devicePage().pipe(
-          Effect.catch((cause) =>
-            cause instanceof RelayRequestError && cause.status === 404
-              ? request("RelayClient.devices", "/api/devices", Schema.Array(Device))
-              : Effect.fail(cause),
-          ),
-        )
-        if (!("devices" in first)) return first
-        const devices = [...first.devices]
-        let cursor = first.nextCursor
-        while (cursor !== undefined) {
-          const page = yield* devicePage(cursor)
-          const next = page.devices[0]
-          if (next === undefined) break
-          if (next.id <= cursor)
-            return yield* new RelayDecodeError({
-              operation: "RelayClient.devices",
-              message: "Relay device page did not advance",
-            })
-          devices.push(...page.devices)
-          cursor = page.nextCursor
-        }
-        return devices.sort(compareDevices)
-      }),
+    devices: listDevices("full", Device),
+    deviceVersions: listDevices("versions", DeviceVersion),
+    deviceTargets: listDevices("targets", DeviceTarget),
+    botHosts: listDevices("bots", BotHost),
     forgetDevice: (deviceId: DeviceId): Result<Device> =>
       request(
         "RelayClient.forgetDevice",

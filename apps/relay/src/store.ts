@@ -5,8 +5,10 @@ import {
   ConnectionRole,
   Device,
   DeviceOverview,
+  DeviceTarget,
   DeviceVersion,
-  DevicePage,
+  BotHost,
+  type DeviceView,
   DeviceId,
   DeviceOperation,
   DeviceUsage,
@@ -44,7 +46,7 @@ import {
   makeTaskId,
   makeThreadId,
   maxAttachmentBytes,
-  maxDevicePageDevices,
+  devicePageSize,
   maxDevicePageResponseBytes,
   maxTaskAttachments,
   maxTaskClarifications,
@@ -154,6 +156,11 @@ interface DeviceRow extends RoutingRow {
   readonly queued_tasks?: number
   readonly oldest_queued_at?: string | null
 }
+
+type BotHostRow = Pick<
+  DeviceRow,
+  "id" | "name" | "hostname" | "status" | "bots_json" | "bots_unavailable"
+>
 
 interface TaskRow {
   readonly id: string
@@ -358,27 +365,63 @@ const routingFields = (row: RoutingRow) => ({
   workspaces: JSON.parse(row.workspaces_json) as unknown,
 })
 
-const deviceFromRow = (row: DeviceRow): Effect.Effect<Device, PersistenceError> =>
-  decode("RelayStore.decodeDevice", Device, {
-    ...routingFields(row),
-    ...(row.description === null ? {} : { description: row.description }),
-    hostname: row.hostname,
-    architecture: row.architecture,
-    ...(row.bots_unavailable === 1 ? { botsUnavailable: true } : {}),
-    version: row.version,
-    lastSeenAt: row.last_seen_at,
-    ...(row.connected_at === null ? {} : { connectedAt: row.connected_at }),
-    ...(row.queued_tasks === undefined
-      ? {}
-      : {
-          queue: {
-            queued: row.queued_tasks,
-            ...(row.oldest_queued_at === undefined || row.oldest_queued_at === null
-              ? {}
-              : { oldestQueuedAt: row.oldest_queued_at }),
-          },
-        }),
-  })
+const deviceFields = (row: DeviceRow) => ({
+  ...routingFields(row),
+  ...(row.description === null ? {} : { description: row.description }),
+  hostname: row.hostname,
+  architecture: row.architecture,
+  ...(row.bots_unavailable === 1 ? { botsUnavailable: true } : {}),
+  version: row.version,
+  lastSeenAt: row.last_seen_at,
+  ...(row.connected_at === null ? {} : { connectedAt: row.connected_at }),
+  ...(row.queued_tasks === undefined
+    ? {}
+    : {
+        queue: {
+          queued: row.queued_tasks,
+          ...(row.oldest_queued_at === undefined || row.oldest_queued_at === null
+            ? {}
+            : { oldestQueuedAt: row.oldest_queued_at }),
+        },
+      }),
+})
+
+const deviceFromRow = (row: DeviceRow) =>
+  decode("RelayStore.decodeDevice", Device, deviceFields(row))
+
+const decodeFullDevice = Schema.decodeUnknownSync(Device)
+const decodeBotHost = Schema.decodeUnknownSync(BotHost)
+const decodeDeviceTarget = Schema.decodeUnknownSync(DeviceTarget)
+
+const readDevicePage = <Row, D extends Pick<Device, "id">>(
+  rows: Iterable<Row>,
+  limit: number,
+  decodeRow: (row: Row) => D,
+) => {
+  const devices: D[] = []
+  const targetBytes = 2 * 1024 * 1024 - 1024
+  let bytes = 0
+  const finish = (nextCursor?: DeviceId) => {
+    const cursor = nextCursor === undefined ? {} : { nextCursor }
+    if (
+      bytes > targetBytes &&
+      bytes + Buffer.byteLength(JSON.stringify({ devices: [], ...cursor })) >
+        maxDevicePageResponseBytes
+    )
+      throw new Error("A device page exceeds the transfer limit")
+    return { devices, ...cursor }
+  }
+  for (const row of rows) {
+    const last = devices.at(-1)
+    if (last && devices.length === limit) return finish(last.id)
+    const device = decodeRow(row)
+    const size = Buffer.byteLength(JSON.stringify(device)) + (last ? 1 : 0)
+    if (last && bytes + size > targetBytes) return finish(last.id)
+    devices.push(device)
+    bytes += size
+  }
+  return finish()
+}
 
 const taskAttachmentNames = (db: Database, taskId: string): ReadonlyArray<string> =>
   db
@@ -1102,58 +1145,43 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
     )
   })
 
-  const listDevicePage = Effect.fn("RelayStore.listDevicePage")(function* (
-    after?: DeviceId,
-  ): Effect.fn.Return<DevicePage, PersistenceError> {
-    const nextRow = yield* persist("RelayStore.listDevicePage.query", () =>
-      db.query<DeviceRow, [string]>(
-        `SELECT devices.*,
+  const listDevicePage = (after?: DeviceId, view: DeviceView = "full") =>
+    persist("RelayStore.listDevicePage", () => {
+      const limit = devicePageSize(view)
+      const range = "FROM devices WHERE forgotten_at IS NULL AND id > ? ORDER BY id LIMIT ?"
+      if (view === "versions") {
+        const rows = db
+          .query(`SELECT id, name, status, version ${range}`)
+          .iterate(after ?? "", limit + 1)
+        return readDevicePage(rows, limit, decodeDeviceVersion)
+      }
+      if (view === "bots" || view === "targets") {
+        const rows = db
+          .query<BotHostRow, [string, number]>(
+            `SELECT id, name, hostname, status, bots_json, bots_unavailable ${range}`,
+          )
+          .iterate(after ?? "", limit + 1)
+        const decodeHost = view === "bots" ? decodeBotHost : decodeDeviceTarget
+        return readDevicePage(rows, limit, ({ bots_json, bots_unavailable, ...row }) =>
+          decodeHost({
+            ...row,
+            ...(bots_json === null ? {} : { bots: JSON.parse(bots_json) as unknown }),
+            ...(bots_unavailable === 1 ? { botsUnavailable: true } : {}),
+          }),
+        )
+      }
+      const rows = db
+        .query<DeviceRow, [string, number]>(
+          `SELECT devices.*,
                   (SELECT COUNT(*) FROM tasks
                    WHERE target_device_id = devices.id AND status = 'queued') AS queued_tasks,
                   (SELECT MIN(created_at) FROM tasks
                    WHERE target_device_id = devices.id AND status = 'queued') AS oldest_queued_at
-           FROM devices WHERE forgotten_at IS NULL AND devices.id > ?
-           ORDER BY devices.id LIMIT 1`,
-      ),
-    )
-    const devices: Array<Device> = []
-    const targetBytes = 2 * 1024 * 1024 - 1024
-    let bytes = 0
-    let cursor = after ?? ""
-    while (devices.length < maxDevicePageDevices) {
-      const row = yield* persist("RelayStore.listDevicePage.read", () => nextRow.get(cursor))
-      if (row === null) break
-      const device = yield* deviceFromRow(row)
-      const size = Buffer.byteLength(JSON.stringify(device)) + (devices.length === 0 ? 0 : 1)
-      if (devices.length > 0 && bytes + size > targetBytes) break
-      devices.push(device)
-      bytes += size
-      cursor = device.id
-      if (bytes > targetBytes) break
-    }
-    const last = devices.at(-1)
-    const hasMore =
-      last !== undefined &&
-      (yield* persist(
-        "RelayStore.listDevicePage.hasMore",
-        () =>
-          db
-            .query<{ readonly found: number }, [string]>(
-              "SELECT 1 AS found FROM devices WHERE forgotten_at IS NULL AND id > ? ORDER BY id LIMIT 1",
-            )
-            .get(last.id) !== null,
-      ))
-    const page = DevicePage.make({
-      devices,
-      ...(hasMore && last !== undefined ? { nextCursor: last.id } : {}),
+           ${range}`,
+        )
+        .iterate(after ?? "", limit + 1)
+      return readDevicePage(rows, limit, (row) => decodeFullDevice(deviceFields(row)))
     })
-    if (Buffer.byteLength(JSON.stringify(page)) > maxDevicePageResponseBytes)
-      return yield* new PersistenceError({
-        operation: "RelayStore.listDevicePage",
-        message: "A device page exceeds the transfer limit",
-      })
-    return page
-  })
 
   const usage = Effect.fn("RelayStore.usage")(function* (): Effect.fn.Return<
     UsageSummary,

@@ -23,7 +23,8 @@ import {
   terminalTaskStatuses,
   isSettledTask,
   isTerminalTask,
-  type Device,
+  type BotHost,
+  type DeviceTarget,
   type CreateTaskInput,
   type InputAttachment,
   type Provider as ProviderName,
@@ -73,7 +74,10 @@ export const TaskResult = Schema.Struct({
 })
 export interface TaskResult extends Schema.Schema.Type<typeof TaskResult> {}
 
-const matchingDevices = (devices: ReadonlyArray<Device>, target: string): ReadonlyArray<Device> => {
+const matchingDevices = (
+  devices: ReadonlyArray<DeviceTarget>,
+  target: string,
+): ReadonlyArray<DeviceTarget> => {
   const value = target.replace(/^@/, "")
   const normalized = value.toLowerCase()
   const byId = devices.find((device) => device.id === value)
@@ -85,7 +89,7 @@ const matchingDevices = (devices: ReadonlyArray<Device>, target: string): Readon
     : [byId]
 }
 
-export const listBots = (devices: ReadonlyArray<Device>) =>
+export const listBots = (devices: ReadonlyArray<BotHost>) =>
   devices.flatMap((device) =>
     (device.bots ?? []).map((bot) => ({
       id: bot.id,
@@ -98,7 +102,7 @@ export const listBots = (devices: ReadonlyArray<Device>) =>
     })),
   )
 
-export const gatewayWarnings = (devices: ReadonlyArray<Device>): ReadonlyArray<string> =>
+export const gatewayWarnings = (devices: ReadonlyArray<DeviceTarget>): ReadonlyArray<string> =>
   devices
     .filter((device) => device.botsUnavailable === true)
     .map(
@@ -106,7 +110,7 @@ export const gatewayWarnings = (devices: ReadonlyArray<Device>): ReadonlyArray<s
         `Grok Bot gateway unavailable on ${device.name}; messages to its bots wait until that computer can read its gateway`,
     )
 
-const matchingBots = (devices: ReadonlyArray<Device>, name: string) => {
+const matchingBots = (devices: ReadonlyArray<DeviceTarget>, name: string) => {
   const bots = listBots(devices)
   const byId = bots.filter((bot) => bot.id === name)
   return byId.length > 0
@@ -115,7 +119,7 @@ const matchingBots = (devices: ReadonlyArray<Device>, name: string) => {
 }
 
 const selectTarget = Effect.fn("Cohall.selectTarget")(function* (
-  devices: ReadonlyArray<Device>,
+  devices: ReadonlyArray<DeviceTarget>,
   target: string,
 ) {
   const value = target.replace(/^@/, "")
@@ -289,7 +293,7 @@ export const createDelegation = Effect.fn("Cohall.createDelegation")(function* (
   })()
   let target = directTarget
   if (target === undefined && options.target !== undefined) {
-    const devices = yield* client.devices().pipe(Effect.retry(outageRetry))
+    const devices = yield* client.deviceTargets().pipe(Effect.retry(outageRetry))
     if (devices.length === 0)
       return yield* new DeviceSelectionError({
         message: "No Cohall devices are registered",

@@ -317,8 +317,18 @@ for messaging details. Bots on current [Grok Bot computers](grok-bot.md) can onl
 
 Device discovery uses `GET /api/devices/page`, returning `devices` and an
 optional `nextCursor`. Pass that cursor as `after` on the next request; an absent
-cursor ends the list. Pages contain up to 16 devices and at most 3 MiB of JSON.
-They follow device UUID order; clients sort the complete list by name.
+cursor ends the list. Keep the same `view` on each request. Pages follow device
+UUID order and contain at most 3 MiB of JSON. Clients sort the final list by name.
+
+| View             | Fields                                                            | Devices per page |
+| ---------------- | ----------------------------------------------------------------- | ---------------- |
+| Default          | Complete device records, including workspaces and queue counts    | Up to 16         |
+| `?view=versions` | Device ID, name, status and version                               | Up to 256        |
+| `?view=targets`  | Host identity and status, gateway availability, bot IDs and names | Up to 256        |
+| `?view=bots`     | Target fields plus bot descriptions                               | Up to 16         |
+
+Older paginated relays ignore `view` and return full records.
+
 `GET /api/devices` still returns the full array for older clients.
 Updated clients fall back to that array on older relays, retaining its 2 MiB
 response limit. Upgrade both the relay and client for large device or Bot

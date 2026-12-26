@@ -1,7 +1,7 @@
-import type { Device } from "@cohall/protocol"
+import type { Device, DeviceVersion } from "@cohall/protocol"
 import { gatewayWarnings } from "./delegation.ts"
 
-export const deviceVersions = (devices: ReadonlyArray<Device>, localVersion: string) => ({
+export const deviceVersions = (devices: ReadonlyArray<DeviceVersion>, localVersion: string) => ({
   local_version: localVersion,
   current: devices.filter((device) => device.version === localVersion).length,
   different: devices.filter((device) => device.version !== localVersion).length,

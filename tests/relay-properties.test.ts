@@ -483,6 +483,36 @@ const liveRelay = async () => {
   return { store, url, token, post, directory }
 }
 
+it("sends only the requested inventory fields and keeps cached bot targets when a gateway goes offline", async () => {
+  const { store, url, token } = await liveRelay()
+  const run = Effect.runSync
+  const bot = { id: BotId.make("research"), name: "Research", description: "Reports" }
+  const device = testDevice({
+    providers: ["grok-bot"],
+    bots: [bot],
+    workspaces: [{ path: "/project", label: "Project" }],
+  })
+  run(store.upsertDevice(device))
+  run(store.heartbeat(device.id, "busy", [], true))
+  const forgotten = testDevice({ status: "offline" })
+  run(store.upsertDevice(forgotten))
+  run(store.forgetDevice(forgotten.id))
+  const page = async (view: string) => {
+    const response = await fetch(url + "/api/devices/page?view=" + view, {
+      headers: { authorization: "Bearer " + token },
+    })
+    expect(response.status).toBe(200)
+    return response.json()
+  }
+  const host = { id: device.id, name: device.name, status: "busy" }
+  expect(await page("versions")).toEqual({ devices: [{ ...host, version: device.version }] })
+  const gateway = { ...host, hostname: device.hostname, botsUnavailable: true }
+  expect(await page("targets")).toEqual({
+    devices: [{ ...gateway, bots: [{ id: bot.id, name: bot.name }] }],
+  })
+  expect(await page("bots")).toEqual({ devices: [{ ...gateway, bots: [bot] }] })
+})
+
 it("previews and replaces only the selected worker's upgrade, even with duplicate names", async () => {
   const { store, url, token, directory } = await liveRelay()
   const run = Effect.runSync

@@ -65,7 +65,7 @@ const configuration = ClientConfiguration.make({ relayUrl: "http://localhost:878
 
 const client = (devices: ReadonlyArray<Device> = [device], tasks: ReadonlyArray<Task> = []) => ({
   ...RelayClient.make({ baseUrl: configuration.relayUrl, token: configuration.token }),
-  devices: vi.fn(() => Effect.succeed(devices)),
+  deviceTargets: vi.fn(() => Effect.succeed(devices)),
   createTask: vi.fn((input: CreateTaskInput) =>
     Effect.succeed(
       Task.make({
@@ -483,7 +483,7 @@ it.each([
 ])("submits directly to $target without discovering device rosters", async ({ target, botId }) => {
   const relay = {
     ...client(),
-    devices: vi.fn(() =>
+    deviceTargets: vi.fn(() =>
       Effect.fail(new RelayRequestError({ operation: "devices", message: "Unavailable" })),
     ),
   }
@@ -493,7 +493,7 @@ it.each([
     threadId: task.threadId,
     target,
   })
-  expect(relay.devices).not.toHaveBeenCalled()
+  expect(relay.deviceTargets).not.toHaveBeenCalled()
   expect(relay.createTask).toHaveBeenCalledExactlyOnceWith({
     prompt: "Review the project",
     context: "Keep the public API unchanged",
@@ -551,7 +551,7 @@ it.each([
       },
     ),
   ).rejects.toMatchObject({ operation: "createTask", status, message })
-  expect(relay.devices).not.toHaveBeenCalled()
+  expect(relay.deviceTargets).not.toHaveBeenCalled()
   expect(createTask).toHaveBeenCalledTimes(1)
 })
 

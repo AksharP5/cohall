@@ -534,7 +534,7 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
       const restart = !arguments_.options.has("no-restart")
       if (arguments_.options.has("dry-run")) {
         const devices = await Effect.runPromise(
-          deviceId === undefined ? relay.devices() : relay.previewDeviceUpgrade(deviceId),
+          deviceId === undefined ? relay.deviceVersions() : relay.previewDeviceUpgrade(deviceId),
         )
         assertDeviceOperationSupport(devices)
         print({
@@ -828,7 +828,7 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
           ? { status: "not checked" as const }
           : await Effect.runPromise(
               RelayClient.make({ baseUrl: relayUrl, token: clientToken })
-                .devices()
+                .deviceVersions()
                 .pipe(
                   Effect.match({
                     onSuccess: (devices) => ({ status: "ok" as const, devices }),
@@ -952,7 +952,7 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
     allowOptions(arguments_, [])
     noPositionals(arguments_, command)
     const { relay } = await client()
-    print(deviceVersions(await Effect.runPromise(relay.devices()), version))
+    print(deviceVersions(await Effect.runPromise(relay.deviceVersions()), version))
     return
   }
 
@@ -1096,7 +1096,7 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
   if (command === "bots") {
     allowOptions(arguments_, [])
     noPositionals(arguments_, command)
-    const devices = await Effect.runPromise(relay.devices())
+    const devices = await Effect.runPromise(relay.botHosts())
     print(listBots(devices))
     // Stdout stays the bot list that scripts parse; the reason it is short goes to stderr.
     for (const warning of gatewayWarnings(devices)) console.error(warning)
