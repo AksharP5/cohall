@@ -9,11 +9,12 @@ import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { setTimeout as sleep } from "node:timers/promises"
-import { describe, expect, it, onTestFinished, vi } from "vitest"
+import { expect, it, vi } from "vitest"
 import { WebSocket } from "ws"
 
-describe.each(["paired", "owner"] as const)("a worker using a %s credential", (kind) => {
-  it("gets back in when its lost connection still looks open, but never evicts a live one", async () => {
+it.concurrent.for(["paired", "owner"] as const)(
+  "a worker using a %s credential can replace a lost connection but never a live one",
+  async (kind, { onTestFinished }) => {
     const directory = await mkdtemp(join(tmpdir(), "cohall-returning-workers-"))
     const port = await availablePort()
     const owner = "returning-workers-owner-token".padEnd(64, "0")
@@ -81,5 +82,5 @@ describe.each(["paired", "owner"] as const)("a worker using a %s credential", (k
     expect((await connect()).refused).toBe(true)
     expect(returned.readyState).toBe(WebSocket.OPEN)
     expect(await Effect.runPromise(client.devices())).toMatchObject([{ status: "online" }])
-  }, 30_000)
-})
+  },
+)
