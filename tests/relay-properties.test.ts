@@ -511,6 +511,20 @@ it("sends only the requested inventory fields and keeps cached bot targets when 
     devices: [{ ...gateway, bots: [{ id: bot.id, name: bot.name }] }],
   })
   expect(await page("bots")).toEqual({ devices: [{ ...gateway, bots: [bot] }] })
+  expect(await page("health")).toEqual({
+    devices: [
+      {
+        ...gateway,
+        platform: device.platform,
+        architecture: device.architecture,
+        providers: device.providers,
+        workspaces: device.workspaces,
+        version: device.version,
+        lastSeenAt: expect.any(String),
+        queue: { queued: 0 },
+      },
+    ],
+  })
   const invalid = await fetch(url + "/api/devices/page?view=unknown", {
     headers: { authorization: "Bearer " + token },
   })
@@ -528,6 +542,7 @@ it("sends only the requested inventory fields and keeps cached bot targets when 
   expect(first.nextCursor).toBe(expected[255])
   for (const rows of [
     await Effect.runPromise(client.deviceVersions()),
+    await Effect.runPromise(client.deviceHealth()),
     await Effect.runPromise(client.deviceTargets()),
     await Effect.runPromise(client.botHosts()),
   ]) {

@@ -4,6 +4,7 @@ import {
   BotId,
   ConnectionRole,
   Device,
+  DeviceHealth,
   DeviceOverview,
   DeviceTarget,
   DeviceVersion,
@@ -394,6 +395,7 @@ const deviceFromRow = (row: DeviceRow) =>
   decode("RelayStore.decodeDevice", Device, deviceFields(row))
 
 const decodeFullDevice = Schema.decodeUnknownSync(Device)
+const decodeDeviceHealth = Schema.decodeUnknownSync(DeviceHealth)
 const decodeBotHost = Schema.decodeUnknownSync(BotHost)
 const decodeDeviceTarget = Schema.decodeUnknownSync(DeviceTarget)
 
@@ -1227,9 +1229,15 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
           }),
         )
       }
+      const columns =
+        view === "health"
+          ? `id, name, description, hostname, platform, architecture, status, version,
+           last_seen_at, providers_json, workspaces_json, bots_unavailable,
+           NULL AS connected_at, NULL AS bots_json, '[]' AS capabilities_json`
+          : "devices.*"
       const rows = db
         .query<DeviceRow, [string, number]>(
-          `SELECT devices.*,
+          `SELECT ${columns},
                   (SELECT COUNT(*) FROM tasks
                    WHERE target_device_id = devices.id AND status = 'queued') AS queued_tasks,
                   (SELECT MIN(created_at) FROM tasks
@@ -1237,7 +1245,8 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
            ${range}`,
         )
         .iterate(after ?? "", limit + 1)
-      return readDevicePage(rows, limit, (row) => decodeFullDevice(deviceFields(row)))
+      const decodeDevice = view === "health" ? decodeDeviceHealth : decodeFullDevice
+      return readDevicePage(rows, limit, (row) => decodeDevice(deviceFields(row)))
     })
 
   const usage = Effect.fn("RelayStore.usage")(function* (): Effect.fn.Return<
