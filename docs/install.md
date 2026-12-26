@@ -190,7 +190,10 @@ connection.
 Use the final relay address, including its scheme. Cohall reports an error if
 the address redirects an API request.
 `cohall doctor` checks the effective configuration, relay connection, provider
-executables, workspace roots, client and device credentials, and versions. With a client credential,
+executables, workspace roots, client and device credentials, and versions.
+It checks credentials only after `/api/health` returns a successful JSON response
+with `"ok": true`. If you see an invalid health response, check whether a proxy
+serves a login page at the relay address. With a client credential,
 it also runs a local MCP server self-test and separately reports observed agent
 host connections. The self-test lists tools without calling one or requiring
 the relay. To verify your harness, ask it to call `list_devices` and inspect
@@ -367,7 +370,7 @@ exact semantic version and invokes Cohall's existing package upgrade path; it
 cannot transport arbitrary commands. Devices running from a temporary package
 runner report a failure until Cohall is installed globally on that device.
 
-Use `cohall doctor --all` for device health and version drift, `cohall versions`
+Use `cohall doctor --all` for device health, unavailable Grok Bot gateways and version drift, `cohall versions`
 for a compact version inventory, and `cohall usage` for retained task counts by
 device, status, and provider. Usage is Cohall task activity, not provider token
 or billing data.

@@ -1,4 +1,5 @@
 import type { Device } from "@cohall/protocol"
+import { gatewayWarnings } from "./delegation.ts"
 
 export const deviceVersions = (devices: ReadonlyArray<Device>, localVersion: string) => ({
   local_version: localVersion,
@@ -18,6 +19,7 @@ export const allDeviceHealth = (devices: ReadonlyArray<Device>, localVersion: st
     const warnings = [
       ...(device.status === "offline" ? ["Device is offline"] : []),
       ...(device.providers.length === 0 ? ["No provider executable is available"] : []),
+      ...gatewayWarnings([device]),
       ...(device.version === localVersion
         ? []
         : [`Running Cohall ${device.version}; local CLI is ${localVersion}`]),
