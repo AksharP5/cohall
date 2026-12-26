@@ -442,34 +442,6 @@ it("requires an explicit target or provider for keyed thread follow-ups", async 
   expect(relay.threadContext).not.toHaveBeenCalled()
 })
 
-it.each([401, 403, 404, 503])(
-  "preserves a keyed Bot request conflict when discovery returns %s",
-  async (status) => {
-    const relay = {
-      ...client(),
-      devices: () =>
-        Effect.fail(
-          new RelayRequestError({ operation: "devices", status, message: "Unavailable" }),
-        ),
-      createTask: () =>
-        Effect.fail(
-          new RelayRequestError({
-            operation: "createTask",
-            status: 409,
-            message: "Different input",
-          }),
-        ),
-    }
-    await expect(
-      delegate(relay, {
-        requestId: TaskRequestId.make(crypto.randomUUID()),
-        target: `@${device.id}/Research`,
-        prompt: "Changed",
-      }),
-    ).rejects.toMatchObject({ status: 409, message: "Different input" })
-  },
-)
-
 it.each([
   { target: device.id, botId: undefined },
   { target: `@${device.id}`, botId: undefined },
@@ -503,43 +475,27 @@ it.each([
 })
 
 it.each([404, 409])(
-  "resolves qualified Bot names on new and keyed requests after HTTP %s",
+  "never redirects an exact bot ID to a different bot with that display name after HTTP %s",
   async (status) => {
-    for (const requestId of [undefined, TaskRequestId.make(crypto.randomUUID())]) {
-      const request = requestId === undefined ? {} : { requestId }
-      const relay = client()
-      const createTask = vi.fn((input: CreateTaskInput) =>
-        input.botId === "research-id"
-          ? relay.createTask(input)
-          : Effect.fail(
-              new RelayRequestError({
-                operation: "createTask",
-                status,
-                message: "Bot unavailable",
-              }),
-            ),
-      )
-      await delegate(
+    const relay = client()
+    const createTask = vi.fn((input: CreateTaskInput) =>
+      input.botId === "research-id"
+        ? relay.createTask(input)
+        : Effect.fail(
+            new RelayRequestError({ operation: "createTask", status, message: "Bot unavailable" }),
+          ),
+    )
+    await expect(
+      delegate(
         { ...relay, createTask },
         {
-          ...request,
+          requestId: TaskRequestId.make(crypto.randomUUID()),
           prompt: "Find a project",
-          target: `@${device.id}/Research`,
+          target: `@${device.id}/research`,
         },
-      )
-      expect(relay.devices).toHaveBeenCalledTimes(1)
-      expect(createTask.mock.calls.map(([input]) => input.botId)).toEqual([
-        "Research",
-        "research-id",
-      ])
-      expect(createTask).toHaveBeenLastCalledWith({
-        ...request,
-        prompt: "Find a project",
-        targetDeviceId: device.id,
-        provider: "grok-bot",
-        botId: "research-id",
-      })
-    }
+      ),
+    ).rejects.toMatchObject({ status, message: "Bot unavailable" })
+    expect(createTask).toHaveBeenCalledTimes(1)
   },
 )
 

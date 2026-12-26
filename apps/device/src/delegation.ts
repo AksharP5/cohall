@@ -324,28 +324,7 @@ export const createDelegation = Effect.fn("Cohall.createDelegation")(function* (
     ...(options.attachments === undefined ? {} : { attachments: options.attachments }),
     ...(options.expiresAt === undefined ? {} : { expiresAt: options.expiresAt }),
   }
-  return yield* client.createTask(input).pipe(
-    Effect.catch((cause) =>
-      Effect.gen(function* () {
-        const suppliedTarget = options.target
-        if (
-          directTarget?.botId === undefined ||
-          suppliedTarget === undefined ||
-          !(cause instanceof RelayRequestError) ||
-          (cause.status !== 404 && cause.status !== 409)
-        )
-          return yield* Effect.fail(cause)
-        // A name retry first conflicts with the Bot ID saved by its original submission.
-        const resolved = yield* client.devices().pipe(
-          Effect.flatMap((devices) => selectTarget(devices, suppliedTarget)),
-          Effect.catch((error) => Effect.fail(cause.status === 409 ? cause : error)),
-        )
-        if (resolved.botId === undefined || resolved.botId === directTarget.botId)
-          return yield* Effect.fail(cause)
-        return yield* client.createTask({ ...input, botId: resolved.botId })
-      }),
-    ),
-  )
+  return yield* client.createTask(input)
 })
 
 const continues =

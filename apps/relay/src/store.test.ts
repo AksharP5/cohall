@@ -49,7 +49,7 @@ const temporaryStore = async (retainedTerminalTasks?: number) => {
   return { path, open }
 }
 
-it("releases the database on every failed migration", async () => {
+it("releases the database and its lock on every failed migration", async () => {
   const directory = await mkdtemp(join(tmpdir(), "cohall-failed-migration-"))
   const file = join(directory, "relay.db")
   const close = vi.spyOn(Database.prototype, "close")
@@ -64,13 +64,70 @@ it("releases the database on every failed migration", async () => {
       } finally {
         await runtime.dispose()
       }
-      expect(close).toHaveBeenCalledTimes(attempt)
+      expect(close).toHaveBeenCalledTimes(2 * attempt)
     }
   } finally {
     close.mockRestore()
     await rm(directory, { recursive: true, force: true })
   }
 })
+
+it.each(["parent cancellation", "deadline"] as const)(
+  "delivers both stops when storage fails partway through a %s batch",
+  async (reason) => {
+    const database = new Database(":memory:")
+    const runtime = ManagedRuntime.make(RelayStore.layerFromDatabase(database))
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2030-01-01T00:00:00Z") })
+    try {
+      const store = runtime.runSync(RelayStore.Service)
+      const run = Effect.runSync
+      const parent = testDevice()
+      run(store.upsertDevice(parent))
+      const root = run(store.createDelegation({ prompt: "Parent" }, parent.id, "owner"))
+      const children = ["First", "Second"].map((prompt) => {
+        const worker = testDevice({ name: prompt })
+        run(store.upsertDevice(worker))
+        const task = run(
+          store.createDelegation(
+            {
+              prompt,
+              parentTaskId: root.id,
+              threadId: root.threadId,
+              ...(reason === "deadline"
+                ? { expiresAt: Timestamp.make("2030-01-01T00:00:01.000Z") }
+                : {}),
+            },
+            worker.id,
+            "owner",
+          ),
+        )
+        const { work } = run(store.assignTask(task.id, { markDispatched: true }))
+        return run(store.acceptTask(task.id, worker.id, work.runId))
+      })
+      if (reason === "parent cancellation") run(store.requestCancellation(root.id))
+      vi.setSystemTime("2030-01-01T00:00:02Z")
+      const stop = () =>
+        reason === "deadline" ? store.expireTasks() : store.cancelDescendants(root.id)
+      database.exec(`CREATE TEMP TRIGGER fail_second BEFORE UPDATE OF status ON tasks
+        WHEN (SELECT count(*) FROM tasks WHERE status = 'cancelling') = 1
+        BEGIN SELECT RAISE(FAIL, 'storage unavailable'); END`)
+      expect(run(Effect.flip(stop())).message).toBe("storage unavailable")
+      database.exec("DROP TRIGGER fail_second")
+      const retried = run(stop())
+      expect(retried.map((task) => task.id).sort()).toEqual(children.map((task) => task.id).sort())
+      for (const task of retried) {
+        expect(task.status).toBe("cancelling")
+        expect(task.completedAt).toBeUndefined()
+        expect(task.error).toBe(reason === "deadline" ? taskDeadlineError : undefined)
+      }
+      expect(run(store.expireTasks())).toEqual([])
+    } finally {
+      vi.useRealTimers()
+      await runtime.dispose()
+      database.close()
+    }
+  },
+)
 
 it("prunes history without scanning retained task and message bodies", async () => {
   const database = new Database(":memory:")
@@ -1405,6 +1462,8 @@ it("replaces a waiting upgrade request instead of letting an offline device bloc
 
 it.each([
   { requested: "0.12.8", returnsWith: "0.12.14", status: "failed" },
+  { requested: "v0.12.8", returnsWith: "0.12.14", status: "failed" },
+  { requested: "0.12.8", returnsWith: "v0.12.14", status: "failed" },
   { requested: "0.12.20", returnsWith: "0.12.14", status: "queued" },
   { requested: "latest", returnsWith: "0.12.14", status: "queued" },
   { requested: "0.6.0", returnsWith: "0.6.2", status: "queued" },

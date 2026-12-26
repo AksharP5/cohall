@@ -701,28 +701,36 @@ const scheduledTaskEntrypoint = (output: string): string | undefined => {
 
 const systemdLocaleEnvironment = { LC_ALL: "C", LANG: "C", LANGUAGE: "" } as const
 
-// Stopping a task ends its PowerShell wrapper but leaves the Node.js worker inside running.
-// The replacement starts first because the worker stopped last may be the one running this command.
+// Task Scheduler owns the PowerShell wrapper, but stopping it can leave its Node child running.
+// Start the replacement first because the worker being stopped may be running this command.
 export const restartScheduledTask: CommandInvocation = {
   command: "powershell.exe",
   arguments: [
     "-NoProfile",
     "-NonInteractive",
     "-Command",
-    [
-      "$ErrorActionPreference = 'Stop'",
-      "$task = @{ TaskName = 'Cohall Device'; TaskPath = '\\' }",
-      "$processes = Get-CimInstance Win32_Process",
-      "$wrappers = @($processes | Where-Object { $_.CommandLine -match '-NonInteractive -EncodedCommand ' }).ProcessId",
-      "$workers = @($processes | Where-Object { $_.Name -eq 'node.exe' -and $_.CommandLine -match 'cohall\\.js\\x22?\\s+device\\s*$' })",
-      "$workers = @($workers | Where-Object { $wrappers -contains $_.ParentProcessId -or $processes.ProcessId -notcontains $_.ParentProcessId })",
-      "$caller = ($processes | Where-Object ProcessId -eq $PID).ParentProcessId",
-      "$workers = @($workers | Sort-Object { $_.ProcessId -eq $caller })",
-      "Stop-ScheduledTask @task -ErrorAction SilentlyContinue",
-      "while ((Get-ScheduledTask @task).State -eq 'Running') { Start-Sleep -Milliseconds 100 }",
-      "Start-ScheduledTask @task",
-      "$workers | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }",
-    ].join("; "),
+    String.raw`$ErrorActionPreference = 'Stop'
+$task = @{ TaskName = 'Cohall Device'; TaskPath = '\' }
+$scheduler = New-Object -ComObject Schedule.Service
+$scheduler.Connect()
+$instances = $scheduler.GetFolder($task.TaskPath).GetTask($task.TaskName).GetInstances(0)
+$workers = foreach ($instance in $instances) {
+  $wrapper = Get-CimInstance Win32_Process -Filter "ProcessId = $($instance.EnginePID)"
+  if ($wrapper.Name -notin 'powershell.exe', 'pwsh.exe' -or !$wrapper.CreationDate) { continue }
+  Get-CimInstance Win32_Process -Filter "Name = 'node.exe' AND ParentProcessId = $($wrapper.ProcessId)" |
+    Where-Object { $_.CreationDate -ge $wrapper.CreationDate -and $_.CommandLine -match '[\\/]cohall\.js\x22?\s+device\s*$' }
+}
+$caller = (Get-CimInstance Win32_Process -Filter "ProcessId = $PID").ParentProcessId
+Stop-ScheduledTask @task -ErrorAction SilentlyContinue
+while ((Get-ScheduledTask @task).State -eq 'Running') { Start-Sleep -Milliseconds 100 }
+Start-ScheduledTask @task
+foreach ($worker in ($workers | Sort-Object { $_.ProcessId -eq $caller })) {
+  $process = Get-Process -Id $worker.ProcessId -ErrorAction SilentlyContinue
+  # Hold a handle while verifying Windows hasn't reused the PID during the restart.
+  if (!$process -or !$process.Handle) { continue }
+  $current = Get-CimInstance Win32_Process -Filter "ProcessId = $($worker.ProcessId)"
+  if ($current.CreationDate -eq $worker.CreationDate) { Stop-Process -InputObject $process -Force }
+}`,
   ],
 }
 
