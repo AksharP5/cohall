@@ -309,6 +309,43 @@ it("keeps completed ancestors for routing and cancellation until the last descen
   }
 })
 
+it("keeps follow-ups pointed at the newer worker when an older bot has an active child", async () => {
+  const runtime = ManagedRuntime.make(RelayStore.layer(":memory:", 1))
+  try {
+    const store = runtime.runSync(RelayStore.Service)
+    const run = Effect.runSync
+    const bot = device("bot")
+    const coder = device("code")
+    for (const worker of [bot, coder]) run(store.upsertDevice(worker))
+    const finish = (task: Task) => {
+      const { work } = run(store.assignTask(task.id, { markDispatched: true }))
+      run(store.acceptTask(task.id, task.targetDeviceId, work.runId))
+      run(store.finishTask(task.id, task.targetDeviceId, "Done", undefined, undefined, work.runId))
+    }
+    const root = run(
+      store.createDelegation({ prompt: "Plan", provider: "grok-bot", botId }, bot.id, "owner"),
+    )
+    const threadId = root.threadId
+    run(
+      store.createDelegation(
+        { prompt: "Child", parentTaskId: root.id, threadId },
+        coder.id,
+        "owner",
+      ),
+    )
+    finish(root)
+    finish(run(store.createDelegation({ prompt: "Implement", threadId }, coder.id, "owner")))
+    finish(run(store.createDelegation({ prompt: "Unrelated" }, coder.id, "owner")))
+    expect(run(store.threadContext(threadId)).latestRootTask).toMatchObject({
+      provider: "codex",
+      targetDeviceId: coder.id,
+    })
+    expect(run(store.threadTurn(threadId))?.deviceId).toBe(coder.id)
+  } finally {
+    await runtime.dispose()
+  }
+})
+
 it("bounds legacy ancestor walks when history has been pruned or contains a cycle", async () => {
   const database = new Database(":memory:")
   const runtime = ManagedRuntime.make(RelayStore.layerFromDatabase(database))

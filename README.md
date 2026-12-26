@@ -538,8 +538,9 @@ configuration.
 - The relay must be reachable to submit new work, but persisted tasks survive a
   relay restart.
 - The relay keeps the newest 1,000 terminal tasks by default. It also keeps
-  older parent tasks until all their descendants finish, so it can route and
-  cancel nested work. After pruning, the relay still acknowledges replayed
+  parents and the latest turn per provider while nested work is unfinished,
+  so follow-ups and cancellations reach the right workers.
+  After pruning, the relay still acknowledges replayed
   task and upgrade replies so workers can discard them. This does not restore
   deleted history.
 - Paired clients can ask a device's local provider to act with that user's normal

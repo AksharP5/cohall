@@ -647,8 +647,17 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
              UNION
              SELECT tasks.parent_task_id FROM tasks JOIN ancestors ON tasks.id = ancestors.id
              WHERE tasks.parent_task_id IS NOT NULL
+           ), turns AS (
+             SELECT id, row_number() OVER (
+               PARTITION BY thread_id, provider ORDER BY created_at DESC, rowid DESC
+             ) AS position FROM tasks
+             WHERE parent_task_id IS NULL AND thread_id IN (
+               SELECT thread_id FROM tasks WHERE id IN (SELECT id FROM ancestors)
+             )
            )
            SELECT id FROM ancestors
+           -- An older retained parent must never replace a newer follow-up destination.
+           UNION ALL SELECT id FROM turns WHERE position = 1
          ) RETURNING id, thread_id`,
       )
       .all(...parameters)
