@@ -925,11 +925,11 @@ describe("package installation", () => {
     expect(commands.some(([command]) => command === "bun")).toBe(false)
   })
 
-  it("says when npm cannot download a version that was just published", async () => {
+  it("reports the installed version when npm cannot download a new release and the worker is stale", async () => {
     const { root, entrypoint } = await installation("1.2.3", "npm", "linux")
     await expect(
       upgrade({
-        currentVersion: "1.2.3",
+        currentVersion: "1.2.2",
         target: "1.2.4",
         restart: true,
         dryRun: false,
@@ -951,7 +951,7 @@ describe("package installation", () => {
         },
       }),
     ).rejects.toThrow(
-      "Cohall 1.2.4 is published but not downloadable yet; npm can take several minutes after a release. Cohall 1.2.3 is still installed.",
+      "Cohall 1.2.4 is not downloadable yet. Cohall 1.2.3 is still installed. Try again in a few minutes.",
     )
   })
 
