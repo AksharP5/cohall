@@ -1484,7 +1484,8 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
              WHERE id = ? AND status = 'queued'
                AND NOT EXISTS (
                  SELECT 1 FROM tasks WHERE target_device_id = ?
-                   AND status IN ('assigned', 'running', 'cancelling')
+                   AND status IN ('queued', 'assigned', 'running', 'cancelling')
+                   AND (status <> 'queued' OR dispatched_at IS NOT NULL)
                )
                AND NOT EXISTS (
                  SELECT 1 FROM device_operations active
@@ -1494,7 +1495,9 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
         )
         .run(timestamp, operationId, current.targetDeviceId, current.targetDeviceId, operationId),
     )
-    return { work: yield* getOperation(operationId), claimed: updated.changes === 1 }
+    if (updated.changes === 0) return { work: yield* getOperation(operationId), claimed: false }
+    // A second read could fail after committing the claim and leave the worker without an assignment.
+    return { work: { ...current, status: "assigned", updatedAt: timestamp }, claimed: true }
   })
 
   const acceptOperation = (operationId: OperationId, deviceId: DeviceId) =>
@@ -3206,8 +3209,6 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
     abandonOperation,
     pendingOperationsFor,
     assignOperation,
-    rollbackOperation: (operationId: OperationId) =>
-      transitionOperation(operationId, ["assigned"], "queued"),
     acceptOperation,
     finishOperation,
     failOperation,

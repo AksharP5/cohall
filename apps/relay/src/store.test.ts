@@ -1526,6 +1526,25 @@ it("summarizes retained work and runs typed upgrades across registered devices",
   ).resolves.toHaveLength(2)
 })
 
+it("keeps upgrades behind a dispatched bot task while the worker reconnects", () => {
+  const { store } = openTestRelay()
+  const run = Effect.runSync
+  const botId = BotId.make("research")
+  const device = testDevice({ providers: ["grok-bot"], bots: [{ id: botId, name: "Research" }] })
+  run(store.upsertDevice(device))
+  const task = run(store.createDelegation({ prompt: "Summarize", botId }, device.id, "owner"))
+  const assigned = run(store.assignTask(task.id, { markDispatched: true })).work
+  run(store.acceptTask(task.id, device.id, assigned.runId))
+  const [upgrade] = run(store.createUpgradeOperations({ target: "latest", restart: true }))
+  if (!upgrade) throw new Error("Expected an upgrade operation")
+
+  run(store.requeueTasksFor(device.id))
+  expect(run(store.assignOperation(upgrade.id)).claimed).toBe(false)
+  expect(run(store.assignTask(task.id)).claimed).toBe(true)
+  run(store.finishTask(task.id, device.id, "Done"))
+  expect(run(store.assignOperation(upgrade.id)).claimed).toBe(true)
+})
+
 it("replaces a waiting upgrade request instead of letting an offline device block the fleet", () => {
   const { store } = openTestRelay()
   const run = Effect.runSync

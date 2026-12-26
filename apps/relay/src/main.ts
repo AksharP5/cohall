@@ -713,7 +713,6 @@ export const runRelay = async (): Promise<void> => {
       dispatchTask,
     })
     if (hadUnavailable) retryDispatchDevices.add(deviceId)
-    else retryDispatchDevices.delete(deviceId)
     if (claimError !== undefined) throw claimError
     return dispatched
   }
@@ -727,39 +726,41 @@ export const runRelay = async (): Promise<void> => {
     return Effect.runPromise(store.getTask(task.id)).catch(() => task)
   }
 
-  const dispatchOperation = async (operation: DeviceOperation): Promise<DeviceOperation> => {
-    const store = await run(RelayStore.Service)
-    const { work: assigned, claimed } = Effect.runSync(store.assignOperation(operation.id))
-    if (!claimed || assigned.status !== "assigned") {
-      return assigned
+  const dispatchOperation = (operation: DeviceOperation, retrying: boolean): DeviceOperation => {
+    const channel = hub.openChannel(operation.targetDeviceId)
+    if (channel === undefined) return operation
+    let assignment
+    try {
+      assignment = Effect.runSync(store.assignOperation(operation.id))
+    } catch (cause: unknown) {
+      if (!(cause instanceof RelayStore.PersistenceError)) throw cause
+      // The upgrade is already durable. Keep its ID visible and retry the claim, not the request.
+      retryDispatchDevices.add(operation.targetDeviceId)
+      if (!retrying) console.error(cause)
+      return operation
     }
-    if (
-      hub.sendToDevice(
-        assigned.targetDeviceId,
-        SocketEvent.make({ _tag: "OperationAssigned", operation: assigned }),
-      )
-    ) {
-      return assigned
+    const { work: assigned, claimed } = assignment
+    if (claimed && assigned.status === "assigned") {
+      // A failed send closes the socket. Disconnect recovery requeues the claim even if storage is down.
+      channel.send(SocketEvent.make({ _tag: "OperationAssigned", operation: assigned }))
     }
-    return Effect.runSync(store.rollbackOperation(operation.id))
-  }
-
-  const dispatchPendingOperations = async (deviceId: DeviceIdType): Promise<void> => {
-    const operations = await run(
-      Effect.gen(function* () {
-        const store = yield* RelayStore.Service
-        return yield* store.pendingOperationsFor(deviceId)
-      }),
-    )
-    for (const operation of operations) {
-      await dispatchOperation(operation)
-    }
+    return assigned
   }
 
   const dispatchPending = async (deviceId: DeviceIdType): Promise<void> => {
+    // Reconcile tasks the worker may still be running before an upgrade can occupy the device.
+    const retrying = retryDispatchDevices.delete(deviceId)
     if (!hub.hasDevice(deviceId)) return
-    await dispatchPendingOperations(deviceId)
     await dispatchPendingTasks(deviceId)
+    if (!hub.hasDevice(deviceId) || retryDispatchDevices.has(deviceId)) return
+    try {
+      for (const operation of Effect.runSync(store.pendingOperationsFor(deviceId))) {
+        dispatchOperation(operation, retrying)
+      }
+    } catch (cause: unknown) {
+      retryDispatchDevices.add(deviceId)
+      throw cause
+    }
   }
 
   const recordDisconnect = (deviceId: DeviceIdType): void => {
@@ -880,9 +881,7 @@ export const runRelay = async (): Promise<void> => {
           yield* store.upsertDevice(device)
         }),
       )
-      // Reconcile work the daemon may still be running before an upgrade can occupy the device.
-      await dispatchPendingTasks(device.id)
-      await dispatchPendingOperations(device.id)
+      await dispatchPending(device.id)
       return
     }
 
@@ -1012,7 +1011,7 @@ export const runRelay = async (): Promise<void> => {
       await dispatchPending(deviceId)
     }
     if (processed && event._tag === "DeviceHeartbeat" && retryDispatchDevices.has(deviceId)) {
-      await dispatchPendingTasks(deviceId)
+      await dispatchPending(deviceId)
     }
   }
 
@@ -1134,7 +1133,9 @@ export const runRelay = async (): Promise<void> => {
         const input = yield* body(request, decodeCreateUpgradeOperationsInput)
         const operations = yield* store.createUpgradeOperations(input, id)
         return json(
-          yield* Effect.tryPromise(() => Promise.all(operations.map(dispatchOperation))),
+          yield* Effect.try(() =>
+            operations.map((operation) => dispatchOperation(operation, false)),
+          ),
           201,
         )
       }
@@ -1531,7 +1532,7 @@ export const runRelay = async (): Promise<void> => {
     for (const task of overdue) if (task.status === "cancelling") sendCancellation(task)
     // Snapshot the set so a device that still fails is retried once per tick, not re-visited immediately.
     for (const deviceId of Array.from(retryDispatchDevices)) {
-      yield* Effect.tryPromise(() => dispatchPendingTasks(deviceId)).pipe(
+      yield* Effect.tryPromise(() => dispatchPending(deviceId)).pipe(
         Effect.catch(() => Effect.void),
       )
     }

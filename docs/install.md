@@ -389,7 +389,10 @@ cohall upgrades abandon <operation-id>
 Both commands require the relay owner credential. The preview checks registration
 and version support for the selected workers. The limit for `--all` is 256
 registered devices. Each worker checks its own installation when the upgrade runs.
-The relay stores requests for offline devices. Active tasks and the child tasks
+The relay stores requests for offline devices. If a temporary storage error
+delays delivery after the relay saves an upgrade, it returns the queued
+operation ID and retries automatically. Use `cohall upgrades` to check progress.
+Active tasks and the child tasks
 they need can finish before the upgrade. New independent work waits until the
 upgrade finishes, including when the worker reconnects. `cohall upgrades` shows
 the 50 newest queued, running, completed, or failed results. A `latest`
