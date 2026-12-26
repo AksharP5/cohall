@@ -1,5 +1,5 @@
 import { testDevice } from "./test-fixtures.ts"
-import { BotId, Device } from "@cohall/protocol"
+import { BotId, Device, Timestamp } from "@cohall/protocol"
 import { Effect, ManagedRuntime } from "effect"
 import { expect, it } from "vitest"
 import { Database } from "./database.ts"
@@ -27,7 +27,8 @@ const withStore = async (test: (store: RelayStore.Interface) => Promise<void>) =
 
 it("routes only advertised bots and refreshes a roster without reconnecting the device", async () => {
   await withStore(async (store) => {
-    const device = grokComputer()
+    const connectedAt = Timestamp.make("2026-01-01T00:00:00.000Z")
+    const device = Device.make({ ...grokComputer(), connectedAt })
     await Effect.runPromise(store.upsertDevice(device))
     await expect(
       Effect.runPromise(
@@ -57,24 +58,21 @@ it("routes only advertised bots and refreshes a roster without reconnecting the 
         }).pipe(Effect.provideService(RelayStore.Service, store)),
       ),
     ).resolves.toMatchObject({ targetDeviceId: device.id })
-    const updated = await Effect.runPromise(
-      store.heartbeat(device.id, "busy", [{ ...scout, name: "Renamed Scout" }]),
-    )
-    expect(updated.bots).toEqual([{ ...scout, name: "Renamed Scout" }])
-    expect(updated.status).toBe("busy")
-    expect(updated.connectedAt).toBe(device.connectedAt)
-    expect((await Effect.runPromise(store.heartbeat(device.id, "online"))).bots).toEqual(
-      updated.bots,
-    )
-    expect((await Effect.runPromise(store.heartbeat(device.id, "online", []))).bots).toEqual([])
-    const unreadable = await Effect.runPromise(store.heartbeat(device.id, "online", [], true))
-    expect(unreadable).toMatchObject({ bots: [], botsUnavailable: true })
-    expect((await Effect.runPromise(store.heartbeat(device.id, "online"))).botsUnavailable).toBe(
-      true,
-    )
-    expect(
-      (await Effect.runPromise(store.heartbeat(device.id, "online", []))).botsUnavailable,
-    ).toBeUndefined()
+    const run = Effect.runSync
+    const saved = () => run(store.findDevice(device.id))
+    const bots = [{ ...scout, name: "Renamed Scout" }]
+    run(store.heartbeat(device.id, "busy", bots))
+    expect(saved()).toMatchObject({ status: "busy", bots, connectedAt })
+    run(store.heartbeat(device.id, "online"))
+    expect(saved()).toMatchObject({ status: "online", bots })
+    run(store.heartbeat(device.id, "online", []))
+    expect(saved()?.bots).toEqual([])
+    run(store.heartbeat(device.id, "online", [], true))
+    expect(saved()).toMatchObject({ bots: [], botsUnavailable: true })
+    run(store.heartbeat(device.id, "online"))
+    expect(saved()?.botsUnavailable).toBe(true)
+    run(store.heartbeat(device.id, "online", []))
+    expect(saved()?.botsUnavailable).toBeUndefined()
     await expect(
       Effect.runPromise(
         resolveDelegation({
