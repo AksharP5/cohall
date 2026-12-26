@@ -467,15 +467,17 @@ it.each(["init", "join"] as const)(
   },
 )
 
-it("requires a device join workspace before reading its token", async () => {
+it("validates the device name and workspace before reading a join token", async () => {
   const directory = await temporary()
   const path = join(directory, "token.txt")
   await writeFile(path, "pairing-secret")
   const open = vi.spyOn(Filesystem, "open")
   syncBuiltinESMExports()
+  const args = ["--relay", "https://relay.example", "--token-file", path]
+  await expect(runCli("join", args)).rejects.toThrow("At least one --workspace is required")
   await expect(
-    runCli("join", ["--relay", "https://relay.example", "--token-file", path]),
-  ).rejects.toThrow("At least one --workspace is required")
+    runCli("join", [...args, "--workspace", directory, "--name", "n".repeat(129)]),
+  ).rejects.toThrow("128")
   expect(open).not.toHaveBeenCalledWith(path, "r")
 })
 

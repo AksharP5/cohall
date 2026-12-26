@@ -292,7 +292,7 @@ it("rejects an invalid device name before exchanging credentials or replacing co
     await expect(
       joinRelay({
         relayUrl: configuration.relayUrl,
-        token: "pairing-secret",
+        readToken: async () => "pairing-secret",
         clientOnly: false,
         deviceName: "n".repeat(129),
         workspaces: [workspace],
@@ -351,7 +351,7 @@ it("joins with a 128-character device name and stores both scoped credentials", 
 
   const result = await joinRelay({
     relayUrl: `http://127.0.0.1:${address.port}`,
-    token: "pairing-secret",
+    readToken: async () => "pairing-secret",
     clientOnly: false,
     deviceName: "n".repeat(128),
     workspaces: [workspace],

@@ -16,7 +16,7 @@ import {
 
 export interface JoinOptions {
   readonly relayUrl: string
-  readonly token: string
+  readonly readToken: () => Promise<string>
   readonly clientOnly: boolean
   readonly deviceName?: string
   readonly workspaces?: ReadonlyArray<string>
@@ -34,7 +34,8 @@ export const joinRelay = async (options: JoinOptions): Promise<JoinResult> => {
     throw new Error("At least one workspace is required when joining a device")
   }
 
-  const paired = await Effect.runPromise(exchangePairing(draft.relayUrl, { token: options.token }))
+  const token = await options.readToken()
+  const paired = await Effect.runPromise(exchangePairing(draft.relayUrl, { token }))
   const clientToken = paired.credentials.find(
     (credential) => credential.session.role === "client",
   )?.token

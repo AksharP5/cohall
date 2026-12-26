@@ -449,7 +449,7 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
               ...(clientOnly || existing?.deviceToken === undefined ? [] : (["device"] as const)),
             ],
           }
-        : await joinRelay({ ...setup, token: input.token, clientOnly })
+        : await joinRelay({ ...setup, readToken: async () => input.token, clientOnly })
       if (input.reusedConfiguration) {
         await writeStoredConfiguration(result.configuration)
       }
@@ -614,7 +614,7 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
     }
     const { configuration, roles } = await joinRelay({
       relayUrl,
-      token: await pairingToken(arguments_),
+      readToken: () => pairingToken(arguments_),
       clientOnly,
       ...(deviceName === undefined ? {} : { deviceName }),
       ...(workspaces === undefined ? {} : { workspaces }),
