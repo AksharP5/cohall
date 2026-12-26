@@ -511,6 +511,29 @@ it("sends only the requested inventory fields and keeps cached bot targets when 
     devices: [{ ...gateway, bots: [{ id: bot.id, name: bot.name }] }],
   })
   expect(await page("bots")).toEqual({ devices: [{ ...gateway, bots: [bot] }] })
+  const invalid = await fetch(url + "/api/devices/page?view=unknown", {
+    headers: { authorization: "Bearer " + token },
+  })
+  expect(invalid.status).toBe(400)
+
+  const client = RelayClient.make({ baseUrl: url, token })
+  const ids = [device.id]
+  for (let index = 0; index < 256; index++) {
+    const peer = testDevice({ name: "peer" })
+    run(store.upsertDevice(peer))
+    ids.push(peer.id)
+  }
+  const expected = ids.sort()
+  const first = run(store.listDevicePage(undefined, "versions"))
+  expect(first.nextCursor).toBe(expected[255])
+  for (const rows of [
+    await Effect.runPromise(client.deviceVersions()),
+    await Effect.runPromise(client.deviceTargets()),
+    await Effect.runPromise(client.botHosts()),
+  ]) {
+    expect(rows.map(({ id }) => id).sort()).toEqual(expected)
+    expect(rows.at(-1)?.name).toBe("worker")
+  }
 })
 
 it("previews and replaces only the selected worker's upgrade, even with duplicate names", async () => {

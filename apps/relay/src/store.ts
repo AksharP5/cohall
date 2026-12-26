@@ -413,7 +413,7 @@ const readDevicePage = <Row, D extends Pick<Device, "id">>(
   }
   for (const row of rows) {
     const last = devices.at(-1)
-    if (last && devices.length === limit) return finish(last.id)
+    if (last && (devices.length === limit || bytes >= targetBytes)) return finish(last.id)
     const device = decodeRow(row)
     const size = Buffer.byteLength(JSON.stringify(device)) + (last ? 1 : 0)
     if (last && bytes + size > targetBytes) return finish(last.id)
