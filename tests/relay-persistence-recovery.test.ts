@@ -2,6 +2,7 @@ import { testDevice } from "../apps/relay/src/test-fixtures.ts"
 import { availablePort, startRelay, stop } from "./relay-fixture.ts"
 import { RelayClient } from "../packages/client/src/index.ts"
 import {
+  BotId,
   Device,
   SocketEvent,
   TaskRequestId,
@@ -32,8 +33,11 @@ it("reconnects to replay terminal replies after temporary persistence failures",
       timeout: 10_000,
     })
     const client = RelayClient.make({ baseUrl, token })
+    const botId = BotId.make("research")
     const device = testDevice({
       name: "persistence-worker",
+      providers: ["codex", "grok-bot"],
+      bots: [{ id: botId, name: "Research" }],
       capabilities: [{ id: "task-clarification", label: "Clarification" }],
     })
     const events: Array<SocketEvent> = []
@@ -212,7 +216,7 @@ it("reconnects to replay terminal replies after temporary persistence failures",
     })
 
     database.exec(`CREATE TRIGGER fail_api_assignment BEFORE UPDATE ON tasks
-      WHEN NEW.status = 'assigned' BEGIN
+      WHEN NEW.status = 'assigned' AND NEW.provider = 'codex' BEGIN
         SELECT RAISE(FAIL, 'injected task assignment failure');
       END`)
     const input = {
@@ -223,6 +227,12 @@ it("reconnects to replay terminal replies after temporary persistence failures",
     await expect(Effect.runPromise(client.createTask(input))).rejects.toMatchObject({
       status: 500,
     })
+    // Retrying the failed CLI slot must not make an unrelated bot submission look unsuccessful.
+    const bot = await Effect.runPromise(
+      client.createTask({ targetDeviceId: device.id, botId, prompt: "Research independently" }),
+    )
+    expect(bot.status).toBe("assigned")
+    await vi.waitFor(() => expect(events).toContainEqual({ _tag: "TaskAssigned", task: bot }))
     database.exec("DROP TRIGGER fail_api_assignment")
     const saved = database
       .query<{ task_id: string }>("SELECT task_id FROM task_requests WHERE request_id = ?")

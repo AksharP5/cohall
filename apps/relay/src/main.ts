@@ -50,6 +50,7 @@ export type PendingTaskLoad<T> =
 
 export const dispatchPendingQueue = async <T>(options: {
   readonly tasks: ReadonlyArray<PendingTask>
+  readonly requestedTaskId?: TaskIdType
   readonly hasDevice: () => boolean
   readonly sendCancellation: (task: PendingTask) => void
   readonly loadTask: (taskId: TaskIdType) => Promise<PendingTaskLoad<T>>
@@ -88,7 +89,9 @@ export const dispatchPendingQueue = async <T>(options: {
     } catch (cause: unknown) {
       // Treat a failed claim like an unavailable head so the slot retries without jumping ahead.
       hadUnavailable = true
-      claimError ??= cause
+      // An unrelated slot's retry must not turn a committed submission into an HTTP error.
+      if (options.requestedTaskId === undefined || options.requestedTaskId === task.id)
+        claimError ??= cause
       occupiedSlots.add(slot)
       continue
     }
@@ -724,6 +727,7 @@ export const runRelay = async (): Promise<void> => {
     }
     const { hadUnavailable, claimError, dispatched } = await dispatchPendingQueue({
       tasks,
+      ...(preloaded === undefined ? {} : { requestedTaskId: preloaded.id }),
       hasDevice: () => hub.hasDevice(deviceId),
       sendCancellation,
       loadTask: (taskId) =>
