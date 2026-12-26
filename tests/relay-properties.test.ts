@@ -8,6 +8,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { WebSocket } from "ws"
 import { availablePort, startRelay, stop } from "./relay-fixture.ts"
+import { Database } from "../apps/relay/src/database.ts"
 import { RelayStore } from "../apps/relay/src/store.ts"
 import { RelayClient } from "../packages/client/src/index.ts"
 import { canDispatchTaskToDevice, resolveDelegation } from "../apps/relay/src/main.ts"
@@ -451,7 +452,8 @@ it("rejects a child on its ancestor's worker only when the two turns need the sa
 
 const liveRelay = async () => {
   const directory = await mkdtemp(join(tmpdir(), "cohall-relay-property-"))
-  const runtime = ManagedRuntime.make(RelayStore.layer(join(directory, "cohall.db"), 1))
+  const database = new Database(join(directory, "cohall.db"))
+  const runtime = ManagedRuntime.make(RelayStore.layerFromDatabase(database, 1))
   const token = crypto.randomUUID().repeat(2)
   let relay: ReturnType<typeof startRelay> | undefined
   onTestFinished(async () => {
@@ -459,6 +461,7 @@ const liveRelay = async () => {
       await stop(relay)
     } finally {
       await runtime.dispose()
+      database.close()
       await rm(directory, { recursive: true, force: true })
     }
   })

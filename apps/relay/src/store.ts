@@ -3079,7 +3079,7 @@ export const layer = (path: string, retainedTerminalTasks = 1_000) =>
     }),
   )
 
-export const layerFromDatabase = (db: Database) =>
-  Layer.effect(Service, migrate(db).pipe(Effect.map(() => makeService(db))))
+export const layerFromDatabase = (db: Database, retainedTerminalTasks = 1_000) =>
+  Layer.effect(Service, migrate(db).pipe(Effect.map(() => makeService(db, retainedTerminalTasks))))
 
 export * as RelayStore from "./store.ts"
