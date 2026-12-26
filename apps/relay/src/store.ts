@@ -1852,6 +1852,7 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
   const pendingTasksFor = Effect.fn("RelayStore.pendingTasksFor")(function* (
     deviceId: DeviceId,
   ): Effect.fn.Return<ReadonlyArray<PendingTask>, PersistenceError> {
+    // An active task can depend on a child queued behind new work in another slot.
     const rows = yield* persist("RelayStore.pendingTasksFor", () =>
       db
         .query<PendingTaskRow, [string, string]>(
@@ -1862,6 +1863,11 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
              SELECT ${slotColumn} FROM tasks WHERE target_device_id = ?
              AND status IN ('assigned', 'running', 'cancelling')
            ))
+           AND (status = 'cancelling' OR dispatched_at IS NOT NULL OR parent_task_id IS NOT NULL
+             OR NOT EXISTS (
+               SELECT 1 FROM device_operations WHERE target_device_id = tasks.target_device_id
+               AND status IN ('queued', 'assigned', 'running')
+             ))
            ORDER BY dispatched_at IS NULL, created_at, rowid LIMIT 100`,
         )
         .all(deviceId, deviceId),
@@ -2010,6 +2016,8 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
             "SELECT dispatched_at FROM tasks WHERE id = ?",
           )
           .get(taskId)
+        // Reconcile work already sent before a disconnect. While draining for an upgrade,
+        // only start new children if a task on this device may be waiting for them.
         const updatedRow = db
           .query<TaskRow>(
             `UPDATE tasks SET status = 'assigned', updated_at = ?,
@@ -2039,7 +2047,13 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
                ) AND NOT EXISTS (
                  SELECT 1 FROM device_operations active
                  WHERE active.target_device_id = ?
-                   AND active.status IN ('assigned', 'running')
+                   AND (active.status IN ('assigned', 'running') OR (
+                     active.status = 'queued' AND tasks.dispatched_at IS NULL
+                     AND (tasks.parent_task_id IS NULL OR NOT EXISTS (
+                       SELECT 1 FROM tasks busy WHERE busy.target_device_id = tasks.target_device_id
+                         AND busy.status IN ('assigned', 'running')
+                     ))
+                   ))
                )
                RETURNING *`,
           )

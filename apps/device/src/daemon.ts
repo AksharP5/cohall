@@ -601,9 +601,12 @@ const scheduleOperation = (
   operation: DeviceOperation,
 ): void => {
   if (state.stopping) return
+  if (state.operation?.id === operation.id) {
+    send(state, SocketEvent.make({ _tag: "OperationAccepted", operationId: operation.id }))
+    return
+  }
   if (
     state.completedOperations.has(operation.id) ||
-    state.operation?.id === operation.id ||
     state.operationQueue.some((pending) => pending.id === operation.id)
   ) {
     return

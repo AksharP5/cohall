@@ -148,6 +148,7 @@ it("runs bot and local CLI tasks in separate slots while upgrades wait for every
     await Effect.runPromise(
       store.finishTask(botTask.id, device.id, "Bot answer", "reacher-session"),
     )
+    expect((await Effect.runPromise(store.assignTask(botFollowup.id))).work.status).toBe("queued")
     await Effect.runPromise(
       store.finishTask(scoutTask.id, device.id, "Scout answer", "scout-session"),
     )
