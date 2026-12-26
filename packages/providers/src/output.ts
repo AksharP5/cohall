@@ -146,7 +146,7 @@ const parseCodex = async (stdout: Readable, existingSession?: string): Promise<R
         })
       }
       if (event.type === "thread.started") {
-        sessionId = text(event.thread_id) ?? sessionId
+        sessionId = text(event.thread_id) || sessionId
       }
       if (event.type !== "item.completed") {
         return
@@ -185,7 +185,7 @@ export const parseClaude = (stdout: string, existingSession?: string): RunResult
   if (result === undefined) {
     throw new Error("Claude Code returned JSON without a result")
   }
-  const sessionId = text(value?.session_id) ?? text(value?.sessionId) ?? existingSession
+  const sessionId = text(value?.session_id) || text(value?.sessionId) || existingSession
   return { result, ...(sessionId === undefined ? {} : { sessionId }) }
 }
 
@@ -265,10 +265,10 @@ const parseOpenCode = async (
         return
       }
       sessionId =
-        text(event.sessionID) ??
-        text(event.sessionId) ??
-        text(event.session_id) ??
-        text(record(event.info)?.sessionID) ??
+        text(event.sessionID) ||
+        text(event.sessionId) ||
+        text(event.session_id) ||
+        text(record(event.info)?.sessionID) ||
         sessionId
       const part = record(event.part)
       const nextMessageId = text(part?.messageID)
