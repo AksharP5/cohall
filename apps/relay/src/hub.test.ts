@@ -149,49 +149,30 @@ it("bounds owner sockets and accepts one registration per socket", () => {
   expect(hub.pendingConnections()).toBe(15)
 })
 
-it("stops sending queued work on a channel after an uncertain assignment", () => {
-  const hub = new Hub()
-  const deviceId = DeviceId.make(crypto.randomUUID())
-  const connection = socket()
-  connection.send = () => {
-    throw new Error("Connection lost during assignment")
-  }
-  connection.terminate = () => {
-    Object.defineProperty(connection, "readyState", { value: WebSocket.CLOSING })
-  }
-  hub.attach(connection, {})
-  hub.registerDevice(deviceId, connection)
-  const event = SocketEvent.make({ _tag: "CancelTask", taskId: makeTaskId() })
-  expect(hub.openChannel(deviceId)?.send(event)).toBe("uncertain")
-  expect(hub.hasDevice(deviceId)).toBe(false)
-})
+it.each(["channel", "device"] as const)(
+  "allows a replacement worker after a failed %s send",
+  (path) => {
+    const hub = new Hub()
+    const deviceId = DeviceId.make(crypto.randomUUID())
+    const connection = socket()
+    connection.send = () => {
+      throw new Error("Disconnected during send")
+    }
+    connection.terminate = () => {
+      Object.defineProperty(connection, "readyState", { value: WebSocket.CLOSING })
+    }
+    hub.attach(connection, {})
+    hub.registerDevice(deviceId, connection)
+    const event = SocketEvent.make({ _tag: "CancelTask", taskId: makeTaskId() })
+    if (path === "channel") expect(hub.openChannel(deviceId)?.send(event)).toBe("uncertain")
+    else expect(hub.sendToDevice(deviceId, event)).toBe(false)
+    expect(hub.hasDevice(deviceId)).toBe(false)
 
-it("records dispatch only for live connections and before an uncertain send", () => {
-  const hub = new Hub()
-  const deviceId = DeviceId.make("22222222-2222-4222-8222-222222222222")
-  const event = SocketEvent.make({ _tag: "CancelTask", taskId: makeTaskId() })
-  const attempts: Array<string> = []
-  const record = () => {
-    attempts.push("record")
-  }
-  expect(hub.sendToDevice(deviceId, event, record)).toBe(false)
-  expect(attempts).toEqual([])
-
-  const connection = socket()
-  connection.send = () => {
-    attempts.push("send")
-    throw new Error("Disconnected during send")
-  }
-  hub.attach(connection, {})
-  hub.registerDevice(deviceId, connection)
-  expect(hub.sendToDevice(deviceId, event, record)).toBe(false)
-  expect(attempts).toEqual(["record", "send"])
-
-  attempts.length = 0
-  expect(() =>
-    hub.sendToDevice(deviceId, event, () => {
-      throw new Error("Persistence failed")
-    }),
-  ).toThrow("Persistence failed")
-  expect(attempts).toEqual([])
-})
+    const replacement = socket()
+    replacement.send = vi.fn()
+    hub.attach(replacement, {})
+    expect(hub.registerDevice(deviceId, replacement)).toBe(true)
+    expect(hub.sendToDevice(deviceId, event)).toBe(true)
+    expect(replacement.send).toHaveBeenCalledWith(JSON.stringify(event))
+  },
+)
