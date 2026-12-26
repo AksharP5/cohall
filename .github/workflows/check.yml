@@ -74,6 +74,9 @@ jobs:
         with:
           bun-version: 1.4.4
       - run: bun install --frozen-lockfile
+        # Bun can hard-link packages when the cache and checkout share a drive.
+        env:
+          BUN_INSTALL_CACHE_DIR: ${{ runner.temp }}\bun-install-cache
       - run: bun run build:package
       - run: node bin/cohall.js --version
       - run: ${{ matrix.command }}
