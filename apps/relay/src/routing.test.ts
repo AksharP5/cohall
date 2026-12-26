@@ -62,6 +62,23 @@ it("matches capability hints in the prompt and context across candidates", () =>
   ).toBe(mac.id)
 })
 
+it("prefers the worker that was connected until the relay restarted over one long offline", () => {
+  const { runtime, store } = openTestRelay()
+  const laptop = testDevice({ name: "a-laptop", status: "offline" })
+  const server = testDevice({ name: "b-server" })
+  Effect.runSync(
+    store.upsertDevice({ ...laptop, lastSeenAt: Timestamp.make("2026-01-01T00:00:00.000Z") }),
+  )
+  Effect.runSync(
+    store.upsertDevice({ ...server, lastSeenAt: Timestamp.make("2026-01-05T00:00:00.000Z") }),
+  )
+  Effect.runSync(store.recover())
+  expect(runtime.runSync(resolveDelegation({ prompt: "hi" })).targetDeviceId).toBe(server.id)
+  Effect.runSync(store.upsertDevice({ ...laptop, status: "online" }))
+  Effect.runSync(store.upsertDevice(server))
+  expect(runtime.runSync(resolveDelegation({ prompt: "hi" })).targetDeviceId).toBe(laptop.id)
+})
+
 it.each([
   { platform: "windows", root: "C:\\dev", workspace: "C:\\dev\\project", matches: true },
   { platform: "windows", root: "C:\\Dev\\", workspace: "c:/dev/project", matches: true },
