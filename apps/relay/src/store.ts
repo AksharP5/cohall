@@ -1730,6 +1730,7 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
 
   const threadContext = Effect.fn("RelayStore.threadContext")(function* (
     threadId: ThreadId,
+    view: "full" | "target" = "full",
   ): Effect.fn.Return<ThreadContext, PersistenceError> {
     const threadRow = yield* persist("RelayStore.threadContext.thread", () =>
       db.query<ThreadRow, [string]>("SELECT * FROM threads WHERE id = ?").get(threadId),
@@ -1744,8 +1745,16 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
     }
     const [messageRows, taskRows, latestRootRow] = yield* persist(
       "RelayStore.threadContext.items",
-      () =>
-        [
+      () => {
+        const latestRoot = db
+          .query<Pick<TaskRow, "target_device_id" | "provider" | "bot_id">, [string]>(
+            `SELECT target_device_id, provider, bot_id FROM tasks
+             WHERE thread_id = ? AND parent_task_id IS NULL
+             ORDER BY created_at DESC, rowid DESC LIMIT 1`,
+          )
+          .get(threadId)
+        if (view === "target") return [[], [], latestRoot] as const
+        return [
           db
             .query<MessageRow, [string]>(
               `SELECT * FROM (
@@ -1762,14 +1771,9 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
                ) ORDER BY created_at, sequence`,
             )
             .all(threadId),
-          db
-            .query<Pick<TaskRow, "target_device_id" | "provider" | "bot_id">, [string]>(
-              `SELECT target_device_id, provider, bot_id FROM tasks
-               WHERE thread_id = ? AND parent_task_id IS NULL
-               ORDER BY created_at DESC, rowid DESC LIMIT 1`,
-            )
-            .get(threadId),
-        ] as const,
+          latestRoot,
+        ] as const
+      },
     )
     const [thread, messages, tasks] = yield* Effect.all([
       threadFromRow(threadRow),
@@ -1792,6 +1796,7 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
       tasks: recentTasks.items,
       ...(latestRootTask === undefined ? {} : { latestRootTask }),
       truncated:
+        view === "target" ||
         messageRows.length > 20 ||
         taskRows.length > 20 ||
         recentMessages.truncated ||

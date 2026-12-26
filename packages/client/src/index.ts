@@ -479,10 +479,10 @@ export const make = (options: RelayClientOptions) => {
       request("RelayClient.cancelTask", `/api/tasks/${encodeURIComponent(taskId)}/cancel`, Task, {
         method: "POST",
       }),
-    threadContext: (threadId: ThreadId): Result<ThreadContext> =>
+    threadContext: (threadId: ThreadId, view: "full" | "target" = "full"): Result<ThreadContext> =>
       request(
         "RelayClient.threadContext",
-        `/api/threads/${encodeURIComponent(threadId)}`,
+        `/api/threads/${encodeURIComponent(threadId)}${view === "target" ? "?view=target" : ""}`,
         ThreadContext,
       ),
     createPairing: (input: CreatePairingInput): Result<PairingCredential> =>

@@ -305,6 +305,13 @@ console.log(JSON.stringify({ type: 'item.completed', item: { type: 'agent_messag
       result: "Research delegated: Codex child finished.",
     })
     expect(childTasks).toHaveLength(1)
+    const target = await Effect.runPromise(owner.threadContext(research.thread_id, "target"))
+    expect(target).toMatchObject({
+      latestRootTask: { provider: "grok-bot", botId: "research-id", targetDeviceId: deviceId },
+      truncated: true,
+      tasks: [],
+      messages: [],
+    })
     const context = await Effect.runPromise(owner.threadContext(research.thread_id))
     expect(context.tasks).toEqual(
       expect.arrayContaining([

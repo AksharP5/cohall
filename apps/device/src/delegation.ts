@@ -291,7 +291,9 @@ export const createDelegation = Effect.fn("Cohall.createDelegation")(function* (
     options.parentTaskId === undefined &&
     configuration.mcpTaskId === undefined
   ) {
-    const context = yield* client.threadContext(options.threadId).pipe(Effect.retry(outageRetry))
+    const context = yield* client
+      .threadContext(options.threadId, "target")
+      .pipe(Effect.retry(outageRetry))
     const previous =
       context.latestRootTask ?? context.tasks.findLast((task) => task.parentTaskId === undefined)
     if (previous === undefined && context.truncated) {
