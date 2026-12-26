@@ -195,7 +195,8 @@ cohall configure \
 cohall device
 ```
 
-Check that Muse appears in `cohall bots`.
+Check that Muse appears in `cohall bots`. Receiving has been
+verified with a private sandbox adapter.
 
 - The worker connects over a WebSocket, which does not use the proxy settings above.
   A sandbox that reaches the relay only through a proxy needs a local tunnel to it.
