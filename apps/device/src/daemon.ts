@@ -23,6 +23,7 @@ import { open, realpath, stat } from "node:fs/promises"
 import { arch, hostname, platform } from "node:os"
 import { basename, isAbsolute, relative, sep } from "node:path"
 import { setTimeout as sleep } from "node:timers/promises"
+import { isDeepStrictEqual } from "node:util"
 import { WebSocket, type RawData } from "ws"
 import type { DeviceConfiguration } from "./config.ts"
 import { discoverGrokBots, runGrokBot } from "./grok-bot.ts"
@@ -724,6 +725,7 @@ const connect = (
         socket.on("ping", resetConnectionDeadline)
         const discovery = new AbortController()
         let refreshing = false
+        let reportedStatus: Device["status"]
         const refreshBots = async (): Promise<void> => {
           if (
             refreshing ||
@@ -748,19 +750,23 @@ const connect = (
           refreshing = false
           // Losing the relay stops the lookup, which says nothing about the gateway.
           if (closed) return
+          if (reportedStatus === deviceStatus(state) && isDeepStrictEqual(state.roster, roster))
+            return
           state.roster = roster
           sendHeartbeat()
         }
-        const sendHeartbeat = (): void =>
+        const sendHeartbeat = (): void => {
+          reportedStatus = deviceStatus(state)
           send(
             state,
             SocketEvent.make({
               _tag: "DeviceHeartbeat",
               deviceId: configuration.id,
-              status: deviceStatus(state),
+              status: reportedStatus,
               ...(configuration.grokGateway === undefined ? {} : state.roster),
             }),
           )
+        }
         let previousCheck = Date.now()
         // Timers pause with a sleeping computer while the relay drops its socket.
         const wakeCheck = setInterval(() => {
@@ -831,11 +837,12 @@ const connect = (
                 state.supportsClarification = event.taskClarification === true
                 state.socket = socket
                 resetConnectionDeadline()
+                reportedStatus = deviceStatus(state)
                 socket.send(
                   JSON.stringify(
                     SocketEvent.make({
                       _tag: "DeviceHello",
-                      device: describeDevice(configuration, deviceStatus(state), state.roster),
+                      device: describeDevice(configuration, reportedStatus, state.roster),
                     }),
                   ),
                 )
