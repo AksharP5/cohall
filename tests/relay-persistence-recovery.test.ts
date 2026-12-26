@@ -364,6 +364,10 @@ it("replays work after task or operation disconnect cleanup could not persist", 
         expect.objectContaining({ id: operation.id, status: "running" }),
       ),
     )
+    const queued = await Effect.runPromise(
+      client.createTask({ targetDeviceId: device.id, prompt: "After maintenance" }),
+    )
+    expect(queued.status).toBe("queued")
     await disconnectDuringFailure(database, "device_operations")
     worker = await connectWorker()
     await vi.waitFor(() =>
@@ -372,10 +376,7 @@ it("replays work after task or operation disconnect cleanup could not persist", 
         operation: expect.objectContaining({ id: operation.id }),
       }),
     )
-    const queued = await Effect.runPromise(
-      client.createTask({ targetDeviceId: device.id, prompt: "After maintenance" }),
-    )
-    expect(queued.status).toBe("queued")
+    expect((await Effect.runPromise(client.getTask(queued.id))).status).toBe("queued")
     worker.socket.send(
       JSON.stringify({ _tag: "OperationFinished", operationId: operation.id, result: "Recovered" }),
     )

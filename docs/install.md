@@ -378,8 +378,10 @@ cohall upgrades abandon <operation-id>
 
 All-device upgrades require the relay owner credential and 1 to 256 registered
 devices. The preview checks the same device count and version requirements.
-The relay stores requests for offline devices and runs them after active tasks. `cohall upgrades`
-shows the 50 newest queued, running, completed, or failed results. A `latest`
+The relay stores requests for offline devices. Active tasks and the child tasks
+they need can finish before the upgrade. New independent work waits until the
+upgrade finishes, including when the worker reconnects. `cohall upgrades` shows
+the 50 newest queued, running, completed, or failed results. A `latest`
 operation applies the same downgrade check on each device when it executes;
 upgrade older daemons individually once to gain this protection. Upgrade devices
 older than Cohall 0.5.0 individually once before using all-device upgrades; the

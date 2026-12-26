@@ -1385,15 +1385,18 @@ describe("device relay connection", () => {
           updatedAt: now(),
         })
         socket.send(JSON.stringify({ _tag: "OperationAssigned", operation }))
+        socket.send(JSON.stringify({ _tag: "OperationAssigned", operation }))
       })
     })
     const stopped = run(relayUrl)
-    await vi.waitFor(() => expect(upgrade).toHaveBeenCalledOnce())
+    await vi.waitFor(() =>
+      expect(events.filter((tag) => tag === "OperationAccepted")).toHaveLength(2),
+    )
+    expect(upgrade).toHaveBeenCalledOnce()
     restart.reject(new Error("systemctl --user restart failed: killed with SIGTERM"))
     await new Promise((resolve) => setImmediate(resolve))
     controllers.at(-1)?.abort()
     await Promise.all([stopped, disconnected.promise])
-    expect(events).toContain("OperationAccepted")
     expect(events).not.toContain("OperationFailed")
   })
 
