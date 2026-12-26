@@ -20,7 +20,7 @@ export interface RunResult {
 
 export interface ProviderOutput extends RunResult {
   /** OpenCode answered after compacting a full context, which still makes it exit with status 1. */
-  readonly recovered?: true
+  readonly recovered?: "finished" | "text"
 }
 
 type JsonRecord = Readonly<Record<string, unknown>>
@@ -253,6 +253,8 @@ const parseOpenCode = async (
       }
     | undefined
   let recovered = false
+  // Some streams omit step_finish entirely. Once present it must close the resumed step.
+  let stepCompleted: boolean | undefined
   const selectMessage = (id: string | undefined): void => {
     messageId = id
     parts.clear()
@@ -279,7 +281,14 @@ const parseOpenCode = async (
         sessionId
       const part = record(event.part)
       const nextMessageId = text(part?.messageID)
+      if (event.type === "step_finish") {
+        if (overflow && nextMessageId && nextMessageId !== overflow.messageId)
+          overflow.summaryId ??= nextMessageId
+        stepCompleted = part?.reason === undefined || part.reason === "stop"
+        return
+      }
       if (event.type === "step_start") {
+        if (stepCompleted !== undefined) stepCompleted = false
         if (nextMessageId !== startedMessageId && nextMessageId !== messageId) {
           intactMessageId = nextMessageId
         }
@@ -289,6 +298,7 @@ const parseOpenCode = async (
       if (event.type !== "text" || part?.synthetic === true) return
       const content = textFromPart(part) ?? textFromPart(event) ?? text(event.result)
       if (content === undefined) return
+      if (stepCompleted !== undefined) stepCompleted = false
       if (overflow !== undefined) {
         // OpenCode can flush the interrupted message, then prints a summary before resuming.
         if (!content || !nextMessageId || nextMessageId === overflow.messageId) return
@@ -330,7 +340,10 @@ const parseOpenCode = async (
       intactMessageId = undefined
     },
   )
-  if (overflow?.summaryId !== undefined || (recovered && startedMessageId !== messageId)) {
+  if (
+    overflow?.summaryId !== undefined ||
+    (recovered && !(stepCompleted ?? startedMessageId === messageId))
+  ) {
     throw new Error("OpenCode stopped after compaction without an answer")
   }
   if (overflow !== undefined)
@@ -349,7 +362,7 @@ const parseOpenCode = async (
   return {
     result,
     ...(sessionId === undefined ? {} : { sessionId }),
-    ...(recovered ? { recovered } : {}),
+    ...(recovered ? { recovered: stepCompleted ? "finished" : "text" } : {}),
   }
 }
 

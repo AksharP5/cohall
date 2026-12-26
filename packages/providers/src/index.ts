@@ -427,10 +427,10 @@ const runOnce = (options: RunOptions): Effect.Effect<RunResult, ProviderError> =
           const exitCode = exit._tag === "Success" ? exit.value : undefined
           const recovered =
             exitCode === 1 &&
-            stderr.text.trim() === "" &&
             output._tag === "Success" &&
             typeof output.value !== "string" &&
-            output.value.recovered === true
+            (output.value.recovered === "finished" ||
+              (output.value.recovered === "text" && stderr.text.trim() === ""))
           if ((exitCode !== 0 && !recovered) || input._tag === "Failure") {
             // Claude Code's JSON explains the failure; its stderr holds an internal error code.
             const claudeMessage =

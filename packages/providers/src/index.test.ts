@@ -751,10 +751,36 @@ it.each([
       ...compacted,
       openCodeStep("step_start", "msg_answer"),
       openCodeText("msg_answer", "prt_answer", "Fixed the failing test."),
+      openCodeStep("step_finish", "msg_answer"),
+      openCodeStep("step_start", "msg_empty"),
+      openCodeStep("step_finish", "msg_empty"),
     ],
+    stderr: "mise WARN using the default environment",
     expected: {
       status: "fulfilled",
       value: { result: "Fixed the failing test.", sessionId: "ses_fixture" },
+    },
+  },
+  {
+    name: "keeps the resumed answer when OpenCode emits no step finishes",
+    after: [
+      openCodeStep("step_start", "msg_summary"),
+      openCodeText("msg_summary", "prt_summary", "Summary of the session."),
+      openCodeStep("step_start", "msg_answer"),
+      openCodeText("msg_answer", "prt_answer", "Done."),
+    ],
+    expected: { status: "fulfilled", value: { result: "Done.", sessionId: "ses_fixture" } },
+  },
+  {
+    name: "rejects a truncated answer even without a diagnostic",
+    after: [
+      ...compacted,
+      openCodeStep("step_start", "msg_answer"),
+      openCodeText("msg_answer", "prt_answer", "Checking the"),
+    ],
+    expected: {
+      status: "rejected",
+      reason: { message: expect.stringMatching(/without an answer/), exitCode: 1 },
     },
   },
   {
