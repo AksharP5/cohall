@@ -103,6 +103,38 @@ export const runMcp = async (configuration: TaskUpdateConfiguration): Promise<vo
       ),
   )
 
+  const client =
+    "token" in configuration
+      ? RelayClient.make({ baseUrl: configuration.relayUrl, token: configuration.token })
+      : undefined
+  if (client !== undefined) {
+    server.registerTool(
+      "task_answer",
+      {
+        title: "Answer a worker's question",
+        description:
+          "Answer the current clarification and resume the same task. Use input_request.id from task_status or delegate as request_id, or inputRequest.id from completion_inbox. Only the original requester or relay owner can answer. Use wait_task to collect the resumed result.",
+        inputSchema: {
+          task_id: z.string().uuid(),
+          request_id: z.string().uuid(),
+          answer: z.string().min(1).max(maxClarificationBytes),
+        },
+      },
+      async ({ task_id, request_id, answer }, { signal }) =>
+        output(
+          taskResult(
+            await Effect.runPromise(
+              client.answerTaskInput(
+                Schema.decodeUnknownSync(TaskId)(task_id),
+                Schema.decodeUnknownSync(AnswerTaskInput)({ requestId: request_id, answer }),
+              ),
+              { signal },
+            ),
+          ),
+        ),
+    )
+  }
+
   server.registerTool(
     "task_progress",
     {
@@ -117,12 +149,7 @@ export const runMcp = async (configuration: TaskUpdateConfiguration): Promise<vo
       output(await Effect.runPromise(reportProgress(configuration, note, task_id), { signal })),
   )
 
-  if (!("token" in configuration)) return serve()
-
-  const client = RelayClient.make({
-    baseUrl: configuration.relayUrl,
-    token: configuration.token,
-  })
+  if (client === undefined || !("token" in configuration)) return serve()
 
   const waitReportingProgress = (
     task: Task | TaskId,
@@ -134,32 +161,6 @@ export const runMcp = async (configuration: TaskUpdateConfiguration): Promise<vo
       typeof task === "string" ? task : task.id,
       extra,
     )
-
-  server.registerTool(
-    "task_answer",
-    {
-      title: "Answer a worker's question",
-      description:
-        "Answer the current clarification and resume the same task. Use input_request.id from task_status or delegate as request_id, or inputRequest.id from completion_inbox. Only the original requester or relay owner can answer. Use wait_task to collect the resumed result.",
-      inputSchema: {
-        task_id: z.string().uuid(),
-        request_id: z.string().uuid(),
-        answer: z.string().min(1).max(maxClarificationBytes),
-      },
-    },
-    async ({ task_id, request_id, answer }, { signal }) =>
-      output(
-        taskResult(
-          await Effect.runPromise(
-            client.answerTaskInput(
-              Schema.decodeUnknownSync(TaskId)(task_id),
-              Schema.decodeUnknownSync(AnswerTaskInput)({ requestId: request_id, answer }),
-            ),
-            { signal },
-          ),
-        ),
-      ),
-  )
 
   // Tools without inputs declare no schema: hosts may omit `arguments`, which a schema rejects.
   server.registerTool(
