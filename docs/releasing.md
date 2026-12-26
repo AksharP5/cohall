@@ -33,3 +33,22 @@ baseline. npm trusted publishing is configured for:
 
 Publishing uses GitHub Actions OIDC. Do not add `NPM_TOKEN` or `NODE_AUTH_TOKEN`
 to the workflow.
+
+## Recover a failed npm publish
+
+If the GitHub release exists and the `publish` job failed, check the exact
+version on npm before retrying. For example, for tag `v1.2.3`, run
+`npm view @akshar5/cohall@1.2.3 version dist.integrity --registry=https://registry.npmjs.org`.
+If the version exists, verify the published package and leave it in place. A
+network timeout or temporary tarball error alone does not mean publication failed.
+
+If the version is absent, check the failure logs and confirm the original run
+used the intended release commit. After resolving the failure, open that run
+under **Actions → Release Please** and [rerun the failed job](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs)
+with approval to publish. Select only `publish` so it keeps the successful
+`release` job's output. Check npm again after the job succeeds.
+
+A new push or a rerun of the entire workflow can skip publishing because the
+release already exists. If the original run is no longer eligible for a rerun,
+stop and arrange a reviewed recovery for that exact tag. Leave the tag and
+registry credentials unchanged.
