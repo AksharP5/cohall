@@ -288,6 +288,10 @@ files already match the requested version. Socket-activated relays keep acceptin
 new connections while their process is replaced, and delegated upgrades finish
 through durable restart recovery.
 
+npm can list a new version several minutes before its package can be downloaded.
+An upgrade in that window says so and keeps the installed version; run it again
+shortly after.
+
 Cohall cannot restart a worker that you run yourself, for example on a cloud
 computer without systemd. An all-device upgrade installs the new version there
 and says in `cohall upgrades` that the worker still runs the old one. Restart that

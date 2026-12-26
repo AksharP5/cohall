@@ -1334,8 +1334,25 @@ export const upgrade = async (options: UpgradeOptions): Promise<UpgradeResult> =
     const install = packageInstallCommand(installation, resolvedTarget)
     const installExecutable = packageManagerExecutable ?? (await resolvePackageManager())
     const download = packageDownloadCommand(installation, resolvedTarget)
-    if (download !== undefined) await checked(runner, { ...download, command: installExecutable })
-    await checked(runner, { ...install, command: installExecutable })
+    try {
+      if (download !== undefined) await checked(runner, { ...download, command: installExecutable })
+      await checked(runner, { ...install, command: installExecutable })
+    } catch (cause) {
+      // npm can list a release before serving its tarball.
+      if (
+        !(cause instanceof Error) ||
+        !cause.message
+          .split("\n")
+          .some((line) => line.includes(`/cohall-${resolvedTarget}.tgz`) && /\b404\b/.test(line))
+      )
+        throw cause
+      const installed = await installedVersion(installation.entrypoint).catch(() => undefined)
+      if (installed === undefined || installed !== nextVersion) throw cause
+      throw new Error(
+        `Cohall ${resolvedTarget} is not downloadable yet. Cohall ${installed} is still installed. Try again in a few minutes.`,
+        { cause },
+      )
+    }
     nextVersion = await installedVersion(installation.entrypoint)
   }
   if (nextVersion !== resolvedTarget) {
