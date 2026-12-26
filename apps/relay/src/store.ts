@@ -1164,7 +1164,8 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
       return row === null ? undefined : decodeRoutingDevice(routingFields(row))
     })
 
-  // An assignment can precede the worker's busy heartbeat.
+  // An assignment can precede the worker's busy heartbeat. A restart marks every device offline, so
+  // list the latest seen first: those workers are about to reconnect.
   const routingDevices = (input: CreateTaskInput) =>
     persist("RelayStore.routingDevices", () =>
       db
@@ -1174,7 +1175,9 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
                   SELECT 1 FROM tasks WHERE target_device_id = devices.id
                     AND status IN ('assigned', 'running', 'cancelling')
                 ) THEN 'busy' ELSE status END AS status
-           FROM devices WHERE forgotten_at IS NULL ORDER BY name COLLATE NOCASE, id`,
+           FROM devices WHERE forgotten_at IS NULL
+           ORDER BY CASE WHEN devices.status = 'offline' THEN last_seen_at END DESC,
+             name COLLATE NOCASE, id`,
         )
         .all(Number(input.botId !== undefined), Number(input.workspace !== undefined))
         .map((row) => decodeRoutingDevice(routingFields(row))),
