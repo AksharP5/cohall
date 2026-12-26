@@ -2578,14 +2578,6 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
     input: CreatePairingInput,
   ): Effect.fn.Return<PairingCredential, PersistenceError> {
     const roles = [...new Set(input.roles)]
-    if (roles.length === 0) {
-      return yield* Effect.fail(
-        new PersistenceError({
-          operation: "RelayStore.createPairing",
-          message: "A pairing must allow at least one role",
-        }),
-      )
-    }
     const token = secret("pair")
     const expiresAt = new Date(Date.now() + 10 * 60 * 1_000).toISOString()
     yield* persist("RelayStore.createPairing", () =>

@@ -486,9 +486,10 @@ it("returns the field error without an exception wrapper for invalid relay reque
   for (const [path, field, valid] of [
     ["/api/tasks", "prompt", {}],
     ["/api/auth/pairings", "label", { roles: ["client"] }],
+    ["/api/auth/pairings", "roles", { label: "client" }],
     ["/api/operations/upgrades", "target", { restart: false }],
   ] as const) {
-    for (const value of [null, 42, false]) {
+    for (const value of [null, 42, false, []]) {
       const response = await post(path, { ...valid, [field]: value })
       expect(response.status).toBe(400)
       const { error } = Schema.decodeUnknownSync(ErrorResponse)(await response.json())
