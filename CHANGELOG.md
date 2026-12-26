@@ -1,5 +1,76 @@
 # Changelog
 
+## [0.14.0](https://github.com/AksharP5/cohall/compare/v0.13.0...v0.14.0) (2026-12-26)
+
+
+### Features
+
+* **upgrade:** let the relay owner upgrade one worker by device ID ([#501](https://github.com/AksharP5/cohall/issues/501)) ([b2fb913](https://github.com/AksharP5/cohall/commit/b2fb91334effffd4d04f0e8e3236ea69e884a5ea))
+
+
+### Bug Fixes
+
+* **bots:** keep UUID-qualified targets bound to the exact bot ID ([#452](https://github.com/AksharP5/cohall/issues/452)) ([92724f8](https://github.com/AksharP5/cohall/commit/92724f8d36db7d0f56621698a6d080e37aafc3b9))
+* **cli:** reject invalid relay health responses and flag unavailable bot gateways ([#464](https://github.com/AksharP5/cohall/issues/464)) ([4fdbf2d](https://github.com/AksharP5/cohall/commit/4fdbf2d0c4f93fee9c45071da5785ebcea8110ef))
+* **delegation:** reject ambiguous bot targets across slash-separated names ([#503](https://github.com/AksharP5/cohall/issues/503)) ([7870e02](https://github.com/AksharP5/cohall/commit/7870e027266cc40ac59e95f595fd76dff7cd9e0b))
+* **device:** acknowledge deadlines when providers fail after wake ([#472](https://github.com/AksharP5/cohall/issues/472)) ([d396de8](https://github.com/AksharP5/cohall/commit/d396de8ff6b3ce22a40ee57aa50fef1fcd8f130b))
+* **device:** enforce bot reply deadlines and move receipt cleanup off the task path ([#462](https://github.com/AksharP5/cohall/issues/462)) ([7267e91](https://github.com/AksharP5/cohall/commit/7267e917fb3265cdf755971e9041a58527817077))
+* **device:** keep local bot gateways reachable through proxy changes and restarts ([#461](https://github.com/AksharP5/cohall/issues/461)) ([8704553](https://github.com/AksharP5/cohall/commit/8704553addc4bded45338a8874b9a3e11fe8e1aa))
+* **device:** keep worker progress and questions working after client-only pairing ([#465](https://github.com/AksharP5/cohall/issues/465)) ([255fdbd](https://github.com/AksharP5/cohall/commit/255fdbd44881aae2be091c28eec83440c7068161))
+* **device:** use owner or worker credentials for task updates ([#479](https://github.com/AksharP5/cohall/issues/479)) ([9d507b4](https://github.com/AksharP5/cohall/commit/9d507b4b8e36d5c189c8f6229514b920c35b59df))
+* **history:** keep recent task IDs visible on large handoffs ([#507](https://github.com/AksharP5/cohall/issues/507)) ([42bafb1](https://github.com/AksharP5/cohall/commit/42bafb1e412977691aaf0e9cbb60edc08647804a))
+* **mcp:** avoid repeated Windows file conflicts during diagnostics updates ([#499](https://github.com/AksharP5/cohall/issues/499)) ([426aa2f](https://github.com/AksharP5/cohall/commit/426aa2f7559ba41e824fd05b98c2beb52e7d2692))
+* **opencode:** keep interrupted compactions from looking like completed work ([#484](https://github.com/AksharP5/cohall/issues/484)) ([01d7608](https://github.com/AksharP5/cohall/commit/01d7608d38f69814ab8eb1fddc0c79b74060eb66))
+* **opencode:** stop session lookup before releasing the worker ([#453](https://github.com/AksharP5/cohall/issues/453)) ([690017f](https://github.com/AksharP5/cohall/commit/690017f4a7da9ad69d94d32d390c6ac92371c920))
+* **pairing:** keep the selected profile while setup waits for input ([#471](https://github.com/AksharP5/cohall/issues/471)) ([370a377](https://github.com/AksharP5/cohall/commit/370a377a0be55973ee2ce1dee476ba7027011458))
+* **pairing:** reject an empty role list before creating a pairing ([#458](https://github.com/AksharP5/cohall/issues/458)) ([7935c70](https://github.com/AksharP5/cohall/commit/7935c707aa835939feb514627fbe047be7b8875e))
+* **pairing:** validate new profiles before creating directories ([#473](https://github.com/AksharP5/cohall/issues/473)) ([5f4bead](https://github.com/AksharP5/cohall/commit/5f4beadc9aecda421655dfe7fead3142ecbb76f7))
+* **pairing:** validate settings and protect linked profiles before saving credentials ([#467](https://github.com/AksharP5/cohall/issues/467)) ([19f388d](https://github.com/AksharP5/cohall/commit/19f388d7a482d864418c917d05a960c0192b2d4d))
+* **providers:** keep valid answers when a session ID is empty ([#483](https://github.com/AksharP5/cohall/issues/483)) ([6782886](https://github.com/AksharP5/cohall/commit/67828863870e1f8c5baad5016382ffd7b78fe09d))
+* **providers:** report a termination signal when OpenCode exits silently ([#490](https://github.com/AksharP5/cohall/issues/490)) ([b253c62](https://github.com/AksharP5/cohall/commit/b253c627291bc2cf6cc2cbdd33e1103cda71d90e))
+* **relay:** cancel task trees before notifying workers ([#477](https://github.com/AksharP5/cohall/issues/477)) ([b9b6b57](https://github.com/AksharP5/cohall/commit/b9b6b57ba9599a23440a1082bf85e7ea53dfe4b7))
+* **relay:** close pending connections when forgetting a device ([#448](https://github.com/AksharP5/cohall/issues/448)) ([c483bda](https://github.com/AksharP5/cohall/commit/c483bda13088e4581c17c3068f202bdc91525e9f))
+* **relay:** deliver cancellations when a batch retries after storage failure ([#455](https://github.com/AksharP5/cohall/issues/455)) ([e9fbc22](https://github.com/AksharP5/cohall/commit/e9fbc22420549debeeaedec088e0d6dd798d82af))
+* **relay:** isolate assignment failures across worker slots ([#487](https://github.com/AksharP5/cohall/issues/487)) ([1142f03](https://github.com/AksharP5/cohall/commit/1142f036a9c40681ac240321c37ea85f4c2ccd70))
+* **relay:** keep nested work cancellable when history is pruned ([#456](https://github.com/AksharP5/cohall/issues/456)) ([5324754](https://github.com/AksharP5/cohall/commit/5324754214b381a7587b1fb15abfd60c1a7c6abc))
+* **relay:** prevent a second relay from resetting running tasks ([#449](https://github.com/AksharP5/cohall/issues/449)) ([78a5e47](https://github.com/AksharP5/cohall/commit/78a5e4753a928af41660b64d1286b51c4eb83253))
+* **relay:** reconcile uncertain assignments before sending more work ([#488](https://github.com/AksharP5/cohall/issues/488)) ([75ba9d9](https://github.com/AksharP5/cohall/commit/75ba9d9a8b95e207a262efa55906ba022f96bb9a))
+* **relay:** reconnect after failed cancellation and upgrade sends ([#495](https://github.com/AksharP5/cohall/issues/495)) ([d3dc6eb](https://github.com/AksharP5/cohall/commit/d3dc6ebb31d422ea18e73570880e48c71c5bc9c6))
+* **relay:** resume the queue after a failed completion acknowledgement ([#498](https://github.com/AksharP5/cohall/issues/498)) ([59421fc](https://github.com/AksharP5/cohall/commit/59421fc80fad07fd336788675ae1b6a743d1cf48))
+* **relay:** retry saved upgrades after a temporary assignment failure ([#510](https://github.com/AksharP5/cohall/issues/510)) ([2c2fd9b](https://github.com/AksharP5/cohall/commit/2c2fd9b50cc162411985ca9bb07cf7cf3e2ece6e))
+* **relay:** stop resending cancellations after an unmatched worker reply ([#454](https://github.com/AksharP5/cohall/issues/454)) ([d741a81](https://github.com/AksharP5/cohall/commit/d741a81025369d1d8677a4db33f967e2f6287821))
+* **routing:** preserve follow-up targets across history pruning ([#478](https://github.com/AksharP5/cohall/issues/478)) ([e3f2c9f](https://github.com/AksharP5/cohall/commit/e3f2c9f70f4472601f836d0bdc3525957bf5e4a2))
+* **service:** accept a Windows worker exiting during restart ([#480](https://github.com/AksharP5/cohall/issues/480)) ([2b4056b](https://github.com/AksharP5/cohall/commit/2b4056b34e6be61e5360ac0ef0d8f86feef6e17c))
+* **service:** stop only the Windows scheduled task's own worker ([#460](https://github.com/AksharP5/cohall/issues/460)) ([9859477](https://github.com/AksharP5/cohall/commit/9859477ab2f1ff51f851ec603025a7fc704f6095))
+* **upgrade:** apply fleet size and version checks consistently ([#457](https://github.com/AksharP5/cohall/issues/457)) ([c52d4ad](https://github.com/AksharP5/cohall/commit/c52d4ad5ba8ff0512c317e9ddabd6c69fb274fcb))
+* **upgrade:** explain why a new release can return a 404 ([#445](https://github.com/AksharP5/cohall/issues/445)) ([70d8bf0](https://github.com/AksharP5/cohall/commit/70d8bf0fb9d6ba650cfb509298b09009f8fe34e9))
+* **upgrade:** keep pending restarts separate for each global installation ([#459](https://github.com/AksharP5/cohall/issues/459)) ([abb6895](https://github.com/AksharP5/cohall/commit/abb6895d5b3adb945daa4bf8ca98963106c910e3))
+* **upgrade:** retry missing release downloads before replacing Cohall ([#468](https://github.com/AksharP5/cohall/issues/468)) ([707110b](https://github.com/AksharP5/cohall/commit/707110b10ff4d508e6d99fca5a4209d1d8864dc0))
+* **upgrades:** let active work finish before starting new tasks ([#486](https://github.com/AksharP5/cohall/issues/486)) ([312ec50](https://github.com/AksharP5/cohall/commit/312ec50f92d32cb7df73d906479b064ceb548006))
+* **worker:** report failed tasks and upgrades even without an error message ([#491](https://github.com/AksharP5/cohall/issues/491)) ([3166ffd](https://github.com/AksharP5/cohall/commit/3166ffda1a5c83127e33d13fc63be4f7e2d12e7e))
+
+
+### Performance Improvements
+
+* **cli:** print setup guides without loading the command runtime ([#466](https://github.com/AksharP5/cohall/issues/466)) ([f5955e4](https://github.com/AksharP5/cohall/commit/f5955e4da0b39cceff8781e985363d52dc711fd8))
+* **device:** skip duplicate heartbeats after unchanged bot discovery ([#463](https://github.com/AksharP5/cohall/issues/463)) ([9322927](https://github.com/AksharP5/cohall/commit/932292710651c651a6e7dc8028858b41bb13ade7))
+* **device:** skip unchanged bot rosters on regular heartbeats ([#504](https://github.com/AksharP5/cohall/issues/504)) ([eceec35](https://github.com/AksharP5/cohall/commit/eceec35f8bee59f176593cef462461002b62b40d))
+* **discovery:** skip unused device details for versions and bot lookups ([#502](https://github.com/AksharP5/cohall/issues/502)) ([4bce1b7](https://github.com/AksharP5/cohall/commit/4bce1b77095f9f5f732f8d5f16e6627feba8a677))
+* **relay:** avoid loading task text to check device access ([#492](https://github.com/AksharP5/cohall/issues/492)) ([b5ec149](https://github.com/AksharP5/cohall/commit/b5ec149f05888c769150d27153ad7ab094fa2308))
+* **relay:** cut usage query time by 77% at 100,000 tasks ([#493](https://github.com/AksharP5/cohall/issues/493)) ([b1c45cc](https://github.com/AksharP5/cohall/commit/b1c45cc5ea25a48b9ad6050be00366ef16a32d25))
+* **relay:** keep prompts and context out of status polling ([#505](https://github.com/AksharP5/cohall/issues/505)) ([2e388cd](https://github.com/AksharP5/cohall/commit/2e388cdc5e04e467cd4ad4695746fbfef8deea10))
+* **relay:** scan delegation prompts once across all devices ([#496](https://github.com/AksharP5/cohall/issues/496)) ([e38aa63](https://github.com/AksharP5/cohall/commit/e38aa630f7295e2fef6d34c082e5b9e8bf355a5a))
+* **relay:** skip ancestor task bodies when routing child tasks ([#497](https://github.com/AksharP5/cohall/issues/497)) ([6f71acc](https://github.com/AksharP5/cohall/commit/6f71acc769663df29c67c35baa74858e1be44f0d))
+* **relay:** skip history downloads when routing follow-ups ([#475](https://github.com/AksharP5/cohall/issues/475)) ([aaa3608](https://github.com/AksharP5/cohall/commit/aaa3608a44399fa195e282450fd6d4b2d0a215f3))
+* **relay:** skip prompt and result text when reading task traces ([#509](https://github.com/AksharP5/cohall/issues/509)) ([3ad2918](https://github.com/AksharP5/cohall/commit/3ad2918d5b840cdfad9607dcb122912035726880))
+* **relay:** skip queued prompts for busy workers ([#485](https://github.com/AksharP5/cohall/issues/485)) ([352679c](https://github.com/AksharP5/cohall/commit/352679ca4adfcecd442a587d602014ce9d8e6b94))
+* **relay:** skip rereading the full device after every heartbeat ([#506](https://github.com/AksharP5/cohall/issues/506)) ([82dac5d](https://github.com/AksharP5/cohall/commit/82dac5d9f54e86a69c6b391125845fcc1d063429))
+* **relay:** skip unrelated device lookups when routing tasks ([#451](https://github.com/AksharP5/cohall/issues/451)) ([8d21aaa](https://github.com/AksharP5/cohall/commit/8d21aaaae5bd627d16e7be0e626d0e3c49197a76))
+* **relay:** stop reading thread history when the response is full ([#494](https://github.com/AksharP5/cohall/issues/494)) ([0913f3d](https://github.com/AksharP5/cohall/commit/0913f3df8135e406259f150960830ee8ab22482b))
+* **relay:** trim history once per batch of expired tasks ([#481](https://github.com/AksharP5/cohall/issues/481)) ([b9fa010](https://github.com/AksharP5/cohall/commit/b9fa0103fe71c27a300e077e3bfc07353efa935e))
+* **relay:** trim task traces with an indexed cutoff ([#476](https://github.com/AksharP5/cohall/issues/476)) ([b474082](https://github.com/AksharP5/cohall/commit/b4740829d992c83a5e8332bacbb8594e8c6388c1))
+* **trace:** show progress as soon as the worker reports it ([#482](https://github.com/AksharP5/cohall/issues/482)) ([d1a159c](https://github.com/AksharP5/cohall/commit/d1a159c64e7864999d2a05fccd2c62ed3fc675c1))
+
 ## [0.13.0](https://github.com/AksharP5/cohall/compare/v0.12.24...v0.13.0) (2026-12-25)
 
 
