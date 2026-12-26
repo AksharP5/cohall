@@ -485,11 +485,13 @@ const execute = (configuration: DeviceConfiguration, state: State, task: Task): 
   )
 
   const done = Effect.runPromise(workflow, { signal: controller.signal })
-    .then((result) => {
-      // A provider can finish before the timer callback runs when the host wakes from sleep.
+    .finally(() => {
+      // Both results and errors can arrive before the deadline timer runs after sleep.
       if (task.expiresAt !== undefined && Date.parse(task.expiresAt) <= Date.now()) {
         controller.abort()
       }
+    })
+    .then((result) => {
       controller.signal.throwIfAborted()
       let finished: TaskTerminalEvent
       if (result.question !== undefined) {
