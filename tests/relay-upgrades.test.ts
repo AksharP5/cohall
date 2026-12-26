@@ -42,7 +42,7 @@ it("explains which legacy devices block an all-device upgrade and resumes work a
 
     expect(error).toMatchObject({
       status: 409,
-      message: expect.stringContaining("Upgrade individually first: legacy-worker (0.4.10)"),
+      message: expect.stringContaining("Upgrade locally first: legacy-worker (0.4.10)"),
     })
 
     const closed = once(worker, "close")

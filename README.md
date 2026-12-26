@@ -505,7 +505,7 @@ work. The worker receives a version and restart preference directly, without a
 bot prompt. Upgrade the CLI and relay first for `--device`. Each selected
 worker must run Cohall 0.5.0 or newer.
 Each target must use a global npm, Bun, or pnpm installation that can upgrade
-itself. Preview the targets with `cohall upgrade --all --dry-run`, or pin an
+itself. Add `--dry-run` to either command to preview the targets, or pin an
 exact release with `--to 1.2.3`. Updated daemons leave newer installations untouched
 when `latest` is older; an exact `--to` version can intentionally roll back.
 `cohall upgrades` returns the 50 newest results.

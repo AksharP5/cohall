@@ -265,7 +265,7 @@ export const assertDeviceOperationSupport = (
     return
   }
   throw new Error(
-    `Remote upgrades require Cohall ${minimumDeviceOperationVersion} or newer on each selected device. Upgrade individually first: ${unsupported.map((device) => `${device.name} (${device.version})`).join(", ")}`,
+    `Remote upgrades require Cohall ${minimumDeviceOperationVersion} or newer on each selected device. Upgrade locally first: ${unsupported.map((device) => `${device.name} (${device.version})`).join(", ")}`,
   )
 }
 

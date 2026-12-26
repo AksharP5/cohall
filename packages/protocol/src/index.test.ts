@@ -242,7 +242,7 @@ it("requires the device-operation protocol before queuing all-device work", () =
       { name: "current", version: "0.5.0" },
       { name: "legacy", version: "0.4.10" },
     ]),
-  ).toThrow("Upgrade individually first: legacy (0.4.10)")
+  ).toThrow("Upgrade locally first: legacy (0.4.10)")
 })
 
 it("allows only explicit versions in all-device upgrades", async () => {

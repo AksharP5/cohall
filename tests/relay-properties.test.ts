@@ -493,7 +493,16 @@ it("previews and replaces only the selected worker's upgrade, even with duplicat
   const original = initial.find((op) => op.targetDeviceId === target.id)
   const other = initial.find((op) => op.targetDeviceId === peer.id)
   if (!original || !other) throw new Error("Expected both workers to have queued upgrades")
-  run(store.upsertDevice(testDevice({ version: "0.4.10" })))
+  const legacy = testDevice({ version: "0.4.10" })
+  run(store.upsertDevice(legacy))
+  const client = RelayClient.make({ baseUrl: url, token })
+  const input = { target: "latest", restart: true }
+  await expect(Effect.runPromise(client.previewDeviceUpgrade(legacy.id))).rejects.toMatchObject({
+    status: 409,
+  })
+  await expect(
+    Effect.runPromise(client.createUpgradeOperations(input, legacy.id)),
+  ).rejects.toMatchObject({ status: 409 })
   const upgrade = (...args: string[]) =>
     execa(process.execPath, ["bin/cohall.js", "upgrade", ...args], {
       env: {
@@ -523,6 +532,13 @@ it("previews and replaces only the selected worker's upgrade, even with duplicat
   const operations = run(store.listOperations())
   expect(operations.find(({ id }) => id === original.id)?.status).toBe("failed")
   expect(operations).toContainEqual(other)
+  run(store.assignOperation(other.id))
+  await expect(
+    Effect.runPromise(client.createUpgradeOperations(input, peer.id)),
+  ).rejects.toMatchObject({ status: 409 })
+  await expect(
+    Effect.runPromise(client.createUpgradeOperations(input, target.id)),
+  ).resolves.toMatchObject([{ targetDeviceId: target.id }])
 })
 
 it("rejects unprivileged, forgotten and ambiguous upgrade targets without queuing work", async () => {

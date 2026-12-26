@@ -5,6 +5,7 @@ import {
   ConnectionRole,
   Device,
   DeviceOverview,
+  DeviceVersion,
   DevicePage,
   DeviceId,
   DeviceOperation,
@@ -302,6 +303,7 @@ const threadFromRow = (row: ThreadRow): Effect.Effect<Thread, PersistenceError> 
     ...(row.default_device_id === null ? {} : { defaultDeviceId: row.default_device_id }),
   })
 
+const decodeDeviceVersion = Schema.decodeUnknownSync(DeviceVersion)
 const decodeMessage = Schema.decodeUnknownSync(Message)
 const decodeAncestor = Schema.decodeUnknownSync(
   Schema.Struct(
@@ -1248,12 +1250,12 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
   })
 
   const upgradeTargets = (deviceId?: DeviceId) => {
-    type Target = Pick<DeviceRow, "id" | "name" | "version" | "status">
     const select = "SELECT id, name, version, status FROM devices WHERE forgotten_at IS NULL"
-    const devices =
+    const devices = (
       deviceId === undefined
-        ? db.query<Target, []>(`${select} ORDER BY name COLLATE NOCASE, id`).all()
-        : db.query<Target, [string]>(`${select} AND id = ?`).all(deviceId)
+        ? db.query(`${select} ORDER BY name COLLATE NOCASE, id`).all()
+        : db.query(`${select} AND id = ?`).all(deviceId)
+    ).map((row) => decodeDeviceVersion(row))
     if (deviceId !== undefined && devices.length === 0)
       throw new Error(`Unknown device ${deviceId}`)
     assertDeviceOperationSupport(devices)
@@ -1289,7 +1291,7 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
             id: makeOperationId(),
             kind: "upgrade",
             status: "queued",
-            targetDeviceId: DeviceId.make(device.id),
+            targetDeviceId: device.id,
             requestedVersion: input.target,
             restart: input.restart,
             createdAt: timestamp,

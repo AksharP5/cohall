@@ -1580,7 +1580,7 @@ it("rejects all-device operations before every daemon supports them", async () =
 
   await expect(
     Effect.runPromise(store.createUpgradeOperations({ target: "latest", restart: true })),
-  ).rejects.toMatchObject({ message: expect.stringContaining("Upgrade individually first") })
+  ).rejects.toMatchObject({ message: expect.stringContaining("Upgrade locally first") })
   await expect(Effect.runPromise(store.listOperations())).resolves.toEqual([])
 })
 
