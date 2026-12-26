@@ -197,7 +197,8 @@ filesystem.rename = async (source, target) => {
       throw Object.assign(new Error("Synthetic file contention"), { code });
     }
   }
-  return rename(source, target);
+  await rename(source, target);
+  if (rejected > 0) process.stderr.write("record replaced\\n");
 };
 syncBuiltinESMExports();`,
     )
@@ -214,14 +215,9 @@ syncBuiltinESMExports();`,
         )
         await client.callTool({ name: "list_devices", arguments: {} })
         if (failures < 6) {
-          await vi.waitFor(
-            async () =>
-              expect(
-                (await readMcpHostDiagnostics(configPath)).sessions[0]?.tools_call_count,
-                stderr(),
-              ).toBe(1),
-            { timeout: 5_000 },
-          )
+          // Polling the file can block the last replacement attempt on Windows.
+          await vi.waitFor(() => expect(stderr()).toContain("record replaced"), { timeout: 5_000 })
+          expect((await readMcpHostDiagnostics(configPath)).sessions[0]?.tools_call_count).toBe(1)
           expect(stderr()).not.toContain("Cohall MCP host diagnostics are unavailable")
         } else {
           await vi.waitFor(
