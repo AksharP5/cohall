@@ -822,6 +822,35 @@ setInterval(() => {}, 1000)
   10_000,
 )
 
+it.skipIf(process.platform === "win32")(
+  "waits for an OpenCode helper holding the lookup pipes after the launcher exits",
+  async () => {
+    const cwd = await providerFixture(
+      "opencode",
+      `
+const { spawn } = require("node:child_process")
+const helper = spawn(process.execPath, ["-e", 'setTimeout(() => require("node:fs").writeFileSync("done", "yes"), 500)'],
+  { stdio: ["ignore", 1, 2], detached: true })
+helper.unref()
+require("node:fs").writeFileSync("launcher", String(process.pid))
+console.log("[]")
+`,
+    )
+    const controller = new AbortController()
+    const running = Effect.runPromise(
+      run({ provider: "opencode", cwd, threadId: "test", sessionId: "resume", prompt: "test" }),
+      { signal: controller.signal },
+    ).catch(() => undefined)
+    await waitFor(async () => {
+      const pid = await readFile(join(cwd, "launcher"), "utf8").catch(() => undefined)
+      return pid && !isRunning(Number(pid)) ? true : undefined
+    })
+    controller.abort()
+    await running
+    expect(await readFile(join(cwd, "done"), "utf8")).toBe("yes")
+  },
+)
+
 // `sudo` with use_pty runs its command as root in a new session the worker cannot signal.
 it.skipIf(process.platform === "win32")(
   "cancellation still force-stops the provider when a descendant group cannot be signaled",

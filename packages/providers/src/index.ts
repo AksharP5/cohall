@@ -6,6 +6,7 @@ import { chmod, mkdtemp, realpath, rm, writeFile } from "node:fs/promises"
 import { homedir, platform, tmpdir } from "node:os"
 import { delimiter, extname, isAbsolute, join, resolve } from "node:path"
 import { execFile, type ChildProcess } from "node:child_process"
+import { finished } from "node:stream/promises"
 import {
   captureText,
   claudeFailureMessage,
@@ -308,15 +309,18 @@ const monitorProcess = (
     if (child.pid === undefined || termination !== undefined) {
       return
     }
-    // Close the local pipes after bounded termination so an unsignalable descendant
-    // holding stdout or stderr open cannot keep cancellation or shutdown waiting forever.
-    termination = terminateProcessTree(child.pid)
-      .catch(() => undefined)
-      .finally(() => {
-        child.stdin?.destroy()
-        child.stdout?.destroy()
-        child.stderr?.destroy()
-      })
+    // After the launcher exits a detached helper can still hold its pipes, even
+    // though the process tree no longer identifies it. Bound the drain as well.
+    const cleanup = [terminateProcessTree(child.pid)]
+    const deadline = AbortSignal.timeout(5_000)
+    for (const pipe of [child.stdout, child.stderr]) {
+      if (pipe) cleanup.push(finished(pipe, { signal: deadline, cleanup: true }))
+    }
+    termination = Promise.allSettled(cleanup).then(() => {
+      child.stdin?.destroy()
+      child.stdout?.destroy()
+      child.stderr?.destroy()
+    })
   }
   signal.addEventListener("abort", terminate, { once: true })
   if (signal.aborted) {
