@@ -10,6 +10,7 @@ import {
   makeStoredConfiguration,
   readStoredConfiguration,
   relayDataDirectory,
+  updateStoredConfiguration,
   writePrivateFile,
   writeStoredConfiguration,
 } from "./config.ts"
@@ -89,6 +90,37 @@ describe.skipIf(platform() === "win32" || platform() === "darwin")("XDG storage 
 })
 
 describe("device workspace configuration", () => {
+  it.skipIf(platform() === "win32")(
+    "does not transfer a worker identity when the profile changes during pairing",
+    async () => {
+      const directory = await temporary()
+      const path = join(directory, "config.json")
+      vi.stubEnv("COHALL_CONFIG", path)
+      const original = join(directory, "first.json")
+      const other = join(directory, "second.json")
+      const first = await makeStoredConfiguration({
+        relayUrl: "https://relay.example",
+        deviceToken: "first",
+      })
+      const second = await makeStoredConfiguration({
+        relayUrl: first.relayUrl,
+        deviceToken: "second",
+      })
+      await writeFile(original, JSON.stringify(first))
+      await writeFile(other, JSON.stringify(second))
+      await symlink(original, path)
+      await expect(
+        updateStoredConfiguration(async (current) => {
+          await rm(path)
+          await symlink(other, path)
+          return { configuration: { ...current, clientToken: "new-client" } }
+        }),
+      ).rejects.toThrow("configuration changed")
+      expect(JSON.parse(await readFile(original, "utf8"))).toEqual(first)
+      expect(await readStoredConfiguration()).toEqual(second)
+    },
+  )
+
   it.skipIf(platform() === "win32")(
     "updates a linked configuration in place without following links for other private files",
     async () => {

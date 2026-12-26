@@ -10,9 +10,20 @@ import {
 import { Effect, Schema } from "effect"
 import { randomUUID } from "node:crypto"
 import { constants } from "node:fs"
-import { lstat, mkdir, open, readFile, realpath, rename, rm, stat } from "node:fs/promises"
+import {
+  type FileHandle,
+  lstat,
+  mkdir,
+  open,
+  readFile,
+  realpath,
+  rename,
+  rm,
+  stat,
+} from "node:fs/promises"
 import { homedir, hostname, platform } from "node:os"
-import { dirname, isAbsolute, join, resolve } from "node:path"
+import { isDeepStrictEqual } from "node:util"
+import { basename, dirname, isAbsolute, join, resolve } from "node:path"
 
 const WorkspaceList = Schema.Array(Schema.NonEmptyString).check(Schema.isMaxLength(64))
 const ProviderList = Schema.Array(Provider)
@@ -201,35 +212,72 @@ export const readStoredConfiguration = async (): Promise<StoredConfiguration | u
   return path === undefined ? undefined : readConfigurationFile(path)
 }
 
-export const writeStoredConfiguration = async (
-  configuration: StoredConfiguration,
-): Promise<void> => {
-  const path = configurationPath()
-  const target = (await existingConfigPath(path)) ?? path
-  // The link can change while pairing. Only replace a valid Cohall file at its destination.
-  if (target !== path) await readConfigurationFile(target)
-  await writePrivateConfigurationFile(target, configuration)
-}
-
-export const writePrivateConfigurationFile = async (path: string, value: unknown): Promise<void> =>
-  writePrivateFile(path, `${JSON.stringify(value, null, 2)}\n`)
-
-export const writePrivateFile = async (path: string, content: string): Promise<void> => {
+const replacePrivateFile = async <T>(
+  path: string,
+  write: (file: FileHandle) => Promise<T>,
+): Promise<T> => {
   const directory = dirname(path)
   const temporary = join(directory, `.cohall-${randomUUID()}.tmp`)
   await mkdir(directory, { recursive: true, mode: 0o700 })
   const file = await open(temporary, "wx", 0o600)
   try {
+    let result: T
     try {
-      await file.writeFile(content)
       if (platform() !== "win32") await file.chmod(0o600)
+      result = await write(file)
     } finally {
       await file.close()
     }
     await rename(temporary, path)
+    return result
   } finally {
     await rm(temporary, { force: true })
   }
+}
+
+export const writePrivateFile = async (path: string, content: string): Promise<void> =>
+  replacePrivateFile(path, (file) => file.writeFile(content))
+
+export const writePrivateConfigurationFile = async (path: string, value: unknown): Promise<void> =>
+  writePrivateFile(path, `${JSON.stringify(value, null, 2)}\n`)
+
+export const updateStoredConfiguration = async <
+  T extends { readonly configuration: StoredConfiguration },
+>(
+  update: (current: StoredConfiguration) => Promise<T>,
+): Promise<T> => {
+  const path = configurationPath()
+  const resolveTarget = async () => {
+    const existing = await existingConfigPath(path)
+    if (existing !== undefined) return { exists: true, path: await realpath(existing) }
+    await mkdir(dirname(path), { recursive: true, mode: 0o700 })
+    return { exists: false, path: join(await realpath(dirname(path)), basename(path)) }
+  }
+  const target = await resolveTarget()
+  const current = target.exists ? await readConfigurationFile(target.path) : undefined
+  // Reserve a private file beside the original profile before exchanging a one-use token.
+  return replacePrivateFile(target.path, async (file) => {
+    const result = await update(current ?? defaultConfiguration())
+    await file.writeFile(`${JSON.stringify(result.configuration, null, 2)}\n`)
+    if (
+      !isDeepStrictEqual(target, await resolveTarget()) ||
+      (target.exists && !isDeepStrictEqual(current, await readConfigurationFile(target.path)))
+    ) {
+      throw new Error(
+        "Cohall configuration changed during setup. Check the selected profile before retrying.",
+      )
+    }
+    return result
+  })
+}
+
+export const writeStoredConfiguration = async (
+  configuration: StoredConfiguration,
+): Promise<void> => {
+  const path = configurationPath()
+  const target = (await existingConfigPath(path)) ?? path
+  if (target !== path) await readConfigurationFile(target)
+  await writePrivateConfigurationFile(target, configuration)
 }
 
 export const credentialsForRelay = (
@@ -249,15 +297,18 @@ export const credentialsForRelay = (
   }
 }
 
-export const makeStoredConfiguration = async (input: {
-  readonly relayUrl: string
-  readonly deviceName?: string
-  readonly workspaces?: ReadonlyArray<string>
-  readonly providers?: ReadonlyArray<ProviderName> | "auto"
-  readonly clientToken?: string
-  readonly deviceToken?: string
-}): Promise<StoredConfiguration> => {
-  const existing = await storedOrDefaults()
+export const makeStoredConfiguration = async (
+  input: {
+    readonly relayUrl: string
+    readonly deviceName?: string
+    readonly workspaces?: ReadonlyArray<string>
+    readonly providers?: ReadonlyArray<ProviderName> | "auto"
+    readonly clientToken?: string
+    readonly deviceToken?: string
+  },
+  existing?: StoredConfiguration,
+): Promise<StoredConfiguration> => {
+  existing ??= await storedOrDefaults()
   const {
     clientToken: _client,
     deviceToken: _device,
@@ -313,19 +364,17 @@ export const environmentProviders = (
       : parseProviders(value)
 }
 
-const storedOrDefaults = async (): Promise<StoredConfiguration> => {
-  const stored = await readStoredConfiguration()
-  return (
-    stored ??
-    Schema.decodeUnknownSync(ReadableConfiguration)({
-      version: 1,
-      relayUrl: "http://127.0.0.1:8787",
-      deviceId: makeDeviceId(),
-      deviceName: hostname(),
-      workspaces: [],
-    })
-  )
-}
+const defaultConfiguration = (): StoredConfiguration =>
+  Schema.decodeUnknownSync(ReadableConfiguration)({
+    version: 1,
+    relayUrl: "http://127.0.0.1:8787",
+    deviceId: makeDeviceId(),
+    deviceName: hostname(),
+    workspaces: [],
+  })
+
+const storedOrDefaults = async (): Promise<StoredConfiguration> =>
+  (await readStoredConfiguration()) ?? defaultConfiguration()
 
 const ownerTokenForRelay = async (relayUrl: string): Promise<string | undefined> => {
   const token =
