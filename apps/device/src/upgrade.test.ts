@@ -122,6 +122,7 @@ it.skipIf(process.platform !== "win32")(
     await writeFile(
       script,
       `const fs = require("node:fs")
+if (process.argv[2] === "cache") process.exit(0)
 fs.writeFileSync(${JSON.stringify(argumentsPath)}, JSON.stringify(process.argv.slice(2)))
 fs.writeFileSync(${JSON.stringify(metadata)}, JSON.stringify({name: "@akshar5/cohall", version: "1.2.3"}))
 `,
