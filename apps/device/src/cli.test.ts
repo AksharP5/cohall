@@ -4,6 +4,7 @@ import { syncBuiltinESMExports } from "node:module"
 import OperatingSystem from "node:os"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
+import { PassThrough } from "node:stream"
 import { promisify } from "node:util"
 import { afterEach, expect, it, vi } from "vitest"
 import { Effect } from "effect"
@@ -494,6 +495,26 @@ it.skipIf(process.platform === "win32").each(["init", "join"] as const)(
     expect(await readStoredConfiguration()).toEqual(other)
   },
 )
+
+it("prompts for a hidden join token in a terminal and submits it on Enter", async () => {
+  await temporary()
+  const exchanged = vi.fn()
+  vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
+    exchanged(JSON.parse(String(init.body)))
+    return Response.json({ error: "Pairing credential is invalid" }, { status: 401 })
+  })
+  const terminal = Object.assign(new PassThrough(), { isTTY: true })
+  vi.spyOn(process, "stdin", "get").mockReturnValue(terminal as unknown as typeof process.stdin)
+  vi.spyOn(process, "stderr", "get").mockReturnValue(
+    Object.assign(new PassThrough(), { isTTY: true }) as unknown as typeof process.stderr,
+  )
+  const joining = runCli("join", ["--client-only", "--relay", "https://relay.example"])
+  await vi.waitFor(() => expect(String(process.stderr.read())).toContain("Pairing token: "))
+  terminal.write("pairing-secret\r")
+  await expect(joining).rejects.toThrow("Pairing credential is invalid")
+  expect(exchanged).toHaveBeenCalledWith({ token: "pairing-secret" })
+  expect(String(process.stderr.read())).not.toContain("pairing-secret")
+})
 
 it("validates the device name and workspace before reading a join token", async () => {
   const directory = await temporary()

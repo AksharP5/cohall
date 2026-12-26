@@ -283,13 +283,18 @@ const timeout = (arguments_: Arguments): number => {
   return seconds
 }
 
+const canPrompt = (): boolean => process.stdin.isTTY === true && process.stderr.isTTY === true
+
+const readPairingToken = async (path: string | undefined): Promise<string> => {
+  if (path !== undefined)
+    return readTextFile(path, 512, "Pairing token file exceeds 512 bytes", "Pairing token file")
+  if (!canPrompt()) return readStdin(512, "Pairing token")
+  const prompter = terminalPrompter()
+  return prompter.secret("Pairing token").finally(() => prompter.close())
+}
+
 const pairingToken = async (arguments_: Arguments): Promise<string> => {
-  const path = option(arguments_, "token-file")
-  const token = (
-    path === undefined
-      ? await readStdin(512, "Pairing token")
-      : await readTextFile(path, 512, "Pairing token file exceeds 512 bytes", "Pairing token file")
-  ).trim()
+  const token = (await readPairingToken(option(arguments_, "token-file"))).trim()
   if (token.length === 0 || new TextEncoder().encode(token).byteLength > 256) {
     throw new Error("Provide a pairing token on stdin or with --token-file")
   }
@@ -412,7 +417,7 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
       throw new Error("A client-only setup cannot install a device service")
     }
     const tokenFile = option(arguments_, "token-file")
-    const interactive = process.stdin.isTTY === true && process.stderr.isTTY === true
+    const interactive = canPrompt()
     const relayUrl = option(arguments_, "relay")
     const deviceName = option(arguments_, "name")
     const providerInput = option(arguments_, "providers")
