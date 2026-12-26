@@ -55,3 +55,6 @@ Providers: codex, claude-code, opencode, grok-bot.
 Configuration is stored per user; environment variables override it.`
 
 export const printHelp = (): void => console.log(help)
+
+export const isGuideCommand = (command: string) =>
+  command === "onboard" || command === "skill" || command === "integrations"
