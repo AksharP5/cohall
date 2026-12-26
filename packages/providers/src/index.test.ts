@@ -722,6 +722,54 @@ it("keeps OpenCode's answer when its last step ends without text", async () => {
   ).resolves.toEqual({ result: "Fixed the failing test.", sessionId: "ses_fixture" })
 })
 
+it("fails an OpenCode task abandoned at a refused tool call instead of returning its narration", async () => {
+  const refusal = "The user rejected permission to use this specific tool call."
+  const narration = [
+    openCodeStep("step_start", "msg_narration"),
+    openCodeText("msg_narration", "prt_narration", "I will check the config file."),
+    {
+      type: "tool_use",
+      sessionID: "ses_fixture",
+      part: {
+        messageID: "msg_narration",
+        tool: "read",
+        state: { status: "error", error: refusal },
+      },
+    },
+    {
+      type: "step_finish",
+      sessionID: "ses_fixture",
+      part: { messageID: "msg_narration", reason: "tool-calls" },
+    },
+  ]
+  await expect(runWithEvents("opencode", narration)).rejects.toMatchObject({
+    _tag: "CohallProvider.RunError",
+    message: `OpenCode stopped before finishing the task. read: ${refusal}`,
+  })
+  await expect(
+    runWithEvents("opencode", [
+      ...narration,
+      openCodeStep("step_start", "msg_answer"),
+      openCodeText("msg_answer", "prt_answer", "Used the defaults instead."),
+      openCodeStep("step_finish", "msg_answer"),
+    ]),
+  ).resolves.toEqual({ result: "Used the defaults instead.", sessionId: "ses_fixture" })
+})
+
+it("reports why OpenCode crashed after a tool call rather than that it stopped", async () => {
+  const directory = await providerFixture(
+    "opencode",
+    `
+    console.log(JSON.stringify({ type: "step_finish", part: { reason: "tool-calls" } }))
+    console.error("Database is locked")
+    process.exitCode = 1
+  `,
+  )
+  await expect(runIn("opencode", directory)).rejects.toMatchObject({
+    message: "Database is locked\nopencode exited with status 1",
+  })
+})
+
 it("does not fall back to an incomplete OpenCode answer when the last step has no text", async () => {
   await expect(
     runWithEvents("opencode", [
