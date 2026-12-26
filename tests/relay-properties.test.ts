@@ -480,11 +480,11 @@ const liveRelay = async () => {
       headers: { authorization: "Bearer " + token, "content-type": "application/json" },
       body: JSON.stringify(body),
     })
-  return { store, url, token, post, directory }
+  return { store, database, url, token, post, directory }
 }
 
 it("sends only the requested inventory fields and keeps cached bot targets when a gateway goes offline", async () => {
-  const { store, url, token } = await liveRelay()
+  const { store, database, url, token } = await liveRelay()
   const run = Effect.runSync
   const bot = { id: BotId.make("research"), name: "Research", description: "Reports" }
   const device = testDevice({
@@ -532,6 +532,9 @@ it("sends only the requested inventory fields and keeps cached bot targets when 
 
   const client = RelayClient.make({ baseUrl: url, token })
   const ids = [device.id]
+  // Only the fixture writer seeds 256 peers. A disk flush per row can block
+  // this process past the relay's HTTP keep-alive timeout on slow runners.
+  database.exec("PRAGMA synchronous = NORMAL")
   for (let index = 0; index < 256; index++) {
     const peer = testDevice({ name: "peer" })
     run(store.upsertDevice(peer))
