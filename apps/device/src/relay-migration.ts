@@ -25,15 +25,13 @@ import {
 } from "node:fs/promises"
 import { basename, dirname, join, resolve } from "node:path"
 import { backup as sqliteBackup, DatabaseSync } from "node:sqlite"
-import { isDeepStrictEqual } from "node:util"
 import { WebSocket } from "ws"
 import {
   StoredConfiguration,
   isLoopback,
   normalizeRelayUrl,
-  readStoredConfiguration,
+  configurationForUpdate,
   relayDataDirectory,
-  writeStoredConfiguration,
 } from "./config.ts"
 import { restartDeviceService, type DeviceServiceRestart } from "./service.ts"
 
@@ -350,7 +348,8 @@ export const switchRelay = async (options: {
   if (process.env.COHALL_RELAY_URL !== undefined) {
     throw new Error("Unset COHALL_RELAY_URL before changing the stored relay URL")
   }
-  const configuration = await readStoredConfiguration()
+  const profile = await configurationForUpdate()
+  const configuration = profile.current
   if (configuration === undefined) {
     throw new Error("This user has no stored Cohall configuration")
   }
@@ -387,14 +386,13 @@ export const switchRelay = async (options: {
     }
     roles.push("device")
   }
-  if (!isDeepStrictEqual(await readStoredConfiguration(), configuration)) {
-    throw new Error("Cohall configuration changed during relay verification. Retry the command.")
-  }
   const updated = configuration.relayUrl !== relayUrl
   if (updated) {
-    await writeStoredConfiguration(
-      Schema.decodeUnknownSync(StoredConfiguration)({ ...configuration, relayUrl }),
-    )
+    await profile.update(async () => ({
+      configuration: Schema.decodeUnknownSync(StoredConfiguration)({ ...configuration, relayUrl }),
+    }))
+  } else {
+    await profile.check()
   }
   let service: DeviceServiceRestart = { running: false, restarted: false }
   let warning: string | undefined

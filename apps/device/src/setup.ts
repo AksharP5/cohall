@@ -11,7 +11,8 @@ import {
   normalizeRelayUrl,
   parseProviders,
   readStoredConfiguration,
-  updateStoredConfiguration,
+  configurationForUpdate,
+  type ConfigurationProfile,
 } from "./config.ts"
 
 export interface JoinOptions {
@@ -28,14 +29,19 @@ export interface JoinResult {
   readonly roles: ReadonlyArray<"client" | "device">
 }
 
-export const joinRelay = async (options: JoinOptions): Promise<JoinResult> =>
-  updateStoredConfiguration(async (current) => {
+export const joinRelay = async (
+  options: JoinOptions,
+  selected?: ConfigurationProfile,
+): Promise<JoinResult> => {
+  const profile = selected ?? (await configurationForUpdate())
+  return profile.update(async (current) => {
     const draft = await makeStoredConfiguration(options, current)
     if (!options.clientOnly && draft.workspaces.length === 0) {
       throw new Error("At least one workspace is required when joining a device")
     }
 
     const token = await options.readToken()
+    await profile.check()
     const paired = await Effect.runPromise(exchangePairing(draft.relayUrl, { token }))
     const clientToken = paired.credentials.find(
       (credential) => credential.session.role === "client",
@@ -74,6 +80,7 @@ export const joinRelay = async (options: JoinOptions): Promise<JoinResult> =>
         : paired.credentials.map((credential) => credential.session.role),
     }
   })
+}
 
 export interface Prompter {
   readonly answer: (label: string, fallback: string) => Promise<string>
@@ -158,8 +165,9 @@ export const setupRelayUrl = (input: string | undefined): string => {
 export const guidedSetupInput = async (
   options: GuidedSetupOptions,
   prompter: Prompter,
+  profile?: ConfigurationProfile,
 ): Promise<GuidedSetupInput> => {
-  const existing = await readStoredConfiguration()
+  const existing = profile === undefined ? await readStoredConfiguration() : profile.current
   const relayUrl = setupRelayUrl(
     options.relayUrl ?? (await prompter.answer("Relay URL", existing?.relayUrl ?? "")),
   )

@@ -241,11 +241,7 @@ export const writePrivateFile = async (path: string, content: string): Promise<v
 export const writePrivateConfigurationFile = async (path: string, value: unknown): Promise<void> =>
   writePrivateFile(path, `${JSON.stringify(value, null, 2)}\n`)
 
-export const updateStoredConfiguration = async <
-  T extends { readonly configuration: StoredConfiguration },
->(
-  update: (current: StoredConfiguration) => Promise<T>,
-): Promise<T> => {
+export const configurationForUpdate = async () => {
   const path = configurationPath()
   const resolveTarget = async () => {
     const existing = await existingConfigPath(path)
@@ -255,10 +251,7 @@ export const updateStoredConfiguration = async <
   }
   const target = await resolveTarget()
   const current = target.exists ? await readConfigurationFile(target.path) : undefined
-  // Reserve a private file beside the original profile before exchanging a one-use token.
-  return replacePrivateFile(target.path, async (file) => {
-    const result = await update(current ?? defaultConfiguration())
-    await file.writeFile(`${JSON.stringify(result.configuration, null, 2)}\n`)
+  const check = async () => {
     if (
       !isDeepStrictEqual(target, await resolveTarget()) ||
       (target.exists && !isDeepStrictEqual(current, await readConfigurationFile(target.path)))
@@ -267,9 +260,21 @@ export const updateStoredConfiguration = async <
         "Cohall configuration changed during setup. Check the selected profile before retrying.",
       )
     }
-    return result
-  })
+  }
+  // Reserve a private file beside the original profile before exchanging a one-use token.
+  const update = async <T extends { readonly configuration: StoredConfiguration }>(
+    prepare: (current: StoredConfiguration) => Promise<T>,
+  ): Promise<T> =>
+    replacePrivateFile(target.path, async (file) => {
+      const result = await prepare(current ?? defaultConfiguration())
+      await file.writeFile(`${JSON.stringify(result.configuration, null, 2)}\n`)
+      await check()
+      return result
+    })
+  return { current, check, update }
 }
+
+export type ConfigurationProfile = Awaited<ReturnType<typeof configurationForUpdate>>
 
 export const writeStoredConfiguration = async (
   configuration: StoredConfiguration,
