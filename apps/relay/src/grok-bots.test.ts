@@ -109,6 +109,9 @@ it("runs bot and local CLI tasks in separate slots while upgrades wait for every
     )
     expect((await Effect.runPromise(store.assignTask(botTask.id))).work.status).toBe("assigned")
     await Effect.runPromise(store.acceptTask(botTask.id, device.id))
+    expect(await Effect.runPromise(store.pendingTasksFor(device.id))).toMatchObject([
+      { id: scoutTask.id },
+    ])
     expect((await Effect.runPromise(store.assignTask(botFollowup.id))).work.status).toBe("queued")
     expect((await Effect.runPromise(store.assignTask(scoutTask.id))).work.status).toBe("assigned")
 
@@ -141,6 +144,7 @@ it("runs bot and local CLI tasks in separate slots while upgrades wait for every
       ),
     )
     expect((await Effect.runPromise(store.assignTask(otherCli.id))).work.status).toBe("queued")
+    expect(await Effect.runPromise(store.pendingTasksFor(device.id))).toEqual([])
     await Effect.runPromise(
       store.finishTask(botTask.id, device.id, "Bot answer", "reacher-session"),
     )
@@ -157,6 +161,10 @@ it("runs bot and local CLI tasks in separate slots while upgrades wait for every
     expect((await Effect.runPromise(store.assignTask(botFollowup.id))).work.status).toBe("queued")
     expect((await Effect.runPromise(store.assignTask(otherCli.id))).work.status).toBe("queued")
     await Effect.runPromise(store.finishOperation(operation.id, device.id, "Upgraded"))
+    expect(await Effect.runPromise(store.pendingTasksFor(device.id))).toMatchObject([
+      { id: botFollowup.id },
+      { id: otherCli.id },
+    ])
     expect((await Effect.runPromise(store.assignTask(botFollowup.id))).work.status).toBe("assigned")
     expect((await Effect.runPromise(store.assignTask(otherCli.id))).work.status).toBe("assigned")
     expect((await Effect.runPromise(store.getTask(botTask.id))).providerSessionId).toBeUndefined()
