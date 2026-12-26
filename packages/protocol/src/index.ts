@@ -554,6 +554,7 @@ export interface TaskTraceEvent extends Schema.Schema.Type<typeof TaskTraceEvent
 
 export const TaskTrace = Schema.Struct({
   taskId: TaskId,
+  revision: Schema.optionalKey(bounded(64)),
   threadId: ThreadId,
   status: TaskStatus,
   provider: Provider,

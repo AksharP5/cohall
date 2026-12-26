@@ -713,22 +713,26 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
       .query<DeviceOperationRow, [string]>("SELECT * FROM device_operations WHERE id = ?")
       .get(operationId)
 
+  const unknownTask = (taskId: TaskId) =>
+    new PersistenceError({
+      operation: "RelayStore.getTask",
+      message: `Unknown task ${taskId}`,
+      missingRecord: "task",
+    })
+
   const getTask = Effect.fn("RelayStore.getTask")(function* (taskId: TaskId) {
     const row = yield* persist("RelayStore.getTask", () => queryTask(taskId))
-    if (row === null) {
-      return yield* Effect.fail(
-        new PersistenceError({
-          operation: "RelayStore.getTask",
-          message: `Unknown task ${taskId}`,
-          missingRecord: "task",
-        }),
-      )
-    }
+    if (row === null) return yield* unknownTask(taskId)
     return yield* taskFromRow(db, row)
   })
 
-  /** Resolves when the task settles, `signal` aborts, or the time passes. */
-  const awaitSettled = (taskId: TaskId, seconds: number, signal: AbortSignal) =>
+  // Progress can change twice in one millisecond, without appending a lifecycle event.
+  const traceRevision = (eventId?: number | null, at?: string | null, note?: string | null) =>
+    createHash("sha256")
+      .update(JSON.stringify([eventId, at, note]))
+      .digest("hex")
+
+  const awaitTaskChange = (taskId: TaskId, seconds: number, signal: AbortSignal, after?: string) =>
     Effect.callback<void>((resume) => {
       // Effect runs the returned cleanup only when the wait is interrupted, not when it finishes.
       const stopListening = () => {
@@ -741,6 +745,27 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
       }
       const check = () => {
         try {
+          if (after !== undefined) {
+            const row = db
+              .query<
+                Pick<TaskRow, "progress_at" | "progress_note"> & {
+                  status: TaskStatus
+                  event_id: number | null
+                }
+              >(
+                `SELECT status, progress_at, progress_note,
+                   (SELECT MAX(id) FROM task_trace_events WHERE task_id = tasks.id) AS event_id
+                 FROM tasks WHERE id = ?`,
+              )
+              .get(taskId)
+            if (
+              row === null ||
+              terminalTaskStatuses.has(row.status) ||
+              traceRevision(row.event_id, row.progress_at, row.progress_note) !== after
+            )
+              finish()
+            return
+          }
           const task = db
             .query<Pick<Task, "status">, [string]>("SELECT status FROM tasks WHERE id = ?")
             .get(taskId)
@@ -860,25 +885,28 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
 
   const traceTask = Effect.fn("RelayStore.traceTask")(function* (
     taskId: TaskId,
+    includeRevision = false,
   ): Effect.fn.Return<TaskTrace, PersistenceError> {
-    const task = yield* getTask(taskId)
-    const [deviceRow, eventRows] = yield* persist(
-      "RelayStore.traceTask",
-      () =>
-        [
-          db
-            .query<DeviceRow, [string]>("SELECT * FROM devices WHERE id = ?")
-            .get(task.targetDeviceId),
-          db
-            .query<TaskTraceEventRow, [string]>(
-              `SELECT * FROM (
-                 SELECT id, kind, created_at, detail FROM task_trace_events
-                 WHERE task_id = ? ORDER BY id DESC LIMIT 101
-               ) ORDER BY id`,
-            )
-            .all(taskId),
-        ] as const,
-    )
+    // Read without yielding so a transition cannot pair an old status with a new revision.
+    const snapshot = yield* persist("RelayStore.traceTask", () => {
+      const row = queryTask(taskId)
+      if (row === null) return null
+      const deviceRow = db
+        .query<DeviceRow, [string]>("SELECT * FROM devices WHERE id = ?")
+        .get(row.target_device_id)
+      const eventRows = db
+        .query<TaskTraceEventRow, [string]>(
+          `SELECT * FROM (
+             SELECT id, kind, created_at, detail FROM task_trace_events
+             WHERE task_id = ? ORDER BY id DESC LIMIT 101
+           ) ORDER BY id`,
+        )
+        .all(taskId)
+      return { row, deviceRow, eventRows }
+    })
+    if (snapshot === null) return yield* unknownTask(taskId)
+    const { row, deviceRow, eventRows } = snapshot
+    const task = yield* decode("RelayStore.decodeTask", Task, taskPayloadFromRow(row, []))
     if (deviceRow === null) {
       return yield* Effect.fail(
         new PersistenceError({
@@ -893,6 +921,9 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
     const events = recordedEvents.length === 0 ? derivedTraceEvents(task) : recordedEvents
     return TaskTrace.make({
       taskId: task.id,
+      ...(includeRevision
+        ? { revision: traceRevision(eventRows.at(-1)?.id, task.progress?.at, task.progress?.note) }
+        : {}),
       threadId: task.threadId,
       status: task.status,
       provider: task.provider,
@@ -2127,6 +2158,7 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
         message: "Task must be running to report progress",
       })
     }
+    taskChanges.emit(taskId)
     return progress
   })
 
@@ -2850,7 +2882,7 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
     expireTasks,
     findDelegation,
     getTask,
-    awaitSettled,
+    awaitTaskChange,
     reportTaskProgress,
     requestTaskInput: (taskId: TaskId, deviceId: DeviceId, input: RequestTaskInput) =>
       recordQuestion(taskId, deviceId, input),

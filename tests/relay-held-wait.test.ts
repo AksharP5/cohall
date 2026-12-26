@@ -1,6 +1,7 @@
 import { testDevice } from "../apps/relay/src/test-fixtures.ts"
 import { availablePort, startRelay, stop } from "./relay-fixture.ts"
 import { RelayClient, exchangePairing } from "../packages/client/src/index.ts"
+import { TaskProgressInput } from "../packages/protocol/src/index.ts"
 import { Effect } from "effect"
 import { once } from "node:events"
 import { mkdtemp, rm } from "node:fs/promises"
@@ -45,6 +46,17 @@ it("holds a task request until the worker finishes, the session is revoked, or t
   await vi.waitFor(async () =>
     expect((await Effect.runPromise(owner.getTask(task.id))).status).toBe("running"),
   )
+  const trace = await Effect.runPromise(owner.traceTask(task.id, { waitSeconds: 20 }))
+  if (!trace.revision) throw new Error("Missing trace revision")
+  expect(await Effect.runPromise(owner.traceTask(task.id))).not.toHaveProperty("revision")
+  const update = Effect.runPromise(
+    owner.traceTask(task.id, { waitSeconds: 20, after: trace.revision }),
+  )
+  const note = TaskProgressInput.fields.note.make("Building")
+  const progress = await Effect.runPromise(owner.reportTaskProgress(task.id, { note }))
+  const received = await update
+  expect(received.progress).toEqual(progress)
+  expect(received.revision).not.toBe(trace.revision)
   expect(answered).toBe(false)
   socket.send(JSON.stringify({ _tag: "TaskFinished", ...run, result: "Done" }))
   await expect(waiting).resolves.toMatchObject({ status: "completed", result: "Done" })
@@ -62,10 +74,15 @@ it("holds a task request until the worker finishes, the session is revoked, or t
   const [credential] = (await Effect.runPromise(exchangePairing(baseUrl, { token: invite.token })))
     .credentials
   if (credential === undefined) throw new Error("Expected a client credential")
-  const revoked = Effect.runPromise(
-    RelayClient.make({ baseUrl, token: credential.token }).getTask(open.id, 2),
-  )
-  const rejected = expect(revoked).rejects.toMatchObject({ status: 401 })
+  const client = RelayClient.make({ baseUrl, token: credential.token })
+  const { revision } = await Effect.runPromise(client.traceTask(open.id, { waitSeconds: 2 }))
+  if (!revision) throw new Error("Missing trace revision")
+  const rejected = Promise.all([
+    expect(Effect.runPromise(client.getTask(open.id, 2))).rejects.toMatchObject({ status: 401 }),
+    expect(
+      Effect.runPromise(client.traceTask(open.id, { waitSeconds: 2, after: revision })),
+    ).rejects.toMatchObject({ status: 401 }),
+  ])
   await Effect.runPromise(owner.revokeAuthSession(credential.session.id))
   await rejected
 

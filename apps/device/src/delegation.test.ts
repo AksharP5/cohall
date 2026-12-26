@@ -374,19 +374,53 @@ it.each(["queued", "assigned", "running", "cancelling"] as const)(
   },
 )
 
-it("follows a trace through a relay restart but stops on a rejected credential", async () => {
-  const trace = (status: Task["status"]) =>
-    TaskTrace.make({
-      taskId: task.id,
-      threadId: task.threadId,
-      status,
-      provider: "codex",
-      targetDevice: device,
-      createdAt: timestamp,
-      updatedAt: timestamp,
-      events: [],
-      truncated: false,
+const trace = (status: Task["status"], revision?: string) =>
+  TaskTrace.make({
+    taskId: task.id,
+    ...(revision === undefined ? {} : { revision }),
+    threadId: task.threadId,
+    status,
+    provider: "codex",
+    targetDevice: device,
+    createdAt: timestamp,
+    updatedAt: timestamp,
+    events: [],
+    truncated: false,
+  })
+
+it("reconnects with snapshots and prints each change once across relay versions", async () => {
+  const outage = Effect.fail(
+    new RelayRequestError({ operation: "traceTask", status: 504, message: "timeout" }),
+  )
+  const responses = [
+    Effect.succeed(trace("running", "first")),
+    outage,
+    outage,
+    Effect.succeed(trace("running")),
+    Effect.succeed(trace("completed", "last")),
+  ]
+  const relay = client()
+  const cursors: Array<string | undefined> = []
+  relay.traceTask = (_, follow) =>
+    Effect.suspend(() => {
+      cursors.push(follow?.after)
+      return responses.shift() ?? Effect.die("Polled again")
     })
+  const seen: Array<TaskTrace> = []
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const following = yield* followTaskTrace(relay, task.id, (value) => seen.push(value)).pipe(
+        Effect.forkChild,
+      )
+      yield* TestClock.adjust("3 seconds")
+      yield* Fiber.join(following)
+    }).pipe(Effect.provide(TestClock.layer())),
+  )
+  expect(cursors).toEqual([undefined, "first", undefined, undefined, undefined])
+  expect(seen).toEqual([trace("running"), trace("completed")])
+})
+
+it("follows a trace through a relay restart but stops on a rejected credential", async () => {
   const followThrough = (failure: RelayRequestError) => {
     const responses = [
       Effect.succeed(trace("running")),

@@ -380,8 +380,10 @@ cohall trace <task-id>
 cohall trace <task-id> --follow
 ```
 
-After the first trace, `--follow` keeps polling through relay restarts and
-gateway errors until the task finishes.
+With `--follow`, the relay holds each request for up to 20 seconds and
+responds as soon as a task event or progress update arrives. Older relays
+still work with one-second polling. After the first trace, the CLI retries
+through relay restarts and gateway errors until the task finishes.
 
 Traces omit prompts, final results, credentials, and provider session IDs. They
 include progress and clarification text; inspect those fields before sharing.

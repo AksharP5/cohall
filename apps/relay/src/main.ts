@@ -1252,9 +1252,10 @@ export const runRelay = async (): Promise<void> => {
           },
         })
       }
-      const task = url.pathname.match(/^\/api\/tasks\/([^/]+)$/)
+      const task = url.pathname.match(/^\/api\/tasks\/([^/]+)(\/trace)?$/)
       if (request.method === "GET" && task?.[1] !== undefined) {
         const id = yield* pathId(TaskId, task[1])
+        const trace = task[2] !== undefined
         const wait = url.searchParams.get("wait")
         if (wait !== null) {
           const seconds = yield* Schema.decodeUnknownEffect(TaskWaitSeconds)(wait).pipe(
@@ -1262,17 +1263,21 @@ export const runRelay = async (): Promise<void> => {
               () => new RequestError({ status: 400, message: "wait must be 1 to 25 seconds" }),
             ),
           )
-          yield* store.awaitSettled(id, seconds, AbortSignal.any([disconnected, stopping.signal]))
+          const after = trace ? url.searchParams.get("after") : undefined
+          if (after === null) return json(yield* store.traceTask(id, true))
+          yield* store.awaitTaskChange(
+            id,
+            seconds,
+            AbortSignal.any([disconnected, stopping.signal]),
+            after,
+          )
           // The session may have been revoked while the request was held.
           const current = yield* Effect.promise(() => principalFor(request))
           if (current === "unavailable") return unavailable()
           if (current === undefined) return json({ error: "Unauthorized" }, 401)
         }
+        if (trace) return json(yield* store.traceTask(id, wait !== null))
         return json(yield* store.getTask(id))
-      }
-      const trace = url.pathname.match(/^\/api\/tasks\/([^/]+)\/trace$/)
-      if (request.method === "GET" && trace?.[1] !== undefined) {
-        return json(yield* store.traceTask(yield* pathId(TaskId, trace[1])))
       }
       const progress = url.pathname.match(/^\/api\/tasks\/([^/]+)\/progress$/)
       if (request.method === "POST" && progress?.[1] !== undefined) {
