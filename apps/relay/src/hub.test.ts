@@ -149,6 +149,23 @@ it("bounds owner sockets and accepts one registration per socket", () => {
   expect(hub.pendingConnections()).toBe(15)
 })
 
+it("stops sending queued work on a channel after an uncertain assignment", () => {
+  const hub = new Hub()
+  const deviceId = DeviceId.make(crypto.randomUUID())
+  const connection = socket()
+  connection.send = () => {
+    throw new Error("Connection lost during assignment")
+  }
+  connection.terminate = () => {
+    Object.defineProperty(connection, "readyState", { value: WebSocket.CLOSING })
+  }
+  hub.attach(connection, {})
+  hub.registerDevice(deviceId, connection)
+  const event = SocketEvent.make({ _tag: "CancelTask", taskId: makeTaskId() })
+  expect(hub.openChannel(deviceId)?.send(event)).toBe("uncertain")
+  expect(hub.hasDevice(deviceId)).toBe(false)
+})
+
 it("records dispatch only for live connections and before an uncertain send", () => {
   const hub = new Hub()
   const deviceId = DeviceId.make("22222222-2222-4222-8222-222222222222")
