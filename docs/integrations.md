@@ -145,6 +145,11 @@ Undispatched turns cancel immediately, including when a clarification answer is
 still queued. Tasks that may have reached a worker stay `cancelling` until
 it confirms that it stopped, including tasks requeued after a disconnect and paused
 tasks. An offline worker acknowledges the cancellation after reconnecting.
+The relay saves a parent's cancellation and the stops for its active descendants
+in one transaction before notifying workers. If storage fails during that
+transaction, retry the parent cancellation after storage recovers. A bot on an
+older worker without cancellation support may still finish its current request.
+
 For coding tasks, the worker waits for provider cleanup, including an OpenCode
 session lookup. A detached helper whose launcher has already exited can outlive
 cancellation. The worker waits up to five seconds for inherited output pipes to

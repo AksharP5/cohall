@@ -1322,13 +1322,7 @@ export const runRelay = async (): Promise<void> => {
       }
       if (request.method === "POST" && cancel?.[1] !== undefined) {
         const id = yield* pathId(TaskId, cancel[1])
-        const updated = yield* store.requestCancellation(id)
-        if (updated.status === "cancelling") sendCancellation(updated)
-        if (updated.status === "cancelling" || updated.status === "cancelled") {
-          for (const child of yield* store.cancelDescendants(id))
-            if (child.status === "cancelling") sendCancellation(child)
-        }
-        return json(updated)
+        return json(yield* store.requestCancellation(id, sendCancellation))
       }
       const thread = url.pathname.match(/^\/api\/threads\/([^/]+)$/)
       if (request.method === "GET" && thread?.[1] !== undefined) {
