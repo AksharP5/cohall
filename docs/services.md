@@ -18,6 +18,9 @@ time, even on different ports. The `cohall.db.lock` file can stay in place after
 shutdown. The operating system releases the lock when the process exits.
 Online backups still work while the relay is running.
 
+Cohall 0.13.0 and earlier ignore this lock. Stop the older relay before starting
+the upgraded one. Running both against the same directory can reset active tasks.
+
 Cohall uses at-least-once delivery:
 work interrupted during execution can run again after recovery, so consequential
 tasks should be idempotent.
