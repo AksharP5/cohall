@@ -20,6 +20,7 @@ import {
   packageInstallCommand,
   packageInstallation,
   resolvePackageInstallation,
+  restartReceiptPath,
   restartScheduledTask,
   pnpmServiceDirectories,
   serviceCandidates,
@@ -253,8 +254,13 @@ const linuxUpgradeFixture = async (
   latest = installedVersion,
 ) => {
   const { root, entrypoint, metadata } = await installation(installedVersion, "npm", "linux")
-  const statePath = join(root, "receipt.json")
+  const legacyPath = join(root, "receipt.json")
+  const statePath = await restartReceiptPath(
+    legacyPath,
+    await resolvePackageInstallation(entrypoint, { platform: "linux" }),
+  )
   const units = new Map(active.map((unit) => [unit, entrypoint]))
+  const stopped = new Set<string>()
   const commands: string[] = []
   const installs: string[][] = []
   const restarts: string[] = []
@@ -269,7 +275,7 @@ const linuxUpgradeFixture = async (
       entrypoint,
       platform: "linux",
       uid: 1000,
-      statePath,
+      statePath: legacyPath,
       resolveExecutable,
       runner: {
         run: async (command, args) => {
@@ -290,7 +296,7 @@ const linuxUpgradeFixture = async (
           if (command === "/usr/bin/systemctl") {
             const unit = `systemd-${args.includes("--user") ? "user" : "system"}:${args.at(-1)}`
             if (args.includes("is-active"))
-              return { ...success(), exitCode: units.has(unit) ? 0 : 3 }
+              return { ...success(), exitCode: units.has(unit) && !stopped.has(unit) ? 0 : 3 }
             if (args.includes("show") && units.has(unit))
               return success(`{ path=${units.get(unit)} ; }`)
             if (args.includes("restart")) {
@@ -320,6 +326,7 @@ const linuxUpgradeFixture = async (
     metadata,
     statePath,
     units,
+    stopped,
     commands,
     installs,
     restarts,
@@ -1546,6 +1553,121 @@ describe("managed service upgrades", () => {
       })
       expect(fixture.restarts).toEqual([workerUnit])
       expect(JSON.parse(await readFile(other.metadata, "utf8"))).toMatchObject({ version: "1.2.3" })
+    },
+  )
+
+  it.each([
+    { first: "deferred", target: "1.2.4" },
+    { first: "failed", target: "1.2.5" },
+  ])(
+    "keeps a $first worker restart separate from a relay upgrade to $target",
+    async ({ first, target }) => {
+      const relayUnit = "systemd-system:cohall-relay.service"
+      const worker = await linuxUpgradeFixture("1.2.3", [workerUnit])
+      const relay = await linuxUpgradeFixture("1.2.4", [relayUnit])
+      worker.units.set(relayUnit, relay.entrypoint)
+      relay.units.set(workerUnit, worker.entrypoint)
+      const statePath = join(await temporaryDirectory(), "upgrade-restart.json")
+      const workerOptions = { target: "1.2.4", statePath }
+      if (first === "deferred") {
+        await worker.run({ ...workerOptions, restart: false })
+      } else {
+        await expect(
+          worker.run(workerOptions, () => ({
+            ...success(),
+            exitCode: 1,
+            stderr: "failed restart",
+          })),
+        ).rejects.toThrow("failed restart")
+      }
+      const relayOptions = { target, statePath }
+      await expect(relay.run({ ...relayOptions, restart: false })).resolves.toMatchObject({
+        installed_version: target,
+        services_pending_restart: [relayUnit],
+        resumed_after_restart: false,
+      })
+      await expect(
+        worker.run({
+          ...workerOptions,
+          currentVersion: "1.2.4",
+          entrypoint: join(worker.root, "bin", "cohall"),
+        }),
+      ).resolves.toMatchObject({
+        from_version: "1.2.3",
+        services_restarted: [workerUnit],
+        services_pending_restart: [],
+        resumed_after_restart: true,
+      })
+      await expect(relay.run({ ...relayOptions, currentVersion: target })).resolves.toMatchObject({
+        from_version: "1.2.4",
+        services_restarted: [relayUnit],
+        services_pending_restart: [],
+        resumed_after_restart: true,
+      })
+      expect(relay.restarts).toEqual([relayUnit])
+    },
+  )
+
+  it("reports a stopped legacy worker without restarting the relay twice", async () => {
+    const relayUnit = "systemd-user:cohall-relay.service"
+    const fixture = await linuxUpgradeFixture("1.2.4", [relayUnit, workerUnit])
+    fixture.stopped.add(workerUnit)
+    const statePath = join(fixture.root, "upgrade-restart.json")
+    await writeFile(
+      statePath,
+      JSON.stringify({
+        fromVersion: "1.2.3",
+        version: "1.2.4",
+        packageManager: "npm",
+        pendingServices: [workerUnit],
+        restartedServices: [relayUnit],
+      }),
+    )
+    const options = { target: "1.2.4", statePath }
+    await expect(fixture.run(options)).resolves.toMatchObject({
+      services_pending_restart: [workerUnit],
+      resumed_after_restart: true,
+    })
+    expect(fixture.restarts).toEqual([])
+    fixture.stopped.clear()
+    await expect(fixture.run(options)).resolves.toMatchObject({ services_pending_restart: [] })
+    expect(fixture.restarts).toEqual([workerUnit])
+  })
+
+  it.each([true, false])(
+    "leaves a legacy worker restart for the replacement worker to confirm (relay pending: %s)",
+    async (relayPending) => {
+      const relayUnit = "systemd-system:cohall-relay.service"
+      const worker = await linuxUpgradeFixture("1.2.4", [workerUnit])
+      const relay = await linuxUpgradeFixture("1.2.4", [relayUnit])
+      relay.units.set(workerUnit, worker.entrypoint)
+      worker.units.set(relayUnit, relay.entrypoint)
+      const statePath = join(await temporaryDirectory(), "upgrade-restart.json")
+      const legacy = JSON.stringify({
+        fromVersion: "1.2.3",
+        version: "1.2.4",
+        packageManager: "npm",
+        pendingServices: relayPending ? [relayUnit, workerUnit] : [workerUnit],
+        restartingService: workerUnit,
+        restartedServices: relayPending ? [] : [relayUnit],
+      })
+      await writeFile(statePath, legacy)
+      const options = { target: "1.2.4", statePath }
+      await relay.run({ ...options, dryRun: true })
+      expect(await readFile(statePath, "utf8")).toBe(legacy)
+      await expect(relay.run(options)).resolves.toMatchObject({
+        services_restarted: [relayUnit],
+        services_pending_restart: [],
+        resumed_after_restart: relayPending,
+      })
+      if (!relayPending) expect(await readFile(statePath, "utf8")).toBe(legacy)
+      await expect(worker.run({ ...options, delegated: true })).resolves.toMatchObject({
+        from_version: "1.2.3",
+        services_restarted: [workerUnit],
+        resumed_after_restart: true,
+      })
+      expect(worker.restarts).toEqual([])
+      await expect(readFile(statePath)).rejects.toMatchObject({ code: "ENOENT" })
     },
   )
 
