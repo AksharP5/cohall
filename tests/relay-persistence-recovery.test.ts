@@ -249,7 +249,7 @@ it("reconnects to replay terminal replies after temporary persistence failures",
   }
 })
 
-it("replays work after task or operation disconnect cleanup could not persist", async () => {
+it("recovers task and upgrade dispatch after assignment and disconnect failures", async () => {
   const directory = await mkdtemp(join(tmpdir(), "cohall-disconnect-recovery-"))
   const sockets: Array<WebSocket> = []
   let relay: ReturnType<typeof startRelay> | undefined
@@ -364,20 +364,33 @@ it("replays work after task or operation disconnect cleanup could not persist", 
       expect((await Effect.runPromise(client.getTask(followup.id))).status).toBe("cancelled"),
     )
 
+    database.exec(`CREATE TRIGGER fail_upgrade_claim BEFORE UPDATE ON device_operations
+      WHEN NEW.status = 'assigned' BEGIN
+        SELECT RAISE(ABORT, 'injected upgrade assignment failure');
+      END`)
     const [operation] = await Effect.runPromise(
-      client.createUpgradeOperations({ target: "latest", restart: false }),
+      client.createUpgradeOperations({ target: "latest", restart: false }, device.id),
     )
     if (operation === undefined) throw new Error("Expected an upgrade operation")
+    expect(operation.status).toBe("queued")
+    const queued = await Effect.runPromise(
+      client.createTask({ targetDeviceId: device.id, prompt: "After maintenance" }),
+    )
+    expect(queued.status).toBe("queued")
+    database.exec("DROP TRIGGER fail_upgrade_claim")
+    await vi.waitFor(
+      () =>
+        expect(worker.events.filter((event) => event._tag === "OperationAssigned")).toEqual([
+          expect.objectContaining({ operation: expect.objectContaining({ id: operation.id }) }),
+        ]),
+      { timeout: 5_000 },
+    )
     worker.socket.send(JSON.stringify({ _tag: "OperationAccepted", operationId: operation.id }))
     await vi.waitFor(async () =>
       expect(await Effect.runPromise(client.operations())).toContainEqual(
         expect.objectContaining({ id: operation.id, status: "running" }),
       ),
     )
-    const queued = await Effect.runPromise(
-      client.createTask({ targetDeviceId: device.id, prompt: "After maintenance" }),
-    )
-    expect(queued.status).toBe("queued")
     await disconnectDuringFailure(database, "device_operations")
     worker = await connectWorker()
     await vi.waitFor(() =>
