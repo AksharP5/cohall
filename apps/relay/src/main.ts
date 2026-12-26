@@ -345,9 +345,6 @@ export const resolveDelegation = (
         status: 409,
         message: "The parent task has been cancelled",
       })
-    const devices = yield* store
-      .listDevices()
-      .pipe(Effect.mapError((cause) => new RequestError({ status: 500, message: cause.message })))
     // A follow-up resumes the thread's latest coding turn with its provider, or with the
     // provider it names: only that provider's device holds a session for the thread.
     const threadTurn =
@@ -401,7 +398,9 @@ export const resolveDelegation = (
         .map((task) => task.targetDeviceId),
     )
     if (input.targetDeviceId !== undefined) {
-      const target = devices.find((device) => device.id === input.targetDeviceId)
+      const target = yield* store
+        .findDevice(input.targetDeviceId)
+        .pipe(Effect.mapError((cause) => new RequestError({ status: 500, message: cause.message })))
       if (target === undefined) {
         return yield* new RequestError({
           status: 404,
@@ -445,6 +444,11 @@ export const resolveDelegation = (
       }
       return { input: resolvedInput, targetDeviceId: target.id }
     }
+    const devices = yield* store
+      .listDevices()
+      .pipe(Effect.mapError((cause) => new RequestError({ status: 500, message: cause.message })))
+    if (devices.length === 0)
+      return yield* new RequestError({ status: 409, message: "No Cohall devices are registered" })
     const providerDevices = devices.filter(
       (device) =>
         device.providers.includes(provider) &&
@@ -621,11 +625,8 @@ export const runRelay = async (): Promise<void> => {
   ): Promise<{ readonly task: Task; readonly slotOccupied: boolean }> => {
     const store = await run(RelayStore.Service)
     if (!canDispatchTaskToDevice(task, undefined)) {
-      const devices = await Effect.runPromise(store.listDevices())
-      const missing = missingDispatchCapability(
-        task,
-        devices.find((device) => device.id === task.targetDeviceId),
-      )
+      const device = await Effect.runPromise(store.findDevice(task.targetDeviceId))
+      const missing = missingDispatchCapability(task, device)
       if (missing === "task-deadlines" || missing === "task-clarification") {
         return { task, slotOccupied: false }
       }
@@ -932,6 +933,7 @@ export const runRelay = async (): Promise<void> => {
       event._tag === "TaskFailed" ||
       event._tag === "TaskCancelled"
     const operationTerminal = event._tag === "OperationFinished" || event._tag === "OperationFailed"
+    let cancellationPending = false
     const processed = await run(
       Effect.gen(function* () {
         const store = yield* RelayStore.Service
@@ -978,9 +980,11 @@ export const runRelay = async (): Promise<void> => {
           case "TaskFailed":
             yield* store.failTask(event.taskId, deviceId, event.error, event.runId)
             return
-          case "TaskCancelled":
-            yield* store.acknowledgeCancellation(event.taskId, deviceId, event.runId)
+          case "TaskCancelled": {
+            const task = yield* store.acknowledgeCancellation(event.taskId, deviceId, event.runId)
+            cancellationPending = task.status === "cancelling"
             return
+          }
           case "OperationAccepted":
             yield* store.acceptOperation(event.operationId, deviceId)
             return
@@ -1024,7 +1028,9 @@ export const runRelay = async (): Promise<void> => {
       })
     if (processed && taskTerminal) {
       settle(event.taskId, event.runId)
-      await dispatchPending(deviceId)
+      // A stale or runless acknowledgement didn't free a slot. Resending CancelTask here
+      // would make an older worker answer the same request indefinitely.
+      if (!cancellationPending) await dispatchPending(deviceId)
     }
     if (processed && operationTerminal) {
       settleOperation(event.operationId)

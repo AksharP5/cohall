@@ -222,6 +222,15 @@ it("keeps bot target invariants on assigned tasks and accepts roster-clearing he
   ).toHaveProperty("bots", [])
 })
 
+it("accepts only fleet sizes the relay can upgrade", () => {
+  const devices = Array.from({ length: 256 }, (_, i) => ({ name: String(i), version: "0.13.0" }))
+  expect(() => assertDeviceOperationSupport([])).toThrow("No Cohall devices")
+  expect(() => assertDeviceOperationSupport(devices)).not.toThrow()
+  expect(() =>
+    assertDeviceOperationSupport([...devices, { name: "extra", version: "0.13.0" }]),
+  ).toThrow("at most 256")
+})
+
 it("requires the device-operation protocol before queuing all-device work", () => {
   expect(supportsDeviceOperations("0.4.10")).toBe(false)
   expect(supportsDeviceOperations("0.5.0-beta.1")).toBe(false)
