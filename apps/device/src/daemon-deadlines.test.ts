@@ -103,7 +103,7 @@ it("stops a coding run at its deadline while disconnected and replays its acknow
   }
 }, 8_000)
 
-it.each(["timer", "result"] as const)("cancels a late run at wake on %s", async (wake) => {
+it.each(["timer", "result", "error"] as const)("cancels a late run at wake on %s", async (wake) => {
   vi.useFakeTimers({
     toFake: ["Date", "setTimeout", "clearTimeout", "setInterval", "clearInterval"],
   })
@@ -152,7 +152,12 @@ it.each(["timer", "result"] as const)("cancels a late run at wake on %s", async 
           }),
         )
       if (event._tag === "DeviceHello") socket.send(JSON.stringify({ _tag: "TaskAssigned", task }))
-      if (event._tag === "TaskCancelled" || event._tag === "TaskFinished") terminal.resolve(event)
+      if (
+        event._tag === "TaskCancelled" ||
+        event._tag === "TaskFinished" ||
+        event._tag === "TaskFailed"
+      )
+        terminal.resolve(event)
     })
   })
   const daemon = Effect.runPromise(
@@ -175,7 +180,8 @@ it.each(["timer", "result"] as const)("cancels a late run at wake on %s", async 
       await vi.advanceTimersByTimeAsync(15_000)
       await vi.waitFor(() => expect(stopped).toBe(true))
     } else {
-      result.resolve({ result: "Finished after wake" })
+      if (wake === "error") result.reject(new Error("Provider timed out after wake"))
+      else result.resolve({ result: "Finished after wake" })
       expect(await terminal.promise).toEqual({
         _tag: "TaskCancelled",
         taskId: task.id,
