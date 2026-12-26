@@ -11,7 +11,6 @@ import {
 } from "../packages/protocol/src/index.ts"
 import { Database } from "../apps/relay/src/database.ts"
 import { Effect, Schema } from "effect"
-import { spawn } from "node:child_process"
 import { once } from "node:events"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
@@ -22,7 +21,7 @@ import { WebSocket } from "ws"
 it("reconnects to replay terminal replies after temporary persistence failures", async () => {
   const directory = await mkdtemp(join(tmpdir(), "cohall-persistence-recovery-"))
   const sockets: Array<WebSocket> = []
-  let relay: ReturnType<typeof spawn> | undefined
+  let relay: ReturnType<typeof startRelay> | undefined
   let database: Database | undefined
   try {
     const relayPort = await availablePort()
@@ -243,26 +242,15 @@ it("reconnects to replay terminal replies after temporary persistence failures",
 it("replays work after task or operation disconnect cleanup could not persist", async () => {
   const directory = await mkdtemp(join(tmpdir(), "cohall-disconnect-recovery-"))
   const sockets: Array<WebSocket> = []
-  let relay: ReturnType<typeof spawn> | undefined
+  let relay: ReturnType<typeof startRelay> | undefined
   let database: Database | undefined
   try {
     const relayPort = await availablePort()
     const token = "disconnect-recovery-owned-test-token".padEnd(64, "0")
     const baseUrl = `http://127.0.0.1:${relayPort}`
-    relay = spawn(process.execPath, ["apps/relay/src/main.ts"], {
-      cwd: process.cwd(),
-      env: {
-        ...process.env,
-        COHALL_RELAY_HOST: "127.0.0.1",
-        COHALL_RELAY_PORT: String(relayPort),
-        COHALL_DATA_DIR: directory,
-        COHALL_TOKEN: token,
-      },
-      stdio: ["ignore", "ignore", "pipe"],
-    })
     let errors = ""
-    relay.stderr?.on("data", (chunk: Buffer) => {
-      errors += chunk.toString()
+    relay = startRelay(directory, relayPort, token, (chunk) => {
+      errors += chunk
     })
     await vi.waitFor(async () => expect((await fetch(`${baseUrl}/api/health`)).ok).toBe(true), {
       timeout: 10_000,
