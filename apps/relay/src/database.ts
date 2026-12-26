@@ -69,6 +69,18 @@ export class Database {
     }
   }
 
+  // A WAL commit normally blocks the relay until the disk confirms it. Use this only for state that
+  // workers resend or startup resets, because a power cut can drop it. The next durable commit
+  // flushes these writes too, so the order on disk never changes.
+  withoutSync<Result>(operation: () => Result): Result {
+    this.#database.exec("PRAGMA synchronous = NORMAL")
+    try {
+      return operation()
+    } finally {
+      this.#database.exec("PRAGMA synchronous = FULL")
+    }
+  }
+
   close(): void {
     this.#database.close()
   }

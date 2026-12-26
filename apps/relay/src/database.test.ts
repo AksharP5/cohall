@@ -21,3 +21,21 @@ it("reports the SQLite error when SQLite already rolled the transaction back", (
     database.close()
   }
 })
+
+it("keeps later writes durable after a write that skips the disk sync", () => {
+  const database = new Database(":memory:")
+  const synchronous = () => database.query("PRAGMA synchronous").get()
+  try {
+    const durable = synchronous()
+    expect(database.withoutSync(synchronous)).not.toEqual(durable)
+    expect(synchronous()).toEqual(durable)
+    expect(() =>
+      database.withoutSync(() => {
+        throw new Error("disk full")
+      }),
+    ).toThrow("disk full")
+    expect(synchronous()).toEqual(durable)
+  } finally {
+    database.close()
+  }
+})
