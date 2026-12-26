@@ -1113,9 +1113,19 @@ export const runRelay = async (): Promise<void> => {
       if (url.pathname === "/api/operations" && request.method === "GET") {
         return json(yield* store.listOperations())
       }
-      if (url.pathname === "/api/operations/upgrades" && request.method === "POST") {
+      const upgradeDevice = url.pathname.match(
+        /^\/api\/operations\/devices\/([^/]+)\/upgrade$/,
+      )?.[1]
+      if (upgradeDevice !== undefined && request.method === "GET") {
+        return json(yield* store.previewDeviceUpgrade(yield* pathId(DeviceId, upgradeDevice)))
+      }
+      if (
+        request.method === "POST" &&
+        (upgradeDevice !== undefined || url.pathname === "/api/operations/upgrades")
+      ) {
+        const id = upgradeDevice === undefined ? undefined : yield* pathId(DeviceId, upgradeDevice)
         const input = yield* body(request, decodeCreateUpgradeOperationsInput)
-        const operations = yield* store.createUpgradeOperations(input)
+        const operations = yield* store.createUpgradeOperations(input, id)
         return json(
           yield* Effect.tryPromise(() => Promise.all(operations.map(dispatchOperation))),
           201,
@@ -1332,7 +1342,7 @@ export const runRelay = async (): Promise<void> => {
                             cause.message.includes("upgrade operation in progress") ||
                             cause.message === "No Cohall devices are registered" ||
                             cause.message.startsWith("All-device operations support") ||
-                            cause.message.startsWith("All-device upgrades require")
+                            cause.message.startsWith("Remote upgrades require")
                           ? 409
                           : 500,
                 message: cause.message,

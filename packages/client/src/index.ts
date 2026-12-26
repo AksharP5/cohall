@@ -7,6 +7,7 @@ import {
   DevicePage,
   DeviceOverview,
   DeviceOperation,
+  DeviceVersion,
   ErrorResponse,
   ExchangePairingInput,
   PairingCredential,
@@ -167,6 +168,13 @@ const responseMessage = async (
 ): Promise<string> => {
   const json = await jsonBody(response, operation).catch(() => undefined)
   const decoded = Schema.decodeUnknownOption(ErrorResponse)(json)
+  if (
+    response.status === 404 &&
+    url.includes("/api/operations/devices/") &&
+    decoded._tag === "Some" &&
+    decoded.value.error === "Route not found"
+  )
+    return "This relay does not support single-device upgrades. Upgrade the relay first."
   if (response.status === 401 && decoded._tag === "Some" && decoded.value.error === "Unauthorized")
     return ownerRoute.test(url)
       ? "Unauthorized. The relay did not accept this owner token. On the relay host, set COHALL_TOKEN from the owner-token file in the relay's data directory or from the relay's own COHALL_TOKEN setting."
@@ -273,6 +281,10 @@ export const make = (options: RelayClientOptions) => {
       undefined,
       maxDevicePageResponseBytes,
     )
+
+  // Older relays discard unknown body fields on the fleet route.
+  const deviceUpgradePath = (id: DeviceId) =>
+    `/api/operations/devices/${encodeURIComponent(id)}/upgrade`
 
   return {
     deviceOverview: (): Result<ReadonlyArray<DeviceOverview>> =>
@@ -509,12 +521,19 @@ export const make = (options: RelayClientOptions) => {
         { method: "POST" },
       ),
     usage: (): Result<UsageSummary> => request("RelayClient.usage", "/api/usage", UsageSummary),
+    previewDeviceUpgrade: (id: DeviceId): Result<ReadonlyArray<DeviceVersion>> =>
+      request(
+        "RelayClient.previewDeviceUpgrade",
+        deviceUpgradePath(id),
+        Schema.Array(DeviceVersion),
+      ),
     createUpgradeOperations: (
       input: CreateUpgradeOperationsInput,
+      deviceId?: DeviceId,
     ): Result<ReadonlyArray<DeviceOperation>> =>
       request(
         "RelayClient.createUpgradeOperations",
-        "/api/operations/upgrades",
+        deviceId === undefined ? "/api/operations/upgrades" : deviceUpgradePath(deviceId),
         Schema.Array(DeviceOperation),
         { method: "POST", body: JSON.stringify(input) },
       ),

@@ -42,6 +42,31 @@ const pageDevice = (index: number, name: string) =>
     lastSeenAt: now(),
   })
 
+it("never falls back to a fleet upgrade when an older relay lacks the single-device route", async () => {
+  const paths: string[] = []
+  const server = createServer((request, response) => {
+    paths.push(`${request.method} ${request.url}`)
+    response.writeHead(404).end(JSON.stringify({ error: "Route not found" }))
+  })
+  onTestFinished(() => {
+    server.close()
+  })
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve))
+  const { port } = server.address() as AddressInfo
+  const client = make({ baseUrl: `http://127.0.0.1:${port}`, token: "test" })
+  const id = makeDeviceId()
+  await expect(Effect.runPromise(client.previewDeviceUpgrade(id))).rejects.toThrow(
+    "Upgrade the relay first",
+  )
+  await expect(
+    Effect.runPromise(client.createUpgradeOperations({ target: "latest", restart: true }, id)),
+  ).rejects.toThrow("Upgrade the relay first")
+  expect(paths).toEqual([
+    `GET /api/operations/devices/${id}/upgrade`,
+    `POST /api/operations/devices/${id}/upgrade`,
+  ])
+})
+
 it("reads compact device status without fetching full rosters and rejects unsupported relays", async () => {
   const overview = DeviceOverview.make({
     ...pageDevice(1, "worker"),

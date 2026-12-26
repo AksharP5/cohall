@@ -321,7 +321,7 @@ during these attempts. If the package is still unavailable, retry the upgrade
 in a few minutes. Cohall never repeats the install command automatically.
 
 Cohall cannot restart a worker that you run yourself, for example on a cloud
-computer without systemd. An all-device upgrade installs the new version there
+computer without systemd. A remote upgrade (`--device <device-id>` or `--all`) installs the new version there
 and says in `cohall upgrades` that the worker still runs the old one. Restart that
 worker on its device.
 

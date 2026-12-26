@@ -5,6 +5,7 @@ import {
   ConnectionRole,
   Device,
   DeviceOverview,
+  DeviceVersion,
   DevicePage,
   DeviceId,
   DeviceOperation,
@@ -302,6 +303,7 @@ const threadFromRow = (row: ThreadRow): Effect.Effect<Thread, PersistenceError> 
     ...(row.default_device_id === null ? {} : { defaultDeviceId: row.default_device_id }),
   })
 
+const decodeDeviceVersion = Schema.decodeUnknownSync(DeviceVersion)
 const decodeMessage = Schema.decodeUnknownSync(Message)
 const decodeAncestor = Schema.decodeUnknownSync(
   Schema.Struct(
@@ -1247,22 +1249,27 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
     return yield* Effect.forEach(rows, operationFromRow)
   })
 
+  const upgradeTargets = (deviceId?: DeviceId) => {
+    const select = "SELECT id, name, version, status FROM devices WHERE forgotten_at IS NULL"
+    const devices = (
+      deviceId === undefined
+        ? db.query(`${select} ORDER BY name COLLATE NOCASE, id`).all()
+        : db.query(`${select} AND id = ?`).all(deviceId)
+    ).map((row) => decodeDeviceVersion(row))
+    if (deviceId !== undefined && devices.length === 0)
+      throw new Error(`Unknown device ${deviceId}`)
+    assertDeviceOperationSupport(devices)
+    return devices
+  }
+
   const createUpgradeOperations = Effect.fn("RelayStore.createUpgradeOperations")(function* (
     input: CreateUpgradeOperationsInput,
+    deviceId?: DeviceId,
   ): Effect.fn.Return<ReadonlyArray<DeviceOperation>, PersistenceError> {
     const timestamp = now()
     const operations = yield* persist("RelayStore.createUpgradeOperations", () =>
       db.transaction(() => {
-        const devices = db
-          .query<DeviceRow, []>(
-            "SELECT * FROM devices WHERE forgotten_at IS NULL ORDER BY name COLLATE NOCASE, id",
-          )
-          .all()
-        assertDeviceOperationSupport(devices)
-        db.query(
-          `UPDATE device_operations SET status = 'failed', error = ?, updated_at = ?, completed_at = ?
-             WHERE status = 'queued'`,
-        ).run("Replaced by a newer upgrade request", timestamp, timestamp)
+        const devices = upgradeTargets(deviceId)
         for (const device of devices) {
           const outstanding = db
             .query<{ readonly count: number }, [string]>(
@@ -1273,6 +1280,10 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
           if ((outstanding?.count ?? 0) > 0) {
             throw new Error(`${device.name} already has an upgrade operation in progress`)
           }
+          db.query(
+            `UPDATE device_operations SET status = 'failed', error = ?, updated_at = ?, completed_at = ?
+               WHERE target_device_id = ? AND status = 'queued'`,
+          ).run("Replaced by a newer upgrade request", timestamp, timestamp, device.id)
         }
         pruneTerminalOperations()
         return devices.map((device) => {
@@ -1280,7 +1291,7 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
             id: makeOperationId(),
             kind: "upgrade",
             status: "queued",
-            targetDeviceId: DeviceId.make(device.id),
+            targetDeviceId: device.id,
             requestedVersion: input.target,
             restart: input.restart,
             createdAt: timestamp,
@@ -3086,6 +3097,8 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
       terminal(taskId, deviceId, "cancelled", undefined, undefined, undefined, undefined, runId),
     requestCancellation,
     requeueTasksFor,
+    previewDeviceUpgrade: (id: DeviceId) =>
+      persist("RelayStore.previewDeviceUpgrade", () => upgradeTargets(id)),
     createUpgradeOperations,
     listOperations,
     abandonOperation,

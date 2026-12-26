@@ -366,8 +366,18 @@ your private group, as Ubuntu's default umask of `002` makes them, when no other
 account belongs to that group. Other group- or world-writable paths remain
 rejected.
 
-The relay owner can queue the same built-in upgrade across every registered
-device:
+The relay owner can queue the built-in upgrade for one device or the whole
+fleet. For one device, copy its ID from `cohall versions`. Names and bot
+targets are ambiguous. Upgrade the CLI and relay first for `--device`.
+
+```bash
+cohall versions
+cohall upgrade --device <device-id> --dry-run
+cohall upgrade --device <device-id> --to 1.2.3
+cohall upgrades
+```
+
+For every registered device, use `--all` instead:
 
 ```bash
 cohall upgrade --all --dry-run
@@ -376,20 +386,20 @@ cohall upgrades
 cohall upgrades abandon <operation-id>
 ```
 
-All-device upgrades require the relay owner credential and 1 to 256 registered
-devices. The preview checks the same device count and version requirements.
+Both commands require the relay owner credential. The preview checks registration
+and version support for the selected workers. The limit for `--all` is 256
+registered devices. Each worker checks its own installation when the upgrade runs.
 The relay stores requests for offline devices. Active tasks and the child tasks
 they need can finish before the upgrade. New independent work waits until the
 upgrade finishes, including when the worker reconnects. `cohall upgrades` shows
 the 50 newest queued, running, completed, or failed results. A `latest`
 operation applies the same downgrade check on each device when it executes;
 upgrade older daemons individually once to gain this protection. Upgrade devices
-older than Cohall 0.5.0 individually once before using all-device upgrades; the
-relay rejects work that their daemons cannot understand. A new all-device upgrade
-replaces requests that have not started. A waiting request for an exact version
+older than Cohall 0.5.0 locally once before using remote upgrades. A new upgrade
+replaces queued requests only on the selected devices. A waiting request for an exact version
 is skipped if the device has moved to a newer version in the meantime. If a
 device is lost while its operation is running, the owner can abandon that
-operation so later all-device upgrades are not blocked. Abandonment records a failed terminal result; it does not stop an upgrade
+operation so later upgrades are not blocked. Abandonment records a failed terminal result; it does not stop an upgrade
 already executing on a reachable device. Forgetting an offline device also closes
 its outstanding maintenance operation and finishes tasks waiting for it to confirm
 a cancellation. Cancel its other unfinished tasks first; the error lists them. The operation accepts only `latest` or an

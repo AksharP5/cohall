@@ -79,6 +79,7 @@ const valueOptions = new Set([
   "context-file",
   "deadline",
   "description",
+  "device",
   "direction",
   "grok-gateway",
   "interval",
@@ -518,27 +519,34 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
   }
 
   if (command === "upgrade") {
-    allowOptions(arguments_, ["all", "dry-run", "no-restart", "to"])
+    allowOptions(arguments_, ["all", "device", "dry-run", "no-restart", "to"])
     noPositionals(arguments_, command)
     const { normalizeUpgradeTarget, upgrade } = await import("./upgrade.ts")
     const target = option(arguments_, "to")
-    if (arguments_.options.has("all")) {
+    const deviceId = option(arguments_, "device")
+    const all = arguments_.options.has("all")
+    if (deviceId !== undefined && all) throw new Error("Use either --device or --all")
+    if (deviceId !== undefined && !Schema.is(DeviceId)(deviceId))
+      throw new Error("--device requires a device ID from cohall versions")
+    if (all || deviceId !== undefined) {
       const normalizedTarget = normalizeUpgradeTarget(target)
       const { relay } = await client(loadOwnerConfiguration)
       const restart = !arguments_.options.has("no-restart")
       if (arguments_.options.has("dry-run")) {
-        const devices = await Effect.runPromise(relay.devices())
+        const devices = await Effect.runPromise(
+          deviceId === undefined ? relay.devices() : relay.previewDeviceUpgrade(deviceId),
+        )
         assertDeviceOperationSupport(devices)
         print({
           dry_run: true,
           requested_version: normalizedTarget,
           restart,
-          devices: devices.map((device) => ({ id: device.id, name: device.name })),
+          devices: deviceId === undefined ? devices.map(({ id, name }) => ({ id, name })) : devices,
         })
         return
       }
       const operations = await Effect.runPromise(
-        relay.createUpgradeOperations({ target: normalizedTarget, restart }),
+        relay.createUpgradeOperations({ target: normalizedTarget, restart }, deviceId),
       )
       print({
         queued: operations.length,
