@@ -345,9 +345,6 @@ export const resolveDelegation = (
         status: 409,
         message: "The parent task has been cancelled",
       })
-    const devices = yield* store
-      .listDevices()
-      .pipe(Effect.mapError((cause) => new RequestError({ status: 500, message: cause.message })))
     // A follow-up resumes the thread's latest coding turn with its provider, or with the
     // provider it names: only that provider's device holds a session for the thread.
     const threadTurn =
@@ -401,7 +398,9 @@ export const resolveDelegation = (
         .map((task) => task.targetDeviceId),
     )
     if (input.targetDeviceId !== undefined) {
-      const target = devices.find((device) => device.id === input.targetDeviceId)
+      const target = yield* store
+        .findDevice(input.targetDeviceId)
+        .pipe(Effect.mapError((cause) => new RequestError({ status: 500, message: cause.message })))
       if (target === undefined) {
         return yield* new RequestError({
           status: 404,
@@ -445,6 +444,11 @@ export const resolveDelegation = (
       }
       return { input: resolvedInput, targetDeviceId: target.id }
     }
+    const devices = yield* store
+      .listDevices()
+      .pipe(Effect.mapError((cause) => new RequestError({ status: 500, message: cause.message })))
+    if (devices.length === 0)
+      return yield* new RequestError({ status: 409, message: "No Cohall devices are registered" })
     const providerDevices = devices.filter(
       (device) =>
         device.providers.includes(provider) &&
@@ -621,11 +625,8 @@ export const runRelay = async (): Promise<void> => {
   ): Promise<{ readonly task: Task; readonly slotOccupied: boolean }> => {
     const store = await run(RelayStore.Service)
     if (!canDispatchTaskToDevice(task, undefined)) {
-      const devices = await Effect.runPromise(store.listDevices())
-      const missing = missingDispatchCapability(
-        task,
-        devices.find((device) => device.id === task.targetDeviceId),
-      )
+      const device = await Effect.runPromise(store.findDevice(task.targetDeviceId))
+      const missing = missingDispatchCapability(task, device)
       if (missing === "task-deadlines" || missing === "task-clarification") {
         return { task, slotOccupied: false }
       }
