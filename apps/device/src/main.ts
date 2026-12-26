@@ -60,9 +60,9 @@ const main = async (): Promise<void> => {
   }
   if (command === "mcp") {
     const { Effect } = await import("effect")
-    const { loadClientConfiguration } = await import("./config.ts")
+    const { loadTaskUpdateConfiguration } = await import("./config.ts")
     const { runMcp } = await import("./mcp.ts")
-    const configuration = await Effect.runPromise(loadClientConfiguration)
+    const configuration = await Effect.runPromise(loadTaskUpdateConfiguration)
     await runMcp(configuration)
     return
   }

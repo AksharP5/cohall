@@ -23,7 +23,7 @@ import * as z from "zod/v4"
 import { once } from "node:events"
 import { writeFile } from "node:fs/promises"
 import { resolve } from "node:path"
-import type { ClientConfiguration } from "./config.ts"
+import type { TaskUpdateConfiguration } from "./config.ts"
 import {
   acknowledgedTaskResult,
   createDelegation,
@@ -65,26 +65,17 @@ export const reportWaitProgress = <A>(
   return waiting.finally(() => clearInterval(heartbeat))
 }
 
-export const runMcp = async (configuration: ClientConfiguration): Promise<void> => {
+export const runMcp = async (configuration: TaskUpdateConfiguration): Promise<void> => {
   const buildNotice = await createMcpBuildNotice(process.argv[1], version)
   const output = (value: unknown, indent = 2) =>
     buildNotice({ content: [{ type: "text", text: JSON.stringify(value, null, indent) }] })
-  const client = RelayClient.make({
-    baseUrl: configuration.relayUrl,
-    token: configuration.token,
-  })
   const server = new McpServer({ name: "cohall", version })
-
-  const waitReportingProgress = (
-    task: Task | TaskId,
-    timeoutSeconds: number,
-    extra: RequestHandlerExtra<ServerRequest, ServerNotification>,
-  ) =>
-    reportWaitProgress(
-      Effect.runPromise(waitForTask(client, task, timeoutSeconds), { signal: extra.signal }),
-      typeof task === "string" ? task : task.id,
-      extra,
-    )
+  const serve = async () => {
+    const disconnected = once(process.stdin, "end")
+    await server.connect(createMcpHostDiagnostics(server.server))
+    await disconnected
+    await server.close()
+  }
 
   server.registerTool(
     "task_request_input",
@@ -102,7 +93,6 @@ export const runMcp = async (configuration: ClientConfiguration): Promise<void> 
       output(
         await Effect.runPromise(
           requestInput(
-            client,
             configuration,
             Schema.decodeUnknownSync(RequestTaskInput.fields.question)(question),
             task_id === undefined ? undefined : Schema.decodeUnknownSync(TaskId)(task_id),
@@ -112,6 +102,38 @@ export const runMcp = async (configuration: ClientConfiguration): Promise<void> 
         ),
       ),
   )
+
+  server.registerTool(
+    "task_progress",
+    {
+      title: "Report task progress",
+      description: `Replace the latest progress note for a running task on this device. Use brief milestones, up to ${maxProgressNoteBytes} UTF-8 bytes. Inherits the delegated task ID when omitted.`,
+      inputSchema: {
+        task_id: z.string().uuid().optional(),
+        note: z.string().min(1).max(maxProgressNoteBytes),
+      },
+    },
+    async ({ task_id, note }, { signal }) =>
+      output(await Effect.runPromise(reportProgress(configuration, note, task_id), { signal })),
+  )
+
+  if (!("token" in configuration)) return serve()
+
+  const client = RelayClient.make({
+    baseUrl: configuration.relayUrl,
+    token: configuration.token,
+  })
+
+  const waitReportingProgress = (
+    task: Task | TaskId,
+    timeoutSeconds: number,
+    extra: RequestHandlerExtra<ServerRequest, ServerNotification>,
+  ) =>
+    reportWaitProgress(
+      Effect.runPromise(waitForTask(client, task, timeoutSeconds), { signal: extra.signal }),
+      typeof task === "string" ? task : task.id,
+      extra,
+    )
 
   server.registerTool(
     "task_answer",
@@ -137,20 +159,6 @@ export const runMcp = async (configuration: ClientConfiguration): Promise<void> 
           ),
         ),
       ),
-  )
-
-  server.registerTool(
-    "task_progress",
-    {
-      title: "Report task progress",
-      description: `Replace the latest progress note for a running task on this device. Use brief milestones, up to ${maxProgressNoteBytes} UTF-8 bytes. Inherits the delegated task ID when omitted.`,
-      inputSchema: {
-        task_id: z.string().uuid().optional(),
-        note: z.string().min(1).max(maxProgressNoteBytes),
-      },
-    },
-    async ({ task_id, note }, { signal }) =>
-      output(await Effect.runPromise(reportProgress(configuration, note, task_id), { signal })),
   )
 
   // Tools without inputs declare no schema: hosts may omit `arguments`, which a schema rejects.
@@ -465,8 +473,5 @@ export const runMcp = async (configuration: ClientConfiguration): Promise<void> 
       ),
   )
 
-  const disconnected = once(process.stdin, "end")
-  await server.connect(createMcpHostDiagnostics(server.server))
-  await disconnected
-  await server.close()
+  return serve()
 }
