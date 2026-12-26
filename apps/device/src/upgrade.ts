@@ -432,6 +432,33 @@ const packageDownloadCommand = (
   }
 }
 
+// Registries can advertise a version before its tarball is available.
+const missingTarball = (cause: unknown, target: string) =>
+  cause instanceof Error &&
+  cause.message
+    .split("\n")
+    .some(
+      (line) => line.includes(`/cohall-${target}.tgz`) && /(?:^|[\s_])404(?=[\s:]|$)/.test(line),
+    )
+
+const prefetchPackage = async (
+  runner: CommandRunner,
+  download: CommandInvocation,
+  target: string,
+) => {
+  const delays = [5_000, 15_000, 30_000, 60_000]
+  for (let attempt = 0; ; attempt++) {
+    try {
+      await checked(runner, download)
+      return
+    } catch (cause) {
+      const delay = delays[attempt]
+      if (delay === undefined || !missingTarball(cause, target)) throw cause
+      await new Promise((resolve) => setTimeout(resolve, delay))
+    }
+  }
+}
+
 const executableNames = (command: string): ReadonlyArray<string> => {
   if (operatingSystem() !== "win32" || extname(command).length > 0) {
     return [command]
@@ -1413,17 +1440,18 @@ export const upgrade = async (options: UpgradeOptions): Promise<UpgradeResult> =
     const installExecutable = packageManagerExecutable ?? (await resolvePackageManager())
     const download = packageDownloadCommand(installation, resolvedTarget)
     try {
-      if (download !== undefined) await checked(runner, { ...download, command: installExecutable })
+      if (download !== undefined) {
+        await prefetchPackage(runner, { ...download, command: installExecutable }, resolvedTarget)
+        const installed = await installedVersion(installation.entrypoint).catch(() => undefined)
+        if (installed !== nextVersion) {
+          throw new Error(
+            "The installed Cohall version changed during download. Retry the upgrade.",
+          )
+        }
+      }
       await checked(runner, { ...install, command: installExecutable })
     } catch (cause) {
-      // npm can list a release before serving its tarball.
-      if (
-        !(cause instanceof Error) ||
-        !cause.message
-          .split("\n")
-          .some((line) => line.includes(`/cohall-${resolvedTarget}.tgz`) && /\b404\b/.test(line))
-      )
-        throw cause
+      if (!missingTarball(cause, resolvedTarget)) throw cause
       const installed = await installedVersion(installation.entrypoint).catch(() => undefined)
       if (installed === undefined || installed !== nextVersion) throw cause
       throw new Error(

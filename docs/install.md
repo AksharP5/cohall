@@ -320,11 +320,17 @@ exact `--to` version. pnpm runs this lookup from its verified global directory.
 If `latest` is older than the running or installed version,
 Cohall leaves the installation and services untouched. Version ordering includes
 prereleases and ignores build metadata. A failed or invalid lookup, or unreadable
-installed package metadata, stops the upgrade before installation. Use an exact
-`--to` version to repair damaged metadata.
+installed package metadata, stops the upgrade before installation. If the CLI
+still starts, use an exact `--to` version to repair damaged metadata. If Node
+cannot load the package at all, reinstall a known good version with the original
+package manager and global directory. For example, for an npm installation in
+`$HOME/.local`, use `npm install --global --prefix "$HOME/.local" @akshar5/cohall@<version>`
+after replacing `<version>` with the intended version. Verify `cohall --version`
+and restart the affected services.
 
 npm and pnpm downloads finish before the installed version is replaced, so a slow
-or interrupted download leaves the installed version working.
+or interrupted download leaves the installed version working. Cohall retries
+a missing release tarball up to four times before asking you to try again.
 
 Use `cohall upgrade --to 1.2.3` for an exact version, including an intentional
 rollback. Use `--dry-run` to inspect the plan, or `--no-restart` to leave services

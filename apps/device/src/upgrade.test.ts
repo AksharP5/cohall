@@ -122,6 +122,7 @@ it.skipIf(process.platform !== "win32")(
     await writeFile(
       script,
       `const fs = require("node:fs")
+if (process.argv[2] === "cache") process.exit(0)
 fs.writeFileSync(${JSON.stringify(argumentsPath)}, JSON.stringify(process.argv.slice(2)))
 fs.writeFileSync(${JSON.stringify(metadata)}, JSON.stringify({name: "@akshar5/cohall", version: "1.2.3"}))
 `,
@@ -468,6 +469,7 @@ describe("latest upgrades", () => {
             return { exitCode: 0, stdout, stderr: "" }
           }
           if (command === manager) {
+            if (arguments_[0] === "cache" || arguments_.includes("store")) return success()
             await writeFile(metadata, JSON.stringify({ name: "@akshar5/cohall", version: "1.2.3" }))
             return success()
           }
@@ -571,6 +573,7 @@ describe("latest upgrades", () => {
           if (arguments_.includes("view") || arguments_[0] === "--version") {
             throw new Error("Exact versions must not look up latest or check the manager version")
           }
+          if (arguments_[0] === "cache") return success()
           await writeFile(metadata, JSON.stringify({ name: "@akshar5/cohall", version: "1.2.3" }))
           return success()
         },
@@ -904,6 +907,7 @@ describe("package installation", () => {
           run: async (command, args) => {
             commands.push([command, ...args])
             if (command !== "npm") return { ...success(), exitCode: 3 }
+            if (args[0] === "cache") return success()
             await writeFile(metadata, JSON.stringify({ name: packageName, version: "1.2.4" }))
             return success()
           },
@@ -932,35 +936,82 @@ describe("package installation", () => {
     expect(commands.some(([command]) => command === "bun")).toBe(false)
   })
 
-  it("reports the installed version when npm cannot download a new release and the worker is stale", async () => {
-    const { root, entrypoint } = await installation("1.2.3", "npm", "linux")
+  it("does not overwrite a concurrent upgrade while waiting for the package", async () => {
+    const { metadata, run } = await linuxUpgradeFixture("1.2.3")
+    const commands: string[] = []
     await expect(
-      upgrade({
-        currentVersion: "1.2.2",
+      run({
         target: "1.2.4",
-        restart: true,
-        dryRun: false,
-        platform: "linux",
-        uid: 1000,
-        entrypoint,
-        statePath: join(root, "receipt.json"),
-        resolveExecutable,
         runner: {
-          run: async (command) =>
-            command === "npm"
-              ? {
-                  ...success(),
-                  exitCode: 1,
-                  stderr:
-                    "npm error code E404\nnpm error 404 Not Found - GET https://registry.npmjs.org/@akshar5/cohall/-/cohall-1.2.4.tgz",
-                }
-              : { ...success(), exitCode: 3 },
+          run: async (command, args) => {
+            if (command !== "npm") return { ...success(), exitCode: 3 }
+            commands.push(args.join(" "))
+            await writeFile(metadata, JSON.stringify({ name: packageName, version: "1.2.5" }))
+            return success()
+          },
         },
       }),
-    ).rejects.toThrow(
-      "Cohall 1.2.4 is not downloadable yet. Cohall 1.2.3 is still installed. Try again in a few minutes.",
-    )
+    ).rejects.toThrow("version changed during download")
+    expect(commands).toEqual([expect.stringMatching(/^cache add /)])
   })
+
+  it.each(["recovers", "stays unavailable", "denies access"] as const)(
+    "only retries the pinned download when the registry %s",
+    async (outcome) => {
+      const { root, entrypoint, metadata } = await installation("1.2.3", "npm", "linux")
+      const commands: string[] = []
+      vi.useFakeTimers({ toFake: ["setTimeout"] })
+      try {
+        const operation = upgrade({
+          currentVersion: "1.2.2",
+          target: "1.2.4",
+          restart: true,
+          dryRun: false,
+          platform: "linux",
+          uid: 1000,
+          entrypoint,
+          statePath: join(root, "receipt.json"),
+          resolveExecutable,
+          runner: {
+            run: async (command, args) => {
+              if (command !== "npm") return { ...success(), exitCode: 3 }
+              commands.push(`${args[0]} ${args.at(-1)}`)
+              if (args[0] === "install") {
+                await writeFile(metadata, JSON.stringify({ name: packageName, version: "1.2.4" }))
+                return success()
+              }
+              if (commands.length > 1 && outcome === "recovers") return success()
+              const status = outcome === "denies access" ? "403 Forbidden" : "404 Not Found"
+              return {
+                ...success(),
+                exitCode: 1,
+                stderr: `npm error ${status} - GET https://registry.npmjs.org/@akshar5/cohall/-/cohall-1.2.4.tgz`,
+              }
+            },
+          },
+        })
+        if (outcome === "denies access") {
+          await expect(operation).rejects.toThrow("403 Forbidden")
+          expect(commands).toHaveLength(1)
+          return
+        }
+        await vi.waitFor(() => expect(vi.getTimerCount()).toBe(1))
+        await vi.runAllTimersAsync()
+        const download = "cache @akshar5/cohall@1.2.4"
+        if (outcome === "recovers") {
+          await expect(operation).resolves.toMatchObject({ installed_version: "1.2.4" })
+          expect(commands).toEqual([download, download, "install @akshar5/cohall@1.2.4"])
+          return
+        }
+        await expect(operation).rejects.toThrow(
+          "Cohall 1.2.4 is not downloadable yet. Cohall 1.2.3 is still installed. Try again in a few minutes.",
+        )
+        expect(commands).toEqual(Array(5).fill(download))
+      } finally {
+        vi.useRealTimers()
+      }
+    },
+  )
 
   it.each(platforms)(
     "rejects an npm global command pointing to another installation on $name",
@@ -1340,6 +1391,7 @@ describe("Windows service upgrades", () => {
               return { exitCode: 0, stdout: JSON.stringify(definition), stderr: "" }
             }
             if (command === manager) {
+              if (arguments_[0] === "cache" || arguments_.includes("store")) return success()
               await writeFile(
                 metadata,
                 JSON.stringify({ name: "@akshar5/cohall", version: "1.2.4" }),
@@ -1901,8 +1953,9 @@ describe("managed service upgrades", () => {
       await npmGlobalCommand(entrypoint, "linux")
       if (content !== undefined) await writeFile(metadata, content)
       const runner: CommandRunner = {
-        run: async (command) => {
+        run: async (command, args) => {
           if (command !== "npm") return { exitCode: 3, stdout: "", stderr: "" }
+          if (args[0] === "cache") return success()
           await writeFile(metadata, JSON.stringify({ name: "@akshar5/cohall", version: "1.2.3" }))
           return success()
         },
