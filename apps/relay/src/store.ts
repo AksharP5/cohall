@@ -1813,19 +1813,21 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
   ) {
     const timestamp = now()
     const result = yield* persist("RelayStore.updateDeviceStatus", () =>
-      db
-        .query(
-          `UPDATE devices SET status = ?, last_seen_at = ?, bots_json = COALESCE(?, bots_json),
+      db.withoutSync(() =>
+        db
+          .query(
+            `UPDATE devices SET status = ?, last_seen_at = ?, bots_json = COALESCE(?, bots_json),
              bots_unavailable = COALESCE(?, bots_unavailable) WHERE id = ?`,
-        )
-        .run(
-          status,
-          timestamp,
-          botsJson(bots, botsUnavailable),
-          // A heartbeat without a roster says nothing about the gateway.
-          bots === undefined ? null : botsUnavailable === true ? 1 : 0,
-          deviceId,
-        ),
+          )
+          .run(
+            status,
+            timestamp,
+            botsJson(bots, botsUnavailable),
+            // A heartbeat without a roster says nothing about the gateway.
+            bots === undefined ? null : botsUnavailable === true ? 1 : 0,
+            deviceId,
+          ),
+      ),
     )
     if (result.changes !== 1) {
       return yield* Effect.fail(
@@ -2408,15 +2410,16 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
   ): Effect.fn.Return<TaskProgress, PersistenceError | TaskProgressError> {
     if (deviceId !== undefined) {
       const progress = TaskProgress.make({ note, at: now() })
-      const changed = yield* persist(
-        "RelayStore.reportTaskProgress",
-        () =>
-          db
-            .query(
-              `UPDATE tasks SET progress_note = ?, progress_at = ?, updated_at = ?
+      const changed = yield* persist("RelayStore.reportTaskProgress", () =>
+        db.withoutSync(
+          () =>
+            db
+              .query(
+                `UPDATE tasks SET progress_note = ?, progress_at = ?, updated_at = ?
                WHERE id = ? AND target_device_id = ? AND status = 'running'`,
-            )
-            .run(note, progress.at, progress.at, taskId, deviceId).changes,
+              )
+              .run(note, progress.at, progress.at, taskId, deviceId).changes,
+        ),
       )
       if (changed === 1) {
         traceChanges.emit(taskId)
@@ -3061,13 +3064,15 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
     const timestamp = now()
     const expiresAt = new Date(Date.parse(timestamp) + sessionLifetimeMs).toISOString()
     const row = yield* persist("RelayStore.renewAuthSession", () =>
-      db
-        .query<AuthSessionRow, [string, string, string, string]>(
-          `UPDATE auth_sessions SET last_seen_at = ?, expires_at = ?
+      db.withoutSync(() =>
+        db
+          .query<AuthSessionRow, [string, string, string, string]>(
+            `UPDATE auth_sessions SET last_seen_at = ?, expires_at = ?
              WHERE id = ? AND revoked_at IS NULL AND expires_at > ?
              RETURNING *`,
-        )
-        .get(timestamp, expiresAt, sessionId, timestamp),
+          )
+          .get(timestamp, expiresAt, sessionId, timestamp),
+      ),
     )
     return row === null ? undefined : yield* authSessionFromRow(row)
   })
