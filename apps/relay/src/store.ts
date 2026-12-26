@@ -1103,12 +1103,6 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
             "SELECT * FROM devices WHERE forgotten_at IS NULL ORDER BY name COLLATE NOCASE, id",
           )
           .all()
-        if (devices.length === 0) {
-          throw new Error("No Cohall devices are registered")
-        }
-        if (devices.length > 256) {
-          throw new Error("All-device operations support at most 256 registered devices")
-        }
         assertDeviceOperationSupport(devices)
         db.query(
           `UPDATE device_operations SET status = 'failed', error = ?, updated_at = ?, completed_at = ?
@@ -1425,7 +1419,8 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
 
   // A device upgraded some other way while a request waited must not be taken back to the older version.
   const skipOlderUpgrades = (device: Device): void => {
-    if (parseVersion(device.version) === undefined) return
+    const installed = device.version.replace(/^v/, "")
+    if (parseVersion(installed) === undefined) return
     const timestamp = now()
     for (const { id, requested_version } of db
       .query<Pick<DeviceOperationRow, "id" | "requested_version">, [string]>(
@@ -1433,8 +1428,9 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
            WHERE target_device_id = ? AND status = 'queued'`,
       )
       .all(device.id)) {
-      if (parseVersion(requested_version) === undefined) continue
-      if (compareVersions(requested_version, device.version) >= 0) continue
+      const requested = requested_version.replace(/^v/, "")
+      if (parseVersion(requested) === undefined || compareVersions(requested, installed) >= 0)
+        continue
       db.query(
         `UPDATE device_operations SET status = 'failed', error = ?, updated_at = ?, completed_at = ?
            WHERE id = ?`,
