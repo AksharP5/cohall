@@ -434,26 +434,24 @@ export const followTaskTrace = Effect.fn("Cohall.followTaskTrace")(function* (
 ) {
   const snapshot = client.traceTask(taskId, { waitSeconds: heldPollSeconds })
   let current = yield* snapshot
+  const reconnect = snapshot.pipe(
+    Effect.retry({ while: isRelayOutage, schedule: Schedule.spaced("1 second") }),
+  )
   let shown: string | undefined
   while (true) {
     const { revision, ...trace } = current
-    const key =
-      revision ?? JSON.stringify([trace.status, trace.events, trace.progress, trace.clarifications])
+    const key = JSON.stringify([trace.status, trace.events, trace.progress, trace.clarifications])
     if (key !== shown) onTrace(trace)
     if (terminalTaskStatuses.has(trace.status)) return trace
     shown = key
     // Older relays ignore the wait and return a snapshot without a revision.
     if (revision === undefined) yield* Effect.sleep("1 second")
     const started = yield* Clock.currentTimeMillis
-    const next =
-      revision === undefined
-        ? snapshot
-        : client
-            .traceTask(taskId, { waitSeconds: heldPollSeconds, after: revision })
-            .pipe(Effect.catchIf(isRelayOutage, () => snapshot))
-    current = yield* next.pipe(
-      Effect.retry({ while: isRelayOutage, schedule: Schedule.spaced("1 second") }),
-    )
+    current = yield* revision === undefined
+      ? reconnect
+      : client
+          .traceTask(taskId, { waitSeconds: heldPollSeconds, after: revision })
+          .pipe(Effect.catchIf(isRelayOutage, () => reconnect))
     if (revision !== undefined && current.revision === revision) {
       const elapsed = (yield* Clock.currentTimeMillis) - started
       if (elapsed < 1_000) yield* Effect.sleep(Math.min(1_000, 1_000 - elapsed))

@@ -713,17 +713,16 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
       .query<DeviceOperationRow, [string]>("SELECT * FROM device_operations WHERE id = ?")
       .get(operationId)
 
+  const unknownTask = (taskId: TaskId) =>
+    new PersistenceError({
+      operation: "RelayStore.getTask",
+      message: `Unknown task ${taskId}`,
+      missingRecord: "task",
+    })
+
   const getTask = Effect.fn("RelayStore.getTask")(function* (taskId: TaskId) {
     const row = yield* persist("RelayStore.getTask", () => queryTask(taskId))
-    if (row === null) {
-      return yield* Effect.fail(
-        new PersistenceError({
-          operation: "RelayStore.getTask",
-          message: `Unknown task ${taskId}`,
-          missingRecord: "task",
-        }),
-      )
-    }
+    if (row === null) return yield* unknownTask(taskId)
     return yield* taskFromRow(db, row)
   })
 
@@ -888,24 +887,26 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
     taskId: TaskId,
     includeRevision = false,
   ): Effect.fn.Return<TaskTrace, PersistenceError> {
-    const task = yield* getTask(taskId)
-    const [deviceRow, eventRows] = yield* persist(
-      "RelayStore.traceTask",
-      () =>
-        [
-          db
-            .query<DeviceRow, [string]>("SELECT * FROM devices WHERE id = ?")
-            .get(task.targetDeviceId),
-          db
-            .query<TaskTraceEventRow, [string]>(
-              `SELECT * FROM (
-                 SELECT id, kind, created_at, detail FROM task_trace_events
-                 WHERE task_id = ? ORDER BY id DESC LIMIT 101
-               ) ORDER BY id`,
-            )
-            .all(taskId),
-        ] as const,
-    )
+    // Read without yielding so a transition cannot pair an old status with a new revision.
+    const snapshot = yield* persist("RelayStore.traceTask", () => {
+      const row = queryTask(taskId)
+      if (row === null) return null
+      const deviceRow = db
+        .query<DeviceRow, [string]>("SELECT * FROM devices WHERE id = ?")
+        .get(row.target_device_id)
+      const eventRows = db
+        .query<TaskTraceEventRow, [string]>(
+          `SELECT * FROM (
+             SELECT id, kind, created_at, detail FROM task_trace_events
+             WHERE task_id = ? ORDER BY id DESC LIMIT 101
+           ) ORDER BY id`,
+        )
+        .all(taskId)
+      return { row, deviceRow, eventRows }
+    })
+    if (snapshot === null) return yield* unknownTask(taskId)
+    const { row, deviceRow, eventRows } = snapshot
+    const task = yield* decode("RelayStore.decodeTask", Task, taskPayloadFromRow(row, []))
     if (deviceRow === null) {
       return yield* Effect.fail(
         new PersistenceError({
