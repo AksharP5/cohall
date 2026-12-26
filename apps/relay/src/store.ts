@@ -621,8 +621,8 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
        VALUES (?, ?, ?, ?)`,
     ).run(taskId, kind, createdAt, detail)
     db.query(
-      `DELETE FROM task_trace_events WHERE task_id = ? AND id NOT IN (
-         SELECT id FROM task_trace_events WHERE task_id = ? ORDER BY id DESC LIMIT 1000
+      `DELETE FROM task_trace_events WHERE task_id = ? AND id <= (
+         SELECT id FROM task_trace_events WHERE task_id = ? ORDER BY id DESC LIMIT 1 OFFSET 1000
        )`,
     ).run(taskId, taskId)
     // Every status change records an event. Transactions are synchronous, so this runs after commit.

@@ -966,6 +966,30 @@ it("migrates the inbox index without changing mixed-state ordering or visibility
   }
 })
 
+it("keeps the newest 1,000 trace events without pruning older tasks' traces", async () => {
+  const database = await temporaryStore()
+  const store = await database.open()
+  const device = testDevice()
+  const run = Effect.runSync
+  run(store.upsertDevice(device))
+  const other = run(store.createDelegation({ prompt: "Other" }, device.id, "owner"))
+  const task = run(store.createDelegation({ prompt: "Retry" }, device.id, "owner"))
+  const db = new Database(database.path)
+  onTestFinished(() => db.close())
+  const retry = db.query(
+    "INSERT INTO task_trace_events (task_id, kind, created_at) VALUES (?, 'requeued', ?)",
+  )
+  db.transaction(() => {
+    for (let i = 0; i < 999; i++) retry.run(task.id, task.createdAt)
+  })()
+  run(store.assignTask(task.id))
+
+  const counts = db.query("SELECT COUNT(*) AS n FROM task_trace_events WHERE task_id = ?")
+  expect(counts.get(other.id)).toEqual({ n: 1 })
+  expect(counts.get(task.id)).toEqual({ n: 1_000 })
+  expect(run(store.traceTask(task.id)).events.at(-1)?.kind).toBe("assigned")
+})
+
 it("bounds outstanding work, serial assignment, and thread context", async () => {
   const { store } = openTestRelay()
   const deviceId = DeviceId.make("11111111-1111-4111-8111-111111111111")
