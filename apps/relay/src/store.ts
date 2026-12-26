@@ -1484,7 +1484,8 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
              WHERE id = ? AND status = 'queued'
                AND NOT EXISTS (
                  SELECT 1 FROM tasks WHERE target_device_id = ?
-                   AND status IN ('assigned', 'running', 'cancelling')
+                   AND status IN ('queued', 'assigned', 'running', 'cancelling')
+                   AND (status <> 'queued' OR dispatched_at IS NOT NULL)
                )
                AND NOT EXISTS (
                  SELECT 1 FROM device_operations active
@@ -3208,8 +3209,6 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
     abandonOperation,
     pendingOperationsFor,
     assignOperation,
-    rollbackOperation: (operationId: OperationId) =>
-      transitionOperation(operationId, ["assigned"], "queued"),
     acceptOperation,
     finishOperation,
     failOperation,

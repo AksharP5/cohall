@@ -726,7 +726,7 @@ export const runRelay = async (): Promise<void> => {
     return Effect.runPromise(store.getTask(task.id)).catch(() => task)
   }
 
-  const dispatchOperation = (operation: DeviceOperation): DeviceOperation => {
+  const dispatchOperation = (operation: DeviceOperation, retrying: boolean): DeviceOperation => {
     const channel = hub.openChannel(operation.targetDeviceId)
     if (channel === undefined) return operation
     let assignment
@@ -736,38 +736,31 @@ export const runRelay = async (): Promise<void> => {
       if (!(cause instanceof RelayStore.PersistenceError)) throw cause
       // The upgrade is already durable. Keep its ID visible and retry the claim, not the request.
       retryDispatchDevices.add(operation.targetDeviceId)
-      console.error(cause)
+      if (!retrying) console.error(cause)
       return operation
     }
     const { work: assigned, claimed } = assignment
-    if (!claimed || assigned.status !== "assigned") {
-      return assigned
+    if (claimed && assigned.status === "assigned") {
+      // A failed send closes the socket. Disconnect recovery requeues the claim even if storage is down.
+      channel.send(SocketEvent.make({ _tag: "OperationAssigned", operation: assigned }))
     }
-    if (
-      channel.send(SocketEvent.make({ _tag: "OperationAssigned", operation: assigned })) === "sent"
-    ) {
-      return assigned
-    }
-    return Effect.runSync(store.rollbackOperation(operation.id))
+    return assigned
   }
 
-  const dispatchPendingOperations = (deviceId: DeviceIdType): void => {
+  const dispatchPending = async (deviceId: DeviceIdType): Promise<void> => {
+    // Reconcile tasks the worker may still be running before an upgrade can occupy the device.
+    const retrying = retryDispatchDevices.delete(deviceId)
+    if (!hub.hasDevice(deviceId)) return
+    await dispatchPendingTasks(deviceId)
+    if (!hub.hasDevice(deviceId) || retryDispatchDevices.has(deviceId)) return
     try {
       for (const operation of Effect.runSync(store.pendingOperationsFor(deviceId))) {
-        dispatchOperation(operation)
+        dispatchOperation(operation, retrying)
       }
     } catch (cause: unknown) {
       retryDispatchDevices.add(deviceId)
       throw cause
     }
-  }
-
-  const dispatchPending = async (deviceId: DeviceIdType): Promise<void> => {
-    // A task-only submission can see an empty queue while a saved upgrade still needs a retry.
-    retryDispatchDevices.delete(deviceId)
-    if (!hub.hasDevice(deviceId)) return
-    dispatchPendingOperations(deviceId)
-    await dispatchPendingTasks(deviceId)
   }
 
   const recordDisconnect = (deviceId: DeviceIdType): void => {
@@ -888,9 +881,7 @@ export const runRelay = async (): Promise<void> => {
           yield* store.upsertDevice(device)
         }),
       )
-      // Reconcile work the daemon may still be running before an upgrade can occupy the device.
-      await dispatchPendingTasks(device.id)
-      dispatchPendingOperations(device.id)
+      await dispatchPending(device.id)
       return
     }
 
@@ -1141,7 +1132,12 @@ export const runRelay = async (): Promise<void> => {
         const id = upgradeDevice === undefined ? undefined : yield* pathId(DeviceId, upgradeDevice)
         const input = yield* body(request, decodeCreateUpgradeOperationsInput)
         const operations = yield* store.createUpgradeOperations(input, id)
-        return json(yield* Effect.try(() => operations.map(dispatchOperation)), 201)
+        return json(
+          yield* Effect.try(() =>
+            operations.map((operation) => dispatchOperation(operation, false)),
+          ),
+          201,
+        )
       }
       const abandonOperation = url.pathname.match(/^\/api\/operations\/([^/]+)\/abandon$/)
       if (request.method === "POST" && abandonOperation?.[1] !== undefined) {
