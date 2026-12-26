@@ -74,21 +74,6 @@ export const TaskResult = Schema.Struct({
 })
 export interface TaskResult extends Schema.Schema.Type<typeof TaskResult> {}
 
-const matchingDevices = (
-  devices: ReadonlyArray<DeviceTarget>,
-  target: string,
-): ReadonlyArray<DeviceTarget> => {
-  const value = target.replace(/^@/, "")
-  const normalized = value.toLowerCase()
-  const byId = devices.find((device) => device.id === value)
-  return byId === undefined
-    ? devices.filter(
-        (device) =>
-          device.name.toLowerCase() === normalized || device.hostname.toLowerCase() === normalized,
-      )
-    : [byId]
-}
-
 export const listBots = (devices: ReadonlyArray<BotHost>) =>
   devices.flatMap((device) =>
     (device.bots ?? []).map((bot) => ({
@@ -111,31 +96,75 @@ export const gatewayWarnings = (devices: ReadonlyArray<DeviceTarget>): ReadonlyA
     )
 
 const matchingBots = (devices: ReadonlyArray<DeviceTarget>, name: string) => {
-  const bots = listBots(devices)
-  const byId = bots.filter((bot) => bot.id === name)
-  return byId.length > 0
-    ? byId
-    : bots.filter((bot) => bot.name.toLowerCase() === name.toLowerCase())
+  const normalized = name.toLowerCase()
+  const byId = []
+  const byName = []
+  for (const device of devices) {
+    for (const bot of device.bots ?? []) {
+      if (bot.id === name) byId.push({ device, bot })
+      else if (bot.name.toLowerCase() === normalized) byName.push({ device, bot })
+    }
+  }
+  return byId.length > 0 ? byId : byName
 }
 
 const selectTarget = Effect.fn("Cohall.selectTarget")(function* (
-  devices: ReadonlyArray<DeviceTarget>,
+  client: RelayClient,
   target: string,
 ) {
   const value = target.replace(/^@/, "")
   const separator = value.indexOf("/")
-  const hosts = separator === -1 ? [] : matchingDevices(devices, value.slice(0, separator))
-  const hostedBots = matchingBots(hosts, value.slice(separator + 1))
-  // A slash can belong to the name itself, such as a bot named UI/UX.
-  const qualified = hostedBots.length > 0
-  const deviceMatches = qualified ? [] : matchingDevices(devices, value)
-  const botMatches = qualified ? hostedBots : matchingBots(devices, value)
-  // An exact device ID remains a direct device target, even if a bot uses it as a name.
-  const exactDevice = deviceMatches.find((device) => device.id === value)
-  if (exactDevice !== undefined) return { deviceId: exactDevice.id, botId: undefined }
+  const deviceId = separator < 0 ? value : value.slice(0, separator)
+  if (Schema.is(DeviceId)(deviceId)) {
+    const botId = separator < 0 ? undefined : value.slice(separator + 1)
+    if (botId !== undefined && !Schema.is(BotId)(botId))
+      return yield* new DeviceSelectionError({
+        message: "Invalid bot ID after the device UUID. Copy a target from cohall bots.",
+        devices: [],
+      })
+    return { deviceId, botId }
+  }
+
+  const devices = yield* client.deviceTargets().pipe(Effect.retry(outageRetry))
+  if (devices.length === 0)
+    return yield* new DeviceSelectionError({
+      message: "No Cohall devices are registered",
+      devices: [],
+    })
+
+  const normalized = value.toLowerCase()
+  const deviceMatches = []
+  const hosts = new Map<string, DeviceTarget[]>()
+  let longestHost = 0
+  for (const device of devices) {
+    const name = device.name.toLowerCase()
+    const hostname = device.hostname.toLowerCase()
+    if (name === normalized || hostname === normalized) deviceMatches.push(device)
+    if (separator < 0) continue
+    for (const alias of name === hostname ? [name] : [name, hostname]) {
+      if (!normalized.startsWith(alias + "/")) continue
+      longestHost = Math.max(longestHost, alias.length)
+      const group = hosts.get(alias)
+      if (group) group.push(device)
+      else hosts.set(alias, [device])
+    }
+  }
+
+  // A slash can belong to either name. Keep each distinct destination only once.
+  const candidates = new Map<string, ReturnType<typeof matchingBots>[number]>()
+  const collect = (devices: ReadonlyArray<DeviceTarget>, name: string) => {
+    for (const match of matchingBots(devices, name))
+      candidates.set(`@${match.device.id}/${match.bot.id}`, match)
+  }
+  for (let i = separator; i >= 0 && i <= longestHost; i = value.indexOf("/", i + 1)) {
+    const group = hosts.get(value.slice(0, i).toLowerCase())
+    if (group) collect(group, value.slice(i + 1))
+  }
+  collect(devices, value)
+  const botMatches = [...candidates.values()]
   const matches = [
     ...deviceMatches.map((device) => ({ deviceId: device.id, botId: undefined })),
-    ...botMatches.map((bot) => ({ deviceId: bot.device_id, botId: bot.id })),
+    ...botMatches.map(({ device, bot }) => ({ deviceId: device.id, botId: bot.id })),
   ]
   const selected = matches[0]
   if (matches.length === 1 && selected !== undefined) return selected
@@ -148,6 +177,9 @@ const selectTarget = Effect.fn("Cohall.selectTarget")(function* (
           ].join(". ")
         : [
             `${target} is ambiguous; use a device ID from cohall devices or a bot target from cohall bots`,
+            ...(candidates.size > 0 && matches.length <= 5
+              ? [`Matching bot targets: ${[...candidates.keys()].join(", ")}`]
+              : []),
             ...(deviceMatches.length > 1
               ? [
                   "If one is an old pairing of the same computer, the relay owner can remove it with cohall forget <device-id>",
@@ -155,8 +187,10 @@ const selectTarget = Effect.fn("Cohall.selectTarget")(function* (
               : []),
           ].join(". "),
     devices: [
-      ...[...hosts, ...deviceMatches].map((device) => `${device.name} (@${device.id})`),
-      ...botMatches.map((bot) => `${bot.name} on ${bot.device_name} (${bot.target})`),
+      ...deviceMatches.map((device) => `${device.name} (@${device.id})`),
+      ...botMatches.map(
+        ({ device, bot }) => `${bot.name} on ${device.name} (@${device.id}/${bot.id})`,
+      ),
     ],
   })
 })
@@ -277,30 +311,8 @@ export const createDelegation = Effect.fn("Cohall.createDelegation")(function* (
       message: "With a request ID, select a target or provider explicitly for thread follow-ups",
       devices: [],
     })
-  const directTarget = (() => {
-    if (options.target === undefined) return undefined
-    const value = options.target.replace(/^@/, "")
-    const separator = value.indexOf("/")
-    const id = Schema.decodeUnknownOption(DeviceId)(
-      separator < 0 ? value : value.slice(0, separator),
-    )
-    if (id._tag === "None") return undefined
-    return {
-      deviceId: id.value,
-      botId:
-        separator < 0 ? undefined : Schema.decodeUnknownSync(BotId)(value.slice(separator + 1)),
-    }
-  })()
-  let target = directTarget
-  if (target === undefined && options.target !== undefined) {
-    const devices = yield* client.deviceTargets().pipe(Effect.retry(outageRetry))
-    if (devices.length === 0)
-      return yield* new DeviceSelectionError({
-        message: "No Cohall devices are registered",
-        devices: [],
-      })
-    target = yield* selectTarget(devices, options.target)
-  }
+  let target =
+    options.target === undefined ? undefined : yield* selectTarget(client, options.target)
   if (
     target === undefined &&
     options.requestId === undefined &&

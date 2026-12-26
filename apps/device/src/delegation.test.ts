@@ -800,7 +800,7 @@ describe("bot delegation", () => {
       bots: [{ id: BotId.make("design-id"), name: "UI/UX" }],
     })
     const relay = client([device, studio])
-    for (const target of ["@UI/UX", "@studio.local/UI/UX"]) {
+    for (const target of ["@UI/UX", "@studio.local/UI/UX", "@Mac/Studio/UI/UX"]) {
       await delegate(relay, { prompt: "Hello", target })
       expect(relay.createTask, target).toHaveBeenLastCalledWith({
         prompt: "Hello",
@@ -814,6 +814,52 @@ describe("bot delegation", () => {
       prompt: "Hello",
       targetDeviceId: studio.id,
     })
+  })
+
+  it("never guesses which slash separates a host from a bot", async () => {
+    const studio = Device.make({
+      ...device,
+      id: DeviceId.make("44444444-4444-4444-8444-444444444444"),
+      name: "Mac/Studio",
+      hostname: "studio.local",
+      bots: [{ id: BotId.make("design"), name: "UI/UX" }],
+    })
+    const mac = Device.make({
+      ...device,
+      name: "Mac",
+      bots: [{ id: BotId.make("other"), name: "Studio/UI/UX" }],
+    })
+    const relay = client([mac, studio])
+    await expect(
+      delegate(relay, { prompt: "Hello", target: "@Mac/Studio/UI/UX" }),
+    ).rejects.toMatchObject({
+      message: expect.stringContaining("ambiguous"),
+      devices: expect.arrayContaining([
+        expect.stringContaining(`@${mac.id}/other`),
+        expect.stringContaining(`@${studio.id}/design`),
+      ]),
+    })
+    expect(relay.createTask).not.toHaveBeenCalled()
+    const fullName = Device.make({ ...device, name: "Mac/Studio/UI/UX" })
+    await expect(
+      delegate(client([fullName, studio]), { prompt: "Hello", target: "@Mac/Studio/UI/UX" }),
+    ).rejects.toMatchObject({
+      message: expect.stringContaining("ambiguous"),
+    })
+  })
+
+  it("rejects malformed direct bot targets before discovery or submission", async () => {
+    const relay = client()
+    for (const id of ["", "x".repeat(257)]) {
+      await expect(
+        delegate(relay, { prompt: "Hello", target: `@${device.id}/${id}` }),
+      ).rejects.toMatchObject({
+        _tag: "Cohall.DeviceSelectionError",
+        message: expect.stringContaining("Invalid bot ID"),
+      })
+    }
+    expect(relay.deviceTargets).not.toHaveBeenCalled()
+    expect(relay.createTask).not.toHaveBeenCalled()
   })
 
   it("requires a specific bot and rejects an incompatible provider", async () => {
