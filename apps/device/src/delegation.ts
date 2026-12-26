@@ -3,7 +3,7 @@ import {
   make,
   outageRetry,
   RelayRequestError,
-  type Interface as RelayClient,
+  type CommandClient,
 } from "@cohall/client"
 import {
   BotId,
@@ -109,7 +109,7 @@ const matchingBots = (devices: ReadonlyArray<DeviceTarget>, name: string) => {
 }
 
 const selectTarget = Effect.fn("Cohall.selectTarget")(function* (
-  client: RelayClient,
+  client: CommandClient,
   target: string,
 ) {
   const value = target.replace(/^@/, "")
@@ -213,7 +213,7 @@ export const taskResult = (task: TaskSnapshot): TaskResult => {
 }
 
 export const acknowledgedTaskResult = async (
-  client: RelayClient,
+  client: CommandClient,
   task: TaskSnapshot,
   signal?: AbortSignal,
 ): Promise<TaskResult> => {
@@ -295,7 +295,7 @@ export const requestInput = Effect.fn("Cohall.requestInput")(function* (
 })
 
 export const createDelegation = Effect.fn("Cohall.createDelegation")(function* (
-  client: RelayClient,
+  client: CommandClient,
   configuration: ClientConfiguration,
   options: DelegateOptions,
 ) {
@@ -385,7 +385,7 @@ const continues =
 const heldPollSeconds = 20
 
 export const waitForTask = Effect.fn("Cohall.waitForTask")(function* (
-  client: RelayClient,
+  client: CommandClient,
   initial: TaskSnapshot | TaskId,
   timeoutSeconds: number,
 ) {
@@ -444,7 +444,7 @@ export const waitForTask = Effect.fn("Cohall.waitForTask")(function* (
 })
 
 export const followTaskTrace = Effect.fn("Cohall.followTaskTrace")(function* (
-  client: RelayClient,
+  client: CommandClient,
   taskId: TaskId,
   onTrace: (trace: TaskTrace) => void,
 ) {

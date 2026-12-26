@@ -259,9 +259,13 @@ const jsonRequest = <S extends Schema.Top & { readonly DecodingServices: never }
     ),
   )
 
-export const make = (options: RelayClientOptions) => {
+const makeClient = <Reply extends typeof Task | typeof TaskSnapshot>(
+  options: RelayClientOptions,
+  taskResponse: Reply,
+) => {
   const baseUrl = normalizeBaseUrl(options.baseUrl)
   const authorization = `Bearer ${options.token}`
+  const taskView = taskResponse === TaskSnapshot ? "?view=status" : ""
   const request = <S extends Schema.Top & { readonly DecodingServices: never }>(
     operation: string,
     path: string,
@@ -361,7 +365,7 @@ export const make = (options: RelayClientOptions) => {
         { method: "POST" },
       ),
     /** Waits out a brief relay outage without creating the task twice. */
-    createTask: (input: CreateTaskInput): Result<Task> =>
+    createTask: (input: CreateTaskInput): Result<Reply["Type"]> =>
       Effect.gen(function* () {
         const support = request(
           "RelayClient.taskSupport",
@@ -394,7 +398,7 @@ export const make = (options: RelayClientOptions) => {
           }
         }
         const requestId = input.requestId ?? makeTaskRequestId()
-        const submit = request("RelayClient.createTask", "/api/tasks", Task, {
+        const submit = request("RelayClient.createTask", `/api/tasks${taskView}`, taskResponse, {
           method: "POST",
           body: JSON.stringify({ ...input, requestId }),
         })
@@ -431,11 +435,11 @@ export const make = (options: RelayClientOptions) => {
           { method: "POST", body: JSON.stringify(input) },
         )
       }),
-    answerTaskInput: (taskId: TaskId, input: AnswerTaskInput): Result<Task> =>
+    answerTaskInput: (taskId: TaskId, input: AnswerTaskInput): Result<Reply["Type"]> =>
       request(
         "RelayClient.answerTaskInput",
-        `/api/tasks/${encodeURIComponent(taskId)}/answer`,
-        Task,
+        `/api/tasks/${encodeURIComponent(taskId)}/answer${taskView}`,
+        taskResponse,
         { method: "POST", body: JSON.stringify(input) },
       ),
     /** With `waitSeconds`, the relay answers once the task settles or that time passes. */
@@ -520,10 +524,13 @@ export const make = (options: RelayClientOptions) => {
         maxTraceResponseBytes,
       )
     },
-    cancelTask: (taskId: TaskId): Result<Task> =>
-      request("RelayClient.cancelTask", `/api/tasks/${encodeURIComponent(taskId)}/cancel`, Task, {
-        method: "POST",
-      }),
+    cancelTask: (taskId: TaskId): Result<Reply["Type"]> =>
+      request(
+        "RelayClient.cancelTask",
+        `/api/tasks/${encodeURIComponent(taskId)}/cancel${taskView}`,
+        taskResponse,
+        { method: "POST" },
+      ),
     threadHistory: (threadId: ThreadId): Result<ThreadHistory> =>
       request(
         "RelayClient.threadHistory",
@@ -579,6 +586,9 @@ export const make = (options: RelayClientOptions) => {
   } as const
 }
 
+export const make = (options: RelayClientOptions) => makeClient(options, Task)
+export const makeForCommands = (options: RelayClientOptions) => makeClient(options, TaskSnapshot)
+export type CommandClient = ReturnType<typeof makeForCommands>
 export interface Interface extends ReturnType<typeof make> {}
 export class Service extends Context.Service<Service, Interface>()("@cohall/RelayClient") {}
 

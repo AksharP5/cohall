@@ -147,7 +147,7 @@ describe("headless Cohall", () => {
         response.end(JSON.stringify([device]))
         return
       }
-      if (request.url !== "/api/tasks" || request.method !== "POST") {
+      if (request.url !== "/api/tasks?view=status" || request.method !== "POST") {
         response.writeHead(404).end()
         return
       }

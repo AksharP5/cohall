@@ -13,7 +13,7 @@ import {
   maxProgressNoteBytes,
   ThreadId,
   version,
-  type Task,
+  type TaskSnapshot,
 } from "@cohall/protocol"
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import type { RequestHandlerExtra } from "@modelcontextprotocol/sdk/shared/protocol.js"
@@ -104,7 +104,7 @@ export const runMcp = async (configuration: TaskUpdateConfiguration): Promise<vo
 
   const client =
     "token" in configuration
-      ? RelayClient.make({ baseUrl: configuration.relayUrl, token: configuration.token })
+      ? RelayClient.makeForCommands({ baseUrl: configuration.relayUrl, token: configuration.token })
       : undefined
   if (client !== undefined) {
     server.registerTool(
@@ -151,7 +151,7 @@ export const runMcp = async (configuration: TaskUpdateConfiguration): Promise<vo
   if (client === undefined || !("token" in configuration)) return serve()
 
   const waitReportingProgress = (
-    task: Task | TaskId,
+    task: TaskSnapshot | TaskId,
     timeoutSeconds: number,
     extra: RequestHandlerExtra<ServerRequest, ServerNotification>,
   ) =>

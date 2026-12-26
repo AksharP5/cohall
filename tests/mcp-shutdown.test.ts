@@ -53,7 +53,7 @@ it.each(["delegate", "wait_task"] as const)(
         // Drain the real delegation request before responding.
       }
       if (request.url === "/api/devices") return void json(response, [device])
-      if (request.url === "/api/tasks" && request.method === "POST")
+      if (request.url === "/api/tasks?view=status" && request.method === "POST")
         return void json(response, task)
       if (request.method !== "GET") mutations.push(`${request.method} ${request.url}`)
       if (request.url?.split("?")[0] === `/api/tasks/${task.id}`) {
