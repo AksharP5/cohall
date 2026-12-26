@@ -1,6 +1,7 @@
 import { testDevice } from "../apps/relay/src/test-fixtures.ts"
 import { availablePort, startRelay, stop } from "./relay-fixture.ts"
 import { RelayClient, exchangePairing } from "../packages/client/src/index.ts"
+import { TaskProgressInput } from "../packages/protocol/src/index.ts"
 import { Effect } from "effect"
 import { once } from "node:events"
 import { mkdtemp, rm } from "node:fs/promises"
@@ -45,6 +46,16 @@ it("holds a task request until the worker finishes, the session is revoked, or t
   await vi.waitFor(async () =>
     expect((await Effect.runPromise(owner.getTask(task.id))).status).toBe("running"),
   )
+  const trace = await Effect.runPromise(owner.traceTask(task.id, { waitSeconds: 20 }))
+  if (!trace.revision) throw new Error("Missing trace revision")
+  const update = Effect.runPromise(
+    owner.traceTask(task.id, { waitSeconds: 20, after: trace.revision }),
+  )
+  const note = TaskProgressInput.fields.note.make("Building")
+  const progress = await Effect.runPromise(owner.reportTaskProgress(task.id, { note }))
+  const received = await update
+  expect(received.progress).toEqual(progress)
+  expect(received.revision).not.toBe(trace.revision)
   expect(answered).toBe(false)
   socket.send(JSON.stringify({ _tag: "TaskFinished", ...run, result: "Done" }))
   await expect(waiting).resolves.toMatchObject({ status: "completed", result: "Done" })

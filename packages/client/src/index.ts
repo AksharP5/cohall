@@ -467,14 +467,23 @@ export const make = (options: RelayClientOptions) => {
         TaskInboxItem,
         { method: "POST" },
       ),
-    traceTask: (taskId: TaskId): Result<TaskTrace> =>
-      request(
+    traceTask: (
+      taskId: TaskId,
+      follow?: { readonly waitSeconds: number; readonly after?: string },
+    ): Result<TaskTrace> => {
+      const params = new URLSearchParams()
+      if (follow !== undefined) {
+        params.set("wait", String(follow.waitSeconds))
+        if (follow.after !== undefined) params.set("after", follow.after)
+      }
+      return request(
         "RelayClient.traceTask",
-        `/api/tasks/${encodeURIComponent(taskId)}/trace`,
+        `/api/tasks/${encodeURIComponent(taskId)}/trace${params.size === 0 ? "" : `?${params}`}`,
         TaskTrace,
         undefined,
         maxTraceResponseBytes,
-      ),
+      )
+    },
     cancelTask: (taskId: TaskId): Result<Task> =>
       request("RelayClient.cancelTask", `/api/tasks/${encodeURIComponent(taskId)}/cancel`, Task, {
         method: "POST",

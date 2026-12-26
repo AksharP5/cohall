@@ -1830,7 +1830,7 @@ it("stops listening for a task once a held wait for it finishes", async () => {
     store.createDelegation({ prompt: "Wait for this" }, device.id, "owner"),
   )
   const { signal } = new AbortController()
-  const waiting = Effect.runPromise(store.awaitSettled(task.id, 20, signal))
+  const waiting = Effect.runPromise(store.awaitTaskChange(task.id, 20, signal))
   expect(getEventListeners(signal, "abort")).toHaveLength(1)
   Effect.runSync(store.requestCancellation(task.id))
   await waiting

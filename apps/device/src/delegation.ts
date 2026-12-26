@@ -432,25 +432,33 @@ export const followTaskTrace = Effect.fn("Cohall.followTaskTrace")(function* (
   taskId: TaskId,
   onTrace: (trace: TaskTrace) => void,
 ) {
-  let revision: string | undefined
-  const poll = client.traceTask(taskId).pipe(
-    Effect.tap((trace) => {
-      const latest = trace.events.at(-1)
-      const nextRevision = `${trace.status}:${latest?.kind ?? "none"}:${latest?.at ?? "none"}:${trace.progress?.at ?? ""}:${trace.progress?.note ?? ""}:${JSON.stringify(trace.clarifications)}`
-      if (nextRevision === revision) {
-        return Effect.succeed(undefined)
-      }
-      revision = nextRevision
-      return Effect.sync(() => onTrace(trace))
-    }),
-  )
-  let trace = yield* poll
-  while (!terminalTaskStatuses.has(trace.status)) {
-    yield* Effect.sleep("1 second")
-    const known: TaskTrace = trace
-    trace = yield* poll.pipe(Effect.catchIf(isRelayOutage, () => Effect.succeed(known)))
+  const snapshot = client.traceTask(taskId, { waitSeconds: heldPollSeconds })
+  let current = yield* snapshot
+  let shown: string | undefined
+  while (true) {
+    const { revision, ...trace } = current
+    const key =
+      revision ?? JSON.stringify([trace.status, trace.events, trace.progress, trace.clarifications])
+    if (key !== shown) onTrace(trace)
+    if (terminalTaskStatuses.has(trace.status)) return trace
+    shown = key
+    // Older relays ignore the wait and return a snapshot without a revision.
+    if (revision === undefined) yield* Effect.sleep("1 second")
+    const started = yield* Clock.currentTimeMillis
+    const next =
+      revision === undefined
+        ? snapshot
+        : client
+            .traceTask(taskId, { waitSeconds: heldPollSeconds, after: revision })
+            .pipe(Effect.catchIf(isRelayOutage, () => snapshot))
+    current = yield* next.pipe(
+      Effect.retry({ while: isRelayOutage, schedule: Schedule.spaced("1 second") }),
+    )
+    if (revision !== undefined && current.revision === revision) {
+      const elapsed = (yield* Clock.currentTimeMillis) - started
+      if (elapsed < 1_000) yield* Effect.sleep(Math.min(1_000, 1_000 - elapsed))
+    }
   }
-  return trace
 })
 
 // Messages carry prompts and results. Omit duplicate text and the original handoff context.
