@@ -252,6 +252,12 @@ original prompt, context and past answers out of replies, including retries.
 Workers still receive the full assignment. Omit `view` for the full task.
 Older relays ignore `view` and return the full task.
 
+For `trace --follow`, start with `GET /api/tasks/<task-id>/trace?wait=20`.
+Pass the returned revision in `&after=<revision>&view=changes` on later requests.
+An idle timeout returns JSON `null`. Keep the same revision and wait again.
+A change returns the full trace. Older relays can return a full trace on every
+request, including when nothing changed.
+
 ## CLI plus skill
 
 ```bash

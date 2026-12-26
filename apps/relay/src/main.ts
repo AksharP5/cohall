@@ -1275,16 +1275,25 @@ export const runRelay = async (): Promise<void> => {
           )
           const after = trace ? url.searchParams.get("after") : undefined
           if (after === null) return json(yield* store.traceTask(id, true))
-          yield* store.awaitTaskChange(
+          const change = yield* store.awaitTaskChange(
             id,
             seconds,
             AbortSignal.any([disconnected, stopping.signal]),
             after,
           )
-          // The session may have been revoked while the request was held.
-          const current = yield* Effect.promise(() => principalFor(request))
-          if (current === "unavailable") return unavailable()
-          if (current === undefined) return json({ error: "Unauthorized" }, 401)
+          if (disconnected.aborted) return new Response(null, { status: 204 })
+          // The session may have been revoked even if the wait timed out.
+          if (principal !== "owner") {
+            const current = yield* Effect.promise(() => principalFor(request))
+            if (current === "unavailable") return unavailable()
+            if (current === undefined) return json({ error: "Unauthorized" }, 401)
+          }
+          if (
+            change._tag === "None" &&
+            after !== undefined &&
+            url.searchParams.get("view") === "changes"
+          )
+            return json(null)
         }
         if (trace) return json(yield* store.traceTask(id, wait !== null))
         if (url.searchParams.get("view") === "status") return json(yield* store.getTaskStatus(id))
@@ -1490,6 +1499,7 @@ export const runRelay = async (): Promise<void> => {
           : json({ name: "Cohall relay", version, status: "running" })
       })
       .then((response) => {
+        if (disconnected.signal.aborted) return
         // An idle keep-alive connection would hold up shutdown.
         if (stopping.signal.aborted) outgoing.setHeader("connection", "close")
         return sendResponse(outgoing, response)
