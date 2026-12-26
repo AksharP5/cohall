@@ -13,6 +13,7 @@ import {
   maxSocketPayloadBytes,
   AnswerTaskInput,
   RequestTaskInput,
+  type Task,
   TaskProgressInput,
   Timestamp,
   taskDeadlineError,
@@ -104,14 +105,22 @@ it.each(["parent cancellation", "deadline"] as const)(
         const { work } = run(store.assignTask(task.id, { markDispatched: true }))
         return run(store.acceptTask(task.id, worker.id, work.runId))
       })
-      if (reason === "parent cancellation") run(store.requestCancellation(root.id))
+      const sent: Array<Task> = []
       vi.setSystemTime("2030-01-01T00:00:02Z")
       const stop = () =>
-        reason === "deadline" ? store.expireTasks() : store.cancelDescendants(root.id)
+        reason === "deadline"
+          ? store.expireTasks()
+          : store.requestCancellation(root.id, (task) => sent.push(task)).pipe(Effect.as(sent))
       database.exec(`CREATE TEMP TRIGGER fail_second BEFORE UPDATE OF status ON tasks
         WHEN (SELECT count(*) FROM tasks WHERE status = 'cancelling') = 1
         BEGIN SELECT RAISE(FAIL, 'storage unavailable'); END`)
       expect(run(Effect.flip(stop())).message).toBe("storage unavailable")
+      expect(sent).toEqual([])
+      expect(run(store.getTask(root.id)).status).toBe("queued")
+      expect(children.map((task) => run(store.getTask(task.id)).status)).toEqual([
+        "running",
+        "running",
+      ])
       database.exec("DROP TRIGGER fail_second")
       const retried = run(stop())
       expect(retried.map((task) => task.id).sort()).toEqual(children.map((task) => task.id).sort())
