@@ -44,6 +44,7 @@ const ReadableConfiguration = Schema.Struct({
 export const ClientConfiguration = Schema.Struct({
   relayUrl: Schema.NonEmptyString,
   token: Schema.NonEmptyString,
+  deviceToken: Schema.optionalKey(Schema.NonEmptyString),
   mcpThreadId: Schema.optionalKey(Schema.String),
   mcpTaskId: Schema.optionalKey(Schema.String),
   mcpTaskRunId: Schema.optionalKey(TaskRunId),
@@ -334,9 +335,16 @@ export const loadClientConfiguration = Effect.tryPromise({
         `No client credential. Run cohall join with a pairing token on stdin, set COHALL_CLIENT_TOKEN, or run this command on the relay host.`,
       )
     }
+    // An explicit client may belong to another machine. Do not silently act as the saved worker.
+    const deviceToken =
+      process.env.COHALL_DEVICE_TOKEN ??
+      (process.env.COHALL_CLIENT_TOKEN === undefined
+        ? credentialsForRelay(stored, relayUrl).deviceToken
+        : undefined)
     return Schema.decodeUnknownSync(ClientConfiguration)({
       relayUrl,
       token,
+      ...(deviceToken === undefined ? {} : { deviceToken }),
       ...(process.env.COHALL_THREAD_ID === undefined
         ? {}
         : { mcpThreadId: process.env.COHALL_THREAD_ID }),

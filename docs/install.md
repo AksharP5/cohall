@@ -105,8 +105,13 @@ installation. Re-running `cohall init` repairs the
 skill installation and reuses credentials when the selected relay has not
 changed. Keeping the default workspace retains all configured roots;
 `init --client-only` and `join --client-only` retain worker settings and the
-saved device credential without revalidating unused workspace directories. Explicit `join --workspace` changes
-still require existing directories; `--providers` can override the provider selection. An explicit
+saved device credential without revalidating unused workspace directories.
+The CLI and MCP use that device credential to report progress and request
+clarification. If you override `COHALL_CLIENT_TOKEN`, set `COHALL_DEVICE_TOKEN`
+as well to use a separate worker identity.
+
+Explicit `join --workspace` changes still require existing directories.
+`--providers` can override the provider selection. An explicit
 `--token-file` requests a new pairing exchange even when credentials are saved.
 `cohall join` remains the non-guided configuration primitive.
 `--client-only` and `--service` cannot be combined.

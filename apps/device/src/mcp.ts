@@ -5,7 +5,6 @@ import {
   Provider,
   TaskId,
   TaskDeadline,
-  TaskProgressInput,
   TaskRunId,
   TaskRequestId,
   RequestTaskInput,
@@ -30,6 +29,7 @@ import {
   createDelegation,
   gatewayWarnings,
   listBots,
+  reportProgress,
   taskResult,
   threadContext,
   waitForTask,
@@ -149,17 +149,8 @@ export const runMcp = async (configuration: ClientConfiguration): Promise<void> 
         note: z.string().min(1).max(maxProgressNoteBytes),
       },
     },
-    async ({ task_id, note }, { signal }) => {
-      const id = task_id ?? configuration.mcpTaskId
-      if (id === undefined) throw new Error("Task id is required outside delegated work")
-      const input = Schema.decodeUnknownSync(TaskProgressInput)({ note })
-      return output(
-        await Effect.runPromise(
-          client.reportTaskProgress(Schema.decodeUnknownSync(TaskId)(id), input),
-          { signal },
-        ),
-      )
-    },
+    async ({ task_id, note }, { signal }) =>
+      output(await Effect.runPromise(reportProgress(configuration, note, task_id), { signal })),
   )
 
   // Tools without inputs declare no schema: hosts may omit `arguments`, which a schema rejects.

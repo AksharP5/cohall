@@ -70,6 +70,7 @@ it("reports progress through CLI and MCP only for the authenticated target worke
     const device = testDevice({
       id: deviceId,
       name: "progress-worker",
+      capabilities: [{ id: "task-clarification", label: "Clarification" }],
     })
     socket = new WebSocket(`${relayUrl.replace("http", "ws")}/ws/device`)
     await once(socket, "open")
@@ -111,11 +112,21 @@ it("reports progress through CLI and MCP only for the authenticated target worke
     const cliNote = Schema.decodeUnknownSync(TaskProgress)(JSON.parse(stdout))
     expect(cliNote.note).toBe("Running tests")
     expect((await Effect.runPromise(owner.traceTask(task.id))).progress).toEqual(cliNote)
+    const otherPairing = await Effect.runPromise(
+      owner.createPairing({ label: "Other worker", roles: ["client", "device"] }),
+    )
+    const other = await Effect.runPromise(exchangePairing(relayUrl, { token: otherPairing.token }))
+    const otherClient = other.credentials.find((credential) => credential.session.role === "client")
+    if (otherClient === undefined) throw new Error("Missing other client")
     await mcp.connect(
       new StdioClientTransport({
         command: process.execPath,
         args: ["bin/cohall.js", "mcp"],
-        env: environment,
+        env: {
+          ...environment,
+          COHALL_CLIENT_TOKEN: otherClient.token,
+          COHALL_DEVICE_TOKEN: deviceCredential.token,
+        },
         stderr: "pipe",
       }),
     )
@@ -127,12 +138,6 @@ it("reports progress through CLI and MCP only for the authenticated target worke
     const latest = (await Effect.runPromise(owner.getTask(task.id))).progress
     expect(latest?.note).toBe("Building package")
 
-    const otherPairing = await Effect.runPromise(
-      owner.createPairing({ label: "Other worker", roles: ["client", "device"] }),
-    )
-    const other = await Effect.runPromise(exchangePairing(relayUrl, { token: otherPairing.token }))
-    const otherClient = other.credentials.find((credential) => credential.session.role === "client")
-    if (otherClient === undefined) throw new Error("Missing other client")
     const post = (credential: string, note: string) =>
       fetch(`${relayUrl}/api/tasks/${task.id}/progress`, {
         method: "POST",
@@ -144,10 +149,20 @@ it("reports progress through CLI and MCP only for the authenticated target worke
     expect(oversized.status).toBe(400)
     expect(await oversized.json()).toEqual({ error: expect.not.stringMatching(/^SchemaError/) })
     expect((await Effect.runPromise(owner.getTask(task.id))).progress).toEqual(latest)
-    socket.send(JSON.stringify({ _tag: "TaskFinished", taskId: task.id, result: "Done" }))
+    // Without an inherited turn ID, MCP must still read the task with its client credential.
+    const question = await mcp.callTool({
+      name: "task_request_input",
+      arguments: { question: "Which package?" },
+    })
+    expect(question.isError).not.toBe(true)
+    const { runId } = await Effect.runPromise(owner.getTask(task.id))
+    socket.send(JSON.stringify({ _tag: "TaskFinished", taskId: task.id, runId, result: "Waiting" }))
     await vi.waitFor(
       async () => {
-        expect((await Effect.runPromise(owner.getTask(task.id))).status).toBe("completed")
+        expect(await Effect.runPromise(owner.getTask(task.id))).toMatchObject({
+          status: "needs_input",
+          clarifications: [{ question: "Which package?" }],
+        })
       },
       { timeout: 5_000 },
     )
