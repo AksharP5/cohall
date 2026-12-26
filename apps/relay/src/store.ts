@@ -299,8 +299,11 @@ const threadFromRow = (row: ThreadRow): Effect.Effect<Thread, PersistenceError> 
     ...(row.default_device_id === null ? {} : { defaultDeviceId: row.default_device_id }),
   })
 
-const messageFromRow = (row: MessageRow): Effect.Effect<Message, PersistenceError> =>
-  decode("RelayStore.decodeMessage", Message, {
+const decodeMessage = Schema.decodeUnknownSync(Message)
+const decodeTask = Schema.decodeUnknownSync(Task)
+
+const messageFromRow = (row: MessageRow): Message =>
+  decodeMessage({
     id: row.id,
     threadId: row.thread_id,
     role: row.role === "tool" ? "agent" : row.role,
@@ -482,23 +485,21 @@ const providerName = (provider: Provider): string => {
   }
 }
 
-const recentWithin = <A>(items: ReadonlyArray<A>, byteBudget: number) => {
-  const encoder = new TextEncoder()
-  const selected: Array<A> = []
+const recentWithin = <Row, A>(
+  newestFirst: Iterable<Row>,
+  byteBudget: number,
+  decodeRow: (row: Row) => A,
+) => {
+  const items: Array<A> = []
   let bytes = 0
-  for (let index = items.length - 1; index >= 0; index -= 1) {
-    const item = items[index]
-    if (item === undefined) {
-      continue
-    }
-    const itemBytes = encoder.encode(JSON.stringify(item)).byteLength
-    if (bytes + itemBytes > byteBudget) {
-      break
-    }
-    bytes += itemBytes
-    selected.unshift(item)
+  for (const row of newestFirst) {
+    if (items.length === 20) return { items, truncated: true }
+    const item = decodeRow(row)
+    bytes += Buffer.byteLength(JSON.stringify(item))
+    if (bytes > byteBudget) return { items, truncated: true }
+    items.unshift(item)
   }
-  return { items: selected, truncated: selected.length < items.length }
+  return { items, truncated: false }
 }
 
 const derivedTraceEvents = (task: Task): ReadonlyArray<TaskTraceEvent> => {
@@ -1800,7 +1801,7 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
         }),
       )
     }
-    const [messageRows, taskRows, latestRootRow] = yield* persist(
+    const { latestRoot, messages, tasks, truncated } = yield* persist(
       "RelayStore.threadContext.items",
       () => {
         const latestRoot = db
@@ -1810,54 +1811,49 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
              ORDER BY created_at DESC, rowid DESC LIMIT 1`,
           )
           .get(threadId)
-        if (view === "target") return [[], [], latestRoot] as const
-        return [
+        if (view === "target") return { latestRoot, messages: [], tasks: [], truncated: true }
+        // Consume both cursors before yielding so another request can reuse the statements.
+        const messages = recentWithin(
           db
             .query<MessageRow, [string]>(
-              `SELECT * FROM (
-                 SELECT *, rowid AS sequence FROM messages WHERE thread_id = ?
-                 ORDER BY created_at DESC, rowid DESC LIMIT 21
-               ) ORDER BY created_at, sequence`,
+              "SELECT * FROM messages WHERE thread_id = ? ORDER BY created_at DESC, rowid DESC",
             )
-            .all(threadId),
+            .iterate(threadId),
+          256 * 1024,
+          messageFromRow,
+        )
+        const tasks = recentWithin(
           db
             .query<TaskRow, [string]>(
-              `SELECT * FROM (
-                 SELECT *, rowid AS sequence FROM tasks WHERE thread_id = ?
-                 ORDER BY created_at DESC, rowid DESC LIMIT 21
-               ) ORDER BY created_at, sequence`,
+              "SELECT * FROM tasks WHERE thread_id = ? ORDER BY created_at DESC, rowid DESC",
             )
-            .all(threadId),
+            .iterate(threadId),
+          768 * 1024,
+          taskFromRowSync,
+        )
+        return {
           latestRoot,
-        ] as const
+          messages: messages.items,
+          tasks: tasks.items,
+          truncated: messages.truncated || tasks.truncated,
+        }
       },
     )
-    const [thread, messages, tasks] = yield* Effect.all([
-      threadFromRow(threadRow),
-      Effect.forEach(messageRows.slice(-20), messageFromRow),
-      Effect.forEach(taskRows.slice(-20), (row) => taskFromRow(db, row)),
-    ])
-    const recentMessages = recentWithin(messages, 256 * 1024)
-    const recentTasks = recentWithin(tasks, 768 * 1024)
+    const thread = yield* threadFromRow(threadRow)
     const latestRootTask =
-      latestRootRow === null
+      latestRoot === null
         ? undefined
         : yield* decode("RelayStore.threadContext.latestRootTask", ThreadRootTask, {
-            targetDeviceId: latestRootRow.target_device_id,
-            provider: latestRootRow.provider,
-            ...(latestRootRow.bot_id === null ? {} : { botId: latestRootRow.bot_id }),
+            targetDeviceId: latestRoot.target_device_id,
+            provider: latestRoot.provider,
+            ...(latestRoot.bot_id === null ? {} : { botId: latestRoot.bot_id }),
           })
     return ThreadContext.make({
       thread,
-      messages: recentMessages.items,
-      tasks: recentTasks.items,
+      messages,
+      tasks,
       ...(latestRootTask === undefined ? {} : { latestRootTask }),
-      truncated:
-        view === "target" ||
-        messageRows.length > 20 ||
-        taskRows.length > 20 ||
-        recentMessages.truncated ||
-        recentTasks.truncated,
+      truncated,
     })
   })
 
@@ -1901,7 +1897,7 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
   })
 
   const taskFromRowSync = (row: TaskRow): Task =>
-    Schema.decodeUnknownSync(Task)(taskPayloadFromRow(row, taskAttachmentNames(db, row.id)))
+    decodeTask(taskPayloadFromRow(row, taskAttachmentNames(db, row.id)))
 
   const transitionInTransaction = (
     taskId: TaskId,
@@ -2089,9 +2085,7 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
         }
         // Materialize and size-check the assignment before committing so a read failure cannot strand it.
         const attachments = taskAttachmentNames(db, taskId)
-        const assignedTask = Schema.decodeUnknownSync(Task)(
-          taskPayloadFromRow(updatedRow, attachments),
-        )
+        const assignedTask = decodeTask(taskPayloadFromRow(updatedRow, attachments))
         if (
           options?.maxPayloadBytes !== undefined &&
           Buffer.byteLength(
@@ -2115,7 +2109,7 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
             task:
               failedRow === null
                 ? assignedTask
-                : Schema.decodeUnknownSync(Task)(taskPayloadFromRow(failedRow, attachments)),
+                : decodeTask(taskPayloadFromRow(failedRow, attachments)),
           }
         }
         recordTaskTraceEvent(

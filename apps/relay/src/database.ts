@@ -20,6 +20,10 @@ class Statement<Row, Parameters extends Array<SQLInputValue>> {
     return this.#statement.all(...parameters) as unknown as ReadonlyArray<Row>
   }
 
+  iterate(...parameters: Parameters): Iterable<Row> {
+    return this.#statement.iterate(...parameters) as Iterable<Row>
+  }
+
   run(...parameters: Parameters): RunResult {
     const result = this.#statement.run(...parameters)
     return { changes: Number(result.changes) }
