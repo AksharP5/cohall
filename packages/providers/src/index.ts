@@ -2,8 +2,8 @@ import { Provider, type Provider as ProviderName } from "@cohall/protocol"
 import { Effect, Schema } from "effect"
 import { execa } from "execa"
 import { accessSync, constants, statSync } from "node:fs"
-import { chmod, mkdtemp, realpath, rm, writeFile } from "node:fs/promises"
-import { homedir, platform, tmpdir } from "node:os"
+import { realpath } from "node:fs/promises"
+import { homedir, platform } from "node:os"
 import { delimiter, extname, isAbsolute, join, resolve } from "node:path"
 import { execFile, type ChildProcess } from "node:child_process"
 import { finished } from "node:stream/promises"
@@ -161,51 +161,31 @@ const claudeCommand = (options: RunOptions): ReadonlyArray<string> => [
   ...(options.sessionId === undefined ? [] : ["--resume", options.sessionId]),
 ]
 
-const opencodeCommand = (options: RunOptions, promptPath: string): ReadonlyArray<string> => [
+const opencodeCommand = (options: RunOptions): ReadonlyArray<string> => [
   "run",
   "--format",
   "json",
   ...(options.model === undefined ? [] : ["--model", options.model]),
   ...(options.sessionId === undefined ? [] : ["--session", options.sessionId]),
-  "Complete the task described in the attached Cohall prompt file.",
-  `--file=${promptPath}`,
 ]
 
-interface PreparedCommand {
-  readonly args: ReadonlyArray<string>
-  readonly input?: string
-  readonly env?: NodeJS.ProcessEnv
-  readonly cleanup?: () => Promise<void>
-}
-
-const prepareCommand = async (options: RunOptions): Promise<PreparedCommand> => {
-  if (options.provider === "codex") return { args: codexCommand(options), input: options.prompt }
-  if (options.provider === "claude-code")
-    return { args: claudeCommand(options), input: options.prompt }
-
-  const directory = await mkdtemp(join(tmpdir(), "cohall-opencode-"))
-  const promptPath = join(directory, "prompt.md")
-  const cleanup = () => rm(directory, { recursive: true, force: true })
-  try {
-    if (platform() !== "win32") await chmod(directory, 0o700)
-    await writeFile(promptPath, options.prompt, { mode: 0o600 })
-    return {
-      args: opencodeCommand(options, promptPath),
-      // OpenCode rejects paths outside the workspace in non-interactive runs without approval.
-      ...(options.filesDirectory === undefined || process.env.OPENCODE_PERMISSION !== undefined
-        ? {}
-        : {
-            env: {
-              OPENCODE_PERMISSION: JSON.stringify({
-                external_directory: { [join(options.filesDirectory, "*")]: "allow" },
-              }),
-            },
-          }),
-      cleanup,
-    }
-  } catch (cause) {
-    await cleanup().catch(() => undefined)
-    throw cause
+const prepareCommand = (
+  options: RunOptions,
+): { readonly args: ReadonlyArray<string>; readonly env?: NodeJS.ProcessEnv } => {
+  if (options.provider === "codex") return { args: codexCommand(options) }
+  if (options.provider === "claude-code") return { args: claudeCommand(options) }
+  return {
+    args: opencodeCommand(options),
+    // OpenCode rejects paths outside the workspace in non-interactive runs without approval.
+    ...(options.filesDirectory === undefined || process.env.OPENCODE_PERMISSION !== undefined
+      ? {}
+      : {
+          env: {
+            OPENCODE_PERMISSION: JSON.stringify({
+              external_directory: { [join(options.filesDirectory, "*")]: "allow" },
+            }),
+          },
+        }),
   }
 }
 
@@ -369,126 +349,122 @@ const runOnce = (options: RunOptions): Effect.Effect<RunResult, ProviderError> =
           message: `${executables[options.provider]} is not available on this device`,
         })
       }
-      const prepared = await prepareCommand(options)
+      const { args, env } = prepareCommand(options)
+      await options.beforeSpawn?.()
+      signal.throwIfAborted()
+      const child = execa(executable, args, {
+        cwd: options.cwd,
+        env: {
+          ...providerEnvironment(),
+          ...env,
+          COHALL_PROVIDER: options.provider,
+          COHALL_THREAD_ID: options.threadId,
+          ...(options.taskId === undefined ? {} : { COHALL_TASK_ID: options.taskId }),
+          ...(options.runId === undefined ? {} : { COHALL_TASK_RUN_ID: options.runId }),
+        },
+        extendEnv: false,
+        detached: platform() !== "win32",
+        stdin: "pipe",
+        stdout: "pipe",
+        stderr: "pipe",
+        buffer: false,
+        reject: false,
+        cleanup: false,
+      })
+      let finished = false
+      const exited = child.then(
+        ({ exitCode, failed, originalMessage, shortMessage, signal: exitSignal }) => {
+          finished = true
+          if (failed && exitCode === undefined) {
+            if (exitSignal)
+              throw new Error(`${executables[options.provider]} terminated by ${exitSignal}`)
+            throw new Error(originalMessage ?? shortMessage ?? "Provider failed to start")
+          }
+          return exitCode ?? 1
+        },
+      )
+      const { terminate, dispose } = monitorProcess(child, signal)
       try {
-        await options.beforeSpawn?.()
-        signal.throwIfAborted()
-        const child = execa(executable, prepared.args, {
-          cwd: options.cwd,
-          env: {
-            ...providerEnvironment(),
-            ...prepared.env,
-            COHALL_PROVIDER: options.provider,
-            COHALL_THREAD_ID: options.threadId,
-            ...(options.taskId === undefined ? {} : { COHALL_TASK_ID: options.taskId }),
-            ...(options.runId === undefined ? {} : { COHALL_TASK_RUN_ID: options.runId }),
-          },
-          extendEnv: false,
-          detached: platform() !== "win32",
-          stdin: "pipe",
-          stdout: "pipe",
-          stderr: "pipe",
-          buffer: false,
-          reject: false,
-          cleanup: false,
+        const written = new Promise<void>((resolve, reject) => {
+          child.stdin.once("error", reject)
+          child.stdin.once("close", resolve)
+          child.stdin.end(options.prompt, (cause?: Error | null) =>
+            cause === undefined || cause === null ? resolve() : reject(cause),
+          )
         })
-        let finished = false
-        const exited = child.then(
-          ({ exitCode, failed, originalMessage, shortMessage, signal: exitSignal }) => {
-            finished = true
-            if (failed && exitCode === undefined) {
-              if (exitSignal)
-                throw new Error(`${executables[options.provider]} terminated by ${exitSignal}`)
-              throw new Error(originalMessage ?? shortMessage ?? "Provider failed to start")
-            }
-            return exitCode ?? 1
-          },
-        )
-        const { terminate, dispose } = monitorProcess(child, signal)
-        try {
-          const written = new Promise<void>((resolve, reject) => {
-            child.stdin.once("error", reject)
-            child.stdin.once("close", resolve)
-            child.stdin.end(prepared.input, (cause?: Error | null) =>
-              cause === undefined || cause === null ? resolve() : reject(cause),
-            )
+        const [output, stderrResult, exit, input] = await Promise.all([
+          settlePromise(readOutput(options.provider, child.stdout, options.sessionId), terminate),
+          settlePromise(captureText(child.stderr, 64 * 1024, "truncate")),
+          settlePromise(exited),
+          settlePromise(written, terminate),
+        ])
+        const stderr: CapturedText =
+          stderrResult._tag === "Success" ? stderrResult.value : { text: "", truncated: false }
+        if (output._tag === "Failure" && output.error instanceof ProviderRunError)
+          throw output.error
+        if (
+          exit._tag === "Failure" &&
+          (child.pid === undefined ||
+            (output._tag === "Success" && input._tag === "Success") ||
+            (output._tag === "Failure" &&
+              output.error instanceof MissingProviderResult &&
+              !stderr.text.trim()))
+        ) {
+          throw exit.error
+        }
+        const exitCode = exit._tag === "Success" ? exit.value : undefined
+        const recovered =
+          exitCode === 1 &&
+          output._tag === "Success" &&
+          typeof output.value !== "string" &&
+          (output.value.recovered === "finished" ||
+            (output.value.recovered === "text" && stderr.text.trim() === ""))
+        if ((exitCode !== 0 && !recovered) || input._tag === "Failure") {
+          // Claude Code's JSON explains the failure; its stderr holds an internal error code.
+          const claudeMessage =
+            output._tag === "Success" && typeof output.value === "string"
+              ? claudeFailureMessage(output.value)
+              : undefined
+          let diagnostic: CapturedText = stderr
+          const io = output._tag === "Failure" ? output : input
+          if (!diagnostic.text.trim() && io._tag === "Failure") {
+            diagnostic = { text: messageOf(io.error), truncated: false }
+          }
+          throw new ProviderRunError({
+            provider: options.provider,
+            message:
+              claudeMessage?.slice(0, 16_384) ??
+              failureMessage(executables[options.provider], diagnostic, exitCode),
+            ...(exitCode === undefined ? {} : { exitCode }),
           })
-          const [output, stderrResult, exit, input] = await Promise.all([
-            settlePromise(readOutput(options.provider, child.stdout, options.sessionId), terminate),
-            settlePromise(captureText(child.stderr, 64 * 1024, "truncate")),
-            settlePromise(exited),
-            settlePromise(written, terminate),
-          ])
-          const stderr: CapturedText =
-            stderrResult._tag === "Success" ? stderrResult.value : { text: "", truncated: false }
-          if (output._tag === "Failure" && output.error instanceof ProviderRunError)
-            throw output.error
-          if (
-            exit._tag === "Failure" &&
-            (child.pid === undefined ||
-              (output._tag === "Success" && input._tag === "Success") ||
-              (output._tag === "Failure" &&
-                output.error instanceof MissingProviderResult &&
-                !stderr.text.trim()))
-          ) {
-            throw exit.error
-          }
-          const exitCode = exit._tag === "Success" ? exit.value : undefined
-          const recovered =
-            exitCode === 1 &&
-            output._tag === "Success" &&
-            typeof output.value !== "string" &&
-            (output.value.recovered === "finished" ||
-              (output.value.recovered === "text" && stderr.text.trim() === ""))
-          if ((exitCode !== 0 && !recovered) || input._tag === "Failure") {
-            // Claude Code's JSON explains the failure; its stderr holds an internal error code.
-            const claudeMessage =
-              output._tag === "Success" && typeof output.value === "string"
-                ? claudeFailureMessage(output.value)
-                : undefined
-            let diagnostic: CapturedText = stderr
-            const io = output._tag === "Failure" ? output : input
-            if (!diagnostic.text.trim() && io._tag === "Failure") {
-              diagnostic = { text: messageOf(io.error), truncated: false }
-            }
-            throw new ProviderRunError({
-              provider: options.provider,
-              message:
-                claudeMessage?.slice(0, 16_384) ??
-                failureMessage(executables[options.provider], diagnostic, exitCode),
-              ...(exitCode === undefined ? {} : { exitCode }),
-            })
-          }
-          if (output._tag === "Failure") throw output.error
-          const result =
-            typeof output.value === "string"
-              ? parseClaude(output.value, options.sessionId)
-              : output.value
-          if (Buffer.byteLength(result.result) > maxResultBytes) {
-            throw new ProviderRunError({
-              provider: options.provider,
-              message: "Provider result exceeded 128 KiB",
-            })
-          }
-          if (result.sessionId !== undefined && Buffer.byteLength(result.sessionId) > 4_096) {
-            throw new ProviderRunError({
-              provider: options.provider,
-              message: "Provider session ID exceeded 4 KiB",
-            })
-          }
-          return {
-            result: result.result,
-            ...(result.sessionId === undefined ? {} : { sessionId: result.sessionId }),
-          }
-        } finally {
-          if (!finished) {
-            terminate()
-            await exited.catch(() => undefined)
-          }
-          await dispose()
+        }
+        if (output._tag === "Failure") throw output.error
+        const result =
+          typeof output.value === "string"
+            ? parseClaude(output.value, options.sessionId)
+            : output.value
+        if (Buffer.byteLength(result.result) > maxResultBytes) {
+          throw new ProviderRunError({
+            provider: options.provider,
+            message: "Provider result exceeded 128 KiB",
+          })
+        }
+        if (result.sessionId !== undefined && Buffer.byteLength(result.sessionId) > 4_096) {
+          throw new ProviderRunError({
+            provider: options.provider,
+            message: "Provider session ID exceeded 4 KiB",
+          })
+        }
+        return {
+          result: result.result,
+          ...(result.sessionId === undefined ? {} : { sessionId: result.sessionId }),
         }
       } finally {
-        await prepared.cleanup?.()
+        if (!finished) {
+          terminate()
+          await exited.catch(() => undefined)
+        }
+        await dispose()
       }
     })()
     return completeRun(options.provider, running, resume)
