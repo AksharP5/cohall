@@ -1361,6 +1361,40 @@ describe("device relay connection", () => {
     await vi.waitFor(() => expect(upgrade).toHaveBeenCalledOnce())
   })
 
+  it("reports task and upgrade failures even if the thrown errors have no message", async () => {
+    const { server, relayUrl } = await startServer()
+    const task = assignedTask("Run locally")
+    vi.spyOn(Providers, "run").mockReturnValue(
+      Effect.fail(new Providers.ProviderRunError({ provider: "codex", message: "" })),
+    )
+    vi.spyOn(Upgrades, "upgrade").mockRejectedValue(new Error())
+    const failures: Array<SocketEvent> = []
+    server.once("connection", (socket) => {
+      socket.on("message", (message) => {
+        const event = Schema.decodeUnknownSync(SocketEvent)(JSON.parse(message.toString()))
+        if (event._tag === "Authenticate") sendConnected(socket)
+        if (event._tag === "DeviceHello") {
+          socket.send(JSON.stringify({ _tag: "TaskAssigned", task }))
+          socket.send(JSON.stringify({ _tag: "OperationAssigned", operation: upgradeOperation }))
+        }
+        if (event._tag === "TaskFailed" || event._tag === "OperationFailed") failures.push(event)
+      })
+    })
+    void run(relayUrl)
+    await vi.waitFor(
+      () =>
+        expect(failures).toEqual([
+          { _tag: "TaskFailed", taskId: task.id, error: "Task failed without an error message" },
+          {
+            _tag: "OperationFailed",
+            operationId: upgradeOperation.id,
+            error: "Upgrade failed without an error message",
+          },
+        ]),
+      { timeout: 5_000 },
+    )
+  })
+
   it("leaves the result of an upgrade that restarts this worker to its replacement", async () => {
     const { server, relayUrl } = await startServer()
     const disconnected = Promise.withResolvers<void>()
