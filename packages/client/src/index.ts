@@ -19,6 +19,7 @@ import {
   PairingResult,
   Task,
   TaskSnapshot,
+  TaskTurn,
   TaskProgress,
   TaskClarification,
   type RequestTaskInput,
@@ -473,6 +474,12 @@ const makeClient = <Reply extends typeof Task | typeof TaskSnapshot>(
         "RelayClient.getTask",
         `/api/tasks/${encodeURIComponent(taskId)}${waitSeconds === undefined ? "" : `?wait=${waitSeconds}`}`,
         Task,
+      ),
+    getTaskTurn: (taskId: TaskId): Result<TaskTurn> =>
+      request(
+        "RelayClient.getTaskTurn",
+        `/api/tasks/${encodeURIComponent(taskId)}?view=turn`,
+        TaskTurn,
       ),
     getTaskStatus: (taskId: TaskId, waitSeconds?: number): Result<TaskSnapshot> =>
       request(

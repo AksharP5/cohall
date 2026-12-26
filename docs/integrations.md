@@ -124,8 +124,10 @@ cohall request-input --question 'Which branch should I use?'
 
 The task and current turn IDs are inherited during delegated coding work.
 Outside that environment, supply `<task-id>` explicitly. `--run-id <run-id>`
-selects a specific worker turn. Otherwise Cohall reads the current turn
-using a client or owner credential. A device-only worker credential can request
+selects a specific worker turn. Otherwise Cohall uses a client or owner
+credential to call `GET /api/tasks/<task-id>?view=turn`. The relay returns
+the task ID and, when available, the current run ID. Older relays may return
+the full task instead. A device-only worker credential can request
 input whenever the turn ID is inherited or supplied.
 MCP provides `task_request_input` with `question`, optional `task_id`, and optional
 `run_id`. Grok Bots use the callback command supplied in their handoff with
