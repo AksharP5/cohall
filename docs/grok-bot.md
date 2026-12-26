@@ -176,7 +176,7 @@ See [service behavior](services.md#startup-behavior).
 After a large forward wall-clock jump, the worker reconnects within two seconds
 instead of waiting for the stale-socket deadline. Read-only
 pre-dispatch acceptance and bot-roster checks retry network failures and HTTP 502,
-503, and 504 until the saved six-hour reply deadline. Backoff starts at one second
+503, and 504 until the reply deadline. Backoff starts at one second
 and is capped at five seconds so the gateway can recover after a multi-minute VM
 freeze. Gateway discovery is reread on each attempt. A missing or incomplete
 discovery file is retried for two minutes, because a computer that has just started
@@ -225,6 +225,10 @@ cohall delegate --target @grokbot --provider codex \
 See [Bot replies and cancellation](../README.md#message-named-bots) for
 how Cohall records the answer. The local gateway is experimental and may change
 with Grok Bot updates.
+
+The worker allows up to six hours per turn or until the task deadline, whichever
+comes first. `cohall reply` enforces this limit even while the worker is offline.
+You can retry an identical reply submitted on time.
 
 Bots must preserve the task and `--run-id` in their supplied callback command.
 Use `--question 'Your question'` for essential missing information, then end the

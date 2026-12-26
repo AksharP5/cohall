@@ -138,11 +138,15 @@ export const prepareBotReply = async (
   const files = paths(task.id, task.runId)
   await mkdir(files.directory, { recursive: true, mode: 0o700 })
   await chmod(files.directory, 0o700)
+  const localDeadline = Date.now() + replyLifetimeMs
   const record = Pending.make({
     taskId: task.id,
     botId: task.botId,
     threadId: task.threadId,
-    deadline: Date.now() + replyLifetimeMs,
+    deadline:
+      task.expiresAt === undefined
+        ? localDeadline
+        : Math.min(localDeadline, Date.parse(task.expiresAt)),
   })
   await publish(files.pending, record)
   const pending = await pendingReply(task.id, task.runId)
