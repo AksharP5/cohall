@@ -1,6 +1,7 @@
 import { compareVersions, parseVersion } from "@cohall/protocol"
 import { Schema } from "effect"
 import { execa } from "execa"
+import { hash } from "node:crypto"
 import { constants } from "node:fs"
 import { access, readFile, readdir, realpath, rm, stat } from "node:fs/promises"
 import {
@@ -986,6 +987,7 @@ const servicesOfInstallation = async (
   runner: CommandRunner,
   services: ReadonlyArray<ManagedService>,
   installation: Awaited<ReturnType<typeof resolvePackageInstallation>>,
+  options: { readonly requireMatch?: boolean } = {},
 ): Promise<ReadonlyArray<ManagedService>> => {
   const matching: Array<ManagedService> = []
   let mismatch: Error | undefined
@@ -1029,7 +1031,8 @@ const servicesOfInstallation = async (
       `Active ${service.label} uses ${serviceEntrypoint}, but this Cohall CLI uses ${installation.entrypoint}. Run the service executable's upgrade command so its installation is updated before restart.`,
     )
   }
-  if (mismatch !== undefined && matching.length === 0) throw mismatch
+  if (mismatch !== undefined && matching.length === 0 && options.requireMatch !== false)
+    throw mismatch
   return matching
 }
 
@@ -1057,7 +1060,60 @@ const installedVersion = async (entrypoint: string): Promise<string> => {
   return metadata.version
 }
 
-const restartReceiptPath = (): string => join(dirname(configurationPath()), "upgrade-restart.json")
+// The package target can change on every pnpm upgrade and npm can be invoked through a symlink.
+export const restartReceiptPath = async (
+  path: string,
+  installation: Awaited<ReturnType<typeof resolvePackageInstallation>>,
+): Promise<string> => {
+  const root = await realpath(
+    installation.globalRoot ??
+      installation.globalDir ??
+      installation.prefix ??
+      installation.canonicalEntrypoint,
+  )
+  const key = hash("sha256", process.platform === "win32" ? root.toLowerCase() : root)
+  return `${path.replace(/\.json$/, "")}-${installation.manager}-${key}.json`
+}
+
+// Older workers wrote one receipt for every installation. Claim only pending services
+// we can still identify and leave the rest for their own upgrade.
+const legacyRecovery = async (
+  path: string,
+  installation: Awaited<ReturnType<typeof resolvePackageInstallation>>,
+  runner: CommandRunner,
+  candidates: ReadonlyArray<ManagedService>,
+  uid: number | undefined,
+) => {
+  const receipt = await readReceipt(path)
+  if (receipt === undefined || receipt.packageManager !== installation.manager) return
+  const recorded = candidates.filter(
+    ({ id }) => receipt.pendingServices.includes(id) || receipt.restartedServices.includes(id),
+  )
+  const active = await activeServices(runner, recorded, uid === undefined ? {} : { uid })
+  const matching = await servicesOfInstallation(runner, active, installation, {
+    requireMatch: false,
+  })
+  const ids = new Set(matching.map((service) => service.id))
+  const { restartingService, ...rest } = receipt
+  const subset = (matches: boolean): RestartReceipt => ({
+    ...rest,
+    pendingServices: receipt.pendingServices.filter((id) => ids.has(id) === matches),
+    restartedServices: receipt.restartedServices.filter((id) => ids.has(id) === matches),
+    ...(restartingService !== undefined && ids.has(restartingService) === matches
+      ? { restartingService }
+      : {}),
+  })
+  const previous = subset(true)
+  if (previous.pendingServices.length === 0) return
+  const remaining = subset(false)
+  return {
+    previous,
+    consume: () =>
+      remaining.pendingServices.length === 0
+        ? rm(path, { force: true })
+        : writePrivateConfigurationFile(path, remaining),
+  }
+}
 
 const restartServices = async (
   runner: CommandRunner,
@@ -1168,9 +1224,6 @@ export const upgrade = async (options: UpgradeOptions): Promise<UpgradeResult> =
     serviceCandidates(runtimePlatform, uid),
     resolveExecutable,
   )
-  const statePath = options.statePath ?? restartReceiptPath()
-  const previous = await readReceipt(statePath)
-  const mustInspectIds = new Set(previous?.pendingServices ?? [])
   const entrypoint = options.entrypoint ?? process.argv[1]
   if (entrypoint === undefined) {
     throw new Error("Could not resolve the Cohall executable path")
@@ -1180,6 +1233,19 @@ export const upgrade = async (options: UpgradeOptions): Promise<UpgradeResult> =
     platform: runtimePlatform,
     ...(options.resolveExecutable === undefined ? {} : { resolveExecutable }),
   })
+  const legacyPath = options.statePath ?? join(dirname(configurationPath()), "upgrade-restart.json")
+  const statePath = await restartReceiptPath(legacyPath, installation)
+  const scoped = await readReceipt(statePath)
+  const legacy =
+    scoped === undefined
+      ? await legacyRecovery(legacyPath, installation, runner, candidates, uid)
+      : undefined
+  const previous = scoped ?? legacy?.previous
+  const mustInspectIds = new Set(previous?.pendingServices ?? [])
+  const save = async (receipt: RestartReceipt) => {
+    await writePrivateConfigurationFile(statePath, receipt)
+    await legacy?.consume()
+  }
 
   const resolvePackageManager = async () =>
     installation.pnpmExecutable ?? resolveExecutable(installation.manager)
@@ -1241,8 +1307,8 @@ export const upgrade = async (options: UpgradeOptions): Promise<UpgradeResult> =
         ...completedByRestart.map((service) => service.id),
       ],
     }
+    if (remaining.length > 0 || completedIds.size > 0) await save(resumed)
     if (remaining.length > 0) {
-      await writePrivateConfigurationFile(statePath, resumed)
       resumed = await restartServices(
         runner,
         remaining,
@@ -1250,8 +1316,6 @@ export const upgrade = async (options: UpgradeOptions): Promise<UpgradeResult> =
         resumed,
         options.delegated === true,
       )
-    } else if (completedIds.size > 0) {
-      await writePrivateConfigurationFile(statePath, resumed)
     }
     if (resumed.pendingServices.length === 0) {
       await rm(statePath, { force: true })
@@ -1368,7 +1432,7 @@ export const upgrade = async (options: UpgradeOptions): Promise<UpgradeResult> =
     restartedServices: [],
   }
   if (initial.pendingServices.length > 0) {
-    await writePrivateConfigurationFile(statePath, initial)
+    await save(initial)
   }
   const completed = options.restart
     ? await restartServices(runner, services, statePath, initial, options.delegated === true)
