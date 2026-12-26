@@ -297,6 +297,11 @@ const send = (state: State, event: SocketEvent): void => {
 const taskRunKey = (taskId: TaskId, runId: TaskRunId | undefined): string =>
   `${taskId}:${runId ?? ""}`
 
+const failureDetail = (cause: unknown, action: "Task" | "Upgrade"): string => {
+  const message = cause instanceof Error ? cause.message : String(cause)
+  return message.slice(0, 16_384).trim() || `${action} failed without an error message`
+}
+
 const withOmittedFilesNote = (result: string, note: string): string => {
   const message = `\n\n[Output files omitted: ${note}]`
   return `${result.slice(0, 131_072 - message.length)}${message}`
@@ -540,7 +545,7 @@ const execute = (configuration: DeviceConfiguration, state: State, task: Task): 
               _tag: "TaskFailed",
               taskId: task.id,
               ...(task.runId === undefined ? {} : { runId: task.runId }),
-              error: (cause instanceof Error ? cause.message : String(cause)).slice(0, 16_384),
+              error: failureDetail(cause, "Task"),
             }),
       )
     })
@@ -585,7 +590,7 @@ const executeOperation = (
         SocketEvent.make({
           _tag: "OperationFailed",
           operationId: operation.id,
-          error: (cause instanceof Error ? cause.message : String(cause)).slice(0, 16_384),
+          error: failureDetail(cause, "Upgrade"),
         }),
       )
     })
