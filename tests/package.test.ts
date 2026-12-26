@@ -287,4 +287,4 @@ process.stdin.on("end", () => console.log(JSON.stringify({
     }
     await rm(root, { recursive: true, force: true })
   }
-}, 20_000)
+})
