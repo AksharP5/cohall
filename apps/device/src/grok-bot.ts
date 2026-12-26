@@ -1,10 +1,10 @@
 import { Bot, type RequestTaskInput, type Task } from "@cohall/protocol"
-import { Effect, Schedule, Schema } from "effect"
+import { Effect, Latch, Schedule, Schema } from "effect"
 import { constants } from "node:fs"
 import { open } from "node:fs/promises"
 import type { IncomingMessage } from "node:http"
 import { isIP } from "node:net"
-import { claimBotDispatch, prepareBotReply, readBotReply } from "./bot-replies.ts"
+import { claimBotDispatch, prepareBotReply, readBotReply, watchBotReply } from "./bot-replies.ts"
 import { readBoundedFile } from "./bounded-file.ts"
 
 const maxResponseBytes = 4 * 1024 * 1024
@@ -186,15 +186,6 @@ export const discoverGrokBots = async (
   }))
 }
 
-const poll = <A>(pass: (signal: AbortSignal) => Promise<A | undefined>, intervalMs = 1000) =>
-  Effect.tryPromise({ try: pass, catch: (cause) => cause }).pipe(
-    Effect.repeat({
-      schedule: Schedule.spaced(intervalMs),
-      until: (value) => value !== undefined,
-    }),
-    Effect.filterOrFail((value) => value !== undefined),
-  )
-
 const timeoutMessage =
   "Timed out waiting for the bot to reply through Cohall; the bot may still be running."
 
@@ -264,21 +255,43 @@ export const runGrokBot = async (
       lookupSignal,
     )
   }
-  const readReceipt = async () => {
-    const receipt = await readBotReply(task.id, task.runId)
-    if (receipt !== undefined) return finishReply(receipt)
-    requireTime(deadline)
-    return undefined
-  }
-  const receipt = poll(readReceipt, 250)
+  const readReceipt = Effect.tryPromise({
+    try: async () => {
+      const receipt = await readBotReply(task.id, task.runId)
+      if (receipt !== undefined) return finishReply(receipt)
+      requireTime(deadline)
+      return undefined
+    },
+    catch: (cause) => cause,
+  })
+  const receipt = Effect.gen(function* () {
+    const changed = yield* Latch.make()
+    yield* Effect.acquireRelease(
+      Effect.sync(() => watchBotReply(task, () => changed.openUnsafe())),
+      (watcher) => Effect.sync(() => watcher?.close()),
+    )
+    while (true) {
+      // Arm before reading so a notification during the read wakes us too.
+      yield* changed.close
+      const received = yield* readReceipt
+      if (received !== undefined) return received
+      yield* changed.await.pipe(Effect.timeoutOption(250))
+    }
+  }).pipe(Effect.scoped)
   // Acceptance ends reconciliation; only the local reply completes the task.
-  const reconcileAcceptance = poll(async (lookupSignal) => {
-    const current = await lookup(lookupSignal).catch(() => undefined)
-    if (current?.outcome !== "found") return undefined
-    if (current.record.status === "rejected")
-      throw new Error("Grok Bot rejected this task; check its conversation")
-    return current.record.status === "accepted" ? true : undefined
-  }, 5000).pipe(Effect.andThen(Effect.never))
+  const reconcileAcceptance = Effect.tryPromise({
+    try: async (lookupSignal) => {
+      const current = await lookup(lookupSignal).catch(() => undefined)
+      if (current?.outcome !== "found") return false
+      if (current.record.status === "rejected")
+        throw new Error("Grok Bot rejected this task; check its conversation")
+      return current.record.status === "accepted"
+    },
+    catch: (cause) => cause,
+  }).pipe(
+    Effect.repeat({ schedule: Schedule.spaced(5000), until: (accepted) => accepted }),
+    Effect.andThen(Effect.never),
+  )
   const waitForReply = (reconcile = false) =>
     Effect.runPromise(
       reconcile && path !== undefined ? Effect.raceFirst(receipt, reconcileAcceptance) : receipt,
@@ -338,7 +351,7 @@ export const runGrokBot = async (
         return waitForReply(true)
       }
       const replyAfterDispatch = (waiting: Effect.Effect<never, unknown>) =>
-        Effect.tryPromise({ try: readReceipt, catch: (cause) => cause }).pipe(
+        readReceipt.pipe(
           Effect.flatMap((received) =>
             received === undefined ? waiting : Effect.succeed(received),
           ),

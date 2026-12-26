@@ -1,8 +1,9 @@
 import { BotId, TaskId, TaskRunId, RequestTaskInput, ThreadId, type Task } from "@cohall/protocol"
 import { Schema } from "effect"
 import { createHash, randomUUID } from "node:crypto"
+import { watch } from "node:fs"
 import { chmod, link, mkdir, open, readdir, unlink } from "node:fs/promises"
-import { dirname, join } from "node:path"
+import { basename, dirname, join } from "node:path"
 import { platform } from "node:os"
 import { readBoundedFile } from "./bounded-file.ts"
 import { configurationPath } from "./config.ts"
@@ -173,6 +174,22 @@ export const claimBotDispatch = async (taskId: TaskId, runId?: TaskRunId): Promi
   if (pending === undefined) throw new Error("No pending bot reply for this task")
   if (Date.now() >= pending.deadline) throw new Error("Bot reply deadline has expired")
   return publish(paths(taskId, runId).dispatch, { taskId })
+}
+
+// The receipt is published by hard link, so watch its directory before the file exists.
+export const watchBotReply = (task: Task, notify: () => void) => {
+  const { directory, receipt } = paths(task.id, task.runId)
+  const filename = basename(receipt)
+  try {
+    const watcher = watch(directory, (_, name) => {
+      if (name === null || name === filename) notify()
+    })
+    watcher.on("error", () => watcher.close())
+    return watcher
+  } catch {
+    // Polling also covers filesystems without notifications and exhausted watch limits.
+    return undefined
+  }
 }
 
 export const readBotReply = async (

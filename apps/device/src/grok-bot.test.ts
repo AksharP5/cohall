@@ -14,8 +14,10 @@ const replies = vi.hoisted(() => ({
   receipts: new Map<string, { result?: string; error?: string }>(),
   deadlines: new Map<string, number>(),
   dispatched: new Set<string>(),
+  watch: vi.fn<(_task: Task, notify: () => void) => { close: () => void } | undefined>(),
 }))
 vi.mock("./bot-replies.ts", () => ({
+  watchBotReply: replies.watch,
   prepareBotReply: async (task: Task) => {
     const deadline = replies.deadlines.get(task.id) ?? Date.now() + 6 * 60 * 60 * 1000
     replies.deadlines.set(task.id, deadline)
@@ -744,6 +746,30 @@ describe("Grok Bot gateway", () => {
       })
     } finally {
       clearTimeout(callback)
+    }
+  })
+
+  it("picks up a saved reply before the next poll and stops watching", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+    const task = makeTask()
+    replies.dispatched.add(task.id)
+    const ready = Promise.withResolvers<() => void>()
+    const close = vi.fn()
+    replies.watch.mockImplementationOnce((_, notify) => {
+      ready.resolve(notify)
+      return { close }
+    })
+    const controller = new AbortController()
+    const running = runGrokBot(undefined, task, controller.signal)
+    try {
+      const notify = await ready.promise
+      await vi.advanceTimersByTimeAsync(0)
+      replies.receipts.set(task.id, { result: "Saved" })
+      notify()
+      await expect(running).resolves.toEqual({ result: "Saved" })
+      expect(close).toHaveBeenCalledOnce()
+    } finally {
+      controller.abort()
     }
   })
 
