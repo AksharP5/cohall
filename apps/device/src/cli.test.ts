@@ -497,6 +497,8 @@ it.skipIf(process.platform === "win32").each(["init", "join"] as const)(
 
 it("validates the device name and workspace before reading a join token", async () => {
   const directory = await temporary()
+  const profile = join(directory, "profile")
+  vi.stubEnv("COHALL_CONFIG", join(profile, "config.json"))
   const path = join(directory, "token.txt")
   await writeFile(path, "pairing-secret")
   const open = vi.spyOn(Filesystem, "open")
@@ -507,6 +509,7 @@ it("validates the device name and workspace before reading a join token", async 
     runCli("join", [...args, "--workspace", directory, "--name", "n".repeat(129)]),
   ).rejects.toThrow("128")
   expect(open).not.toHaveBeenCalledWith(path, "r")
+  await expect(Filesystem.stat(profile)).rejects.toMatchObject({ code: "ENOENT" })
 })
 
 it("rejects invalid numeric waits before submitting either task command", async () => {

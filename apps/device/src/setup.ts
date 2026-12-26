@@ -34,12 +34,12 @@ export const joinRelay = async (
   selected?: ConfigurationProfile,
 ): Promise<JoinResult> => {
   const profile = selected ?? (await configurationForUpdate())
-  return profile.update(async (current) => {
-    const draft = await makeStoredConfiguration(options, current)
-    if (!options.clientOnly && draft.workspaces.length === 0) {
-      throw new Error("At least one workspace is required when joining a device")
-    }
+  const draft = await makeStoredConfiguration(options, profile.initial)
+  if (!options.clientOnly && draft.workspaces.length === 0) {
+    throw new Error("At least one workspace is required when joining a device")
+  }
 
+  return profile.update(async () => {
     const token = await options.readToken()
     await profile.check()
     const paired = await Effect.runPromise(exchangePairing(draft.relayUrl, { token }))

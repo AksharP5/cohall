@@ -90,6 +90,29 @@ describe.skipIf(platform() === "win32" || platform() === "darwin")("XDG storage 
 })
 
 describe("device workspace configuration", () => {
+  it("creates a new profile directory only when saving settings", async () => {
+    const directory = join(await temporary(), "missing", "profile")
+    vi.stubEnv("COHALL_CONFIG", join(directory, "config.json"))
+    const profile = await configurationForUpdate()
+    await profile.check()
+    await expect(stat(directory)).rejects.toMatchObject({ code: "ENOENT" })
+
+    await profile.update(async () => ({ configuration: profile.initial }))
+    expect(await readStoredConfiguration()).toBeDefined()
+  })
+
+  it.skipIf(platform() === "win32")(
+    "rejects a newly linked directory while waiting to create a profile",
+    async () => {
+      const directory = await temporary()
+      const selected = join(directory, "selected")
+      vi.stubEnv("COHALL_CONFIG", join(selected, "profile", "config.json"))
+      const profile = await configurationForUpdate()
+      await symlink(directory, selected)
+      await expect(profile.check()).rejects.toThrow("configuration changed")
+    },
+  )
+
   it.skipIf(platform() === "win32")(
     "does not transfer a worker identity when the profile changes during pairing",
     async () => {
@@ -109,11 +132,12 @@ describe("device workspace configuration", () => {
       await writeFile(original, JSON.stringify(first))
       await writeFile(other, JSON.stringify(second))
       await symlink(original, path)
+      const profile = await configurationForUpdate()
       await expect(
-        (await configurationForUpdate()).update(async (current) => {
+        profile.update(async () => {
           await rm(path)
           await symlink(other, path)
-          return { configuration: { ...current, clientToken: "new-client" } }
+          return { configuration: { ...profile.initial, clientToken: "new-client" } }
         }),
       ).rejects.toThrow("configuration changed")
       expect(JSON.parse(await readFile(original, "utf8"))).toEqual(first)
