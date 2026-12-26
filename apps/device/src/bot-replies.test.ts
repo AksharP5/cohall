@@ -18,6 +18,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import {
   claimBotDispatch,
   cleanupBotReply,
+  cleanupExpiredBotReplies,
   prepareBotReply,
   readBotReply,
   writeBotReply,
@@ -74,7 +75,7 @@ describe("local bot replies", () => {
 
   it("persists the original deadline and dispatch intent across resumed tasks", async () => {
     const clock = vi.spyOn(Date, "now").mockReturnValue(1_000)
-    const prepared = await prepareBotReply(task)
+    const prepared = await prepareBotReply(Task.make({ ...task, expiresAt: timestamp }))
     expect(prepared.deadline).toBe(1_000 + 6 * 60 * 60 * 1_000)
     expect(prepared.dispatched).toBe(false)
     expect((await stat(records)).mode & 0o777).toBe(0o700)
@@ -97,11 +98,23 @@ describe("local bot replies", () => {
     await expect(prepareBotReply(task)).rejects.toThrow("Invalid local bot dispatch record")
   })
 
-  it("returns timely results after the deadline and accepts identical retries", async () => {
+  it("rejects the first reply at the task deadline even without a connected worker", async () => {
     const clock = vi.spyOn(Date, "now").mockReturnValue(1_000)
-    const prepared = await prepareBotReply(task)
+    const runId = TaskRunId.make(crypto.randomUUID())
+    const expiresAt = Timestamp.make(new Date(2_000).toISOString())
+    await prepareBotReply(Task.make({ ...task, runId, expiresAt }))
+    clock.mockReturnValue(2_000)
+    await expect(writeBotReply(task.id, { result: "late" }, runId)).rejects.toThrow("deadline")
+    await expect(claimBotDispatch(task.id, runId)).rejects.toThrow("deadline")
+    expect(await readBotReply(task.id, runId)).toBeUndefined()
+  })
+
+  it("returns timely results after the task deadline and accepts identical retries", async () => {
+    const clock = vi.spyOn(Date, "now").mockReturnValue(1_000)
+    const expiresAt = Timestamp.make(new Date(2_000).toISOString())
+    await prepareBotReply(Task.make({ ...task, expiresAt }))
     await writeBotReply(task.id, { result: "Complete result" })
-    clock.mockReturnValue(prepared.deadline + 1)
+    clock.mockReturnValue(2_001)
     expect(await readBotReply(task.id)).toEqual({ result: "Complete result" })
     await expect(writeBotReply(task.id, { result: "Complete result" })).resolves.toBeUndefined()
     await expect(writeBotReply(task.id, { error: "changed" })).rejects.toThrow("different reply")
@@ -162,8 +175,15 @@ describe("local bot replies", () => {
     )
     vi.stubEnv("COHALL_CONFIG", join(directory, "config.json"))
     await writeFile(join(records, "keep.txt"), "unrelated")
+    const expired = TaskId.make(crypto.randomUUID())
+    await writeFile(
+      join(records, `${expired}.delivered.json`),
+      JSON.stringify({ taskId: expired, digest: "old", settledAt: 0 }),
+    )
     await cleanupBotReply(task.id)
     await cleanupBotReply(task.id)
+    expect(await readdir(records)).toContain(`${expired}.delivered.json`)
+    await cleanupExpiredBotReplies()
     expect((await readdir(records)).sort()).toEqual([`${task.id}.delivered.json`, "keep.txt"])
   })
 
@@ -190,7 +210,7 @@ describe("local bot replies", () => {
           else await expect(attempt).rejects.toThrow("already finished with a different reply")
         }
       }
-      await cleanupBotReply(id)
+      await cleanupExpiredBotReplies()
       expect(await readdir(records)).not.toContain(`${id}.delivered.json`)
     }
   })

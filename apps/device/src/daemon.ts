@@ -17,7 +17,7 @@ import {
   type RequestTaskInput,
 } from "@cohall/protocol"
 import * as Providers from "@cohall/providers"
-import { Effect, Schema } from "effect"
+import { Effect, Schedule, Schema } from "effect"
 import { constants } from "node:fs"
 import { open, realpath, stat } from "node:fs/promises"
 import { arch, hostname, platform } from "node:os"
@@ -26,7 +26,7 @@ import { setTimeout as sleep } from "node:timers/promises"
 import { WebSocket, type RawData } from "ws"
 import type { DeviceConfiguration } from "./config.ts"
 import { discoverGrokBots, runGrokBot } from "./grok-bot.ts"
-import { cleanupBotReply } from "./bot-replies.ts"
+import { cleanupBotReply, cleanupExpiredBotReplies } from "./bot-replies.ts"
 import { upgrade, type UpgradeOptions, type UpgradeResult } from "./upgrade.ts"
 import { prepareTaskFiles, type TaskFiles } from "./task-attachments.ts"
 
@@ -940,9 +940,14 @@ export const runDaemon = (
     attemptedAt = Date.now() + delay
     return delay
   }
-  return connect(configuration, state).pipe(
+  const connections = connect(configuration, state).pipe(
     Effect.andThen(Effect.suspend(() => Effect.sleep(reconnectDelay()))),
     Effect.forever,
+  )
+  const cleanup = Effect.promise(cleanupExpiredBotReplies).pipe(
+    Effect.repeat(Schedule.spaced("1 hour")),
+  )
+  return Effect.all([connections, cleanup], { concurrency: 2, discard: true }).pipe(
     Effect.ensuring(
       Effect.promise(async () => {
         state.stopping = true

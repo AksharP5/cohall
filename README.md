@@ -413,9 +413,10 @@ the task. Use `--question <text>` to ask for essential missing information, then
 end the Bot turn; the sender's answer resumes the same task with a new callback.
 It records the result locally without relay credentials or transcript scraping.
 The task becomes completed when the worker receives this callback; a reply in
-the Grok Bot chat alone does not complete it. If no callback arrives within six
-hours of that turn's first dispatch, Cohall reports failure. That deadline does not
-stop the Bot's ongoing work.
+the Grok Bot chat alone does not complete it. The callback expires at the task
+deadline or six hours after the worker prepares the turn, whichever comes first.
+The local deadline applies even when the worker is disconnected. Expiry does
+not stop the Bot's ongoing work.
 
 Pending or uncertain prompt acceptance is checked until the gateway confirms
 acceptance or rejection, including after a worker restart. A rejection fails
