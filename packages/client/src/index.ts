@@ -8,6 +8,7 @@ import {
   devicePageSchema,
   BotHost,
   DeviceTarget,
+  DeviceTargetHint,
   type DeviceView,
   DeviceOverview,
   DeviceOperation,
@@ -285,7 +286,11 @@ const makeClient = <Reply extends typeof Task | typeof TaskSnapshot>(
       maxBytes,
     )
 
-  const listDevices = <D extends NamedDevice>(view: DeviceView, entry: Schema.Decoder<D>) => {
+  const listDevices = <D extends NamedDevice>(
+    view: DeviceView,
+    entry: Schema.Decoder<D>,
+    init?: RequestInit,
+  ) => {
     const schema = devicePageSchema(entry, view)
     const devicePage = (after?: DeviceId) => {
       const params = new URLSearchParams()
@@ -295,7 +300,7 @@ const makeClient = <Reply extends typeof Task | typeof TaskSnapshot>(
         "RelayClient.devices",
         `/api/devices/page${params.size ? `?${params}` : ""}`,
         schema,
-        undefined,
+        init,
         maxDevicePageResponseBytes,
       )
     }
@@ -368,7 +373,14 @@ const makeClient = <Reply extends typeof Task | typeof TaskSnapshot>(
         ),
       ),
     deviceVersions: listDevices("versions", DeviceVersion),
-    deviceTargets: listDevices("targets", DeviceTarget),
+    deviceTargets: (target?: string) => {
+      const hint = Schema.encodeUnknownOption(DeviceTargetHint)(target)
+      return listDevices(
+        "targets",
+        DeviceTarget,
+        hint._tag === "Some" ? { headers: { "Cohall-Target": hint.value } } : undefined,
+      )()
+    },
     botHosts: listDevices("bots", BotHost),
     forgetDevice: (deviceId: DeviceId): Result<Device> =>
       request(

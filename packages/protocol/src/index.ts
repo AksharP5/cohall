@@ -229,6 +229,11 @@ export const DeviceTarget = Schema.Struct({
   bots: Schema.optionalKey(boundedArray(Bot.mapFields(Struct.pick(["id", "name"])), 256)),
 })
 export interface DeviceTarget extends Schema.Schema.Type<typeof DeviceTarget> {}
+// A hostname, a slash and a bot ID fit in 513 characters before header encoding.
+export const DeviceTargetHint = Schema.StringFromUriComponent.check(
+  Schema.isMinLength(1),
+  Schema.isMaxLength(513),
+)
 export const DeviceView = Schema.Literals(["full", "versions", "bots", "targets", "health"])
 export type DeviceView = typeof DeviceView.Type
 

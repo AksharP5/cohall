@@ -4,6 +4,7 @@ import {
   AttachmentDirection,
   Device,
   DeviceId,
+  DeviceTargetHint,
   DeviceView,
   OperationId,
   SocketEvent,
@@ -1118,10 +1119,14 @@ export const runRelay = async (): Promise<void> => {
         const view = url.searchParams.get("view") ?? "full"
         if (!Schema.is(DeviceView)(view))
           return yield* new RequestError({ status: 400, message: "Unknown device view" })
+        const hint = Schema.decodeUnknownOption(DeviceTargetHint)(
+          request.headers.get("Cohall-Target"),
+        )
         return json(
           yield* store.listDevicePage(
             after === null ? undefined : yield* pathId(DeviceId, after),
             view,
+            hint._tag === "Some" ? hint.value : undefined,
           ),
         )
       }

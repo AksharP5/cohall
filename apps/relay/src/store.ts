@@ -1204,7 +1204,7 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
     )
   })
 
-  const listDevicePage = (after?: DeviceId, view: DeviceView = "full") =>
+  const listDevicePage = (after?: DeviceId, view: DeviceView = "full", target?: string) =>
     persist("RelayStore.listDevicePage", () => {
       const limit = devicePageSize(view)
       const range = "FROM devices WHERE forgotten_at IS NULL AND id > ? ORDER BY id LIMIT ?"
@@ -1221,13 +1221,27 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
           )
           .iterate(after ?? "", limit + 1)
         const decodeHost = view === "bots" ? decodeBotHost : decodeDeviceTarget
-        return readDevicePage(rows, limit, ({ bots_json, bots_unavailable, ...row }) =>
-          decodeHost({
+        // A slash may be part of either name. Keep every possible suffix and
+        // let the client apply host matching, exact ID priority and ambiguity checks.
+        const candidates = new Set<string>()
+        if (view === "targets" && target !== undefined) {
+          for (let start = 0; start < target.length; start++) {
+            if (start === 0 || target[start - 1] === "/")
+              candidates.add(target.slice(start).toLowerCase())
+          }
+        }
+        return readDevicePage(rows, limit, ({ bots_json, bots_unavailable, ...row }) => {
+          const host = decodeHost({
             ...row,
             ...(bots_json === null ? {} : { bots: JSON.parse(bots_json) as unknown }),
             ...(bots_unavailable === 1 ? { botsUnavailable: true } : {}),
-          }),
-        )
+          })
+          if (candidates.size === 0 || !host.bots) return host
+          const bots = host.bots.filter(
+            (bot) => candidates.has(bot.id.toLowerCase()) || candidates.has(bot.name.toLowerCase()),
+          )
+          return { ...host, bots }
+        })
       }
       const columns =
         view === "health"

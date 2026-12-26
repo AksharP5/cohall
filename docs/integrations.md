@@ -358,6 +358,12 @@ UUID order and contain at most 3 MiB of JSON. Clients sort the final list by nam
 | `?view=targets`  | Host identity and status, gateway availability, bot IDs and names | Up to 256        |
 | `?view=bots`     | Target fields plus bot descriptions                               | Up to 16         |
 
+When resolving a name, the CLI and MCP send the target without its leading `@`
+in the percent-encoded `Cohall-Target` header on each targets page. The relay
+keeps all hosts, gateway warnings and possible bot matches. The client still
+checks for ambiguous names. Older relays ignore the header and return all bots.
+Use the full `@<device-uuid>/<bot-id>` from `cohall bots` to skip discovery entirely.
+
 `cohall doctor --all` uses the health view. It still reports unavailable bot
 gateways and queued work. Older relays can ignore `view` and return full records.
 If a relay rejects the health view, the CLI requests the default pages.
