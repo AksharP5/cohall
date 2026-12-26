@@ -303,6 +303,19 @@ const threadFromRow = (row: ThreadRow): Effect.Effect<Thread, PersistenceError> 
   })
 
 const decodeMessage = Schema.decodeUnknownSync(Message)
+const decodeAncestor = Schema.decodeUnknownSync(
+  Schema.Struct(
+    Struct.pick(Task.fields, [
+      "id",
+      "threadId",
+      "targetDeviceId",
+      "provider",
+      "botId",
+      "status",
+      "expiresAt",
+    ]),
+  ),
+)
 const decodeTask = Schema.decodeUnknownSync(Task)
 
 const messageFromRow = (row: MessageRow): Message =>
@@ -748,6 +761,31 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
     if (row === null) return yield* unknownTask(taskId)
     return yield* taskFromRow(db, row)
   })
+
+  // Older relays could prune a link in the chain. UNION also bounds cycles.
+  const taskAncestors = (parentId: TaskId) =>
+    persist("RelayStore.taskAncestors", () =>
+      db
+        .query<Record<string, unknown>, [string]>(
+          `WITH RECURSIVE ancestors(id) AS (
+           VALUES (?)
+           UNION
+           SELECT tasks.parent_task_id FROM tasks JOIN ancestors ON tasks.id = ancestors.id
+           WHERE tasks.parent_task_id IS NOT NULL
+         )
+         SELECT tasks.id, thread_id AS threadId, target_device_id AS targetDeviceId,
+                provider, bot_id AS botId, status, expires_at AS expiresAt
+         FROM ancestors JOIN tasks ON tasks.id = ancestors.id`,
+        )
+        .all(parentId)
+        .map(({ botId, expiresAt, ...row }) =>
+          decodeAncestor({
+            ...row,
+            ...(botId === null ? {} : { botId }),
+            ...(expiresAt === null ? {} : { expiresAt }),
+          }),
+        ),
+    )
 
   const getTaskTarget = Effect.fn("RelayStore.getTaskTarget")(function* (taskId: TaskId) {
     const row = yield* persist("RelayStore.getTaskTarget", () =>
@@ -2955,6 +2993,7 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
     expireTasks,
     findDelegation,
     getTask,
+    taskAncestors,
     getTaskTarget,
     awaitTaskChange,
     reportTaskProgress,
