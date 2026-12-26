@@ -136,6 +136,10 @@ Undispatched turns cancel immediately, including when a clarification answer is
 still queued. Tasks that may have reached a worker stay `cancelling` until
 it confirms that it stopped, including tasks requeued after a disconnect and paused
 tasks. An offline worker acknowledges the cancellation after reconnecting.
+For coding tasks, the worker waits for provider cleanup, including an OpenCode
+session lookup. A detached helper whose launcher has already exited can outlive
+cancellation. The worker waits up to five seconds for inherited output pipes to
+close. Check external side effects before retrying consequential work.
 
 The assigned task, including its prompt, context, and clarification history,
 must fit the 1 MiB transfer limit. Oversized assignments fail with an explicit

@@ -770,16 +770,21 @@ process.exitCode = 1`,
 })
 
 // OpenCode runs shell commands in their own session, outside the provider's process group.
-it.skipIf(process.platform === "win32").each([false, true])(
-  "cancellation waits for the provider process tree to terminate (detached child: %s)",
-  async (detached) => {
+it.skipIf(process.platform === "win32").each([
+  { provider: "codex", detached: false },
+  { provider: "codex", detached: true },
+  { provider: "opencode", detached: true },
+] as const)(
+  "cancellation waits for the $provider process tree to terminate (detached child: $detached)",
+  async ({ provider, detached }) => {
     const directory = await mkdtemp(join(tmpdir(), "cohall-provider-tree-"))
     directories.push(directory)
     const childPidPath = join(directory, "child.pid")
-    const executable = join(directory, "codex")
+    const executable = join(directory, provider)
     await writeFile(
       executable,
       `#!${process.execPath}
+if ("${provider}" === "opencode" && !process.argv.includes("list")) process.exit(1)
 const { spawn } = require("node:child_process")
 const { writeFileSync } = require("node:fs")
 process.on("SIGTERM", () => setTimeout(() => process.exit(0), 100))
@@ -794,7 +799,13 @@ setInterval(() => {}, 1000)
 
     const controller = new AbortController()
     const running = Effect.runPromise(
-      run({ provider: "codex", threadId: "test", prompt: "test", cwd: directory }),
+      run({
+        provider,
+        threadId: "test",
+        prompt: "test",
+        cwd: directory,
+        ...(provider === "opencode" ? { sessionId: "resume" } : {}),
+      }),
       { signal: controller.signal },
     ).catch(() => undefined)
     const pids = await waitFor(() =>
@@ -809,6 +820,35 @@ setInterval(() => {}, 1000)
     expect(isRunning(pids.child)).toBe(false)
   },
   10_000,
+)
+
+it.skipIf(process.platform === "win32")(
+  "waits for an OpenCode helper holding the lookup pipes after the launcher exits",
+  async () => {
+    const cwd = await providerFixture(
+      "opencode",
+      `
+const { spawn } = require("node:child_process")
+const helper = spawn(process.execPath, ["-e", 'setTimeout(() => require("node:fs").writeFileSync("done", "yes"), 500)'],
+  { stdio: ["ignore", 1, 2], detached: true })
+helper.unref()
+require("node:fs").writeFileSync("launcher", String(process.pid))
+console.log("[]")
+`,
+    )
+    const controller = new AbortController()
+    const running = Effect.runPromise(
+      run({ provider: "opencode", cwd, threadId: "test", sessionId: "resume", prompt: "test" }),
+      { signal: controller.signal },
+    ).catch(() => undefined)
+    await waitFor(async () => {
+      const pid = await readFile(join(cwd, "launcher"), "utf8").catch(() => undefined)
+      return pid && !isRunning(Number(pid)) ? true : undefined
+    })
+    controller.abort()
+    await running
+    expect(await readFile(join(cwd, "done"), "utf8")).toBe("yes")
+  },
 )
 
 // `sudo` with use_pty runs its command as root in a new session the worker cannot signal.
