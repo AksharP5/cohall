@@ -249,6 +249,12 @@ export const supportsDeviceOperations = (candidate: string): boolean => {
 export const assertDeviceOperationSupport = (
   devices: ReadonlyArray<{ readonly name: string; readonly version: string }>,
 ): void => {
+  if (devices.length === 0) {
+    throw new Error("No Cohall devices are registered")
+  }
+  if (devices.length > 256) {
+    throw new Error("All-device operations support at most 256 registered devices")
+  }
   const unsupported = devices.filter((device) => !supportsDeviceOperations(device.version))
   if (unsupported.length === 0) {
     return

@@ -1405,6 +1405,8 @@ it("replaces a waiting upgrade request instead of letting an offline device bloc
 
 it.each([
   { requested: "0.12.8", returnsWith: "0.12.14", status: "failed" },
+  { requested: "v0.12.8", returnsWith: "0.12.14", status: "failed" },
+  { requested: "0.12.8", returnsWith: "v0.12.14", status: "failed" },
   { requested: "0.12.20", returnsWith: "0.12.14", status: "queued" },
   { requested: "latest", returnsWith: "0.12.14", status: "queued" },
   { requested: "0.6.0", returnsWith: "0.6.2", status: "queued" },
