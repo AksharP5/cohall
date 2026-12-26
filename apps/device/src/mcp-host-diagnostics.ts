@@ -43,14 +43,17 @@ export type McpHostDiagnostics = {
 const storagePath = (configPath: string): string => `${configPath}.mcp-hosts`
 
 const replaceRecord = async (source: string, target: string): Promise<void> => {
-  // Windows can briefly block replacement while another program holds the file.
+  // Windows readers can block replacement. Vary the delay to avoid repeatedly
+  // colliding with a periodic reader while keeping the total wait at 250 ms.
+  const delays = [10, 25, 45, 70, 100]
   for (let attempt = 0; ; attempt += 1) {
     try {
       await rename(source, target)
       return
     } catch (cause) {
+      const delay = delays[attempt]
       if (
-        attempt === 5 ||
+        delay === undefined ||
         !(
           cause instanceof Error &&
           "code" in cause &&
@@ -59,7 +62,7 @@ const replaceRecord = async (source: string, target: string): Promise<void> => {
       ) {
         throw cause
       }
-      await new Promise<void>((resolve) => setTimeout(resolve, 50))
+      await new Promise<void>((resolve) => setTimeout(resolve, delay))
     }
   }
 }

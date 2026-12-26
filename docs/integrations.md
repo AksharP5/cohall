@@ -269,13 +269,13 @@ execution. Historical records cannot prove that a host is connected now.
 
 Evidence is stored locally in `<config_path>.mcp-hosts`, isolated for each
 configuration, with at most eight recent records retained for seven days.
-Brief file replacement conflicts get a short, bounded retry. Persistent storage
-failures produce one server warning and stop recording for that launch; MCP tools
+If a reader briefly blocks a file replacement, Cohall retries up to five times
+at varying intervals, waiting a total of up to 250 ms. Persistent storage failures
+produce one warning on stderr and stop recording for that launch. MCP tools
 continue working.
 Records contain no tool names, arguments, results, relay URLs, tokens, or
-conversation content. Metadata write failures leave MCP operational and are
-reported on its stderr. Older Cohall servers create no records; reconnect an
-updated server before expecting evidence.
+conversation content. Older Cohall servers create no records. Reconnect an
+updated server to start recording.
 
 A running MCP server checks its launched executable at most once per minute
 when returning tool results. If that file changes to a different Cohall version,
