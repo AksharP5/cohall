@@ -925,6 +925,36 @@ describe("package installation", () => {
     expect(commands.some(([command]) => command === "bun")).toBe(false)
   })
 
+  it("says when npm cannot download a version that was just published", async () => {
+    const { root, entrypoint } = await installation("1.2.3", "npm", "linux")
+    await expect(
+      upgrade({
+        currentVersion: "1.2.3",
+        target: "1.2.4",
+        restart: true,
+        dryRun: false,
+        platform: "linux",
+        uid: 1000,
+        entrypoint,
+        statePath: join(root, "receipt.json"),
+        resolveExecutable,
+        runner: {
+          run: async (command) =>
+            command === "npm"
+              ? {
+                  ...success(),
+                  exitCode: 1,
+                  stderr:
+                    "npm error code E404\nnpm error 404 Not Found - GET https://registry.npmjs.org/@akshar5/cohall/-/cohall-1.2.4.tgz",
+                }
+              : { ...success(), exitCode: 3 },
+        },
+      }),
+    ).rejects.toThrow(
+      "Cohall 1.2.4 is published but not downloadable yet; npm can take several minutes after a release. Cohall 1.2.3 is still installed.",
+    )
+  })
+
   it.each(platforms)(
     "rejects an npm global command pointing to another installation on $name",
     async ({ platform }) => {

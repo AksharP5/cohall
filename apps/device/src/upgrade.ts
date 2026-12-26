@@ -431,6 +431,9 @@ const packageDownloadCommand = (
   }
 }
 
+// npm lists a new version several minutes before its tarball can be downloaded.
+const MISSING_TARBALL = /\.tgz\b.*\b404\b|\b404\b.*\.tgz\b/
+
 const executableNames = (command: string): ReadonlyArray<string> => {
   if (operatingSystem() !== "win32" || extname(command).length > 0) {
     return [command]
@@ -1334,8 +1337,18 @@ export const upgrade = async (options: UpgradeOptions): Promise<UpgradeResult> =
     const install = packageInstallCommand(installation, resolvedTarget)
     const installExecutable = packageManagerExecutable ?? (await resolvePackageManager())
     const download = packageDownloadCommand(installation, resolvedTarget)
-    if (download !== undefined) await checked(runner, { ...download, command: installExecutable })
-    await checked(runner, { ...install, command: installExecutable })
+    await checked(runner, { ...(download ?? install), command: installExecutable }).catch(
+      (cause: unknown) => {
+        if (cause instanceof Error && MISSING_TARBALL.test(cause.message)) {
+          throw new Error(
+            `Cohall ${resolvedTarget} is published but not downloadable yet; npm can take several minutes after a release. Cohall ${options.currentVersion} is still installed. Try again shortly.`,
+            { cause },
+          )
+        }
+        throw cause
+      },
+    )
+    if (download !== undefined) await checked(runner, { ...install, command: installExecutable })
     nextVersion = await installedVersion(installation.entrypoint)
   }
   if (nextVersion !== resolvedTarget) {
