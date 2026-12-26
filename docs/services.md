@@ -13,7 +13,15 @@ path.
 | macOS device   | At user login through launchd                                                    | Accepted tasks wait while the Mac is off, asleep, or logged out          |
 | Windows device | At user logon through Task Scheduler                                             | Accepted tasks wait while the PC is off or logged out                    |
 
-The relay's data directory must be persistent. Cohall uses at-least-once delivery:
+Use a persistent data directory for each relay. Only one relay can use it at a
+time, even on different ports. The `cohall.db.lock` file can stay in place after
+shutdown. The operating system releases the lock when the process exits.
+Online backups still work while the relay is running.
+
+Cohall 0.13.0 and earlier ignore this lock. Stop the older relay before starting
+the upgraded one. Running both against the same directory can reset active tasks.
+
+Cohall uses at-least-once delivery:
 work interrupted during execution can run again after recovery, so consequential
 tasks should be idempotent.
 
