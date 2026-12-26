@@ -260,6 +260,7 @@ const linuxUpgradeFixture = async (
     await resolvePackageInstallation(entrypoint, { platform: "linux" }),
   )
   const units = new Map(active.map((unit) => [unit, entrypoint]))
+  const stopped = new Set<string>()
   const commands: string[] = []
   const installs: string[][] = []
   const restarts: string[] = []
@@ -295,7 +296,7 @@ const linuxUpgradeFixture = async (
           if (command === "/usr/bin/systemctl") {
             const unit = `systemd-${args.includes("--user") ? "user" : "system"}:${args.at(-1)}`
             if (args.includes("is-active"))
-              return { ...success(), exitCode: units.has(unit) ? 0 : 3 }
+              return { ...success(), exitCode: units.has(unit) && !stopped.has(unit) ? 0 : 3 }
             if (args.includes("show") && units.has(unit))
               return success(`{ path=${units.get(unit)} ; }`)
             if (args.includes("restart")) {
@@ -325,6 +326,7 @@ const linuxUpgradeFixture = async (
     metadata,
     statePath,
     units,
+    stopped,
     commands,
     installs,
     restarts,
@@ -1605,6 +1607,32 @@ describe("managed service upgrades", () => {
       expect(relay.restarts).toEqual([relayUnit])
     },
   )
+
+  it("reports a stopped legacy worker without restarting the relay twice", async () => {
+    const relayUnit = "systemd-user:cohall-relay.service"
+    const fixture = await linuxUpgradeFixture("1.2.4", [relayUnit, workerUnit])
+    fixture.stopped.add(workerUnit)
+    const statePath = join(fixture.root, "upgrade-restart.json")
+    await writeFile(
+      statePath,
+      JSON.stringify({
+        fromVersion: "1.2.3",
+        version: "1.2.4",
+        packageManager: "npm",
+        pendingServices: [workerUnit],
+        restartedServices: [relayUnit],
+      }),
+    )
+    const options = { target: "1.2.4", statePath }
+    await expect(fixture.run(options)).resolves.toMatchObject({
+      services_pending_restart: [workerUnit],
+      resumed_after_restart: true,
+    })
+    expect(fixture.restarts).toEqual([])
+    fixture.stopped.clear()
+    await expect(fixture.run(options)).resolves.toMatchObject({ services_pending_restart: [] })
+    expect(fixture.restarts).toEqual([workerUnit])
+  })
 
   it.each([true, false])(
     "leaves a legacy worker restart for the replacement worker to confirm (relay pending: %s)",

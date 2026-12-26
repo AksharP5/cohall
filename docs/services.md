@@ -339,7 +339,11 @@ and Windows scheduled tasks use the same global installation as the invoked
 CLI, and restarts only those. If the relay and worker use separate installations
 on one computer, run each executable's upgrade command separately. Each
 installation tracks its own pending restarts, even when both share a configuration
-directory. If no active service uses this installation, use the executable named
+directory. For older shared records, Cohall can match a stopped service by its
+configured executable. A missing or unreadable definition stays in the shared
+record until Cohall can identify its installation.
+
+If no active service uses this installation, use the executable named
 in the error or reinstall the device service with `cohall service install`.
 Windows tasks with unrecognized or multiple actions must also be reinstalled
 before upgrading.

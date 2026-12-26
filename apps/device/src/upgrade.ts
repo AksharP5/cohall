@@ -1004,9 +1004,16 @@ const servicesOfInstallation = async (
       matching.push(service)
       continue
     }
-    const result = await checked(runner, service.entrypoint.inspect, 10_000)
+    const inspect = service.entrypoint.inspect
+    const result = await checked(
+      runner,
+      options.requireMatch === false ? { ...inspect, allowFailure: true } : inspect,
+      10_000,
+    )
+    if (result.exitCode !== 0) continue
     const serviceEntrypoint = service.entrypoint.parse(`${result.stdout}\n${result.stderr}`)
     if (serviceEntrypoint === undefined) {
+      if (options.requireMatch === false) continue
       throw new Error(
         `Could not determine the executable used by active ${service.label}${service.manager === "scheduled-task" ? ". Reinstall the task with cohall service install." : ""}`,
       )
@@ -1090,15 +1097,14 @@ const legacyRecovery = async (
   installation: Awaited<ReturnType<typeof resolvePackageInstallation>>,
   runner: CommandRunner,
   candidates: ReadonlyArray<ManagedService>,
-  uid: number | undefined,
 ) => {
   const receipt = await readReceipt(path)
   if (receipt === undefined || receipt.packageManager !== installation.manager) return
   const recorded = candidates.filter(
     ({ id }) => receipt.pendingServices.includes(id) || receipt.restartedServices.includes(id),
   )
-  const active = await activeServices(runner, recorded, uid === undefined ? {} : { uid })
-  const matching = await servicesOfInstallation(runner, active, installation, {
+  // A failed restart can leave the unit stopped but its executable still identifiable.
+  const matching = await servicesOfInstallation(runner, recorded, installation, {
     requireMatch: false,
   })
   const ids = new Set(matching.map((service) => service.id))
@@ -1246,7 +1252,7 @@ export const upgrade = async (options: UpgradeOptions): Promise<UpgradeResult> =
   const scoped = await readReceipt(statePath)
   const legacy =
     scoped === undefined
-      ? await legacyRecovery(legacyPath, installation, runner, candidates, uid)
+      ? await legacyRecovery(legacyPath, installation, runner, candidates)
       : undefined
   const previous = scoped ?? legacy?.previous
   const mustInspectIds = new Set(previous?.pendingServices ?? [])
