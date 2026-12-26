@@ -257,6 +257,9 @@ const parseOpenCode = async (
   let recovered = false
   // Some streams omit step_finish entirely. Once present it must close the resumed step.
   let stepCompleted: boolean | undefined
+  // OpenCode starts another step after a tool call unless it gave up, such as on a refused one.
+  let stoppedAtTool = false
+  let toolFailure: string | undefined
   const selectMessage = (id: string | undefined): void => {
     messageId = id
     parts.clear()
@@ -287,10 +290,18 @@ const parseOpenCode = async (
         if (overflow && nextMessageId && nextMessageId !== overflow.messageId)
           overflow.summaryId ??= nextMessageId
         stepCompleted = part?.reason === undefined || part.reason === "stop"
+        stoppedAtTool = part?.reason === "tool-calls"
+        return
+      }
+      if (event.type === "tool_use") {
+        const failure = text(record(part?.state)?.error)
+        if (failure) toolFailure = `${text(part?.tool) ?? "tool"}: ${failure}`
         return
       }
       if (event.type === "step_start") {
         if (stepCompleted !== undefined) stepCompleted = false
+        stoppedAtTool = false
+        toolFailure = undefined
         if (nextMessageId !== startedMessageId && nextMessageId !== messageId) {
           intactMessageId = nextMessageId
         }
@@ -301,6 +312,7 @@ const parseOpenCode = async (
       const content = textFromPart(part) ?? textFromPart(event) ?? text(event.result)
       if (content === undefined) return
       if (stepCompleted !== undefined) stepCompleted = false
+      stoppedAtTool = false
       if (overflow !== undefined) {
         // OpenCode can flush the interrupted message, then prints a summary before resuming.
         if (!content || !nextMessageId || nextMessageId === overflow.messageId) return
@@ -350,6 +362,10 @@ const parseOpenCode = async (
   }
   if (overflow !== undefined)
     throw new ProviderRunError({ provider: "opencode", message: overflow.message })
+  if (stoppedAtTool)
+    throw new MissingProviderResult(
+      `OpenCode stopped before finishing the task${toolFailure === undefined ? "" : `. ${toolFailure}`}`,
+    )
   if (discardedEvent) {
     throw new Error("Provider JSON event exceeded 1 MiB without a later text response")
   }
