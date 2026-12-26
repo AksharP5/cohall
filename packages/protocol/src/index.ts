@@ -132,7 +132,7 @@ export interface AuthSession extends Schema.Schema.Type<typeof AuthSession> {}
 
 export const CreatePairingInput = Schema.Struct({
   label: bounded(128),
-  roles: boundedArray(ConnectionRole, 2),
+  roles: Schema.NonEmptyArray(ConnectionRole).check(Schema.isMaxLength(2)),
 })
 export interface CreatePairingInput extends Schema.Schema.Type<typeof CreatePairingInput> {}
 
