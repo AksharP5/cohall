@@ -20,7 +20,7 @@ export interface RunResult {
 
 export interface ProviderOutput extends RunResult {
   /** OpenCode answered after compacting a full context, which still makes it exit with status 1. */
-  readonly recovered?: true
+  readonly recovered?: "finished" | "text"
 }
 
 type JsonRecord = Readonly<Record<string, unknown>>
@@ -245,8 +245,16 @@ const parseOpenCode = async (
   let partBytes = 0
   let oversizedMessage = false
   // OpenCode reports a full context as an error, then compacts the session and carries on.
-  let overflow: { readonly message: string; readonly messageId: string | undefined } | undefined
+  let overflow:
+    | {
+        readonly message: string
+        readonly messageId: string | undefined
+        summaryId?: string
+      }
+    | undefined
   let recovered = false
+  // Some streams omit step_finish entirely. Once present it must close the resumed step.
+  let stepCompleted: boolean | undefined
   const selectMessage = (id: string | undefined): void => {
     messageId = id
     parts.clear()
@@ -262,6 +270,7 @@ const parseOpenCode = async (
         if (text(record(event.error)?.name) !== "ContextOverflowError")
           throw new ProviderRunError({ provider: "opencode", message: failure })
         overflow = { message: failure, messageId: startedMessageId }
+        recovered = false
         return
       }
       sessionId =
@@ -272,23 +281,29 @@ const parseOpenCode = async (
         sessionId
       const part = record(event.part)
       const nextMessageId = text(part?.messageID)
+      if (event.type === "step_finish") {
+        if (overflow && nextMessageId && nextMessageId !== overflow.messageId)
+          overflow.summaryId ??= nextMessageId
+        stepCompleted = part?.reason === undefined || part.reason === "stop"
+        return
+      }
       if (event.type === "step_start") {
+        if (stepCompleted !== undefined) stepCompleted = false
         if (nextMessageId !== startedMessageId && nextMessageId !== messageId) {
           intactMessageId = nextMessageId
         }
         startedMessageId = nextMessageId
         return
       }
-      if (event.type !== "text") return
+      if (event.type !== "text" || part?.synthetic === true) return
       const content = textFromPart(part) ?? textFromPart(event) ?? text(event.result)
       if (content === undefined) return
-      // The interrupted message can still print its partial text; only a later one shows recovery.
-      if (
-        overflow !== undefined &&
-        content.length > 0 &&
-        nextMessageId !== undefined &&
-        nextMessageId !== overflow.messageId
-      ) {
+      if (stepCompleted !== undefined) stepCompleted = false
+      if (overflow !== undefined) {
+        // OpenCode can flush the interrupted message, then prints a summary before resuming.
+        if (!content || !nextMessageId || nextMessageId === overflow.messageId) return
+        overflow.summaryId ??= nextMessageId
+        if (nextMessageId === overflow.summaryId) return
         overflow = undefined
         recovered = true
       }
@@ -325,6 +340,12 @@ const parseOpenCode = async (
       intactMessageId = undefined
     },
   )
+  if (
+    overflow?.summaryId !== undefined ||
+    (recovered && !(stepCompleted ?? startedMessageId === messageId))
+  ) {
+    throw new Error("OpenCode stopped after compaction without an answer")
+  }
   if (overflow !== undefined)
     throw new ProviderRunError({ provider: "opencode", message: overflow.message })
   if (discardedEvent) {
@@ -341,7 +362,7 @@ const parseOpenCode = async (
   return {
     result,
     ...(sessionId === undefined ? {} : { sessionId }),
-    ...(recovered ? { recovered } : {}),
+    ...(recovered ? { recovered: stepCompleted ? "finished" : "text" } : {}),
   }
 }
 

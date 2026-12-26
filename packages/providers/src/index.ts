@@ -429,7 +429,8 @@ const runOnce = (options: RunOptions): Effect.Effect<RunResult, ProviderError> =
             exitCode === 1 &&
             output._tag === "Success" &&
             typeof output.value !== "string" &&
-            output.value.recovered === true
+            (output.value.recovered === "finished" ||
+              (output.value.recovered === "text" && stderr.text.trim() === ""))
           if ((exitCode !== 0 && !recovered) || input._tag === "Failure") {
             // Claude Code's JSON explains the failure; its stderr holds an internal error code.
             const claudeMessage =
@@ -466,7 +467,10 @@ const runOnce = (options: RunOptions): Effect.Effect<RunResult, ProviderError> =
               message: "Provider session ID exceeded 4 KiB",
             })
           }
-          return result
+          return {
+            result: result.result,
+            ...(result.sessionId === undefined ? {} : { sessionId: result.sessionId }),
+          }
         } finally {
           if (!finished) {
             terminate()
