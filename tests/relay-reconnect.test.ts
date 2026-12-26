@@ -66,7 +66,11 @@ it("expires undispatched offline work and delivers interrupted-task cancellation
     await vi.waitFor(async () => {
       expect((await Effect.runPromise(client.devices()))[0]?.status).toBe("online")
     })
-    return { socket, events, send }
+    const waitForEvent = async (matches: (event: SocketEvent) => boolean) => {
+      const signal = AbortSignal.timeout(5_000)
+      while (!events.some(matches)) await once(socket, "message", { signal })
+    }
+    return { socket, events, send, waitForEvent }
   }
   try {
     await vi.waitFor(
@@ -193,11 +197,7 @@ it("expires undispatched offline work and delivers interrupted-task cancellation
     await vi.waitFor(async () => {
       expect((await Effect.runPromise(client.getTask(coding.id))).status).toBe("cancelled")
     })
-    await vi.waitFor(() => {
-      expect(
-        resumed.events.some((event) => event._tag === "TaskAssigned" && event.task.id === bot.id),
-      ).toBe(true)
-    })
+    await resumed.waitForEvent((event) => event._tag === "TaskAssigned" && event.task.id === bot.id)
     expect(resumed.events.some((event) => event._tag === "OperationAssigned")).toBe(false)
     const child = await Effect.runPromise(
       client.createTask({
@@ -219,22 +219,14 @@ it("expires undispatched offline work and delivers interrupted-task cancellation
     expect(followup.status).toBe("queued")
     resumed.send({ _tag: "TaskFinished", taskId: child.id, result: "Child done" })
     resumed.send({ _tag: "TaskFinished", taskId: bot.id, result: "Parent done" })
-    await vi.waitFor(() => {
-      expect(
-        resumed.events.some(
-          (event) => event._tag === "OperationAssigned" && event.operation.id === upgrade.id,
-        ),
-      ).toBe(true)
-    })
+    await resumed.waitForEvent(
+      (event) => event._tag === "OperationAssigned" && event.operation.id === upgrade.id,
+    )
     expect((await Effect.runPromise(client.getTask(followup.id))).status).toBe("queued")
     resumed.send({ _tag: "OperationFinished", operationId: upgrade.id, result: "Upgraded" })
-    await vi.waitFor(() => {
-      expect(
-        resumed.events.some(
-          (event) => event._tag === "TaskAssigned" && event.task.id === followup.id,
-        ),
-      ).toBe(true)
-    })
+    await resumed.waitForEvent(
+      (event) => event._tag === "TaskAssigned" && event.task.id === followup.id,
+    )
     const disconnect = async (socket: WebSocket) => {
       const closed = once(socket, "close")
       socket.close()
