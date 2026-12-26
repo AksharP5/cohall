@@ -632,32 +632,46 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
   const pruneTerminalHistory = (preserveTaskId?: TaskId): void => {
     const exclusion = preserveTaskId === undefined ? "" : "AND id <> ?"
     const offset = preserveTaskId === undefined ? retainedTerminalTasks : retainedTerminalTasks - 1
-    const staleTasks = `SELECT id FROM tasks
-      WHERE status IN ('completed', 'failed', 'cancelled')
-        ${exclusion}
-      ORDER BY completed_at DESC, updated_at DESC, id DESC
-      LIMIT -1 OFFSET ?`
     const parameters = preserveTaskId === undefined ? [offset] : [preserveTaskId, offset]
     const pruned = db
       .query<{ readonly id: string; readonly thread_id: string }>(
-        `DELETE FROM tasks WHERE id IN (${staleTasks}) AND id NOT IN (
-           WITH RECURSIVE ancestors(id) AS (
+        `DELETE FROM tasks WHERE id IN (
+           WITH RECURSIVE stale(id, thread_id) AS MATERIALIZED (
+             SELECT id, thread_id FROM tasks
+             WHERE status IN ('completed', 'failed', 'cancelled')
+               ${exclusion}
+             ORDER BY completed_at DESC, updated_at DESC, id DESC
+             LIMIT -1 OFFSET ?
+           ), ancestors(id) AS (
              SELECT parent_task_id FROM tasks
              WHERE parent_task_id IS NOT NULL AND status NOT IN ('completed', 'failed', 'cancelled')
              UNION
              SELECT tasks.parent_task_id FROM tasks JOIN ancestors ON tasks.id = ancestors.id
              WHERE tasks.parent_task_id IS NOT NULL
+           ), surviving_threads(thread_id) AS (
+             SELECT DISTINCT stale.thread_id
+             FROM stale
+             WHERE EXISTS (
+               SELECT 1 FROM tasks
+               WHERE tasks.thread_id = stale.thread_id
+                 AND (
+                   tasks.id NOT IN (SELECT id FROM stale)
+                   OR tasks.id IN (SELECT id FROM ancestors)
+                 )
+             )
            ), turns AS (
              SELECT id, row_number() OVER (
                PARTITION BY thread_id, provider ORDER BY created_at DESC, rowid DESC
              ) AS position FROM tasks
-             WHERE parent_task_id IS NULL AND thread_id IN (
-               SELECT thread_id FROM tasks WHERE id IN (SELECT id FROM ancestors)
-             )
+             WHERE parent_task_id IS NULL
+               AND thread_id IN (SELECT thread_id FROM surviving_threads)
            )
-           SELECT id FROM ancestors
-           -- An older retained parent must never replace a newer follow-up destination.
-           UNION ALL SELECT id FROM turns WHERE position = 1
+           SELECT id FROM stale
+           WHERE id NOT IN (
+             SELECT id FROM ancestors
+             -- Any surviving thread keeps its latest top-level turn per provider for follow-ups.
+             UNION ALL SELECT id FROM turns WHERE position = 1
+           )
          ) RETURNING id, thread_id`,
       )
       .all(...parameters)

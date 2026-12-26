@@ -11,7 +11,7 @@ import {
 } from "@cohall/protocol"
 import * as fc from "fast-check"
 import { Effect, ManagedRuntime } from "effect"
-import { expect, it, vi } from "vitest"
+import { expect, it, onTestFinished, vi } from "vitest"
 import { Database } from "./database.ts"
 import { resolveDelegation } from "./main.ts"
 import { RelayStore } from "./store.ts"
@@ -301,12 +301,152 @@ it("keeps completed ancestors for routing and cancellation until the last descen
     run(store.recover())
     expect(run(store.getTask(first.id)).status).toBe("completed")
     run(store.acknowledgeCancellation(leaf.id, leaf.targetDeviceId, leaf.runId))
-    for (const task of [root, first, second])
+    for (const task of [first, second])
       expect(run(Effect.flip(store.getTask(task.id))).missingRecord).toBe("task")
+    expect(run(store.getTask(root.id)).status).toBe("cancelled")
     expect(run(store.getTask(leaf.id)).status).toBe("cancelled")
+    const unrelated = start("unrelated")
+    run(
+      store.finishTask(
+        unrelated.id,
+        unrelated.targetDeviceId,
+        "Done",
+        undefined,
+        undefined,
+        unrelated.runId,
+      ),
+    )
+    for (const task of [root, leaf])
+      expect(run(Effect.flip(store.getTask(task.id))).missingRecord).toBe("task")
+    expect(run(Effect.flip(store.threadContext(root.threadId))).message).toContain("Unknown thread")
   } finally {
     await runtime.dispose()
   }
+})
+
+const openRoutingHistory = (limit: number) => {
+  const epoch = Date.parse("2030-01-01T00:00:00Z")
+  let tick = 0
+  const advance = () => vi.setSystemTime(epoch + ++tick * 1_000)
+  vi.useFakeTimers({ toFake: ["Date"], now: epoch })
+  const runtime = ManagedRuntime.make(RelayStore.layer(":memory:", limit))
+  onTestFinished(async () => {
+    vi.useRealTimers()
+    await runtime.dispose()
+  })
+  const store = runtime.runSync(RelayStore.Service)
+  const run = Effect.runSync
+  const start = (input: Parameters<typeof store.createDelegation>[0], target: Device) => {
+    advance()
+    const task = run(store.createDelegation(input, target.id, "owner"))
+    const { work } = run(store.assignTask(task.id, { markDispatched: true }))
+    return run(store.acceptTask(task.id, target.id, work.runId))
+  }
+  const finish = (task: Task) => {
+    advance()
+    run(store.finishTask(task.id, task.targetDeviceId, "Done", undefined, undefined, task.runId))
+  }
+
+  return { store, runtime, run, start, finish }
+}
+
+it("preserves latest top-level routing and per-provider overrides when older turns finish last", () => {
+  const { store, runtime, run, start, finish } = openRoutingHistory(2)
+  const coderA = Device.make({ ...device("coder-a"), providers: ["codex"] })
+  const claudeB = Device.make({ ...device("claude-b"), providers: ["claude-code"] })
+  const coderC = Device.make({ ...device("coder-c"), providers: ["codex"] })
+  const claudeD = Device.make({ ...device("claude-d"), providers: ["claude-code"] })
+  for (const worker of [coderA, claudeB, coderC, claudeD]) run(store.upsertDevice(worker))
+  const firstCodex = start({ prompt: "Old Codex", provider: "codex" }, coderA)
+  const threadId = firstCodex.threadId
+  const firstClaude = start({ prompt: "Old Claude", threadId, provider: "claude-code" }, claudeB)
+  const latestCodex = start({ prompt: "New Codex", threadId, provider: "codex" }, coderC)
+  const latestClaude = start({ prompt: "New Claude", threadId, provider: "claude-code" }, claudeD)
+  finish(latestClaude)
+  finish(latestCodex)
+  finish(firstClaude)
+  finish(firstCodex)
+  finish(start({ prompt: "Unrelated 1", provider: "codex" }, coderA))
+
+  expect(run(store.threadContext(threadId)).latestRootTask).toEqual({
+    targetDeviceId: claudeD.id,
+    provider: "claude-code",
+  })
+  expect(runtime.runSync(resolveDelegation({ prompt: "Follow up", threadId }))).toMatchObject({
+    targetDeviceId: claudeD.id,
+    input: { provider: "claude-code" },
+  })
+  expect(
+    runtime.runSync(resolveDelegation({ prompt: "Use Codex", threadId, provider: "codex" })),
+  ).toMatchObject({
+    targetDeviceId: coderC.id,
+    input: { provider: "codex" },
+  })
+  expect(run(Effect.flip(store.getTask(firstClaude.id))).missingRecord).toBe("task")
+
+  finish(start({ prompt: "Unrelated 2", provider: "codex" }, coderA))
+  for (const task of [firstCodex, latestCodex, latestClaude])
+    expect(run(Effect.flip(store.getTask(task.id))).missingRecord).toBe("task")
+  expect(run(Effect.flip(store.threadContext(threadId))).message).toContain("Unknown thread")
+})
+
+it("keeps newer follow-up destinations when an older root stays active", () => {
+  const { store, runtime, run, start, finish } = openRoutingHistory(1)
+  const bot = Device.make({ ...device("bot"), providers: ["grok-bot"] })
+  const coder = Device.make({ ...device("coder"), providers: ["codex"] })
+  for (const worker of [bot, coder]) run(store.upsertDevice(worker))
+  const activeBot = start({ prompt: "Long bot turn", provider: "grok-bot", botId }, bot)
+  const threadId = activeBot.threadId
+  const newerCodex = start({ prompt: "Quick coding turn", threadId, provider: "codex" }, coder)
+  finish(newerCodex)
+  finish(start({ prompt: "Unrelated 1", provider: "codex" }, coder))
+
+  expect(run(store.threadContext(threadId)).latestRootTask).toEqual({
+    targetDeviceId: coder.id,
+    provider: "codex",
+  })
+  expect(runtime.runSync(resolveDelegation({ prompt: "Follow up", threadId }))).toMatchObject({
+    targetDeviceId: coder.id,
+    input: { provider: "codex" },
+  })
+
+  finish(activeBot)
+  expect(run(store.threadContext(threadId)).latestRootTask).toEqual({
+    targetDeviceId: coder.id,
+    provider: "codex",
+  })
+
+  finish(start({ prompt: "Unrelated 2", provider: "codex" }, coder))
+  for (const task of [activeBot, newerCodex])
+    expect(run(Effect.flip(store.getTask(task.id))).missingRecord).toBe("task")
+  expect(run(Effect.flip(store.threadContext(threadId))).message).toContain("Unknown thread")
+})
+
+it("keeps the top-level root while a completed child stays retained", () => {
+  const { store, run, start, finish } = openRoutingHistory(1)
+  const bot = Device.make({ ...device("bot"), providers: ["grok-bot"] })
+  const coder = Device.make({ ...device("coder"), providers: ["codex"] })
+  for (const worker of [bot, coder]) run(store.upsertDevice(worker))
+  const root = start({ prompt: "Bot root", provider: "grok-bot", botId }, bot)
+  const threadId = root.threadId
+  const child = start(
+    { prompt: "Nested coding", threadId, parentTaskId: root.id, provider: "codex" },
+    coder,
+  )
+  finish(root)
+  finish(start({ prompt: "Unrelated 1", provider: "codex" }, coder))
+  finish(child)
+
+  expect(run(store.threadContext(threadId)).latestRootTask).toEqual({
+    targetDeviceId: bot.id,
+    provider: "grok-bot",
+    botId,
+  })
+
+  finish(start({ prompt: "Unrelated 2", provider: "codex" }, coder))
+  for (const task of [root, child])
+    expect(run(Effect.flip(store.getTask(task.id))).missingRecord).toBe("task")
+  expect(run(Effect.flip(store.threadContext(threadId))).message).toContain("Unknown thread")
 })
 
 it("keeps follow-ups pointed at the newer worker when an older bot has an active child", async () => {
