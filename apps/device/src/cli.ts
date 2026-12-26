@@ -20,7 +20,7 @@ import {
 } from "@cohall/protocol"
 import { Effect, Option, Schema } from "effect"
 import { mkdir, open, stat, writeFile } from "node:fs/promises"
-import { homedir } from "node:os"
+import { homedir, hostname } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import skill from "../../../skills/cohall/SKILL.md" with { type: "text" }
 import { isGuideCommand } from "./help.ts"
@@ -721,7 +721,7 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
       version: 1,
       relayUrl,
       deviceId: existing?.deviceId ?? makeDeviceId(),
-      deviceName: option(arguments_, "name") ?? existing?.deviceName ?? "cohall-device",
+      deviceName: option(arguments_, "name") ?? existing?.deviceName ?? hostname(),
       ...(deviceDescription === undefined ? {} : { deviceDescription }),
       workspaces,
       ...credentialsForRelay(existing, relayUrl),
