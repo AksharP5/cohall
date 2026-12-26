@@ -234,7 +234,8 @@ with Grok Bot updates.
 
 The worker allows up to six hours per turn or until the task deadline, whichever
 comes first. `cohall reply` enforces this limit even while the worker is offline.
-You can retry an identical reply submitted on time.
+You can retry an identical reply submitted on time. The worker watches for the
+saved reply and also checks every 250 ms in case a filesystem misses a notification.
 
 Bots must preserve the task and `--run-id` in their supplied callback command.
 Use `--question 'Your question'` for essential missing information, then end the
