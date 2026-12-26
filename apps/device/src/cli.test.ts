@@ -261,6 +261,27 @@ it.each(
   },
 )
 
+it.each(["<html>Sign in</html>", '{"ok":false,"version":"0.13.0"}', '{"version":"0.13.0"}'])(
+  "skips authenticated checks when HTTP 200 contains %s",
+  async (body) => {
+    await temporary()
+    vi.stubEnv("COHALL_DEVICE_TOKEN", "device-token")
+    const diagnostics = await import("./mcp-diagnostics.ts")
+    vi.spyOn(diagnostics, "checkMcp").mockResolvedValue({ status: "ok", tool_count: 1 })
+    const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(new Response(body))
+    vi.stubGlobal("fetch", fetch)
+    const output = vi.spyOn(console, "log").mockImplementation(() => undefined)
+
+    await runCli("doctor", [])
+    expect(JSON.parse(String(output.mock.lastCall?.[0]))).toMatchObject({
+      relay: "unreachable",
+      client_authentication: { status: "not checked" },
+      warnings: expect.arrayContaining([expect.stringContaining("Invalid Cohall health response")]),
+    })
+    expect(fetch).toHaveBeenCalledTimes(1)
+  },
+)
+
 it("checks the workspace roots the worker will actually use", async () => {
   const directory = await temporary()
   const stored = await storeWorkerConfiguration(directory)

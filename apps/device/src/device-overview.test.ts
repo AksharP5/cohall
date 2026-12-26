@@ -37,6 +37,15 @@ describe("all-device summaries", () => {
     ])
   })
 
+  it("flags an unavailable gateway even when the worker can still run coding tasks", () => {
+    const result = allDeviceHealth(
+      [Device.make({ ...device, providers: ["codex", "grok-bot"], botsUnavailable: true })],
+      "1.2.3",
+    )
+    expect(result.healthy).toBe(false)
+    expect(result.devices[0]?.warnings).toEqual([expect.stringContaining("gateway unavailable")])
+  })
+
   it("does not call an empty installation healthy", () => {
     expect(allDeviceHealth([], "1.2.3")).toMatchObject({
       healthy: false,

@@ -778,6 +778,11 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
       response.status >= 300 &&
       response.status < 400 &&
       response.headers.has("location")
+    const health = Option.getOrUndefined(
+      Schema.decodeUnknownOption(
+        Schema.Struct({ ok: Schema.Literal(true), version: Schema.optionalKey(Schema.String) }),
+      )(response?.ok === true ? await response.json().catch(() => undefined) : undefined),
+    )
     const selectedProviders = environmentProviders(configuration)
     const providerExecutables = Object.fromEntries(
       Provider.literals
@@ -802,11 +807,7 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
         : await checkMcp(process.argv[1] ?? "", relayUrl, clientToken)
     const deviceToken = process.env.COHALL_DEVICE_TOKEN ?? storedCredentials.deviceToken
     const hasDeviceCredential = deviceToken !== undefined
-    const relayVersion = Option.getOrUndefined(
-      Schema.decodeUnknownOption(Schema.Struct({ version: Schema.String }))(
-        response?.ok === true ? await response.json().catch(() => undefined) : undefined,
-      ),
-    )?.version
+    const relayVersion = health?.version
     // Relays before 0.10.2 reject device tokens on HTTP routes they do not have.
     let relayChecksDeviceCredentials = false
     try {
@@ -846,7 +847,7 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
     const clientAuthentication =
       clientToken === undefined
         ? { status: "not configured" as const }
-        : response?.ok !== true
+        : health === undefined
           ? { status: "not checked" as const }
           : await Effect.runPromise(
               RelayClient.make({ baseUrl: relayUrl, token: clientToken })
@@ -880,9 +881,13 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
         ? [
             "Relay redirected the health check. Use the final relay address in your Cohall configuration.",
           ]
-        : response?.ok === true
-          ? []
-          : ["Relay is unreachable"]),
+        : response?.ok !== true
+          ? ["Relay is unreachable"]
+          : health === undefined
+            ? [
+                "Invalid Cohall health response. Check the relay address and any login page or proxy.",
+              ]
+            : []),
       ...(versionWarning === undefined ? [] : [versionWarning]),
       ...(mcp.status === "error" ? [`MCP check failed: ${mcp.error}`] : []),
       ...mcpHost.warnings,
@@ -897,7 +902,7 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
         : []),
       ...(hasDeviceCredential &&
       !deviceCredentialRejected &&
-      response?.ok === true &&
+      health !== undefined &&
       clientAuthentication.status !== "error" &&
       currentDevice?.status !== "online" &&
       currentDevice?.status !== "busy"
@@ -936,7 +941,7 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
     ]
     print({
       version,
-      relay: response?.ok === true ? "reachable" : "unreachable",
+      relay: health === undefined ? "unreachable" : "reachable",
       relay_url: relayUrl,
       config_path: configurationPath(),
       client_credential: clientToken !== undefined,
