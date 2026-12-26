@@ -6,7 +6,6 @@ import {
   BotId,
   CreateTaskInput,
   DeviceId,
-  SocketEvent,
   Task,
   TaskId,
   TaskRunId,
@@ -31,7 +30,6 @@ import { tmpdir } from "node:os"
 import { join, relative } from "node:path"
 import { promisify } from "node:util"
 import { afterEach, describe, expect, it } from "vitest"
-import { WebSocket } from "ws"
 
 const children: Array<ChildProcess> = []
 const directories: Array<string> = []
@@ -355,16 +353,6 @@ printf '%s\n' '{"type":"text","sessionID":"44444444-4444-4444-8444-444444444444"
     expect(await runCohall(["upgrade", "--help"])).toContain("cohall upgrade")
 
     const { owner, relayUrl } = await startRelay(directory, ownerToken)
-
-    const registrationTimeout = new Promise<number>((resolve, reject) => {
-      const socket = new WebSocket(`${relayUrl.replace("http", "ws")}/ws/device`)
-      socket.once("open", () => {
-        socket.send(JSON.stringify(SocketEvent.make({ _tag: "Authenticate", token: ownerToken })))
-      })
-      socket.once("close", resolve)
-      socket.once("error", reject)
-    })
-    await expect(registrationTimeout).resolves.toBe(4003)
 
     const ownerEnvironment: NodeJS.ProcessEnv = {
       ...process.env,

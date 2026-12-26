@@ -20,7 +20,7 @@ export const startRelay = (
   token: string,
   onError?: (chunk: string) => void,
 ) => {
-  const relay = spawn(process.execPath, ["apps/relay/src/main.ts"], {
+  const relay = spawn(process.execPath, ["bin/cohall.js", "relay"], {
     env: {
       ...process.env,
       COHALL_RELAY_HOST: "127.0.0.1",
