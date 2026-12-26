@@ -1080,12 +1080,14 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
     const rows = yield* persist("RelayStore.usage", () =>
       db
         .query<UsageRow, []>(
-          `SELECT tasks.target_device_id AS device_id, devices.name AS device_name,
-                    tasks.status, tasks.provider, COUNT(*) AS tasks
-             FROM tasks
-             JOIN devices ON devices.id = tasks.target_device_id
-             GROUP BY tasks.target_device_id, devices.name, tasks.status, tasks.provider
-             ORDER BY devices.name COLLATE NOCASE, tasks.target_device_id, tasks.provider`,
+          `WITH counts AS (
+             SELECT target_device_id, status, provider, COUNT(*) AS tasks
+             FROM tasks GROUP BY target_device_id, status, provider
+           )
+           SELECT counts.target_device_id AS device_id, devices.name AS device_name,
+                  counts.status, counts.provider, counts.tasks
+           FROM counts JOIN devices ON devices.id = counts.target_device_id
+           ORDER BY devices.name COLLATE NOCASE, counts.target_device_id, counts.provider`,
         )
         .all(),
     )
