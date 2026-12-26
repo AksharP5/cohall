@@ -212,6 +212,16 @@ it.skipIf(process.platform === "win32").each([false, true])(
   },
 )
 
+it.skipIf(process.platform === "win32")(
+  "reports a killed OpenCode process even without output",
+  async () => {
+    const directory = await providerFixture("opencode", 'process.kill(process.pid, "SIGKILL")')
+    await expect(runIn("opencode", directory)).rejects.toMatchObject({
+      message: "opencode terminated by SIGKILL",
+    })
+  },
+)
+
 it("preserves structured OpenCode errors on failed exits", async () => {
   const directory = await providerFixture(
     "opencode",

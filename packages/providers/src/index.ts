@@ -13,6 +13,7 @@ import {
   exitStatus,
   failureMessage,
   maxResultBytes,
+  MissingProviderResult,
   missingSession,
   parseClaude,
   ProviderRunError,
@@ -392,13 +393,17 @@ const runOnce = (options: RunOptions): Effect.Effect<RunResult, ProviderError> =
           cleanup: false,
         })
         let finished = false
-        const exited = child.then(({ exitCode, failed, originalMessage, shortMessage }) => {
-          finished = true
-          if (failed && exitCode === undefined) {
-            throw new Error(originalMessage ?? shortMessage ?? "Provider failed to start")
-          }
-          return exitCode ?? 1
-        })
+        const exited = child.then(
+          ({ exitCode, failed, originalMessage, shortMessage, signal: exitSignal }) => {
+            finished = true
+            if (failed && exitCode === undefined) {
+              if (exitSignal)
+                throw new Error(`${executables[options.provider]} terminated by ${exitSignal}`)
+              throw new Error(originalMessage ?? shortMessage ?? "Provider failed to start")
+            }
+            return exitCode ?? 1
+          },
+        )
         const { terminate, dispose } = monitorProcess(child, signal)
         try {
           const written = new Promise<void>((resolve, reject) => {
@@ -420,7 +425,11 @@ const runOnce = (options: RunOptions): Effect.Effect<RunResult, ProviderError> =
             throw output.error
           if (
             exit._tag === "Failure" &&
-            (child.pid === undefined || (output._tag === "Success" && input._tag === "Success"))
+            (child.pid === undefined ||
+              (output._tag === "Success" && input._tag === "Success") ||
+              (output._tag === "Failure" &&
+                output.error instanceof MissingProviderResult &&
+                !stderr.text.trim()))
           ) {
             throw exit.error
           }

@@ -13,6 +13,8 @@ export class ProviderRunError extends Schema.TaggedError<ProviderRunError>()(
   },
 ) {}
 
+export class MissingProviderResult extends Error {}
+
 export interface RunResult {
   readonly result: string
   readonly sessionId?: string
@@ -344,7 +346,7 @@ const parseOpenCode = async (
     overflow?.summaryId !== undefined ||
     (recovered && !(stepCompleted ?? startedMessageId === messageId))
   ) {
-    throw new Error("OpenCode stopped after compaction without an answer")
+    throw new MissingProviderResult("OpenCode stopped after compaction without an answer")
   }
   if (overflow !== undefined)
     throw new ProviderRunError({ provider: "opencode", message: overflow.message })
@@ -355,7 +357,7 @@ const parseOpenCode = async (
   if (parts.size > 0)
     result = [...parts.values()].filter((content) => content.length > 0).join("\n")
   if (result.length === 0) {
-    throw new Error(
+    throw new MissingProviderResult(
       "OpenCode produced no result; verify its authentication and use a supported project workspace",
     )
   }
