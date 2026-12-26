@@ -415,6 +415,8 @@ it("keeps a computer's bots while its gateway is unavailable or its worker resta
 
   run(store.heartbeat(device.id, "online", [], true))
   expect(listed()).toMatchObject({ bots, botsUnavailable: true })
+  run(store.heartbeat(device.id, "busy"))
+  expect(listed()).toMatchObject({ status: "busy", bots, botsUnavailable: true })
   run(store.upsertDevice(device))
   expect(listed()).toMatchObject({ bots, botsUnavailable: true })
 
