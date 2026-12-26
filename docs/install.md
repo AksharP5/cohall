@@ -116,8 +116,10 @@ Explicit `join --workspace` changes still require existing directories.
 `cohall join` remains the non-guided configuration primitive.
 `--client-only` and `--service` cannot be combined.
 
-Worker setup requires existing workspace directories. Cohall resolves them to canonical paths and
-rejects delegated work outside them.
+Worker setup accepts up to 64 existing workspace directories. Cohall resolves
+them to canonical paths and rejects delegated work outside them. Each device
+can have up to 100 [unfinished tasks](integrations.md) across all its providers.
+Gateway discovery accepts up to 256 bots.
 
 For a client that submits work but never runs a device worker:
 
@@ -275,7 +277,7 @@ Environment variables override stored values:
 | `COHALL_DATA_DIR`                         | Relay database and owner-token directory       |
 | `COHALL_RELAY_HOST` / `COHALL_RELAY_PORT` | Relay listener                                 |
 | `COHALL_RELAY_ALLOW_REMOTE`               | Explicit non-loopback binding opt-in           |
-| `COHALL_HISTORY_TASK_LIMIT`               | Terminal tasks retained; default `1000`        |
+| `COHALL_HISTORY_TASK_LIMIT`               | History limit, 100–100,000 (default 1,000)     |
 
 While nested work is unfinished, the relay also keeps its ancestors and the
 latest top-level turn per provider in those threads. This preserves cancellation
