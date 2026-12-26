@@ -149,7 +149,11 @@ export class Hub {
   }
 
   closeDevice(deviceId: DeviceId): void {
-    this.#devices.get(deviceId)?.close(4003, "Device forgotten")
+    for (const [socket, principal] of this.#principals) {
+      if (principal.boundDeviceId === deviceId || this.#deviceIds.get(socket) === deviceId) {
+        socket.close(4003, "Device forgotten")
+      }
+    }
   }
 
   hasDevice(deviceId: DeviceId): boolean {
