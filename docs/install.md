@@ -218,7 +218,9 @@ Configuration locations:
 - macOS: `~/Library/Application Support/Cohall/config.json`
 - Windows: `%APPDATA%\Cohall\config.json`
 
-Use `COHALL_CONFIG` to override the path. On Unix, Cohall creates missing
+Use `COHALL_CONFIG` to override the path. If the configuration file is a symbolic
+link, Cohall updates its target and keeps the link. The target must be an
+existing, valid Cohall configuration. On Unix, Cohall creates missing
 configuration directories with mode `0700` and protects the file with mode `0600`.
 A file that is already private can be read from a read-only filesystem.
 

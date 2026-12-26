@@ -9,7 +9,8 @@ import {
 } from "@cohall/protocol"
 import { Effect, Schema } from "effect"
 import { randomUUID } from "node:crypto"
-import { mkdir, open, readFile, realpath, rename, rm, stat } from "node:fs/promises"
+import { constants } from "node:fs"
+import { lstat, mkdir, open, readFile, realpath, rename, rm, stat } from "node:fs/promises"
 import { homedir, hostname, platform } from "node:os"
 import { dirname, isAbsolute, join, resolve } from "node:path"
 
@@ -165,18 +166,29 @@ export const parseProviders = (input: string): ReadonlyArray<ProviderName> =>
     ),
   ])
 
-export const readStoredConfiguration = async (): Promise<StoredConfiguration | undefined> => {
-  const path = configurationPath()
-  const file = await open(path, "r").catch((cause: unknown) => {
+const existingConfigPath = async (path: string): Promise<string | undefined> => {
+  const entry = await lstat(path).catch((cause: unknown) => {
     if (cause instanceof Error && "code" in cause && cause.code === "ENOENT") return undefined
     throw cause
   })
-  if (file === undefined) return undefined
+  if (entry === undefined) return undefined
+  // A dangling link is an error, not a fresh installation.
+  return entry.isSymbolicLink() ? realpath(path) : path
+}
+
+const readConfigurationFile = async (path: string): Promise<StoredConfiguration> => {
+  const file = await open(
+    path,
+    constants.O_RDONLY | (platform() === "win32" ? 0 : constants.O_NOFOLLOW | constants.O_NONBLOCK),
+  )
   try {
     const metadata = await file.stat()
     if (!metadata.isFile()) throw new Error("Configuration must be a regular file")
+    const configuration = Schema.decodeUnknownSync(ReadableConfiguration)(
+      JSON.parse(await file.readFile("utf8")),
+    )
     if (platform() !== "win32" && (metadata.mode & 0o077) !== 0) await file.chmod(0o600)
-    return Schema.decodeUnknownSync(ReadableConfiguration)(JSON.parse(await file.readFile("utf8")))
+    return configuration
   } catch (cause) {
     throw new Error(`Invalid Cohall configuration at ${path}: ${String(cause)}`)
   } finally {
@@ -184,8 +196,20 @@ export const readStoredConfiguration = async (): Promise<StoredConfiguration | u
   }
 }
 
-export const writeStoredConfiguration = async (configuration: StoredConfiguration): Promise<void> =>
-  writePrivateConfigurationFile(configurationPath(), configuration)
+export const readStoredConfiguration = async (): Promise<StoredConfiguration | undefined> => {
+  const path = await existingConfigPath(configurationPath())
+  return path === undefined ? undefined : readConfigurationFile(path)
+}
+
+export const writeStoredConfiguration = async (
+  configuration: StoredConfiguration,
+): Promise<void> => {
+  const path = configurationPath()
+  const target = (await existingConfigPath(path)) ?? path
+  // The link can change while pairing. Only replace a valid Cohall file at its destination.
+  if (target !== path) await readConfigurationFile(target)
+  await writePrivateConfigurationFile(target, configuration)
+}
 
 export const writePrivateConfigurationFile = async (path: string, value: unknown): Promise<void> =>
   writePrivateFile(path, `${JSON.stringify(value, null, 2)}\n`)

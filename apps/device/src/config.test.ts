@@ -10,6 +10,7 @@ import {
   makeStoredConfiguration,
   readStoredConfiguration,
   relayDataDirectory,
+  writePrivateFile,
   writeStoredConfiguration,
 } from "./config.ts"
 import { allowedWorkspace, openAllowedWorkspace, selectProviders } from "./daemon.ts"
@@ -20,6 +21,7 @@ import { execFile } from "node:child_process"
 import { syncBuiltinESMExports } from "node:module"
 import {
   chmod,
+  lstat,
   mkdir,
   mkdtemp,
   open,
@@ -87,6 +89,53 @@ describe.skipIf(platform() === "win32" || platform() === "darwin")("XDG storage 
 })
 
 describe("device workspace configuration", () => {
+  it.skipIf(platform() === "win32")(
+    "updates a linked configuration in place without following links for other private files",
+    async () => {
+      const directory = await temporary()
+      const target = join(directory, "settings.json")
+      const path = join(directory, "config.json")
+      vi.stubEnv("COHALL_CONFIG", path)
+      const configuration = await makeStoredConfiguration({ relayUrl: "https://relay.example" })
+      await writeFile(target, JSON.stringify(configuration))
+      await symlink("settings.json", path)
+
+      await writeStoredConfiguration({ ...configuration, deviceName: "renamed" })
+      expect((await lstat(path)).isSymbolicLink()).toBe(true)
+      expect((await stat(target)).mode & 0o777).toBe(0o600)
+      const saved = await readFile(target, "utf8")
+      expect(JSON.parse(saved)).toEqual({ ...configuration, deviceName: "renamed" })
+
+      await writePrivateFile(path, "private")
+      expect(await readFile(target, "utf8")).toBe(saved)
+      expect(await readFile(path, "utf8")).toBe("private")
+    },
+  )
+
+  it.skipIf(platform() === "win32")(
+    "leaves dangling links and unrelated targets untouched on read and write",
+    async () => {
+      const directory = await temporary()
+      const target = join(directory, "unrelated.json")
+      const path = join(directory, "config.json")
+      vi.stubEnv("COHALL_CONFIG", path)
+      const configuration = await makeStoredConfiguration({ relayUrl: "https://relay.example" })
+      await symlink(target, path)
+      await expect(readStoredConfiguration()).rejects.toThrow("ENOENT")
+      await expect(writeStoredConfiguration(configuration)).rejects.toThrow("ENOENT")
+
+      await writeFile(target, "{}")
+      await chmod(target, 0o644)
+      await expect(readStoredConfiguration()).rejects.toThrow("Invalid Cohall configuration")
+      await expect(writeStoredConfiguration(configuration)).rejects.toThrow(
+        "Invalid Cohall configuration",
+      )
+      expect((await lstat(path)).isSymbolicLink()).toBe(true)
+      expect((await stat(target)).mode & 0o777).toBe(0o644)
+      expect(await readFile(target, "utf8")).toBe("{}")
+    },
+  )
+
   it.skipIf(platform() === "win32")(
     "rejects a directory supplied as a config file without changing its permissions",
     async () => {
