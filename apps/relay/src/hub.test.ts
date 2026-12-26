@@ -39,6 +39,27 @@ it("permits only one socket per device session", () => {
   expect(hub.attach(second, { sessionId })).toBe(true)
 })
 
+it("closes a forgotten worker even if it has authenticated but not registered yet", () => {
+  const hub = new Hub()
+  const pending = socket()
+  const other = socket()
+  const deviceId = DeviceId.make(crypto.randomUUID())
+  pending.close = vi.fn()
+  other.close = vi.fn()
+  hub.attach(pending, {
+    sessionId: AuthSessionId.make(crypto.randomUUID()),
+    boundDeviceId: deviceId,
+  })
+  hub.attach(other, {
+    sessionId: AuthSessionId.make(crypto.randomUUID()),
+    boundDeviceId: DeviceId.make(crypto.randomUUID()),
+  })
+
+  hub.closeDevice(deviceId)
+  expect(pending.close).toHaveBeenCalledWith(4003, "Device forgotten")
+  expect(other.close).not.toHaveBeenCalled()
+})
+
 it("rejects a revoked socket before its close handshake finishes", () => {
   const hub = new Hub()
   const sessionId = AuthSessionId.make("11111111-1111-4111-8111-111111111111")
