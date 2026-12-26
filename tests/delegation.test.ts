@@ -756,7 +756,7 @@ printf '%s\n' '{"type":"text","sessionID":"44444444-4444-4444-8444-444444444444"
     expect(sessions.filter((session) => session.label === "Test machine")).toHaveLength(2)
   }, 40_000)
 
-  it("pauses for a worker question and resumes the same provider session through MCP", async () => {
+  it("pauses for a worker question after client-only re-pairing and resumes through MCP", async () => {
     const directory = await mkdtemp(join(tmpdir(), "cohall-task-input-"))
     directories.push(directory)
     const configPath = join(directory, "worker.json")
@@ -781,7 +781,9 @@ appendFileSync(${JSON.stringify(runsPath)}, JSON.stringify({
 }) + '\\n');
 console.log(JSON.stringify({ type: 'thread.started', thread_id: '22222222-2222-4222-8222-222222222222' }));
 if (!process.argv.includes('resume')) {
-  execFileSync(process.execPath, [${JSON.stringify(join(root, "bin/cohall.js"))}, 'request-input', '--question', 'Which branch should I inspect?'], { stdio: ['ignore', 'pipe', 'pipe'] });
+  const cohall = ${JSON.stringify(join(root, "bin/cohall.js"))};
+  execFileSync(process.execPath, [cohall, 'progress', '--message', 'Checking the branch']);
+  execFileSync(process.execPath, [cohall, 'request-input', '--question', 'Which branch should I inspect?']);
   console.log(JSON.stringify({ type: 'item.completed', item: { type: 'agent_message', text: 'Waiting for a branch.' } }));
 } else {
   console.log(JSON.stringify({ type: 'item.completed', item: { type: 'agent_message', text: 'Inspected release/next.' } }));
@@ -821,6 +823,15 @@ if (!process.argv.includes('resume')) {
       COHALL_CONFIG: configPath,
     })
     await pollUntil(owner.devices(), (devices) => devices.some((device) => device.id === deviceId))
+    const replacement = await Effect.runPromise(
+      owner.createPairing({ label: "Replacement client", roles: ["client"] }),
+    )
+    const tokenFile = join(directory, "pairing-token")
+    await writeFile(tokenFile, replacement.token, { mode: 0o600 })
+    await runCohall(["join", "--client-only", "--token-file", tokenFile], {
+      ...baseEnvironment,
+      COHALL_CONFIG: configPath,
+    })
     const senderPairing = await Effect.runPromise(
       owner.createPairing({ label: "Requester", roles: ["client"] }),
     )

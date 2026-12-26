@@ -9,7 +9,6 @@ import {
   TaskId,
   TaskDeadline,
   TaskRequestId,
-  TaskProgressInput,
   RequestTaskInput,
   AnswerTaskInput,
   TaskRunId,
@@ -47,6 +46,7 @@ import {
   followTaskTrace,
   gatewayWarnings,
   listBots,
+  reportProgress,
   taskResult,
   threadContext,
   waitForTask,
@@ -1068,19 +1068,10 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
   }
   if (command === "progress") {
     allowOptions(arguments_, ["message"])
-    const rawId =
-      arguments_.positionals.length === 0
-        ? configuration.mcpTaskId
-        : identifier(arguments_, "task id")
-    if (rawId === undefined) throw new Error("Task id is required outside delegated work")
+    const id = arguments_.positionals.length === 0 ? undefined : identifier(arguments_, "task id")
     const note = option(arguments_, "message")
     if (note === undefined) throw new Error("--message is required")
-    const input = Schema.decodeUnknownSync(TaskProgressInput)({ note })
-    print(
-      await Effect.runPromise(
-        relay.reportTaskProgress(Schema.decodeUnknownSync(TaskId)(rawId), input),
-      ),
-    )
+    print(await Effect.runPromise(reportProgress(configuration, note, id)))
     return
   }
   if (command === "devices") {

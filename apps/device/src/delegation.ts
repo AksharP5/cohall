@@ -1,5 +1,6 @@
 import {
   isRelayOutage,
+  make,
   outageRetry,
   RelayRequestError,
   type Interface as RelayClient,
@@ -11,6 +12,7 @@ import {
   TaskId,
   TaskStatus,
   TaskProgress,
+  TaskProgressInput,
   TaskClarification,
   TaskRunId,
   TaskDeadline,
@@ -197,6 +199,22 @@ export const acknowledgedTaskResult = async (
       })
 }
 
+// A client-only pairing can replace the client session without changing the worker.
+const workerClient = (configuration: ClientConfiguration) =>
+  make({ baseUrl: configuration.relayUrl, token: configuration.deviceToken ?? configuration.token })
+
+export const reportProgress = (
+  configuration: ClientConfiguration,
+  note: string,
+  id = configuration.mcpTaskId,
+) => {
+  if (id === undefined) throw new Error("Task id is required outside delegated work")
+  return workerClient(configuration).reportTaskProgress(
+    Schema.decodeUnknownSync(TaskId)(id),
+    Schema.decodeUnknownSync(TaskProgressInput)({ note }),
+  )
+}
+
 export const requestInput = Effect.fn("Cohall.requestInput")(function* (
   client: RelayClient,
   configuration: ClientConfiguration,
@@ -221,7 +239,7 @@ export const requestInput = Effect.fn("Cohall.requestInput")(function* (
       operation: "Cohall.requestInput",
       message: "Task has no current worker turn; upgrade the relay and worker",
     })
-  return yield* client.requestTaskInput(id, { runId: turn, question })
+  return yield* workerClient(configuration).requestTaskInput(id, { runId: turn, question })
 })
 
 export const createDelegation = Effect.fn("Cohall.createDelegation")(function* (

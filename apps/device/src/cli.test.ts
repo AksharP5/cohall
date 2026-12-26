@@ -157,12 +157,14 @@ it("lets a Codex-launched MCP server inherit the delegated task", async () => {
         COHALL_TASK_RUN_ID: run,
         COHALL_RELAY_URL: undefined,
         COHALL_CLIENT_TOKEN: undefined,
+        COHALL_DEVICE_TOKEN: undefined,
       }
       for (const [name, value] of Object.entries(provider))
         vi.stubEnv(name, envVars.includes(name) ? value : undefined)
       expect(await Effect.runPromise(loadClientConfiguration)).toEqual({
         relayUrl: "https://relay.example",
         token: "client-secret",
+        deviceToken: "device-secret",
         mcpThreadId: thread,
         mcpTaskId: task,
         mcpTaskRunId: run,

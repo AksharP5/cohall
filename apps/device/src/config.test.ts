@@ -334,10 +334,19 @@ describe("device workspace configuration", () => {
     await expect(Effect.runPromise(loadDeviceConfiguration)).rejects.toThrow("No device credential")
 
     vi.stubEnv("COHALL_CLIENT_TOKEN", "new-client-secret")
+    await expect(Effect.runPromise(loadClientConfiguration)).resolves.not.toHaveProperty(
+      "deviceToken",
+    )
+    vi.stubEnv("COHALL_RELAY_URL", "https://old-relay.example")
+    await expect(Effect.runPromise(loadClientConfiguration)).resolves.not.toHaveProperty(
+      "deviceToken",
+    )
+    vi.stubEnv("COHALL_RELAY_URL", "https://new-relay.example")
     vi.stubEnv("COHALL_DEVICE_TOKEN", "new-device-secret")
     await expect(Effect.runPromise(loadClientConfiguration)).resolves.toMatchObject({
       relayUrl: "https://new-relay.example",
       token: "new-client-secret",
+      deviceToken: "new-device-secret",
     })
     await expect(Effect.runPromise(loadDeviceConfiguration)).resolves.toMatchObject({
       relayUrl: "https://new-relay.example",
