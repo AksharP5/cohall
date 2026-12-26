@@ -12,6 +12,7 @@ import {
   maxAttachmentBytes,
   maxErrorMessageLength,
   TaskId,
+  TaskSnapshot,
   TaskWaitSeconds,
   ThreadId,
   decodeCreatePairingInput,
@@ -133,6 +134,20 @@ export const relayListenOptions = (
     return { fd: 3 }
   }
   throw new Error("Cohall received multiple systemd sockets but none was named cohall-relay")
+}
+
+const taskResponse = (url: URL, task: Task, status = 200): Response => {
+  if (url.searchParams.get("view") !== "status") return json(task, status)
+  const { clarifications, ...fields } = task
+  return json(
+    TaskSnapshot.make({
+      ...fields,
+      ...(task.status === "needs_input" && clarifications
+        ? { clarifications: clarifications.slice(-1) }
+        : {}),
+    }),
+    status,
+  )
 }
 
 const json = (value: unknown, status = 200): Response =>
@@ -1173,8 +1188,11 @@ export const runRelay = async (): Promise<void> => {
         const requestedInput = yield* body(request, decodeCreateTaskInput)
         const existing = yield* store.findDelegation(requestedInput, principal)
         if (existing !== undefined) {
-          if (existing.status !== "queued") return json(existing)
-          return json(yield* Effect.tryPromise(() => dispatch(existing)))
+          const task =
+            existing.status === "queued"
+              ? yield* Effect.tryPromise(() => dispatch(existing))
+              : existing
+          return taskResponse(url, task)
         }
         const { input, targetDeviceId: target } = yield* resolveDelegation(
           requestedInput,
@@ -1191,7 +1209,7 @@ export const runRelay = async (): Promise<void> => {
           providerSessionId,
           requestedInput,
         )
-        return json(yield* Effect.tryPromise(() => dispatch(task)), 201)
+        return taskResponse(url, yield* Effect.tryPromise(() => dispatch(task)), 201)
       }
       if (url.pathname === "/api/inbox" && request.method === "GET") {
         return json(yield* store.inboxFor(principal))
@@ -1307,7 +1325,8 @@ export const runRelay = async (): Promise<void> => {
           principal,
           yield* body(request, decodeAnswerTaskInput),
         )
-        return json(
+        return taskResponse(
+          url,
           yield* Effect.tryPromise({
             try: () => dispatch(task),
             catch: (cause) =>
@@ -1320,7 +1339,7 @@ export const runRelay = async (): Promise<void> => {
       }
       if (request.method === "POST" && cancel?.[1] !== undefined) {
         const id = yield* pathId(TaskId, cancel[1])
-        return json(yield* store.requestCancellation(id, sendCancellation))
+        return taskResponse(url, yield* store.requestCancellation(id, sendCancellation))
       }
       const thread = url.pathname.match(/^\/api\/threads\/([^/]+)$/)
       if (request.method === "GET" && thread?.[1] !== undefined) {

@@ -732,14 +732,37 @@ it("keeps all recent task IDs in thread history when handoff context fills the f
   expect(JSON.parse(stdout)).toEqual(history)
 })
 
-it("returns only the pending question and no task inputs when polling status", async () => {
+it("keeps task inputs and past answers out of status replies, including retried submissions", async () => {
   const { store, url, token } = await liveRelay()
   const run = Effect.runSync
   const target = worker()
   run(store.upsertDevice(target))
-  const task = run(
-    store.createDelegation({ prompt: "Build", context: "Project notes" }, target.id, "owner"),
-  )
+  const post = async (path: string, input?: unknown) => {
+    const response = await fetch(`${url}/api/tasks${path}?view=status`, {
+      method: "POST",
+      headers: { authorization: "Bearer " + token, "content-type": "application/json" },
+      body: JSON.stringify(input ?? {}),
+    })
+    expect(response.ok).toBe(true)
+    return response.json()
+  }
+  const input = {
+    requestId: TaskRequestId.make(crypto.randomUUID()),
+    targetDeviceId: target.id,
+    prompt: "Build",
+    context: "Project notes",
+  }
+  const client = RelayClient.make({ baseUrl: url, token })
+  const created = await post("", input)
+  const task = await Effect.runPromise(client.createTask(input))
+  const queued = {
+    id: task.id,
+    threadId: task.threadId,
+    targetDeviceId: target.id,
+    provider: task.provider,
+    status: "queued",
+  }
+  expect(created).toEqual(queued)
   const ask = (question: string) => {
     const { runId } = run(store.assignTask(task.id)).work
     if (!runId) throw new Error("Missing run")
@@ -754,30 +777,20 @@ it("returns only the pending question and no task inputs when polling status", a
     return request
   }
   const first = ask("Which branch?")
-  run(
-    store.answerTaskInput(task.id, "owner", {
-      requestId: first.id,
-      answer: AnswerTaskInput.fields.answer.make("main"),
-    }),
-  )
+  expect(await post(`/${task.id}/answer`, { requestId: first.id, answer: "main" })).toEqual(queued)
   const pending = ask("Which tests?")
   const response = await fetch(`${url}/api/tasks/${task.id}?view=status`, {
     headers: { authorization: "Bearer " + token },
   })
-  expect(await response.json()).toEqual({
-    id: task.id,
-    threadId: task.threadId,
-    provider: task.provider,
-    targetDeviceId: target.id,
-    status: "needs_input",
-    clarifications: [pending],
-  })
-  const client = RelayClient.make({ baseUrl: url, token })
+  const paused = { ...queued, status: "needs_input", clarifications: [pending] }
+  expect(await response.json()).toEqual(paused)
+  expect(await post("", input)).toEqual(paused)
   await expect(Effect.runPromise(client.getTask(task.id))).resolves.toMatchObject({
     prompt: "Build",
     context: "Project notes",
     clarifications: [{ answer: { text: "main" } }, pending],
   })
+  expect(await post(`/${task.id}/cancel`)).toEqual({ ...queued, status: "cancelled" })
 })
 
 it("settles stale and legacy cancellation replies without resending the same cancellation", async () => {

@@ -300,7 +300,10 @@ const client = async (load = loadClientConfiguration) => {
   const configuration = await Effect.runPromise(load)
   return {
     configuration,
-    relay: RelayClient.make({ baseUrl: configuration.relayUrl, token: configuration.token }),
+    relay: RelayClient.makeForCommands({
+      baseUrl: configuration.relayUrl,
+      token: configuration.token,
+    }),
   }
 }
 

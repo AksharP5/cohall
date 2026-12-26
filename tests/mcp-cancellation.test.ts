@@ -91,7 +91,8 @@ const withRelay = async (
       // Drain request bodies before responding to the real client.
     }
     if (request.url === "/api/devices") return void json(outgoing, [device])
-    if (request.url === "/api/tasks" && request.method === "POST") return void json(outgoing, task)
+    if (request.url === "/api/tasks?view=status" && request.method === "POST")
+      return void json(outgoing, task)
     if (request.url?.split("?")[0] === `/api/tasks/${task.id}`) {
       polls += 1
       if (tool === "wait_task" && polls === 1) return void json(outgoing, task)
@@ -108,7 +109,7 @@ const withRelay = async (
         items: completed && !acknowledged ? [inboxItem()] : [],
         hasMore: false,
       })
-    if (request.url === `/api/tasks/${task.id}/cancel`) cancellations += 1
+    if (request.url?.split("?")[0] === `/api/tasks/${task.id}/cancel`) cancellations += 1
     outgoing.writeHead(404).end()
   })
   relay.listen(0, "127.0.0.1")

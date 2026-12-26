@@ -244,8 +244,13 @@ The CLI and MCP use `GET /api/tasks/<task-id>?view=status` for status checks
 and waits. This returns task and target IDs, provider, status, deadline, progress,
 result or error, and the current question in `clarifications` when input is
 needed. Add `&wait=20` to hold the request for up to 20 seconds (allowed range
-1 to 25). Omit `view` for the full task, including the original prompt, context
-and clarification history. Older relays ignore `view` and return the full task.
+1 to 25).
+
+The CLI and MCP also request `?view=status` when posting to `/api/tasks`,
+`/api/tasks/<task-id>/answer` and `/api/tasks/<task-id>/cancel`. This keeps the
+original prompt, context and past answers out of replies, including retries.
+Workers still receive the full assignment. Omit `view` for the full task.
+Older relays ignore `view` and return the full task.
 
 ## CLI plus skill
 
