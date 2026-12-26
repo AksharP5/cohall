@@ -483,6 +483,59 @@ const liveRelay = async () => {
   return { store, url, token, post, directory }
 }
 
+it("sends only the requested inventory fields and keeps cached bot targets when a gateway goes offline", async () => {
+  const { store, url, token } = await liveRelay()
+  const run = Effect.runSync
+  const bot = { id: BotId.make("research"), name: "Research", description: "Reports" }
+  const device = testDevice({
+    providers: ["grok-bot"],
+    bots: [bot],
+    workspaces: [{ path: "/project", label: "Project" }],
+  })
+  run(store.upsertDevice(device))
+  run(store.heartbeat(device.id, "busy", [], true))
+  const forgotten = testDevice({ status: "offline" })
+  run(store.upsertDevice(forgotten))
+  run(store.forgetDevice(forgotten.id))
+  const page = async (view: string) => {
+    const response = await fetch(url + "/api/devices/page?view=" + view, {
+      headers: { authorization: "Bearer " + token },
+    })
+    expect(response.status).toBe(200)
+    return response.json()
+  }
+  const host = { id: device.id, name: device.name, status: "busy" }
+  expect(await page("versions")).toEqual({ devices: [{ ...host, version: device.version }] })
+  const gateway = { ...host, hostname: device.hostname, botsUnavailable: true }
+  expect(await page("targets")).toEqual({
+    devices: [{ ...gateway, bots: [{ id: bot.id, name: bot.name }] }],
+  })
+  expect(await page("bots")).toEqual({ devices: [{ ...gateway, bots: [bot] }] })
+  const invalid = await fetch(url + "/api/devices/page?view=unknown", {
+    headers: { authorization: "Bearer " + token },
+  })
+  expect(invalid.status).toBe(400)
+
+  const client = RelayClient.make({ baseUrl: url, token })
+  const ids = [device.id]
+  for (let index = 0; index < 256; index++) {
+    const peer = testDevice({ name: "peer" })
+    run(store.upsertDevice(peer))
+    ids.push(peer.id)
+  }
+  const expected = ids.sort()
+  const first = run(store.listDevicePage(undefined, "versions"))
+  expect(first.nextCursor).toBe(expected[255])
+  for (const rows of [
+    await Effect.runPromise(client.deviceVersions()),
+    await Effect.runPromise(client.deviceTargets()),
+    await Effect.runPromise(client.botHosts()),
+  ]) {
+    expect(rows.map(({ id }) => id).sort()).toEqual(expected)
+    expect(rows.at(-1)?.name).toBe("worker")
+  }
+})
+
 it("previews and replaces only the selected worker's upgrade, even with duplicate names", async () => {
   const { store, url, token, directory } = await liveRelay()
   const run = Effect.runSync

@@ -1,6 +1,6 @@
 import { compareParsedVersions, parseVersion } from "./semver.ts"
 export { compareVersions, parseVersion } from "./semver.ts"
-import { Effect, Schema } from "effect"
+import { Effect, Schema, Struct } from "effect"
 
 export { version } from "./version.ts"
 
@@ -217,24 +217,45 @@ export const DeviceOverview = Schema.Struct({
 })
 export interface DeviceOverview extends Schema.Schema.Type<typeof DeviceOverview> {}
 
-export const maxDevicePageDevices = 16
-export const maxDevicePageResponseBytes = 3 * 1024 * 1024
-export const DevicePage = Schema.Struct({
-  devices: boundedArray(Device, maxDevicePageDevices),
-  nextCursor: Schema.optionalKey(DeviceId),
-}).check(
-  Schema.makeFilter((page) => {
-    let previous: DeviceId | undefined
-    for (const device of page.devices) {
-      if (previous !== undefined && device.id <= previous)
-        return "Device pages must be ordered by ID"
-      previous = device.id
-    }
-    return page.nextCursor === undefined || page.nextCursor === previous
-      ? undefined
-      : "The next cursor must be the last device ID"
-  }),
+export const BotHost = Device.mapFields(
+  Struct.pick(["id", "name", "hostname", "status", "bots", "botsUnavailable"]),
 )
+export interface BotHost extends Schema.Schema.Type<typeof BotHost> {}
+export const DeviceTarget = Schema.Struct({
+  ...BotHost.fields,
+  bots: Schema.optionalKey(boundedArray(Bot.mapFields(Struct.pick(["id", "name"])), 256)),
+})
+export interface DeviceTarget extends Schema.Schema.Type<typeof DeviceTarget> {}
+export const DeviceView = Schema.Literals(["full", "versions", "bots", "targets"])
+export type DeviceView = typeof DeviceView.Type
+
+export const maxDevicePageDevices = 16
+export const devicePageSize = (view: DeviceView) =>
+  view === "versions" || view === "targets" ? 256 : maxDevicePageDevices
+export const maxDevicePageResponseBytes = 3 * 1024 * 1024
+export const devicePageSchema = <
+  S extends Schema.Top & { readonly Type: { readonly id: DeviceId } },
+>(
+  entry: S,
+  view: DeviceView,
+) =>
+  Schema.Struct({
+    devices: boundedArray(entry, devicePageSize(view)),
+    nextCursor: Schema.optionalKey(DeviceId),
+  }).check(
+    Schema.makeFilter((page) => {
+      let previous: DeviceId | undefined
+      for (const device of page.devices) {
+        if (previous !== undefined && device.id <= previous)
+          return "Device pages must be ordered by ID"
+        previous = device.id
+      }
+      return page.nextCursor === undefined || page.nextCursor === previous
+        ? undefined
+        : "The next cursor must be the last device ID"
+    }),
+  )
+export const DevicePage = devicePageSchema(Device, "full")
 export interface DevicePage extends Schema.Schema.Type<typeof DevicePage> {}
 
 const minimumDeviceOperationVersion = "0.5.0"

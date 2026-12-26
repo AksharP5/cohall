@@ -4,6 +4,7 @@ import {
   AttachmentDirection,
   Device,
   DeviceId,
+  DeviceView,
   OperationId,
   SocketEvent,
   maxSocketPayloadBytes,
@@ -1100,8 +1101,14 @@ export const runRelay = async (): Promise<void> => {
       }
       if (url.pathname === "/api/devices/page" && request.method === "GET") {
         const after = url.searchParams.get("after")
+        const view = url.searchParams.get("view") ?? "full"
+        if (!Schema.is(DeviceView)(view))
+          return yield* new RequestError({ status: 400, message: "Unknown device view" })
         return json(
-          yield* store.listDevicePage(after === null ? undefined : yield* pathId(DeviceId, after)),
+          yield* store.listDevicePage(
+            after === null ? undefined : yield* pathId(DeviceId, after),
+            view,
+          ),
         )
       }
       if (url.pathname === "/api/devices" && request.method === "GET") {

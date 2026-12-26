@@ -181,7 +181,7 @@ export const runMcp = async (configuration: TaskUpdateConfiguration): Promise<vo
         "List named Grok Bots on paired devices, their host availability, and unambiguous targets for delegate. Bot names can also be used when unique.",
     },
     async ({ signal }) => {
-      const devices = await Effect.runPromise(client.devices(), { signal })
+      const devices = await Effect.runPromise(client.botHosts(), { signal })
       const result = await output(listBots(devices))
       return {
         ...result,

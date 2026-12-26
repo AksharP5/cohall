@@ -271,7 +271,7 @@ const websocketUrl = (relayUrl: string): string => {
 }
 
 const verifyClientCredential = async (relayUrl: string, token: string): Promise<void> => {
-  await Effect.runPromise(RelayClient.make({ baseUrl: relayUrl, token }).devices())
+  await Effect.runPromise(RelayClient.make({ baseUrl: relayUrl, token }).deviceVersions())
 }
 
 const verifyLegacyDeviceCredential = (relayUrl: string, token: string): Promise<void> =>

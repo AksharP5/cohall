@@ -200,6 +200,14 @@ it("assembles large device pages and restores name ordering", async () => {
       Array.from({ length: 15 }, (_, index) => `machine-${String(index + 1).padStart(2, "0")}`),
     )
     expect(paths).toEqual(["/api/devices/page", `/api/devices/page?after=${firstCursor}`])
+    // Older paginated relays ignore the view and send full rows on every page.
+    const targets = await Effect.runPromise(client.deviceTargets())
+    expect(targets.map(({ id }) => id)).toEqual(result.map(({ id }) => id))
+    expect(targets[0]?.bots?.[0]).toEqual({ id: "agent-0", name: "Agent 0" })
+    expect(paths.slice(2)).toEqual([
+      "/api/devices/page?view=targets",
+      `/api/devices/page?view=targets&after=${firstCursor}`,
+    ])
   } finally {
     fetch.mockRestore()
   }
@@ -268,6 +276,10 @@ it("falls back to the full legacy list only when the page route is missing", asy
     const client = make({ baseUrl: "http://relay.test", token: "test" })
     expect(await Effect.runPromise(client.devices())).toEqual(devices)
     expect(paths).toEqual(["/api/devices/page", "/api/devices"])
+    const versions = await Effect.runPromise(client.deviceVersions())
+    expect(versions).toEqual(
+      devices.map(({ id, name, version, status }) => ({ id, name, version, status })),
+    )
   } finally {
     fetch.mockRestore()
   }
