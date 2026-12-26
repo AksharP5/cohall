@@ -14,13 +14,14 @@ import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { promisify } from "node:util"
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest"
 import {
   claimBotDispatch,
   cleanupBotReply,
   cleanupExpiredBotReplies,
   prepareBotReply,
   readBotReply,
+  watchBotReply,
   writeBotReply,
 } from "./bot-replies.ts"
 
@@ -52,6 +53,18 @@ afterEach(async () => {
 })
 
 describe("local bot replies", () => {
+  it("notifies the waiting turn when its reply is published", async () => {
+    const turn = Task.make({ ...task, runId: TaskRunId.make(crypto.randomUUID()) })
+    await prepareBotReply(turn)
+    const published = Promise.withResolvers<void>()
+    const watcher = watchBotReply(turn, published.resolve)
+    if (!watcher) throw new Error("Could not watch the local reply directory")
+    onTestFinished(() => watcher.close())
+    await writeBotReply(task.id, { result: "Saved" }, turn.runId)
+    await published.promise
+    expect(await readBotReply(task.id, turn.runId)).toEqual({ result: "Saved" })
+  })
+
   it("isolates resumed turns from old replies, dispatch receipts, and cleanup", async () => {
     const oldRun = TaskRunId.make(crypto.randomUUID())
     const newRun = TaskRunId.make(crypto.randomUUID())

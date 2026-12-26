@@ -35,6 +35,7 @@ vi.mock("./bot-replies.ts", () => ({
   },
 }))
 beforeEach(() => {
+  replies.watch.mockReset()
   replies.receipts.clear()
   replies.deadlines.clear()
   replies.dispatched.clear()
@@ -770,6 +771,7 @@ describe("Grok Bot gateway", () => {
       expect(close).toHaveBeenCalledOnce()
     } finally {
       controller.abort()
+      await running.catch(() => undefined)
     }
   })
 
