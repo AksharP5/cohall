@@ -313,9 +313,11 @@ files already match the requested version. Socket-activated relays keep acceptin
 new connections while their process is replaced, and delegated upgrades finish
 through durable restart recovery.
 
-npm can list a new version several minutes before its package can be downloaded.
-An upgrade in that window says so and keeps the installed version; run it again
-shortly after.
+npm can list a new version before the package is available. When the registry
+returns 404 for that version's tarball, Cohall retries the npm or pnpm download
+after delays of 5, 15, 30 and 60 seconds. The installed version stays in place
+during these attempts. If the package is still unavailable, retry the upgrade
+in a few minutes. Cohall never repeats the install command automatically.
 
 Cohall cannot restart a worker that you run yourself, for example on a cloud
 computer without systemd. An all-device upgrade installs the new version there
