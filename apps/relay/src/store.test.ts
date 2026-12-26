@@ -138,6 +138,32 @@ it.each(["parent cancellation", "deadline"] as const)(
   },
 )
 
+it("trims expired queued work without losing stops for dispatched tasks in the same batch", () => {
+  const runtime = ManagedRuntime.make(RelayStore.layer(":memory:", 1))
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date("2030-01-01T00:00:00Z") })
+  onTestFinished(async () => {
+    vi.useRealTimers()
+    await runtime.dispose()
+  })
+  const store = runtime.runSync(RelayStore.Service)
+  const run = Effect.runSync
+  const device = testDevice()
+  run(store.upsertDevice(device))
+  const expiresAt = Timestamp.make("2030-01-01T00:00:01.000Z")
+  const queue = (prompt: string) =>
+    run(store.createDelegation({ prompt, expiresAt }, device.id, "owner"))
+  const active = queue("Active")
+  run(store.assignTask(active.id, { markDispatched: true }))
+  queue("First")
+  queue("Second")
+  vi.setSystemTime("2030-01-01T00:00:04Z")
+  const expired = run(store.expireTasks())
+  expect(expired.map((task) => task.status).sort()).toEqual(["cancelling", "failed", "failed"])
+  expect(run(store.getTask(active.id)).status).toBe("cancelling")
+  expect(run(store.inboxFor("owner")).items).toHaveLength(1)
+  expect(run(store.expireTasks())).toEqual([])
+})
+
 it("prunes history without scanning retained task and message bodies", async () => {
   const database = new Database(":memory:")
   const runtime = ManagedRuntime.make(RelayStore.layerFromDatabase(database))

@@ -1933,15 +1933,18 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
       if (rows.length === 0) return []
       // The relay sends cancellations only after this batch returns. Roll back the whole
       // batch on failure so every overdue turn is still eligible on the next tick.
-      return db.transaction(() =>
-        rows.flatMap(
+      return db.transaction(() => {
+        const expired = rows.flatMap(
           (row) =>
             expireInTransaction(
               { id: TaskId.make(row.id), status: row.status },
               row.dispatched_at !== null,
+              false,
             ) ?? [],
-        ),
-      )()
+        )
+        if (expired.some(isTerminalTask)) pruneTerminalHistory()
+        return expired
+      })()
     }),
   )
 
