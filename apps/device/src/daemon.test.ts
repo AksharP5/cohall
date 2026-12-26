@@ -1185,6 +1185,50 @@ describe("device relay connection", () => {
     )
   })
 
+  it("keeps regular heartbeats and promptly reports roster and availability changes", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] })
+    const { server, relayUrl } = await startServer()
+    const bot = { id: BotId.make("bot-a"), name: "Research" }
+    const updated = { ...bot, description: "New instructions" }
+    vi.spyOn(Grok, "discoverGrokBots")
+      .mockResolvedValueOnce([bot])
+      .mockResolvedValueOnce([{ ...bot }])
+      .mockResolvedValueOnce([updated])
+      .mockRejectedValueOnce(new Error("Gateway offline"))
+      .mockResolvedValue([])
+    const first = Promise.withResolvers<WebSocket>()
+    const reports: Array<Device["bots"] | "offline"> = []
+    server.once("connection", (socket) => {
+      socket.once("message", () => sendConnected(socket))
+      socket.on("message", (message) => {
+        const event = Schema.decodeUnknownSync(SocketEvent)(JSON.parse(message.toString()))
+        if (event._tag !== "DeviceHeartbeat") return
+        reports.push(event.botsUnavailable ? "offline" : event.bots)
+        first.resolve(socket)
+      })
+    })
+    try {
+      void run(relayUrl, "/fake/gateway.json")
+      const socket = await first.promise
+      expect(reports.splice(0)).toEqual([[bot]])
+      const tick = async () => {
+        await vi.advanceTimersByTimeAsync(15_000)
+        // The pong follows all heartbeat frames sent during this interval.
+        const pong = new Promise<void>((resolve) => socket.once("pong", () => resolve()))
+        socket.ping()
+        await pong
+        return reports.splice(0)
+      }
+      expect(await tick()).toEqual([[bot]])
+      expect(await tick()).toEqual([[bot], [updated]])
+      expect(await tick()).toEqual([[updated], "offline"])
+      expect(await tick()).toEqual(["offline", []])
+      expect(await tick()).toEqual([[]])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it("keeps its bots when the relay drops it, even in the middle of a lookup", async () => {
     const { server, relayUrl } = await startServer()
     const bots = [{ id: BotId.make("bot-a"), name: "Research" }]
