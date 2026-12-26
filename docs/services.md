@@ -296,9 +296,10 @@ configuration file and start the exact Node.js and Cohall executables, without
 depending on a `cohall.cmd` or `cohall.ps1` shim. Reinstall the task if these paths
 change. It does not run before that user logs on.
 
-Up to Cohall 0.12.23, restarting the task left the previous worker running beside
-the new one, so upgrades did not take effect. After upgrading from one of those
-versions, run `cohall service install` once to stop leftover workers.
+When restarting the task, Cohall stops only the worker it can trace to that
+running task. Workers started by hand keep running. If an older version left
+a worker behind after its task stopped, save your work and sign out of Windows
+once. Signing back in starts the installed version.
 
 ## Upgrade running services
 
