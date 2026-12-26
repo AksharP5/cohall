@@ -65,7 +65,10 @@ after a relay restart. Retries create no second task or thread message. Worker
 execution remains at least once: a run interrupted by a disconnect can restart.
 If the worker is still running that turn, it confirms the active run after
 reconnecting so progress and clarification continue without starting it again.
-The task keeps its original start time; its trace records the new acknowledgment.
+The task keeps its original start time and its trace records the new acknowledgment.
+If the relay saves a result but cannot send the acknowledgment, it closes that
+connection. A worker that still holds the reply sends it again on reconnect.
+The relay acknowledges the saved result and resumes the queue.
 Separate commands without an ID each create a new task.
 
 Use a device UUID or `@device-uuid/bot-id` from `cohall bots` for retries. These

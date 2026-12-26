@@ -1,7 +1,7 @@
 import { AuthSessionId, DeviceId, SocketEvent, Timestamp, makeTaskId } from "@cohall/protocol"
 import { expect, it, vi } from "vitest"
 import { WebSocket } from "ws"
-import { Hub, type ConnectionSocket } from "./hub.ts"
+import { Hub, sendSocketEvent, type ConnectionSocket } from "./hub.ts"
 
 const socket = (): ConnectionSocket =>
   ({
@@ -149,7 +149,7 @@ it("bounds owner sockets and accepts one registration per socket", () => {
   expect(hub.pendingConnections()).toBe(15)
 })
 
-it.each(["channel", "device"] as const)(
+it.each(["channel", "device", "reply"] as const)(
   "allows a replacement worker after a failed %s send",
   (path) => {
     const hub = new Hub()
@@ -165,7 +165,11 @@ it.each(["channel", "device"] as const)(
     hub.registerDevice(deviceId, connection)
     const event = SocketEvent.make({ _tag: "CancelTask", taskId: makeTaskId() })
     if (path === "channel") expect(hub.openChannel(deviceId)?.send(event)).toBe("uncertain")
-    else expect(hub.sendToDevice(deviceId, event)).toBe(false)
+    else if (path === "device") expect(hub.sendToDevice(deviceId, event)).toBe(false)
+    else
+      expect(sendSocketEvent(connection, { _tag: "TaskSettled", taskId: makeTaskId() })).toBe(
+        "uncertain",
+      )
     expect(hub.hasDevice(deviceId)).toBe(false)
 
     const replacement = socket()

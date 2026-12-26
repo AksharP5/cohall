@@ -20,6 +20,18 @@ interface Principal {
 
 export type SendOutcome = "sent" | "not_sent" | "uncertain"
 
+export const sendSocketEvent = (socket: ConnectionSocket, event: SocketEvent): SendOutcome => {
+  if (socket.readyState !== WebSocket.OPEN) return "not_sent"
+  try {
+    socket.send(JSON.stringify(event))
+    return "sent"
+  } catch {
+    // The worker may have received the event. Reconcile pending work on reconnect.
+    socket.terminate()
+    return "uncertain"
+  }
+}
+
 const probeTimeoutMs = 5_000
 
 export const settleProbe = (socket: ConnectionSocket): void => {
@@ -167,21 +179,7 @@ export class Hub {
     if (socket?.readyState !== WebSocket.OPEN || !this.isAuthorized(socket)) {
       return undefined
     }
-    return {
-      send: (event: SocketEvent): SendOutcome => {
-        if (socket.readyState !== WebSocket.OPEN) {
-          return "not_sent"
-        }
-        try {
-          socket.send(JSON.stringify(event))
-          return "sent"
-        } catch {
-          // The worker may have received the event. Reconcile pending work on reconnect.
-          socket.terminate()
-          return "uncertain"
-        }
-      },
-    }
+    return { send: (event) => sendSocketEvent(socket, event) }
   }
 
   sendToDevice(deviceId: DeviceId, event: SocketEvent): boolean {
