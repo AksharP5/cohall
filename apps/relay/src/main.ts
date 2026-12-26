@@ -403,7 +403,7 @@ export const resolveDelegation = (
     )
     if (input.targetDeviceId !== undefined) {
       const target = yield* store
-        .findDevice(input.targetDeviceId)
+        .findRoutingDevice(input.targetDeviceId, input.botId)
         .pipe(Effect.mapError((cause) => new RequestError({ status: 500, message: cause.message })))
       if (target === undefined) {
         return yield* new RequestError({
@@ -620,7 +620,7 @@ export const runRelay = async (): Promise<void> => {
   ): Promise<{ readonly task: Task; readonly slotOccupied: boolean }> => {
     const store = await run(RelayStore.Service)
     if (!canDispatchTaskToDevice(task, undefined)) {
-      const device = await Effect.runPromise(store.findDevice(task.targetDeviceId))
+      const device = await Effect.runPromise(store.findRoutingDevice(task.targetDeviceId))
       const missing = missingDispatchCapability(task, device)
       if (missing === "task-deadlines" || missing === "task-clarification") {
         return { task, slotOccupied: false }
