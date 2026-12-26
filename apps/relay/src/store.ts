@@ -726,6 +726,20 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
     return yield* taskFromRow(db, row)
   })
 
+  const getTaskTarget = Effect.fn("RelayStore.getTaskTarget")(function* (taskId: TaskId) {
+    const row = yield* persist("RelayStore.getTaskTarget", () =>
+      db
+        .query<Pick<TaskRow, "target_device_id">, [string]>(
+          "SELECT target_device_id FROM tasks WHERE id = ?",
+        )
+        .get(taskId),
+    )
+    if (row === null) return yield* unknownTask(taskId)
+    return {
+      targetDeviceId: yield* decode("RelayStore.decodeTaskTarget", DeviceId, row.target_device_id),
+    }
+  })
+
   // Progress can change twice in one millisecond, without appending a lifecycle event.
   const traceRevision = (eventId?: number | null, at?: string | null, note?: string | null) =>
     createHash("sha256")
@@ -785,7 +799,6 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
   const listAttachments = Effect.fn("RelayStore.listAttachments")(function* (
     taskId: TaskId,
   ): Effect.fn.Return<ReadonlyArray<TaskAttachment>, PersistenceError> {
-    yield* getTask(taskId)
     const rows = yield* persist("RelayStore.listAttachments", () =>
       db
         .query<
@@ -796,6 +809,7 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
         )
         .all(taskId),
     )
+    if (rows.length === 0) yield* getTaskTarget(taskId)
     return yield* Effect.forEach(rows, (row) =>
       decode("RelayStore.decodeAttachment", TaskAttachment, row),
     )
@@ -806,7 +820,6 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
     name: AttachmentNameType,
     direction?: AttachmentDirection,
   ) {
-    yield* getTask(taskId)
     const row = yield* persist("RelayStore.readAttachment", () =>
       direction === undefined
         ? db
@@ -821,6 +834,7 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
             .get(taskId, name, direction),
     )
     if (row === null) {
+      yield* getTaskTarget(taskId)
       return yield* new PersistenceError({
         operation: "RelayStore.readAttachment",
         message: `Unknown attachment ${name}`,
@@ -2155,7 +2169,7 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
     deviceId: DeviceId,
     note: TaskProgressInput["note"],
   ): Effect.fn.Return<TaskProgress, PersistenceError | TaskProgressError> {
-    const task = yield* getTask(taskId)
+    const task = yield* getTaskTarget(taskId)
     if (task.targetDeviceId !== deviceId) {
       return yield* new TaskProgressError({
         status: 403,
@@ -2903,6 +2917,7 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
     expireTasks,
     findDelegation,
     getTask,
+    getTaskTarget,
     awaitTaskChange,
     reportTaskProgress,
     requestTaskInput: (taskId: TaskId, deviceId: DeviceId, input: RequestTaskInput) =>

@@ -1285,7 +1285,12 @@ it("stores task files with completion, rejects invalid results atomically, and p
     await Effect.runPromise(store.assignTask(next.id))
     await Effect.runPromise(store.acceptTask(next.id, device.id))
     await Effect.runPromise(store.finishTask(next.id, device.id, "Done"))
-    await expect(Effect.runPromise(store.listAttachments(task.id))).rejects.toBeDefined()
+    await expect(Effect.runPromise(store.listAttachments(task.id))).rejects.toMatchObject({
+      missingRecord: "task",
+    })
+    await expect(
+      Effect.runPromise(store.readAttachment(task.id, AttachmentName.make("screen.png"))),
+    ).rejects.toMatchObject({ missingRecord: "task" })
     expect(await Effect.runPromise(store.listAttachments(next.id))).toEqual([])
   } finally {
     await runtime.dispose()
