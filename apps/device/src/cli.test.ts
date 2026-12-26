@@ -467,6 +467,34 @@ it.each(["init", "join"] as const)(
   },
 )
 
+it.skipIf(process.platform === "win32").each(["init", "join"] as const)(
+  "does not exchange the %s token if the selected profile changes while reading stdin",
+  async (command) => {
+    const directory = await temporary()
+    const path = join(directory, "config.json")
+    const original = await storeWorkerConfiguration(directory)
+    const other = { ...original, deviceToken: "other-worker" }
+    await Filesystem.rename(path, join(directory, "first.json"))
+    await writeFile(join(directory, "other.json"), JSON.stringify(other))
+    await Filesystem.symlink("first.json", path)
+    const fetch = vi
+      .fn<typeof globalThis.fetch>()
+      .mockRejectedValue(new Error("Unexpected exchange"))
+    vi.stubGlobal("fetch", fetch)
+    vi.spyOn(process.stdin, Symbol.asyncIterator).mockImplementation(async function* () {
+      await rm(path)
+      await Filesystem.symlink("other.json", path)
+      yield Buffer.from("pairing-token\n")
+      return undefined
+    })
+    await expect(
+      runCli(command, ["--client-only", "--relay", "https://new.example"]),
+    ).rejects.toThrow("configuration changed")
+    expect(fetch).not.toHaveBeenCalled()
+    expect(await readStoredConfiguration()).toEqual(other)
+  },
+)
+
 it("validates the device name and workspace before reading a join token", async () => {
   const directory = await temporary()
   const path = join(directory, "token.txt")

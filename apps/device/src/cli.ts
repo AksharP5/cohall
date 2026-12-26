@@ -29,6 +29,7 @@ import {
   StoredConfiguration,
   clientCredentialForRelay,
   configurationPath,
+  configurationForUpdate,
   credentialsForRelay,
   environmentProviders,
   environmentWorkspaces,
@@ -39,7 +40,6 @@ import {
   parseProviders,
   parseWorkspaces,
   readStoredConfiguration,
-  writeStoredConfiguration,
 } from "./config.ts"
 import {
   acknowledgedTaskResult,
@@ -422,6 +422,7 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
           close: () => undefined,
         }
     try {
+      const profile = await configurationForUpdate()
       const input = await guidedSetupInput(
         {
           clientOnly,
@@ -433,8 +434,9 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
           ...(providerInput === undefined ? {} : { providers: providerInput }),
         },
         prompter,
+        profile,
       )
-      const existing = await readStoredConfiguration()
+      const existing = profile.current
       const setup = {
         relayUrl: input.relayUrl,
         ...(input.deviceName === undefined ? {} : { deviceName: input.deviceName }),
@@ -442,17 +444,14 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
         providers: input.providers,
       }
       const result = input.reusedConfiguration
-        ? {
-            configuration: await makeStoredConfiguration(setup),
+        ? await profile.update(async (current) => ({
+            configuration: await makeStoredConfiguration(setup, current),
             roles: [
               ...(existing?.clientToken === undefined ? [] : (["client"] as const)),
               ...(clientOnly || existing?.deviceToken === undefined ? [] : (["device"] as const)),
             ],
-          }
-        : await joinRelay({ ...setup, readToken: async () => input.token, clientOnly })
-      if (input.reusedConfiguration) {
-        await writeStoredConfiguration(result.configuration)
-      }
+          }))
+        : await joinRelay({ ...setup, readToken: async () => input.token, clientOnly }, profile)
       const installedSkills = await installSkill("all")
       const service = arguments_.options.has("service")
         ? await import("./service.ts").then(({ installDeviceService }) => installDeviceService())
@@ -591,7 +590,8 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
       "workspace",
     ])
     noPositionals(arguments_, command)
-    const existing = await readStoredConfiguration()
+    const profile = await configurationForUpdate()
+    const existing = profile.current
     const relayUrl = setupRelayUrl(option(arguments_, "relay") ?? existing?.relayUrl)
     const clientOnly = arguments_.options.has("client-only")
     const suppliedWorkspaces = values(arguments_, "workspace")
@@ -612,14 +612,17 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
     if (!clientOnly && (workspaces?.length ?? 0) === 0) {
       throw new Error("At least one --workspace is required when joining a device")
     }
-    const { configuration, roles } = await joinRelay({
-      relayUrl,
-      readToken: () => pairingToken(arguments_),
-      clientOnly,
-      ...(deviceName === undefined ? {} : { deviceName }),
-      ...(workspaces === undefined ? {} : { workspaces }),
-      ...(providers === undefined ? {} : { providers }),
-    })
+    const { configuration, roles } = await joinRelay(
+      {
+        relayUrl,
+        readToken: () => pairingToken(arguments_),
+        clientOnly,
+        ...(deviceName === undefined ? {} : { deviceName }),
+        ...(workspaces === undefined ? {} : { workspaces }),
+        ...(providers === undefined ? {} : { providers }),
+      },
+      profile,
+    )
     print({
       configured: true,
       config_path: configurationPath(),
@@ -669,7 +672,8 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
       "workspace",
     ])
     noPositionals(arguments_, command)
-    const existing = await readStoredConfiguration()
+    const profile = await configurationForUpdate()
+    const existing = profile.current
     const relayUrl = normalizeRelayUrl(
       option(arguments_, "relay") ?? existing?.relayUrl ?? "http://127.0.0.1:8787",
     )
@@ -714,7 +718,7 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
         ? {}
         : { sandbox: Schema.decodeUnknownSync(StoredConfiguration.fields.sandbox)(sandbox) }),
     })
-    await writeStoredConfiguration(configuration)
+    await profile.update(async () => ({ configuration }))
     print({ configured: true, config_path: configurationPath() })
     return
   }

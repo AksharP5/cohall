@@ -225,8 +225,9 @@ link, Cohall updates its target and keeps the link. The target must be an
 existing, valid Cohall configuration. On Unix, Cohall creates missing
 configuration directories with mode `0700` and protects the file with mode `0600`.
 A file that is already private can be read from a read-only filesystem.
-Pairing needs write access to the target directory. Cohall creates a private
-temporary file there before exchanging the token. If the profile changes during
+Pairing needs write access to the target directory. Both `init` and `join`
+check that the same profile is selected after reading the token. Cohall creates
+a private temporary file before exchanging the token. If the profile changes during
 the exchange, Cohall stops without overwriting either profile. Check the selected
 profile and the relay's sessions before requesting a new one-use token.
 

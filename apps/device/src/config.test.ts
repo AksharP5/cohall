@@ -10,7 +10,7 @@ import {
   makeStoredConfiguration,
   readStoredConfiguration,
   relayDataDirectory,
-  updateStoredConfiguration,
+  configurationForUpdate,
   writePrivateFile,
   writeStoredConfiguration,
 } from "./config.ts"
@@ -110,7 +110,7 @@ describe("device workspace configuration", () => {
       await writeFile(other, JSON.stringify(second))
       await symlink(original, path)
       await expect(
-        updateStoredConfiguration(async (current) => {
+        (await configurationForUpdate()).update(async (current) => {
           await rm(path)
           await symlink(other, path)
           return { configuration: { ...current, clientToken: "new-client" } }
