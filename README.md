@@ -170,8 +170,11 @@ launchd on macOS, and Task Scheduler on Windows. See
 
 ## Move a relay
 
-Move an existing relay to an always-on machine without pairing everything
-again. On the current relay host:
+You can move the relay without pairing everything again. Pause new submissions,
+let active work finish and stop the old relay and any socket that can start it.
+Keep it stopped. Changes made after the backup, including credential revocations,
+will be missing on the new host. See the [service instructions](docs/services.md#move-a-relay)
+for systemd. Take the final backup on the old host.
 
 ```bash
 cohall relay backup ./cohall-relay-backup
@@ -185,8 +188,9 @@ cohall relay restore ./cohall-relay-backup
 cohall relay
 ```
 
-After the new address is reachable, run this once on each configured client or
-device:
+Check the restored relay with `cohall devices` and `cohall sessions` using its
+owner credential. If the address changed, run this on each configured client or
+device before resuming submissions.
 
 ```bash
 cohall relay use https://new-relay.example.com
