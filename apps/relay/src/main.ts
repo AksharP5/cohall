@@ -932,6 +932,7 @@ export const runRelay = async (): Promise<void> => {
       event._tag === "TaskFailed" ||
       event._tag === "TaskCancelled"
     const operationTerminal = event._tag === "OperationFinished" || event._tag === "OperationFailed"
+    let cancellationPending = false
     const processed = await run(
       Effect.gen(function* () {
         const store = yield* RelayStore.Service
@@ -978,9 +979,11 @@ export const runRelay = async (): Promise<void> => {
           case "TaskFailed":
             yield* store.failTask(event.taskId, deviceId, event.error, event.runId)
             return
-          case "TaskCancelled":
-            yield* store.acknowledgeCancellation(event.taskId, deviceId, event.runId)
+          case "TaskCancelled": {
+            const task = yield* store.acknowledgeCancellation(event.taskId, deviceId, event.runId)
+            cancellationPending = task.status === "cancelling"
             return
+          }
           case "OperationAccepted":
             yield* store.acceptOperation(event.operationId, deviceId)
             return
@@ -1024,7 +1027,9 @@ export const runRelay = async (): Promise<void> => {
       })
     if (processed && taskTerminal) {
       settle(event.taskId, event.runId)
-      await dispatchPending(deviceId)
+      // A stale or runless acknowledgement didn't free a slot. Resending CancelTask here
+      // would make an older worker answer the same request indefinitely.
+      if (!cancellationPending) await dispatchPending(deviceId)
     }
     if (processed && operationTerminal) {
       settleOperation(event.operationId)
