@@ -770,16 +770,21 @@ process.exitCode = 1`,
 })
 
 // OpenCode runs shell commands in their own session, outside the provider's process group.
-it.skipIf(process.platform === "win32").each([false, true])(
-  "cancellation waits for the provider process tree to terminate (detached child: %s)",
-  async (detached) => {
+it.skipIf(process.platform === "win32").each([
+  { provider: "codex", detached: false },
+  { provider: "codex", detached: true },
+  { provider: "opencode", detached: true },
+] as const)(
+  "cancellation waits for the $provider process tree to terminate (detached child: $detached)",
+  async ({ provider, detached }) => {
     const directory = await mkdtemp(join(tmpdir(), "cohall-provider-tree-"))
     directories.push(directory)
     const childPidPath = join(directory, "child.pid")
-    const executable = join(directory, "codex")
+    const executable = join(directory, provider)
     await writeFile(
       executable,
       `#!${process.execPath}
+if ("${provider}" === "opencode" && !process.argv.includes("list")) process.exit(1)
 const { spawn } = require("node:child_process")
 const { writeFileSync } = require("node:fs")
 process.on("SIGTERM", () => setTimeout(() => process.exit(0), 100))
@@ -794,7 +799,13 @@ setInterval(() => {}, 1000)
 
     const controller = new AbortController()
     const running = Effect.runPromise(
-      run({ provider: "codex", threadId: "test", prompt: "test", cwd: directory }),
+      run({
+        provider,
+        threadId: "test",
+        prompt: "test",
+        cwd: directory,
+        ...(provider === "opencode" ? { sessionId: "resume" } : {}),
+      }),
       { signal: controller.signal },
     ).catch(() => undefined)
     const pids = await waitFor(() =>

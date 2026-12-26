@@ -5,7 +5,7 @@ import { accessSync, constants, statSync } from "node:fs"
 import { chmod, mkdtemp, realpath, rm, writeFile } from "node:fs/promises"
 import { homedir, platform, tmpdir } from "node:os"
 import { delimiter, extname, isAbsolute, join, resolve } from "node:path"
-import { execFile } from "node:child_process"
+import { execFile, type ChildProcess } from "node:child_process"
 import {
   captureText,
   claudeFailureMessage,
@@ -299,6 +299,61 @@ const settlePromise = <A>(promise: Promise<A>, onError?: () => void) =>
     },
   )
 
+const monitorProcess = (
+  child: Pick<ChildProcess, "pid" | "stdin" | "stdout" | "stderr">,
+  signal: AbortSignal,
+) => {
+  let termination: Promise<void> | undefined
+  const terminate = (): void => {
+    if (child.pid === undefined || termination !== undefined) {
+      return
+    }
+    // Close the local pipes after bounded termination so an unsignalable descendant
+    // holding stdout or stderr open cannot keep cancellation or shutdown waiting forever.
+    termination = terminateProcessTree(child.pid)
+      .catch(() => undefined)
+      .finally(() => {
+        child.stdin?.destroy()
+        child.stdout?.destroy()
+        child.stderr?.destroy()
+      })
+  }
+  signal.addEventListener("abort", terminate, { once: true })
+  if (signal.aborted) {
+    terminate()
+  }
+  return {
+    terminate,
+    dispose: async () => {
+      signal.removeEventListener("abort", terminate)
+      await termination
+    },
+  }
+}
+
+const completeRun = <A>(
+  provider: CliProvider,
+  running: Promise<A>,
+  resume: (effect: Effect.Effect<A, ProviderError>) => void,
+) => {
+  void running.then(
+    (result) => resume(Effect.succeed(result)),
+    (cause: unknown) =>
+      resume(
+        Effect.fail(
+          cause instanceof ProviderUnavailableError || cause instanceof ProviderRunError
+            ? cause
+            : new ProviderRunError({
+                provider,
+                message: messageOf(cause).slice(0, 16_384),
+              }),
+        ),
+      ),
+  )
+  // Keep the device's task slot occupied until interruption has finished cleanup.
+  return Effect.promise(() => running.catch(() => undefined))
+}
+
 const runOnce = (options: RunOptions): Effect.Effect<RunResult, ProviderError> =>
   Effect.callback((resume, signal) => {
     const running = (async () => {
@@ -340,25 +395,7 @@ const runOnce = (options: RunOptions): Effect.Effect<RunResult, ProviderError> =
           }
           return exitCode ?? 1
         })
-        let termination: Promise<void> | undefined
-        const terminate = (): void => {
-          if (child.pid === undefined || termination !== undefined) {
-            return
-          }
-          // Close the local pipes after bounded termination so an unsignalable descendant
-          // holding stdout or stderr open cannot keep cancellation or shutdown waiting forever.
-          termination = terminateProcessTree(child.pid)
-            .catch(() => undefined)
-            .finally(() => {
-              child.stdin.destroy()
-              child.stdout.destroy()
-              child.stderr.destroy()
-            })
-        }
-        signal.addEventListener("abort", terminate, { once: true })
-        if (signal.aborted) {
-          terminate()
-        }
+        const { terminate, dispose } = monitorProcess(child, signal)
         try {
           const written = new Promise<void>((resolve, reject) => {
             child.stdin.once("error", reject)
@@ -427,33 +464,17 @@ const runOnce = (options: RunOptions): Effect.Effect<RunResult, ProviderError> =
           }
           return result
         } finally {
-          signal.removeEventListener("abort", terminate)
           if (!finished) {
             terminate()
             await exited.catch(() => undefined)
           }
-          await termination
+          await dispose()
         }
       } finally {
         await prepared.cleanup?.()
       }
     })()
-    void running.then(
-      (result) => resume(Effect.succeed(result)),
-      (cause: unknown) =>
-        resume(
-          Effect.fail(
-            cause instanceof ProviderUnavailableError || cause instanceof ProviderRunError
-              ? cause
-              : new ProviderRunError({
-                  provider: options.provider,
-                  message: messageOf(cause).slice(0, 16_384),
-                }),
-          ),
-        ),
-    )
-    // Keep the device's task slot occupied until interruption has finished cleanup.
-    return Effect.promise(() => running.catch(() => undefined))
+    return completeRun(options.provider, running, resume)
   })
 
 // OpenCode resumes a session in the directory that created it, not the task's workspace: it
@@ -463,23 +484,24 @@ const openCodeSessionIn = (
   { cwd, beforeSpawn }: Pick<RunOptions, "cwd" | "beforeSpawn">,
   sessionId: string,
 ): Effect.Effect<boolean, ProviderError> =>
-  Effect.tryPromise({
-    try: async (signal) => {
+  Effect.callback((resume, signal) => {
+    const running = (async () => {
       const executable = findExecutable(executables.opencode)
       // Let the turn itself report a missing CLI.
       if (executable === undefined) return true
+      const directory = await realpath(cwd)
       await beforeSpawn?.()
       signal.throwIfAborted()
-      const [directory, { stdout }] = await Promise.all([
-        realpath(cwd),
-        execa(executable, ["session", "list", "--format", "json"], {
-          cwd,
-          env: providerEnvironment(),
-          extendEnv: false,
-          stdin: "ignore",
-          cancelSignal: signal,
-        }),
-      ])
+      const child = execa(executable, ["session", "list", "--format", "json"], {
+        cwd,
+        env: providerEnvironment(),
+        extendEnv: false,
+        stdin: "ignore",
+        detached: platform() !== "win32",
+        cleanup: false,
+      })
+      const { dispose } = monitorProcess(child, signal)
+      const { stdout } = await child.finally(dispose)
       // OpenCode prints nothing when the project has no sessions.
       const sessions: unknown = JSON.parse(stdout || "[]")
       if (!Array.isArray(sessions)) throw new Error("OpenCode returned an invalid session list")
@@ -487,12 +509,8 @@ const openCodeSessionIn = (
         const value = record(session)
         return value?.id === sessionId && value.directory === directory
       })
-    },
-    catch: (cause) =>
-      new ProviderRunError({
-        provider: "opencode",
-        message: messageOf(cause).slice(0, 16_384),
-      }),
+    })()
+    return completeRun("opencode", running, resume)
   })
 
 /**
