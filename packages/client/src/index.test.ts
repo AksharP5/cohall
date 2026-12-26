@@ -165,6 +165,52 @@ it("reports a redirect as a relay configuration error", async () => {
   }
 })
 
+it("keeps messages but drops duplicate task text and routing fields from legacy thread responses", async () => {
+  const threadId = makeThreadId()
+  const createdAt = now()
+  const thread = { id: threadId, title: "Review", createdAt, updatedAt: createdAt }
+  const target = { targetDeviceId: makeDeviceId(), provider: "grok-bot", botId: "review" }
+  const task = {
+    ...target,
+    id: makeTaskId(),
+    threadId,
+    status: "completed",
+    createdAt,
+    updatedAt: createdAt,
+  }
+  const messages = [
+    {
+      id: crypto.randomUUID(),
+      threadId,
+      role: "agent",
+      authorName: "Reviewer",
+      content: "Done",
+      createdAt,
+    },
+  ]
+  const server = createServer((_, response) => {
+    response.end(
+      JSON.stringify({
+        thread,
+        messages,
+        truncated: false,
+        latestRootTask: target,
+        tasks: [{ ...task, prompt: "Review", context: "Project notes", result: "Done" }],
+      }),
+    )
+  })
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve))
+  onTestFinished(() => server[Symbol.asyncDispose]())
+  const { port } = server.address() as AddressInfo
+  const client = make({ baseUrl: `http://127.0.0.1:${port}`, token: "test" })
+  await expect(Effect.runPromise(client.threadHistory(threadId))).resolves.toEqual({
+    thread,
+    messages,
+    tasks: [task],
+    truncated: false,
+  })
+})
+
 it("assembles large device pages and restores name ordering", async () => {
   const description =
     "A research assistant for planning, documentation, review, and implementation. "

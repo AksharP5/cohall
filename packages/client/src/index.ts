@@ -30,6 +30,7 @@ import {
   TaskTrace,
   makeTaskRequestId,
   ThreadContext,
+  ThreadHistory,
   UsageSummary,
   type AuthSessionId,
   type AttachmentDirection,
@@ -523,6 +524,12 @@ export const make = (options: RelayClientOptions) => {
       request("RelayClient.cancelTask", `/api/tasks/${encodeURIComponent(taskId)}/cancel`, Task, {
         method: "POST",
       }),
+    threadHistory: (threadId: ThreadId): Result<ThreadHistory> =>
+      request(
+        "RelayClient.threadHistory",
+        `/api/threads/${encodeURIComponent(threadId)}?view=history`,
+        ThreadHistory,
+      ),
     threadContext: (threadId: ThreadId, view: "full" | "target" = "full"): Result<ThreadContext> =>
       request(
         "RelayClient.threadContext",

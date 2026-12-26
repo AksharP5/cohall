@@ -28,7 +28,6 @@ import {
   followTaskTrace,
   listBots,
   taskResult,
-  threadContext,
   waitForTask,
 } from "./delegation.ts"
 
@@ -102,58 +101,6 @@ const delegate = (
   options: DelegateOptions,
   config = configuration,
 ) => Effect.runPromise(createDelegation(relay, config, options))
-
-it("omits full task text from thread summaries regardless of its size or presence", async () => {
-  await FastCheck.assert(
-    FastCheck.asyncProperty(
-      FastCheck.array(
-        FastCheck.record(
-          {
-            id: FastCheck.uuid({ version: 4 }),
-            prompt: FastCheck.string({ minLength: 1 }),
-            context: FastCheck.string(),
-            result: FastCheck.string(),
-          },
-          { requiredKeys: ["id", "prompt"] },
-        ),
-        { minLength: 1, maxLength: 8 },
-      ),
-      async (inputs) => {
-        const tasks = inputs.map((input) =>
-          Task.make({ ...task, ...input, id: TaskId.make(input.id) }),
-        )
-        const summary = await Effect.runPromise(
-          threadContext(client([device], tasks), task.threadId),
-        )
-        expect(summary.tasks.map((entry) => entry.id)).toEqual(inputs.map((input) => input.id))
-        for (const entry of summary.tasks) {
-          expect(entry).toMatchObject({
-            threadId: task.threadId,
-            status: task.status,
-            botId: task.botId,
-          })
-          for (const text of ["prompt", "context", "result"]) expect(entry).not.toHaveProperty(text)
-        }
-      },
-    ),
-    {
-      seed: 355,
-      numRuns: 30,
-      examples: [
-        [
-          [
-            {
-              id: task.id,
-              prompt: "p".repeat(131_072),
-              context: "c".repeat(131_072),
-              result: "r".repeat(131_072),
-            },
-          ],
-        ],
-      ],
-    },
-  )
-})
 
 it.each(["initial lookup", "poll"] as const)(
   "times out and interrupts an unfinished %s",
@@ -958,9 +905,6 @@ describe("bot delegation", () => {
           }),
         ),
       ),
-    )
-    expect(await Effect.runPromise(threadContext(relay, task.threadId))).not.toHaveProperty(
-      "latestRootTask",
     )
     await delegate(relay, { prompt: "Tell me more", threadId: task.threadId })
     expect(relay.createTask).toHaveBeenCalledExactlyOnceWith({
