@@ -32,7 +32,7 @@ import {
   type ThreadId as ThreadIdType,
 } from "@cohall/protocol"
 import { Clock, Effect, Schedule, Schema } from "effect"
-import type { ClientConfiguration } from "./config.ts"
+import type { ClientConfiguration, TaskUpdateConfiguration } from "./config.ts"
 
 export class DeviceSelectionError extends Schema.TaggedError<DeviceSelectionError>()(
   "Cohall.DeviceSelectionError",
@@ -199,12 +199,18 @@ export const acknowledgedTaskResult = async (
       })
 }
 
-// A client-only pairing can replace the client session without changing the worker.
-const workerClient = (configuration: ClientConfiguration) =>
-  make({ baseUrl: configuration.relayUrl, token: configuration.deviceToken ?? configuration.token })
+// A client-only pairing can replace the client session without changing the worker;
+// a device-only worker has no client credential at all.
+const taskUpdateToken = (configuration: TaskUpdateConfiguration): string =>
+  "token" in configuration
+    ? (configuration.deviceToken ?? configuration.token)
+    : configuration.deviceToken
+
+const workerClient = (configuration: TaskUpdateConfiguration) =>
+  make({ baseUrl: configuration.relayUrl, token: taskUpdateToken(configuration) })
 
 export const reportProgress = (
-  configuration: ClientConfiguration,
+  configuration: TaskUpdateConfiguration,
   note: string,
   id = configuration.mcpTaskId,
 ) => {
@@ -216,8 +222,7 @@ export const reportProgress = (
 }
 
 export const requestInput = Effect.fn("Cohall.requestInput")(function* (
-  client: RelayClient,
-  configuration: ClientConfiguration,
+  configuration: TaskUpdateConfiguration,
   question: RequestTaskInput["question"],
   taskId?: TaskId,
   runId?: TaskRunId,
@@ -233,7 +238,16 @@ export const requestInput = Effect.fn("Cohall.requestInput")(function* (
       message: "Task id is required outside delegated work",
     })
   const inheritedRun = id === configuration.mcpTaskId ? configuration.mcpTaskRunId : undefined
-  const turn = runId ?? inheritedRun ?? (yield* client.getTask(id)).runId
+  let turn = runId ?? inheritedRun
+  if (turn === undefined) {
+    if (!("token" in configuration))
+      return yield* new RelayRequestError({
+        operation: "Cohall.requestInput",
+        message: "No client credential to look up the current turn. Pass --run-id or MCP run_id.",
+      })
+    const client = make({ baseUrl: configuration.relayUrl, token: configuration.token })
+    turn = (yield* client.getTask(id)).runId
+  }
   if (turn === undefined)
     return yield* new RelayRequestError({
       operation: "Cohall.requestInput",

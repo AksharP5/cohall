@@ -53,15 +53,28 @@ const ReadableConfiguration = Schema.Struct({
   deviceName: Schema.NonEmptyString,
 })
 
+const InheritedTaskContext = {
+  mcpThreadId: Schema.optionalKey(Schema.String),
+  mcpTaskId: Schema.optionalKey(Schema.String),
+  mcpTaskRunId: Schema.optionalKey(TaskRunId),
+}
+
 export const ClientConfiguration = Schema.Struct({
   relayUrl: Schema.NonEmptyString,
   token: Schema.NonEmptyString,
   deviceToken: Schema.optionalKey(Schema.NonEmptyString),
-  mcpThreadId: Schema.optionalKey(Schema.String),
-  mcpTaskId: Schema.optionalKey(Schema.String),
-  mcpTaskRunId: Schema.optionalKey(TaskRunId),
+  ...InheritedTaskContext,
 })
 export interface ClientConfiguration extends Schema.Schema.Type<typeof ClientConfiguration> {}
+
+const DeviceTaskUpdateConfiguration = Schema.Struct({
+  relayUrl: Schema.NonEmptyString,
+  deviceToken: Schema.NonEmptyString,
+  ...InheritedTaskContext,
+})
+export type TaskUpdateConfiguration =
+  | ClientConfiguration
+  | typeof DeviceTaskUpdateConfiguration.Type
 
 export const DeviceConfiguration = Schema.Struct({
   relayUrl: Schema.NonEmptyString,
@@ -412,26 +425,23 @@ export const clientCredentialForRelay = async (
   // A relay host without a client pairing can act for the owner.
   (await ownerTokenForRelay(relayUrl).catch(() => undefined))
 
-export const loadClientConfiguration = Effect.tryPromise({
-  try: async () => {
+const noClientCredentialMessage =
+  "No client credential. Run cohall join with a pairing token on stdin, set COHALL_CLIENT_TOKEN, or run this command on the relay host."
+
+export const loadTaskUpdateConfiguration = Effect.tryPromise({
+  try: async (): Promise<TaskUpdateConfiguration> => {
     const stored = await storedOrDefaults()
     const relayUrl = normalizeRelayUrl(process.env.COHALL_RELAY_URL ?? stored.relayUrl)
+    const saved = credentialsForRelay(stored, relayUrl)
     const token = await clientCredentialForRelay(stored, relayUrl)
-    if (token === undefined) {
-      throw new Error(
-        `No client credential. Run cohall join with a pairing token on stdin, set COHALL_CLIENT_TOKEN, or run this command on the relay host.`,
-      )
-    }
-    // An explicit client may belong to another machine. Do not silently act as the saved worker.
+    // A client override or the relay owner can act on a different worker's tasks.
+    const useSavedDevice =
+      process.env.COHALL_CLIENT_TOKEN === undefined &&
+      (saved.clientToken !== undefined || (token === undefined && !process.env.COHALL_TOKEN))
     const deviceToken =
-      process.env.COHALL_DEVICE_TOKEN ??
-      (process.env.COHALL_CLIENT_TOKEN === undefined
-        ? credentialsForRelay(stored, relayUrl).deviceToken
-        : undefined)
-    return Schema.decodeUnknownSync(ClientConfiguration)({
+      process.env.COHALL_DEVICE_TOKEN ?? (useSavedDevice ? saved.deviceToken : undefined)
+    const context = {
       relayUrl,
-      token,
-      ...(deviceToken === undefined ? {} : { deviceToken }),
       ...(process.env.COHALL_THREAD_ID === undefined
         ? {}
         : { mcpThreadId: process.env.COHALL_THREAD_ID }),
@@ -440,11 +450,27 @@ export const loadClientConfiguration = Effect.tryPromise({
         : { mcpTaskId: process.env.COHALL_TASK_ID }),
       ...(process.env.COHALL_TASK_RUN_ID === undefined
         ? {}
-        : { mcpTaskRunId: Schema.decodeUnknownSync(TaskRunId)(process.env.COHALL_TASK_RUN_ID) }),
-    })
+        : { mcpTaskRunId: process.env.COHALL_TASK_RUN_ID }),
+    }
+    if (token !== undefined)
+      return Schema.decodeUnknownSync(ClientConfiguration)({
+        ...context,
+        token,
+        ...(deviceToken === undefined ? {} : { deviceToken }),
+      })
+    if (deviceToken === undefined) throw new Error(noClientCredentialMessage)
+    return Schema.decodeUnknownSync(DeviceTaskUpdateConfiguration)({ ...context, deviceToken })
   },
   catch: (cause) => (cause instanceof Error ? cause : new Error(String(cause))),
 })
+
+export const loadClientConfiguration = loadTaskUpdateConfiguration.pipe(
+  Effect.flatMap((configuration) =>
+    "token" in configuration
+      ? Effect.succeed(configuration)
+      : Effect.fail(new Error(noClientCredentialMessage)),
+  ),
+)
 
 export const loadOwnerConfiguration = Effect.tryPromise({
   try: async () => {

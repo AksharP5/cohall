@@ -106,7 +106,9 @@ cohall request-input --question 'Which branch should I use?'
 
 The task and current turn IDs are inherited during delegated coding work.
 Outside that environment, supply `<task-id>` explicitly. `--run-id <run-id>`
-selects a specific worker turn; otherwise Cohall reads the task's current turn.
+selects a specific worker turn. Otherwise Cohall reads the current turn
+using a client or owner credential. A device-only worker credential can request
+input whenever the turn ID is inherited or supplied.
 MCP provides `task_request_input` with `question`, optional `task_id`, and optional
 `run_id`. Grok Bots use the callback command supplied in their handoff with
 `--question` and its `--run-id`.
@@ -210,7 +212,9 @@ Workers can report a brief milestone with `cohall progress --message "Running
 tests"` or MCP `task_progress`. Both inherit the task ID during delegated work;
 otherwise supply the task ID explicitly. Notes must be nonblank and at most
 1024 UTF-8 bytes. Only the task's target device or relay owner may update a
-running task. Use milestones, never logs or secrets.
+running task. With only a worker credential, MCP offers `task_progress` and
+`task_request_input`. Other tools require a client or owner credential.
+Use milestones, never logs or secrets.
 
 `cohall status <task-id>`, `cohall trace <task-id> --follow`, and MCP `task_status`
 and `task_trace` include the latest note and timestamp. Notes replace one another

@@ -35,6 +35,7 @@ import {
   environmentWorkspaces,
   loadClientConfiguration,
   loadOwnerConfiguration,
+  loadTaskUpdateConfiguration,
   makeStoredConfiguration,
   normalizeRelayUrl,
   parseProviders,
@@ -335,8 +336,6 @@ const clientCommands = new Set([
   "devices",
   "download",
   "inbox",
-  "progress",
-  "request-input",
   "send",
   "status",
   "thread",
@@ -1013,8 +1012,6 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
     return
   }
 
-  if (!clientCommands.has(command)) throw new Error(`Unknown Cohall command: ${command}`)
-  const { configuration, relay } = await client()
   if (command === "request-input") {
     allowOptions(arguments_, ["question", "run-id"])
     const rawQuestion = option(arguments_, "question")
@@ -1026,9 +1023,22 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
         : Schema.decodeUnknownSync(TaskId)(identifier(arguments_, "task id"))
     const rawRunId = option(arguments_, "run-id")
     const runId = rawRunId === undefined ? undefined : Schema.decodeUnknownSync(TaskRunId)(rawRunId)
-    print(await Effect.runPromise(requestInput(relay, configuration, question, id, runId)))
+    const configuration = await Effect.runPromise(loadTaskUpdateConfiguration)
+    print(await Effect.runPromise(requestInput(configuration, question, id, runId)))
     return
   }
+  if (command === "progress") {
+    allowOptions(arguments_, ["message"])
+    const id = arguments_.positionals.length === 0 ? undefined : identifier(arguments_, "task id")
+    const note = option(arguments_, "message")
+    if (note === undefined) throw new Error("--message is required")
+    const configuration = await Effect.runPromise(loadTaskUpdateConfiguration)
+    print(await Effect.runPromise(reportProgress(configuration, note, id)))
+    return
+  }
+
+  if (!clientCommands.has(command)) throw new Error(`Unknown Cohall command: ${command}`)
+  const { configuration, relay } = await client()
   if (command === "answer") {
     allowOptions(arguments_, ["request-id", "message", "message-file"])
     const id = Schema.decodeUnknownSync(TaskId)(identifier(arguments_, "task id"))
@@ -1039,14 +1049,6 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
     if (answer === undefined) throw new Error("--message or --message-file is required")
     const input = Schema.decodeUnknownSync(AnswerTaskInput)({ requestId, answer })
     print(taskResult(await Effect.runPromise(relay.answerTaskInput(id, input))))
-    return
-  }
-  if (command === "progress") {
-    allowOptions(arguments_, ["message"])
-    const id = arguments_.positionals.length === 0 ? undefined : identifier(arguments_, "task id")
-    const note = option(arguments_, "message")
-    if (note === undefined) throw new Error("--message is required")
-    print(await Effect.runPromise(reportProgress(configuration, note, id)))
     return
   }
   if (command === "devices") {

@@ -6,6 +6,7 @@ import {
   loadClientConfiguration,
   loadDeviceConfiguration,
   loadOwnerConfiguration,
+  loadTaskUpdateConfiguration,
   normalizeRelayUrl,
   makeStoredConfiguration,
   readStoredConfiguration,
@@ -525,6 +526,53 @@ describe("device workspace configuration", () => {
       relayUrl: "https://another-relay.example",
       token: "y".repeat(32),
     })
+  })
+
+  it("keeps owner fallback separate from a saved device and allows device-only task updates", async () => {
+    const directory = await temporary()
+    const relayUrl = "http://127.0.0.1:8787"
+    const ownerToken = "o".repeat(32)
+    vi.stubEnv("COHALL_CONFIG", join(directory, "config.json"))
+    vi.stubEnv("COHALL_DATA_DIR", join(directory, "empty-data"))
+    vi.stubEnv("COHALL_RELAY_URL", undefined)
+    vi.stubEnv("COHALL_CLIENT_TOKEN", undefined)
+    vi.stubEnv("COHALL_DEVICE_TOKEN", undefined)
+    vi.stubEnv("COHALL_TOKEN", undefined)
+
+    await writeStoredConfiguration(
+      StoredConfiguration.make({
+        version: 1,
+        relayUrl,
+        deviceId: DeviceId.make("11111111-1111-4111-8111-111111111111"),
+        deviceName: "device-a",
+        workspaces: [directory],
+        deviceToken: "device-a-token",
+      }),
+    )
+
+    await expect(Effect.runPromise(loadClientConfiguration)).rejects.toThrow("No client credential")
+    expect(await Effect.runPromise(loadTaskUpdateConfiguration)).toEqual({
+      relayUrl,
+      deviceToken: "device-a-token",
+    })
+
+    vi.stubEnv("COHALL_TOKEN", ownerToken)
+    expect(await Effect.runPromise(loadTaskUpdateConfiguration)).toEqual({
+      relayUrl,
+      token: ownerToken,
+    })
+    vi.stubEnv("COHALL_DEVICE_TOKEN", "device-b-token")
+    expect(await Effect.runPromise(loadTaskUpdateConfiguration)).toEqual({
+      relayUrl,
+      token: ownerToken,
+      deviceToken: "device-b-token",
+    })
+
+    vi.stubEnv("COHALL_DEVICE_TOKEN", undefined)
+    vi.stubEnv("COHALL_TOKEN", "too-short")
+    await expect(Effect.runPromise(loadTaskUpdateConfiguration)).rejects.toThrow(
+      "No client credential",
+    )
   })
 
   it("normalizes provider allowlists and advertises only installed selections", () => {
