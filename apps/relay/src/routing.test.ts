@@ -324,8 +324,6 @@ it("keeps completed ancestors for routing and cancellation until the last descen
 
 const openRoutingHistory = (limit: number) => {
   const epoch = Date.parse("2030-01-01T00:00:00Z")
-  let tick = 0
-  const advance = () => vi.setSystemTime(epoch + ++tick * 1_000)
   vi.useFakeTimers({ toFake: ["Date"], now: epoch })
   const runtime = ManagedRuntime.make(RelayStore.layer(":memory:", limit))
   onTestFinished(async () => {
@@ -335,20 +333,19 @@ const openRoutingHistory = (limit: number) => {
   const store = runtime.runSync(RelayStore.Service)
   const run = Effect.runSync
   const start = (input: Parameters<typeof store.createDelegation>[0], target: Device) => {
-    advance()
     const task = run(store.createDelegation(input, target.id, "owner"))
     const { work } = run(store.assignTask(task.id, { markDispatched: true }))
     return run(store.acceptTask(task.id, target.id, work.runId))
   }
   const finish = (task: Task) => {
-    advance()
+    vi.setSystemTime(Date.now() + 1_000)
     run(store.finishTask(task.id, task.targetDeviceId, "Done", undefined, undefined, task.runId))
   }
 
   return { store, runtime, run, start, finish }
 }
 
-it("preserves latest top-level routing and per-provider overrides when older turns finish last", () => {
+it("routes by submission order when turns share a timestamp and finish in reverse order", () => {
   const { store, runtime, run, start, finish } = openRoutingHistory(2)
   const coderA = Device.make({ ...device("coder-a"), providers: ["codex"] })
   const claudeB = Device.make({ ...device("claude-b"), providers: ["claude-code"] })

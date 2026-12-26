@@ -637,8 +637,8 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
     const pruned = db
       .query<{ readonly id: string; readonly thread_id: string }>(
         `DELETE FROM tasks WHERE id IN (
-           WITH RECURSIVE stale(id, thread_id) AS MATERIALIZED (
-             SELECT id, thread_id FROM tasks
+           WITH RECURSIVE stale AS MATERIALIZED (
+             SELECT id, thread_id, parent_task_id, provider, rowid AS sequence FROM tasks
              WHERE status IN ('completed', 'failed', 'cancelled')
                ${exclusion}
              ORDER BY completed_at DESC, updated_at DESC, id DESC
@@ -649,30 +649,25 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
              UNION
              SELECT tasks.parent_task_id FROM tasks JOIN ancestors ON tasks.id = ancestors.id
              WHERE tasks.parent_task_id IS NOT NULL
-           ), surviving_threads(thread_id) AS (
-             SELECT DISTINCT stale.thread_id
-             FROM stale
-             WHERE EXISTS (
-               SELECT 1 FROM tasks
-               WHERE tasks.thread_id = stale.thread_id
-                 AND (
-                   tasks.id NOT IN (SELECT id FROM stale)
-                   OR tasks.id IN (SELECT id FROM ancestors)
-                 )
-             )
-           ), turns AS (
-             SELECT id, row_number() OVER (
-               PARTITION BY thread_id, provider ORDER BY created_at DESC, rowid DESC
-             ) AS position FROM tasks
-             WHERE parent_task_id IS NULL
-               AND thread_id IN (SELECT thread_id FROM surviving_threads)
            )
            SELECT id FROM stale
-           WHERE id NOT IN (
-             SELECT id FROM ancestors
-             -- Any surviving thread keeps its latest top-level turn per provider for follow-ups.
-             UNION ALL SELECT id FROM turns WHERE position = 1
-           )
+           WHERE id NOT IN (SELECT id FROM ancestors)
+             AND (
+               parent_task_id IS NOT NULL
+               OR sequence <> (
+                 SELECT rowid FROM tasks
+                 WHERE tasks.thread_id = stale.thread_id AND tasks.provider = stale.provider
+                   AND tasks.parent_task_id IS NULL
+                 ORDER BY created_at DESC, rowid DESC LIMIT 1
+               )
+               -- Keep the latest turn per provider only while the thread has other retained work.
+               OR NOT EXISTS (
+                 SELECT 1 FROM tasks AS retained
+                 WHERE retained.thread_id = stale.thread_id
+                   AND (retained.id NOT IN (SELECT id FROM stale)
+                     OR retained.id IN (SELECT id FROM ancestors))
+               )
+             )
          ) RETURNING id, thread_id`,
       )
       .all(...parameters)
@@ -3003,6 +2998,8 @@ const migrate = (db: Database): Effect.Effect<void, PersistenceError> =>
           run_id TEXT, clarifications_json TEXT, expires_at TEXT
         );
         CREATE INDEX IF NOT EXISTS tasks_thread_created ON tasks(thread_id, created_at);
+        CREATE INDEX IF NOT EXISTS tasks_thread_root_provider
+          ON tasks(thread_id, provider, created_at) WHERE parent_task_id IS NULL;
         CREATE INDEX IF NOT EXISTS tasks_target_status_provider
           ON tasks(target_device_id, status, provider);
         DROP INDEX IF EXISTS tasks_target_status;
