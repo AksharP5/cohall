@@ -284,9 +284,10 @@ Environment variables override stored values:
 | `COHALL_RELAY_ALLOW_REMOTE`               | Explicit non-loopback binding opt-in           |
 | `COHALL_HISTORY_TASK_LIMIT`               | History limit, 100–100,000 (default 1,000)     |
 
-While nested work is unfinished, the relay also keeps its ancestors and the
-latest top-level turn per provider in those threads. This preserves cancellation
-and follow-up routing. The normal limit applies again when nested work finishes.
+The relay keeps the ancestors of unfinished tasks so it can cancel nested work.
+For each thread with active tasks or tasks inside the history limit, it also
+keeps the latest top-level turn per provider. These extra turns preserve
+follow-up destinations and expire when the thread falls outside the limit.
 
 Owner tokens require at least 32 characters and at most 512 UTF-8 bytes. They
 must fit an HTTP header and have no leading or trailing whitespace. Generate a
