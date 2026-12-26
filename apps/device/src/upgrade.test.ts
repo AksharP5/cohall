@@ -1431,7 +1431,7 @@ describe("Windows service upgrades", () => {
     "accepts a Windows worker exiting during restart but reports a live worker that cannot stop",
     async () => {
       const worker = join(await temporaryDirectory(), "cohall.js")
-      await writeFile(worker, "setTimeout(() => {}, 15000)")
+      await writeFile(worker, "setTimeout(() => {}, 60000)")
       const restart = (when: "before-lookup" | "during-stop" | "still-running") =>
         execa(
           restartScheduledTask.command,
@@ -1453,6 +1453,7 @@ function Start-ScheduledTask { 'replacement started' }
 function Stop-Process {
   param($InputObject, [switch]$Force)
   if ($InputObject.Id -ne $child.Id) { throw 'Unexpected process' }
+  'stop attempted'
   if ($env:EXIT_PHASE -eq 'during-stop') { $child.Kill() }
   throw 'Cannot stop worker'
 }
@@ -1460,20 +1461,25 @@ $child = Start-Process -FilePath $env:NODE_EXE -ArgumentList ('"' + $env:WORKER 
 try {
 ${restartScheduledTask.arguments.at(-1)}
 } finally {
-  if (!$child.HasExited) { $child.Kill() }
+  if (!$child.HasExited) { $child.Kill(); $child.WaitForExit() }
 }`,
           ],
           { reject: false, env: { NODE_EXE: process.execPath, WORKER: worker, EXIT_PHASE: when } },
         )
-      for (const phase of ["before-lookup", "during-stop"] as const) {
-        expect(await restart(phase)).toMatchObject({ exitCode: 0, stdout: "replacement started" })
-      }
+      expect(await restart("before-lookup")).toMatchObject({
+        exitCode: 0,
+        stdout: "replacement started",
+      })
+      expect(await restart("during-stop")).toMatchObject({
+        exitCode: 0,
+        stdout: expect.stringMatching(/^replacement started\r?\nstop attempted$/),
+      })
       expect(await restart("still-running")).toMatchObject({
         exitCode: 1,
         stderr: expect.stringContaining("Cannot stop worker"),
       })
     },
-    30_000,
+    60_000,
   )
 
   it.each([
