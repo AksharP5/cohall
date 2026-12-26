@@ -50,7 +50,6 @@ import {
   listBots,
   reportProgress,
   taskResult,
-  threadContext,
   waitForTask,
   requestInput,
 } from "./delegation.ts"
@@ -1256,6 +1255,6 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
   if (command === "thread") {
     allowOptions(arguments_, [])
     const id = Schema.decodeUnknownSync(ThreadId)(identifier(arguments_, "thread id"))
-    print(await Effect.runPromise(threadContext(relay, id)))
+    print(await Effect.runPromise(relay.threadHistory(id)))
   }
 }

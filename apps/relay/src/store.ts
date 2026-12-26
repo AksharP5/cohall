@@ -37,6 +37,8 @@ import {
   Timestamp,
   Thread,
   ThreadContext,
+  ThreadHistory,
+  ThreadTask,
   ThreadRootTask,
   UsageSummary,
   assertDeviceOperationSupport,
@@ -327,6 +329,7 @@ const decodeAncestor = Schema.decodeUnknownSync(
   ),
 )
 const decodeTask = Schema.decodeUnknownSync(Task)
+const decodeThreadTask = Schema.decodeUnknownSync(ThreadTask)
 
 const messageFromRow = (row: MessageRow): Message =>
   decodeMessage({
@@ -448,7 +451,7 @@ type TaskSnapshotRow = Pick<
   | "clarifications_json"
 >
 
-const taskSnapshotFields = (row: TaskSnapshotRow) => ({
+const taskCoreFields = (row: Omit<TaskSnapshotRow, "result">) => ({
   id: row.id,
   threadId: row.thread_id,
   provider: row.provider,
@@ -456,7 +459,6 @@ const taskSnapshotFields = (row: TaskSnapshotRow) => ({
   status: row.status,
   targetDeviceId: row.target_device_id,
   ...(row.expires_at === null ? {} : { expiresAt: row.expires_at }),
-  ...(row.result === null ? {} : { result: row.result }),
   ...(row.error === null ? {} : { error: row.error }),
   ...(row.progress_note === null
     ? {}
@@ -466,13 +468,16 @@ const taskSnapshotFields = (row: TaskSnapshotRow) => ({
     : { clarifications: JSON.parse(row.clarifications_json) as unknown }),
 })
 
-const taskPayloadFromRow = (row: TaskRow, attachments: ReadonlyArray<string>) => ({
-  ...taskSnapshotFields(row),
+type ThreadTaskRow = Omit<
+  TaskRow,
+  "prompt" | "context" | "result" | "requester_id" | "dispatched_at" | "completion_seen_at"
+>
+
+const threadTaskFields = (row: ThreadTaskRow, attachments: ReadonlyArray<string>) => ({
+  ...taskCoreFields(row),
   ...(row.run_id === null ? {} : { runId: row.run_id }),
-  prompt: row.prompt,
   createdAt: row.created_at,
   updatedAt: row.updated_at,
-  ...(row.context === null ? {} : { context: row.context }),
   ...(row.source_device_id === null ? {} : { sourceDeviceId: row.source_device_id }),
   ...(row.parent_task_id === null ? {} : { parentTaskId: row.parent_task_id }),
   ...(row.workspace === null ? {} : { workspace: row.workspace }),
@@ -480,6 +485,13 @@ const taskPayloadFromRow = (row: TaskRow, attachments: ReadonlyArray<string>) =>
   ...(attachments.length === 0 ? {} : { inputAttachmentNames: attachments }),
   ...(row.started_at === null ? {} : { startedAt: row.started_at }),
   ...(row.completed_at === null ? {} : { completedAt: row.completed_at }),
+})
+
+const taskPayloadFromRow = (row: TaskRow, attachments: ReadonlyArray<string>) => ({
+  ...threadTaskFields(row, attachments),
+  prompt: row.prompt,
+  ...(row.context === null ? {} : { context: row.context }),
+  ...(row.result === null ? {} : { result: row.result }),
 })
 
 const taskFromRow = (db: Database, row: TaskRow): Effect.Effect<Task, PersistenceError> =>
@@ -840,7 +852,10 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
         .get(taskId),
     )
     if (row === null) return yield* unknownTask(taskId)
-    return yield* decode("RelayStore.decodeTaskStatus", TaskSnapshot, taskSnapshotFields(row))
+    return yield* decode("RelayStore.decodeTaskStatus", TaskSnapshot, {
+      ...taskCoreFields(row),
+      ...(row.result === null ? {} : { result: row.result }),
+    })
   })
 
   // Older relays could prune a link in the chain. UNION also bounds cycles.
@@ -1930,10 +1945,7 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
       : submission.created
   })
 
-  const threadContext = Effect.fn("RelayStore.threadContext")(function* (
-    threadId: ThreadId,
-    view: "full" | "target" = "full",
-  ): Effect.fn.Return<ThreadContext, PersistenceError> {
+  const readThread = Effect.fn("RelayStore.readThread")(function* (threadId: ThreadId) {
     const threadRow = yield* persist("RelayStore.threadContext.thread", () =>
       db.query<ThreadRow, [string]>("SELECT * FROM threads WHERE id = ?").get(threadId),
     )
@@ -1945,45 +1957,78 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
         }),
       )
     }
-    const { latestRoot, messages, tasks, truncated } = yield* persist(
-      "RelayStore.threadContext.items",
-      () => {
-        const latestRoot = db
-          .query<Pick<TaskRow, "target_device_id" | "provider" | "bot_id">, [string]>(
-            `SELECT target_device_id, provider, bot_id FROM tasks
+    return yield* threadFromRow(threadRow)
+  })
+
+  // Consume both cursors before yielding so another request can reuse the statements.
+  const recentThreadItems = <Row, A>(
+    threadId: ThreadId,
+    taskRows: Iterable<Row>,
+    decodeRow: (row: Row) => A,
+  ) => {
+    const tasks = recentWithin(taskRows, 768 * 1024, decodeRow)
+    const messages = recentWithin(
+      db
+        .query<MessageRow, [string]>(
+          "SELECT * FROM messages WHERE thread_id = ? ORDER BY created_at DESC, rowid DESC",
+        )
+        .iterate(threadId),
+      256 * 1024,
+      messageFromRow,
+    )
+    return {
+      messages: messages.items,
+      tasks: tasks.items,
+      truncated: messages.truncated || tasks.truncated,
+    }
+  }
+
+  const threadHistory = Effect.fn("RelayStore.threadHistory")(function* (threadId: ThreadId) {
+    const thread = yield* readThread(threadId)
+    const items = yield* persist("RelayStore.threadHistory.items", () =>
+      recentThreadItems(
+        threadId,
+        db
+          .query<ThreadTaskRow, [string]>(
+            `SELECT id, run_id, clarifications_json, thread_id, provider, bot_id, status,
+                  source_device_id, target_device_id, parent_task_id, workspace, provider_session_id,
+                  error, created_at, updated_at, started_at, completed_at, expires_at, progress_note, progress_at
+           FROM tasks WHERE thread_id = ? ORDER BY created_at DESC, rowid DESC`,
+          )
+          .iterate(threadId),
+        (row) => decodeThreadTask(threadTaskFields(row, taskAttachmentNames(db, row.id))),
+      ),
+    )
+    return ThreadHistory.make({ thread, ...items })
+  })
+
+  const threadContext = Effect.fn("RelayStore.threadContext")(function* (
+    threadId: ThreadId,
+    view: "full" | "target" = "full",
+  ): Effect.fn.Return<ThreadContext, PersistenceError> {
+    const thread = yield* readThread(threadId)
+    const { latestRoot, ...items } = yield* persist("RelayStore.threadContext.items", () => {
+      const latestRoot = db
+        .query<Pick<TaskRow, "target_device_id" | "provider" | "bot_id">, [string]>(
+          `SELECT target_device_id, provider, bot_id FROM tasks
              WHERE thread_id = ? AND parent_task_id IS NULL
              ORDER BY created_at DESC, rowid DESC LIMIT 1`,
-          )
-          .get(threadId)
-        if (view === "target") return { latestRoot, messages: [], tasks: [], truncated: true }
-        // Consume both cursors before yielding so another request can reuse the statements.
-        const messages = recentWithin(
-          db
-            .query<MessageRow, [string]>(
-              "SELECT * FROM messages WHERE thread_id = ? ORDER BY created_at DESC, rowid DESC",
-            )
-            .iterate(threadId),
-          256 * 1024,
-          messageFromRow,
         )
-        const tasks = recentWithin(
+        .get(threadId)
+      if (view === "target") return { latestRoot, messages: [], tasks: [], truncated: true }
+      return {
+        latestRoot,
+        ...recentThreadItems(
+          threadId,
           db
             .query<TaskRow, [string]>(
               "SELECT * FROM tasks WHERE thread_id = ? ORDER BY created_at DESC, rowid DESC",
             )
             .iterate(threadId),
-          768 * 1024,
           taskFromRowSync,
-        )
-        return {
-          latestRoot,
-          messages: messages.items,
-          tasks: tasks.items,
-          truncated: messages.truncated || tasks.truncated,
-        }
-      },
-    )
-    const thread = yield* threadFromRow(threadRow)
+        ),
+      }
+    })
     const latestRootTask =
       latestRoot === null
         ? undefined
@@ -1994,10 +2039,8 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
           })
     return ThreadContext.make({
       thread,
-      messages,
-      tasks,
+      ...items,
       ...(latestRootTask === undefined ? {} : { latestRootTask }),
-      truncated,
     })
   })
 
@@ -3072,6 +3115,7 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
     inboxFor,
     acknowledgeCompletion,
     traceTask,
+    threadHistory,
     threadContext,
     pendingTasksFor,
     assignTask,

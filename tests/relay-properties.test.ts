@@ -685,6 +685,49 @@ it("still explains which tasks block forgetting a device whose queue is nearly f
   })
 })
 
+it("keeps all recent task IDs in thread history when handoff context fills the full response", async () => {
+  const { store, url, token, directory } = await liveRelay()
+  const run = Effect.runSync
+  const target = worker()
+  run(store.upsertDevice(target))
+  const context = "Project notes ".repeat(9000)
+  const root = run(store.createDelegation({ prompt: "Start", context }, target.id, "owner"))
+  const tasks = [root]
+  for (let i = 1; i < 20; i++) {
+    tasks.push(
+      run(
+        store.createDelegation(
+          { prompt: `Follow-up ${i}`, context, threadId: root.threadId },
+          target.id,
+          "owner",
+        ),
+      ),
+    )
+  }
+  const client = RelayClient.make({ baseUrl: url, token })
+  const full = await Effect.runPromise(client.threadContext(root.threadId))
+  expect(full.truncated).toBe(true)
+  expect(full.tasks.at(-1)?.context).toBe(context)
+  const response = await fetch(`${url}/api/threads/${root.threadId}?view=history`, {
+    headers: { authorization: "Bearer " + token },
+  })
+  const history = await response.json()
+  expect(history).toEqual({
+    thread: full.thread,
+    messages: full.messages,
+    tasks: tasks.map(({ prompt: _prompt, context: _context, ...task }) => task),
+    truncated: false,
+  })
+  const { stdout } = await execa(process.execPath, ["bin/cohall.js", "thread", root.threadId], {
+    env: {
+      COHALL_CONFIG: join(directory, "client.json"),
+      COHALL_RELAY_URL: url,
+      COHALL_TOKEN: token,
+    },
+  })
+  expect(JSON.parse(stdout)).toEqual(history)
+})
+
 it("returns only the pending question and no task inputs when polling status", async () => {
   const { store, url, token } = await liveRelay()
   const run = Effect.runSync

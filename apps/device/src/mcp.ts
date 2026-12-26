@@ -31,7 +31,6 @@ import {
   listBots,
   reportProgress,
   taskResult,
-  threadContext,
   waitForTask,
   requestInput,
 } from "./delegation.ts"
@@ -467,7 +466,7 @@ export const runMcp = async (configuration: TaskUpdateConfiguration): Promise<vo
       // Long threads can exceed host tool-output limits.
       output(
         await Effect.runPromise(
-          threadContext(client, Schema.decodeUnknownSync(ThreadId)(thread_id)),
+          client.threadHistory(Schema.decodeUnknownSync(ThreadId)(thread_id)),
           { signal },
         ),
         0,

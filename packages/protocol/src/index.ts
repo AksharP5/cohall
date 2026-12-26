@@ -634,6 +634,17 @@ export const ThreadContext = Schema.Struct({
 })
 export interface ThreadContext extends Schema.Schema.Type<typeof ThreadContext> {}
 
+export const ThreadTask = Schema.Struct(
+  Struct.omit(Task.fields, ["prompt", "context", "result"]),
+).check(Schema.makeFilter(validBotTarget), Schema.makeFilter(validClarificationState))
+export const ThreadHistory = Schema.Struct({
+  thread: Thread,
+  messages: ThreadContext.fields.messages,
+  tasks: boundedArray(ThreadTask, 20),
+  truncated: Schema.Boolean,
+})
+export interface ThreadHistory extends Schema.Schema.Type<typeof ThreadHistory> {}
+
 export const CreateTaskInput = Schema.Struct({
   requestId: Schema.optionalKey(TaskRequestId),
   threadId: Schema.optionalKey(ThreadId),

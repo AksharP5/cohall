@@ -474,17 +474,3 @@ export const followTaskTrace = Effect.fn("Cohall.followTaskTrace")(function* (
     }
   }
 })
-
-// Messages carry prompts and results. Omit duplicate text and the original handoff context.
-export const threadContext = Effect.fn("Cohall.threadContext")(function* (
-  client: RelayClient,
-  threadId: ThreadIdType,
-) {
-  const { latestRootTask: _latestRootTask, ...context } = yield* client.threadContext(threadId)
-  return {
-    ...context,
-    tasks: context.tasks.map(
-      ({ prompt: _prompt, context: _context, result: _result, ...task }) => task,
-    ),
-  }
-})

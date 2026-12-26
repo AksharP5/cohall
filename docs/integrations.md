@@ -18,7 +18,16 @@ pruned that turn and only child tasks remain, choose a destination with
 
 For automatic follow-ups, the CLI and MCP request the destination without
 downloading the thread's messages or tasks. Older relays may return the full
-history window. Use `cohall thread <thread-id>` to read that history.
+history window.
+
+`cohall thread <thread-id>` and MCP `thread_context` use
+`GET /api/threads/<thread-id>?view=history`. The relay returns up to 20 recent
+messages (256 KiB) and 20 recent task summaries (768 KiB), oldest first within
+each list. Prompts and results appear in messages. Task summaries omit those
+fields and the original handoff context before the relay applies the size limit.
+Check `truncated` for omitted history. Omit `view` for the full task records
+within the same limits. Older relays return the full records and may fit fewer
+tasks in the response.
 
 Workspace matching uses the target device's path rules, including Windows drive
 letters and separators. The worker validates workspace access before starting
