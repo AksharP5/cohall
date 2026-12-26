@@ -13,11 +13,13 @@ import { RelayStore } from "../apps/relay/src/store.ts"
 import { RelayClient } from "../packages/client/src/index.ts"
 import { canDispatchTaskToDevice, resolveDelegation } from "../apps/relay/src/main.ts"
 import {
+  AnswerTaskInput,
   AttachmentName,
   BotId,
   type Device,
   now,
   Provider,
+  RequestTaskInput,
   TaskClarification,
   SocketEvent,
   ErrorResponse,
@@ -539,6 +541,70 @@ it("still explains which tasks block forgetting a device whose queue is nearly f
     status: 409,
     message: expect.stringContaining("still has outstanding tasks; cancel them first: "),
   })
+})
+
+it("settles stale and legacy cancellation replies without resending the same cancellation", async () => {
+  const { store, url, token } = await liveRelay()
+  const run = Effect.runSync
+  const target = worker()
+  run(store.upsertDevice(target))
+  const { id: taskId } = run(store.createDelegation({ prompt: "Build" }, target.id, "owner"))
+  const first = run(store.assignTask(taskId)).work
+  if (!first.runId) throw new Error("Missing initial run")
+  const paused = run(
+    store.pauseTaskForInput(taskId, target.id, {
+      runId: first.runId,
+      question: RequestTaskInput.fields.question.make("Which branch?"),
+    }),
+  )
+  const question = paused.clarifications?.[0]
+  if (!question) throw new Error("Missing question")
+  run(
+    store.answerTaskInput(taskId, "owner", {
+      requestId: question.id,
+      answer: AnswerTaskInput.fields.answer.make("main"),
+    }),
+  )
+  const { runId } = run(store.assignTask(taskId, { markDispatched: true })).work
+  if (!runId) throw new Error("Missing resumed run")
+  run(store.requeueTasksFor(target.id))
+  expect(run(store.requestCancellation(taskId)).status).toBe("cancelling")
+
+  const connect = async (device: Device) => {
+    const socket = new WebSocket(url.replace("http", "ws") + "/ws/device")
+    onTestFinished(() => socket.terminate())
+    const events: SocketEvent[] = []
+    const send = (event: SocketEvent) => socket.send(JSON.stringify(event))
+    socket.on("message", (message) => {
+      const event = Schema.decodeUnknownSync(SocketEvent)(JSON.parse(message.toString()))
+      if (event._tag === "Connected") send({ _tag: "DeviceHello", device })
+      else events.push(event)
+    })
+    await once(socket, "open")
+    send({ _tag: "Authenticate", token })
+    await vi.waitFor(() => expect(events).toEqual([{ _tag: "CancelTask", taskId, runId }]))
+    return { socket, events, send }
+  }
+  const legacy = await connect({ ...target, capabilities: [], version: "0.9.0" })
+  legacy.send({ _tag: "TaskCancelled", taskId })
+  legacy.send({ _tag: "TaskCancelled", taskId, runId: first.runId })
+  await vi.waitFor(() =>
+    expect(legacy.events).toContainEqual({
+      _tag: "TaskSettled",
+      taskId,
+      runId: first.runId,
+    }),
+  )
+  expect(legacy.events.slice(1)).toEqual([
+    { _tag: "TaskSettled", taskId },
+    { _tag: "TaskSettled", taskId, runId: first.runId },
+  ])
+  expect(run(store.getTask(taskId))).toMatchObject({ status: "cancelling", runId })
+  legacy.socket.close()
+  await once(legacy.socket, "close")
+  const current = await connect(target)
+  current.send({ _tag: "TaskCancelled", taskId, runId })
+  await vi.waitFor(() => expect(run(store.getTask(taskId)).status).toBe("cancelled"))
 })
 
 it("acknowledges every kind of replayed terminal message after the original history is pruned", async () => {
