@@ -141,9 +141,22 @@ durable tasks resume after the replacement relay starts.
 
 ## Move a relay
 
-A relay's SQLite database and owner credential are its portable state. Use the
-supported command instead of copying a live `cohall.db`: it uses SQLite's online
-backup API so the snapshot is consistent while the old relay is running.
+An online backup is a snapshot. Any later tasks, results, pairings and
+revocations stay on the old host. A revoked credential could work again if you
+restore an earlier snapshot.
+
+For a move, pause new submissions and scheduled jobs. Let running tasks and
+upgrades finish. Stop the old relay and keep it stopped through the move. On
+the packaged Linux host, disable both units so a connection or reboot cannot
+start the old relay again.
+
+```bash
+sudo systemctl disable --now cohall-relay.socket cohall-relay.service
+systemctl is-active cohall-relay.socket cohall-relay.service
+```
+
+Check that both units are inactive. For a foreground relay, stop it with
+Ctrl+C and wait for it to exit. Then take the final backup.
 
 ```bash
 cohall relay backup ./cohall-relay-backup
@@ -201,8 +214,11 @@ directory atomically. The restored `owner-token` file supplies the
 owner credential when `COHALL_TOKEN` is unset; if the new service explicitly
 sets that variable, it must use the same value.
 
-Configure the private network or HTTPS endpoint, start the relay, and check its
-health. If its address changed, update every client and device:
+Configure the private network or HTTPS endpoint and start the restored relay.
+Point `COHALL_RELAY_URL` at the new host and use the owner credential to check
+`cohall devices` and `cohall sessions`. Verify the expected devices and session
+revocations before resuming work. If the address changed, update every client
+and device.
 
 ```bash
 cohall relay use https://new-relay.example.com
