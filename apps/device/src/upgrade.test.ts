@@ -1427,6 +1427,61 @@ describe("Windows service upgrades", () => {
     expect(inspection).toBeLessThan(invocations.findIndex(({ command }) => command === "npm"))
   })
 
+  it.runIf(process.platform === "win32")(
+    "accepts a Windows worker exiting during restart but reports a live worker that cannot stop",
+    async () => {
+      const worker = join(await temporaryDirectory(), "cohall.js")
+      await writeFile(worker, "setTimeout(() => {}, 60000)")
+      const restart = (when: "before-lookup" | "during-stop" | "still-running") =>
+        execa(
+          restartScheduledTask.command,
+          [
+            ...restartScheduledTask.arguments.slice(0, -1),
+            `
+class SchedulerFixture {
+  [void] Connect() {}
+  [object] GetFolder([string]$path) { return $this }
+  [object] GetTask([string]$name) { return $this }
+  [object[]] GetInstances([int]$flags) { return @(@{ EnginePID = $global:PID }) }
+}
+function New-Object { [SchedulerFixture]::new() }
+function Stop-ScheduledTask {
+  if ($env:EXIT_PHASE -eq 'before-lookup') { $child.Kill(); $child.WaitForExit() }
+}
+function Get-ScheduledTask { @{ State = 'Ready' } }
+function Start-ScheduledTask { 'replacement started' }
+function Stop-Process {
+  param($InputObject, [switch]$Force)
+  if ($InputObject.Id -ne $child.Id) { throw 'Unexpected process' }
+  'stop attempted'
+  if ($env:EXIT_PHASE -eq 'during-stop') { $child.Kill() }
+  throw 'Cannot stop worker'
+}
+$child = Start-Process -FilePath $env:NODE_EXE -ArgumentList ('"' + $env:WORKER + '" device') -PassThru
+try {
+${restartScheduledTask.arguments.at(-1)}
+} finally {
+  if (!$child.HasExited) { $child.Kill(); $child.WaitForExit() }
+}`,
+          ],
+          { reject: false, env: { NODE_EXE: process.execPath, WORKER: worker, EXIT_PHASE: when } },
+        )
+      expect(await restart("before-lookup")).toMatchObject({
+        exitCode: 0,
+        stdout: "replacement started",
+      })
+      expect(await restart("during-stop")).toMatchObject({
+        exitCode: 0,
+        stdout: expect.stringMatching(/^replacement started\r?\nstop attempted$/),
+      })
+      expect(await restart("still-running")).toMatchObject({
+        exitCode: 1,
+        stderr: expect.stringContaining("Cannot stop worker"),
+      })
+    },
+    60_000,
+  )
+
   it.each([
     "different installation",
     "unrecognized action",

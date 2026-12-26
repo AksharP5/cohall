@@ -297,7 +297,8 @@ depending on a `cohall.cmd` or `cohall.ps1` shim. Reinstall the task if these pa
 change. It does not run before that user logs on.
 
 When restarting the task, Cohall stops only the worker it can trace to that
-running task. Workers started by hand keep running. If an older version left
+running task. If that worker exits on its own during the restart, the restart
+can still succeed. Workers started by hand keep running. If an older version left
 a worker behind after its task stopped, save your work and sign out of Windows
 once. Signing back in starts the installed version.
 
