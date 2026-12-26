@@ -165,7 +165,7 @@ it.each(["initial lookup", "poll"] as const)(
         let interrupted = false
         const relay = {
           ...client(),
-          getTask: () => {
+          getTaskStatus: () => {
             polls += 1
             if (phase === "poll" && polls === 1)
               return Effect.succeed(Task.make({ ...task, status: "running" }))
@@ -215,7 +215,7 @@ it.each(["initial lookup", "poll"] as const)(
 it("reports the current status when a wait shorter than a held request times out", async () => {
   const relay = {
     ...client(),
-    getTask: (_id: TaskId, waitSeconds = 0) =>
+    getTaskStatus: (_id: TaskId, waitSeconds = 0) =>
       Effect.succeed(Task.make({ ...task, status: "running" })).pipe(
         Effect.delay(`${waitSeconds} seconds`),
       ),
@@ -241,11 +241,11 @@ it.each([
     Effect.gen(function* () {
       const running = Task.make({ ...task, status: "running" })
       let asked = 0
-      const getTask = () => {
+      const getTaskStatus = () => {
         asked += 1
         return Effect.succeed(running).pipe(Effect.delay(heldMs))
       }
-      const waiting = yield* waitForTask({ ...client(), getTask }, running, 60).pipe(
+      const waiting = yield* waitForTask({ ...client(), getTaskStatus }, running, 60).pipe(
         Effect.forkChild,
       )
       yield* TestClock.adjust("3500 millis")
@@ -262,11 +262,11 @@ it("keeps polling every second after the computer's clock steps back during a re
       yield* TestClock.setTime(7_200_000)
       const held = yield* Deferred.make<void>()
       let asked = 0
-      const getTask = () => {
+      const getTaskStatus = () => {
         asked += 1
         return Deferred.await(held).pipe(Effect.as(running))
       }
-      const waiting = yield* waitForTask({ ...client(), getTask }, running, 60).pipe(
+      const waiting = yield* waitForTask({ ...client(), getTaskStatus }, running, 60).pipe(
         Effect.forkChild,
       )
       yield* TestClock.adjust(0)
@@ -290,7 +290,7 @@ it("waits through transient outages at any poll but stops at a definitive respon
       FastCheck.constantFrom("completed" as const, 401, 403, 404),
       async (known, outages, final) => {
         const responses = [...outages, final]
-        const getTask = () =>
+        const getTaskStatus = () =>
           Effect.suspend(() => {
             if (responses.length === 0) return Effect.die("Polled after definitive response")
             const response = responses.shift()
@@ -298,7 +298,7 @@ it("waits through transient outages at any poll but stops at a definitive respon
               ? Effect.succeed(task)
               : Effect.fail(
                   new RelayRequestError({
-                    operation: "getTask",
+                    operation: "getTaskStatus",
                     message: "Relay unavailable",
                     ...(response === undefined ? {} : { status: response }),
                   }),
@@ -307,7 +307,7 @@ it("waits through transient outages at any poll but stops at a definitive respon
         const waiting = Effect.runPromise(
           Effect.gen(function* () {
             const fiber = yield* waitForTask(
-              { ...client(), getTask },
+              { ...client(), getTaskStatus },
               known ? Task.make({ ...task, status: "running" }) : task.id,
               30,
             ).pipe(Effect.forkChild)
@@ -325,10 +325,14 @@ it("waits through transient outages at any poll but stops at a definitive respon
 })
 
 it("reports the current status when a proxy cuts held requests short", async () => {
-  const cut = new RelayRequestError({ operation: "getTask", message: "Timed out", status: 504 })
+  const cut = new RelayRequestError({
+    operation: "getTaskStatus",
+    message: "Timed out",
+    status: 504,
+  })
   const relay = {
     ...client(),
-    getTask: (_id: TaskId, waitSeconds?: number) =>
+    getTaskStatus: (_id: TaskId, waitSeconds?: number) =>
       waitSeconds === undefined
         ? Effect.succeed(Task.make({ ...task, status: "running" }))
         : Effect.sleep("3 seconds").pipe(Effect.andThen(Effect.fail(cut))),
@@ -352,8 +356,8 @@ it("reports the current status when a proxy cuts held requests short", async () 
 it.each(["queued", "assigned", "running", "cancelling"] as const)(
   "reports the last known %s state during an outage",
   async (status) => {
-    const outage = new RelayRequestError({ operation: "getTask", message: "fetch failed" })
-    const relay = { ...client(), getTask: () => Effect.fail(outage) }
+    const outage = new RelayRequestError({ operation: "getTaskStatus", message: "fetch failed" })
+    const relay = { ...client(), getTaskStatus: () => Effect.fail(outage) }
     const failure = await Effect.runPromise(
       Effect.gen(function* () {
         const waiting = yield* waitForTask(relay, Task.make({ ...task, status }), 5).pipe(

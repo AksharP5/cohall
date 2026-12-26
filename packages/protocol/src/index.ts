@@ -462,6 +462,23 @@ export const Task = Schema.Struct({
 }).check(Schema.makeFilter(validBotTarget), Schema.makeFilter(validClarificationState))
 export interface Task extends Schema.Schema.Type<typeof Task> {}
 
+export const TaskSnapshot = Schema.Struct(
+  Struct.pick(Task.fields, [
+    "id",
+    "threadId",
+    "status",
+    "provider",
+    "targetDeviceId",
+    "botId",
+    "result",
+    "error",
+    "progress",
+    "clarifications",
+    "expiresAt",
+  ]),
+).check(Schema.makeFilter(validBotTarget), Schema.makeFilter(validClarificationState))
+export interface TaskSnapshot extends Schema.Schema.Type<typeof TaskSnapshot> {}
+
 export const TaskInboxItem = Schema.Struct({
   id: TaskId,
   threadId: ThreadId,

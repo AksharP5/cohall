@@ -28,7 +28,7 @@ import {
   type CreateTaskInput,
   type InputAttachment,
   type Provider as ProviderName,
-  type Task,
+  type TaskSnapshot,
   type TaskTrace,
   type ThreadId as ThreadIdType,
 } from "@cohall/protocol"
@@ -195,7 +195,7 @@ const selectTarget = Effect.fn("Cohall.selectTarget")(function* (
   })
 })
 
-export const taskResult = (task: Task): TaskResult => {
+export const taskResult = (task: TaskSnapshot): TaskResult => {
   const question = task.clarifications?.at(-1)
   return TaskResult.make({
     task_id: task.id,
@@ -214,7 +214,7 @@ export const taskResult = (task: Task): TaskResult => {
 
 export const acknowledgedTaskResult = async (
   client: RelayClient,
-  task: Task,
+  task: TaskSnapshot,
   signal?: AbortSignal,
 ): Promise<TaskResult> => {
   signal?.throwIfAborted()
@@ -386,7 +386,7 @@ const heldPollSeconds = 20
 
 export const waitForTask = Effect.fn("Cohall.waitForTask")(function* (
   client: RelayClient,
-  initial: Task | TaskId,
+  initial: TaskSnapshot | TaskId,
   timeoutSeconds: number,
 ) {
   const id = typeof initial === "string" ? initial : initial.id
@@ -397,19 +397,19 @@ export const waitForTask = Effect.fn("Cohall.waitForTask")(function* (
   return yield* Effect.gen(function* () {
     if (task === undefined) {
       task = yield* client
-        .getTask(id)
+        .getTaskStatus(id)
         .pipe(Effect.retry({ while: isRelayOutage, schedule: Schedule.spaced("1 second") }))
     }
     while (!isSettledTask(task)) {
-      const known: Task = task
+      const known: TaskSnapshot = task
       const askedAt = yield* Clock.currentTimeMillis
       // The last answers must arrive before the timeout, or it would report an outdated status.
       const remainingSeconds = Math.floor((deadline - askedAt) / 1_000) - 1
       const heldSeconds = Math.max(1, Math.min(heldPollSeconds, remainingSeconds))
       // The wait timeout bounds polling through an outage.
-      task = yield* client.getTask(id, heldSeconds).pipe(
+      task = yield* client.getTaskStatus(id, heldSeconds).pipe(
         // A proxy can end a held request early although the relay is up, so ask once without holding.
-        Effect.catchIf(isRelayOutage, () => client.getTask(id)),
+        Effect.catchIf(isRelayOutage, () => client.getTaskStatus(id)),
         Effect.tap(() => Effect.sync(() => (unreachableSince = undefined))),
         Effect.catchIf(isRelayOutage, () =>
           Effect.sync(() => {

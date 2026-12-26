@@ -685,6 +685,54 @@ it("still explains which tasks block forgetting a device whose queue is nearly f
   })
 })
 
+it("returns only the pending question and no task inputs when polling status", async () => {
+  const { store, url, token } = await liveRelay()
+  const run = Effect.runSync
+  const target = worker()
+  run(store.upsertDevice(target))
+  const task = run(
+    store.createDelegation({ prompt: "Build", context: "Project notes" }, target.id, "owner"),
+  )
+  const ask = (question: string) => {
+    const { runId } = run(store.assignTask(task.id)).work
+    if (!runId) throw new Error("Missing run")
+    const paused = run(
+      store.pauseTaskForInput(task.id, target.id, {
+        runId,
+        question: RequestTaskInput.fields.question.make(question),
+      }),
+    )
+    const request = paused.clarifications?.at(-1)
+    if (!request) throw new Error("Missing question")
+    return request
+  }
+  const first = ask("Which branch?")
+  run(
+    store.answerTaskInput(task.id, "owner", {
+      requestId: first.id,
+      answer: AnswerTaskInput.fields.answer.make("main"),
+    }),
+  )
+  const pending = ask("Which tests?")
+  const response = await fetch(`${url}/api/tasks/${task.id}?view=status`, {
+    headers: { authorization: "Bearer " + token },
+  })
+  expect(await response.json()).toEqual({
+    id: task.id,
+    threadId: task.threadId,
+    provider: task.provider,
+    targetDeviceId: target.id,
+    status: "needs_input",
+    clarifications: [pending],
+  })
+  const client = RelayClient.make({ baseUrl: url, token })
+  await expect(Effect.runPromise(client.getTask(task.id))).resolves.toMatchObject({
+    prompt: "Build",
+    context: "Project notes",
+    clarifications: [{ answer: { text: "main" } }, pending],
+  })
+})
+
 it("settles stale and legacy cancellation replies without resending the same cancellation", async () => {
   const { store, url, token } = await liveRelay()
   const run = Effect.runSync

@@ -16,6 +16,7 @@ import {
   PairingCredential,
   PairingResult,
   Task,
+  TaskSnapshot,
   TaskProgress,
   TaskClarification,
   type RequestTaskInput,
@@ -442,6 +443,12 @@ export const make = (options: RelayClientOptions) => {
         "RelayClient.getTask",
         `/api/tasks/${encodeURIComponent(taskId)}${waitSeconds === undefined ? "" : `?wait=${waitSeconds}`}`,
         Task,
+      ),
+    getTaskStatus: (taskId: TaskId, waitSeconds?: number): Result<TaskSnapshot> =>
+      request(
+        "RelayClient.getTaskStatus",
+        `/api/tasks/${encodeURIComponent(taskId)}?view=status${waitSeconds === undefined ? "" : `&wait=${waitSeconds}`}`,
+        TaskSnapshot,
       ),
     reportTaskProgress: (taskId: TaskId, input: TaskProgressInput): Result<TaskProgress> =>
       Effect.gen(function* () {
