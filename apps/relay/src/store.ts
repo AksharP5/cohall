@@ -661,7 +661,8 @@ const interruptedTaskStatus = `CASE
   ELSE 'queued' END`
 
 const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
-  const taskChanges = new EventEmitter().setMaxListeners(0)
+  const traceChanges = new EventEmitter().setMaxListeners(0)
+  const taskSettlements = new EventEmitter().setMaxListeners(0)
 
   const requestHash = (input: CreateTaskInput): string => {
     const { requestId: _requestId, attachments, ...fields } = input
@@ -746,8 +747,14 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
          SELECT id FROM task_trace_events WHERE task_id = ? ORDER BY id DESC LIMIT 1 OFFSET 1000
        )`,
     ).run(taskId, taskId)
-    // Every status change records an event. Transactions are synchronous, so this runs after commit.
-    if (taskChanges.listenerCount(taskId) > 0) setImmediate(() => taskChanges.emit(taskId))
+    // Recheck the committed row after the synchronous transaction, including on rollback.
+    if (traceChanges.listenerCount(taskId) > 0) setImmediate(() => traceChanges.emit(taskId))
+    if (
+      taskSettlements.listenerCount(taskId) > 0 &&
+      Schema.is(TaskStatus)(kind) &&
+      isSettledTask({ status: kind })
+    )
+      setImmediate(() => taskSettlements.emit(taskId))
   }
 
   const pruneTerminalHistory = (preserveTaskId?: TaskId): void => {
@@ -911,9 +918,10 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
 
   const awaitTaskChange = (taskId: TaskId, seconds: number, signal: AbortSignal, after?: string) =>
     Effect.callback<void>((resume) => {
+      const changes = after === undefined ? taskSettlements : traceChanges
       // Effect runs the returned cleanup only when the wait is interrupted, not when it finishes.
       const stopListening = () => {
-        taskChanges.off(taskId, check)
+        changes.off(taskId, check)
         signal.removeEventListener("abort", finish)
       }
       const finish = () => {
@@ -952,7 +960,7 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
           finish()
         }
       }
-      taskChanges.on(taskId, check)
+      changes.on(taskId, check)
       signal.addEventListener("abort", finish, { once: true })
       if (signal.aborted) finish()
       else check()
@@ -2405,7 +2413,7 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
         message: "Task must be running to report progress",
       })
     }
-    taskChanges.emit(taskId)
+    traceChanges.emit(taskId)
     return progress
   })
 
