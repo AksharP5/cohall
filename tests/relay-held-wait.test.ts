@@ -51,12 +51,17 @@ it("holds a task request until the worker finishes, the session is revoked, or t
   const trace = await Effect.runPromise(owner.traceTask(task.id, { waitSeconds: 20 }))
   if (!trace.revision) throw new Error("Missing trace revision")
   expect(await Effect.runPromise(owner.traceTask(task.id))).not.toHaveProperty("revision")
-  const update = Effect.runPromise(
-    owner.traceTask(task.id, { waitSeconds: 20, after: trace.revision }),
-  )
+  const [idle, snapshot] = await Promise.all([
+    Effect.runPromise(owner.waitForTraceChange(task.id, trace.revision, 1)),
+    Effect.runPromise(owner.traceTask(task.id, { waitSeconds: 1, after: trace.revision })),
+  ])
+  expect(idle).toBeNull()
+  expect(snapshot).toEqual(trace)
+  const update = Effect.runPromise(owner.waitForTraceChange(task.id, trace.revision, 20))
   const note = TaskProgressInput.fields.note.make("Building")
   const progress = await Effect.runPromise(owner.reportTaskProgress(task.id, { note }))
   const received = await update
+  if (received === null) throw new Error("Missed trace update")
   expect(received.progress).toEqual(progress)
   expect(received.revision).not.toBe(trace.revision)
   await expect(Effect.runPromise(owner.getTaskStatus(task.id))).resolves.toMatchObject({
@@ -92,6 +97,11 @@ it("holds a task request until the worker finishes, the session is revoked, or t
     expect(
       Effect.runPromise(client.traceTask(open.id, { waitSeconds: 2, after: revision })),
     ).rejects.toMatchObject({ status: 401 }),
+    expect(
+      Effect.runPromise(client.waitForTraceChange(open.id, revision, 2)),
+    ).rejects.toMatchObject({
+      status: 401,
+    }),
   ])
   await Effect.runPromise(owner.revokeAuthSession(credential.session.id))
   await rejected

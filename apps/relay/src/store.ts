@@ -957,7 +957,7 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
       if (signal.aborted) finish()
       else check()
       return Effect.sync(stopListening)
-    }).pipe(Effect.timeoutOption(seconds * 1_000), Effect.asVoid)
+    }).pipe(Effect.timeoutOption(seconds * 1_000))
 
   const listAttachments = Effect.fn("RelayStore.listAttachments")(function* (
     taskId: TaskId,

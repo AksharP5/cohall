@@ -537,6 +537,20 @@ const makeClient = <Reply extends typeof Task | typeof TaskSnapshot>(
         maxTraceResponseBytes,
       )
     },
+    waitForTraceChange: (
+      taskId: TaskId,
+      after: string,
+      waitSeconds: number,
+    ): Result<TaskTrace | null> => {
+      const params = new URLSearchParams({ wait: String(waitSeconds), after, view: "changes" })
+      return request(
+        "RelayClient.waitForTraceChange",
+        `/api/tasks/${encodeURIComponent(taskId)}/trace?${params}`,
+        Schema.NullOr(TaskTrace),
+        undefined,
+        maxTraceResponseBytes,
+      )
+    },
     cancelTask: (taskId: TaskId): Result<Reply["Type"]> =>
       request(
         "RelayClient.cancelTask",

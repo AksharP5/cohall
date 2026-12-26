@@ -346,16 +346,21 @@ it("reconnects with snapshots and prints each change once across relay versions"
   const responses = [
     Effect.succeed(trace("running", "first")),
     outage,
-    outage,
     Effect.succeed(trace("running")),
     Effect.succeed(trace("completed", "last")),
   ]
+  const updates = [Effect.succeed(null), outage]
   const relay = client()
   const cursors: Array<string | undefined> = []
   relay.traceTask = (_, follow) =>
     Effect.suspend(() => {
       cursors.push(follow?.after)
       return responses.shift() ?? Effect.die("Polled again")
+    })
+  relay.waitForTraceChange = (_, after) =>
+    Effect.suspend(() => {
+      cursors.push(after)
+      return updates.shift() ?? Effect.die("Polled again")
     })
   const seen: Array<TaskTrace> = []
   await Effect.runPromise(
@@ -367,7 +372,7 @@ it("reconnects with snapshots and prints each change once across relay versions"
       yield* Fiber.join(following)
     }).pipe(Effect.provide(TestClock.layer())),
   )
-  expect(cursors).toEqual([undefined, "first", undefined, undefined, undefined])
+  expect(cursors).toEqual([undefined, "first", "first", undefined, undefined, undefined])
   expect(seen).toEqual([trace("running"), trace("completed")])
 })
 

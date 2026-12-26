@@ -449,26 +449,32 @@ export const followTaskTrace = Effect.fn("Cohall.followTaskTrace")(function* (
   onTrace: (trace: TaskTrace) => void,
 ) {
   const snapshot = client.traceTask(taskId, { waitSeconds: heldPollSeconds })
-  let current = yield* snapshot
+  let current: TaskTrace | null = yield* snapshot
   const reconnect = snapshot.pipe(
     Effect.retry({ while: isRelayOutage, schedule: Schedule.spaced("1 second") }),
   )
   let shown: string | undefined
+  let revision: string | undefined
   while (true) {
-    const { revision, ...trace } = current
-    const key = JSON.stringify([trace.status, trace.events, trace.progress, trace.clarifications])
-    if (key !== shown) onTrace(trace)
-    if (terminalTaskStatuses.has(trace.status)) return trace
-    shown = key
+    if (current !== null) {
+      const { revision: cursor, ...trace }: TaskTrace = current
+      revision = cursor
+      const key = JSON.stringify([trace.status, trace.events, trace.progress, trace.clarifications])
+      if (key !== shown) onTrace(trace)
+      if (terminalTaskStatuses.has(trace.status)) return trace
+      shown = key
+    }
     // Older relays ignore the wait and return a snapshot without a revision.
-    if (revision === undefined) yield* Effect.sleep("1 second")
+    if (revision === undefined) {
+      yield* Effect.sleep("1 second")
+      current = yield* reconnect
+      continue
+    }
     const started = yield* Clock.currentTimeMillis
-    current = yield* revision === undefined
-      ? reconnect
-      : client
-          .traceTask(taskId, { waitSeconds: heldPollSeconds, after: revision })
-          .pipe(Effect.catchIf(isRelayOutage, () => reconnect))
-    if (revision !== undefined && current.revision === revision) {
+    current = yield* client
+      .waitForTraceChange(taskId, revision, heldPollSeconds)
+      .pipe(Effect.catchIf(isRelayOutage, () => reconnect))
+    if (current === null || current.revision === revision) {
       const elapsed = (yield* Clock.currentTimeMillis) - started
       if (elapsed < 1_000) yield* Effect.sleep(Math.min(1_000, 1_000 - elapsed))
     }
