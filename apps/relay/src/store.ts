@@ -889,6 +889,15 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
     })
   })
 
+  const findDevice = Effect.fn("RelayStore.findDevice")(function* (id: DeviceId) {
+    const row = yield* persist("RelayStore.findDevice", () =>
+      db
+        .query<DeviceRow, [string]>("SELECT * FROM devices WHERE id = ? AND forgotten_at IS NULL")
+        .get(id),
+    )
+    return row === null ? undefined : yield* deviceFromRow(row)
+  })
+
   const listDevices = Effect.fn("RelayStore.listDevices")(function* (): Effect.fn.Return<
     ReadonlyArray<Device>,
     PersistenceError
@@ -2087,10 +2096,7 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
         message: "Input can only be requested by the current running turn",
       })
     }
-    const row = yield* persist("RelayStore.requestTaskInput.device", () =>
-      db.query<DeviceRow, [string]>("SELECT * FROM devices WHERE id = ?").get(deviceId),
-    )
-    const device = row === null ? undefined : yield* deviceFromRow(row)
+    const device = yield* findDevice(deviceId)
     if (!device?.capabilities.some((capability) => capability.id === "task-clarification")) {
       return yield* new TaskInputError({
         status: 409,
@@ -2763,6 +2769,7 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
 
   return {
     recover,
+    findDevice,
     listDevices,
     deviceOverview,
     listDevicePage,

@@ -255,18 +255,16 @@ export const createDelegation = Effect.fn("Cohall.createDelegation")(function* (
         separator < 0 ? undefined : Schema.decodeUnknownSync(BotId)(value.slice(separator + 1)),
     }
   })()
-  const needsDiscovery =
-    directTarget === undefined && (options.requestId === undefined || options.target !== undefined)
-  const devices = needsDiscovery ? yield* client.devices().pipe(Effect.retry(outageRetry)) : []
-  if (needsDiscovery && devices.length === 0) {
-    return yield* new DeviceSelectionError({
-      message: "No Cohall devices are registered",
-      devices: [],
-    })
+  let target = directTarget
+  if (target === undefined && options.target !== undefined) {
+    const devices = yield* client.devices().pipe(Effect.retry(outageRetry))
+    if (devices.length === 0)
+      return yield* new DeviceSelectionError({
+        message: "No Cohall devices are registered",
+        devices: [],
+      })
+    target = yield* selectTarget(devices, options.target)
   }
-  let target =
-    directTarget ??
-    (options.target === undefined ? undefined : yield* selectTarget(devices, options.target))
   if (
     target === undefined &&
     options.requestId === undefined &&

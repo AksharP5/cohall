@@ -565,7 +565,7 @@ it.each([
   expect(createTask).toHaveBeenCalledTimes(1)
 })
 
-it("submits an ordinary device ID to a legacy relay without requesting newer endpoints", async () => {
+it.each([undefined, device.id])("skips discovery for target %s", async (target) => {
   const paths: Array<string> = []
   const server = createServer(async (request, response) => {
     paths.push(`${request.method} ${request.url}`)
@@ -580,7 +580,7 @@ it("submits an ordinary device ID to a legacy relay without requesting newer end
     expect(input).toEqual({
       requestId: expect.any(String),
       prompt: "Review",
-      targetDeviceId: device.id,
+      ...(target === undefined ? {} : { targetDeviceId: target }),
       provider: "opencode",
     })
     response.end(
@@ -594,7 +594,7 @@ it("submits an ordinary device ID to a legacy relay without requesting newer end
     const relay = RelayClient.make({ baseUrl: `http://127.0.0.1:${address.port}`, token: "test" })
     const result = await delegate(relay, {
       prompt: "Review",
-      target: `@${device.id}`,
+      ...(target === undefined ? {} : { target: `@${target}` }),
       provider: "opencode",
     })
     expect(result).toMatchObject({
