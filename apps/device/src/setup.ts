@@ -11,12 +11,12 @@ import {
   normalizeRelayUrl,
   parseProviders,
   readStoredConfiguration,
-  writeStoredConfiguration,
+  updateStoredConfiguration,
 } from "./config.ts"
 
 export interface JoinOptions {
   readonly relayUrl: string
-  readonly token: string
+  readonly readToken: () => Promise<string>
   readonly clientOnly: boolean
   readonly deviceName?: string
   readonly workspaces?: ReadonlyArray<string>
@@ -28,51 +28,52 @@ export interface JoinResult {
   readonly roles: ReadonlyArray<"client" | "device">
 }
 
-export const joinRelay = async (options: JoinOptions): Promise<JoinResult> => {
-  const draft = await makeStoredConfiguration(options)
-  if (!options.clientOnly && draft.workspaces.length === 0) {
-    throw new Error("At least one workspace is required when joining a device")
-  }
+export const joinRelay = async (options: JoinOptions): Promise<JoinResult> =>
+  updateStoredConfiguration(async (current) => {
+    const draft = await makeStoredConfiguration(options, current)
+    if (!options.clientOnly && draft.workspaces.length === 0) {
+      throw new Error("At least one workspace is required when joining a device")
+    }
 
-  const paired = await Effect.runPromise(exchangePairing(draft.relayUrl, { token: options.token }))
-  const clientToken = paired.credentials.find(
-    (credential) => credential.session.role === "client",
-  )?.token
-  const deviceCredential = paired.credentials.find(
-    (credential) => credential.session.role === "device",
-  )
-  if (options.clientOnly && clientToken === undefined) {
-    throw new Error("The pairing credential did not include client access")
-  }
-  if (!options.clientOnly && deviceCredential === undefined) {
-    throw new Error("The pairing credential did not include device access")
-  }
+    const token = await options.readToken()
+    const paired = await Effect.runPromise(exchangePairing(draft.relayUrl, { token }))
+    const clientToken = paired.credentials.find(
+      (credential) => credential.session.role === "client",
+    )?.token
+    const deviceCredential = paired.credentials.find(
+      (credential) => credential.session.role === "device",
+    )
+    if (options.clientOnly && clientToken === undefined) {
+      throw new Error("The pairing credential did not include client access")
+    }
+    if (!options.clientOnly && deviceCredential === undefined) {
+      throw new Error("The pairing credential did not include device access")
+    }
 
-  const {
-    clientToken: _retainedClientToken,
-    deviceToken: retainedDeviceToken,
-    ...configurationDraft
-  } = draft
-  // A client-only pairing repairs client access; it must not disconnect this machine's worker.
-  const deviceToken = options.clientOnly ? retainedDeviceToken : deviceCredential?.token
-  const configuration = Schema.decodeUnknownSync(StoredConfiguration)({
-    ...configurationDraft,
-    deviceId: options.clientOnly
-      ? configurationDraft.deviceId
-      : (deviceCredential?.session.deviceId ?? configurationDraft.deviceId),
-    ...(clientToken === undefined ? {} : { clientToken }),
-    ...(deviceToken === undefined ? {} : { deviceToken }),
+    const {
+      clientToken: _retainedClientToken,
+      deviceToken: retainedDeviceToken,
+      ...configurationDraft
+    } = draft
+    // A client-only pairing repairs client access; it must not disconnect this machine's worker.
+    const deviceToken = options.clientOnly ? retainedDeviceToken : deviceCredential?.token
+    const configuration = Schema.decodeUnknownSync(StoredConfiguration)({
+      ...configurationDraft,
+      deviceId: options.clientOnly
+        ? configurationDraft.deviceId
+        : (deviceCredential?.session.deviceId ?? configurationDraft.deviceId),
+      ...(clientToken === undefined ? {} : { clientToken }),
+      ...(deviceToken === undefined ? {} : { deviceToken }),
+    })
+    return {
+      configuration,
+      roles: options.clientOnly
+        ? paired.credentials
+            .map((credential) => credential.session.role)
+            .filter((role) => role === "client")
+        : paired.credentials.map((credential) => credential.session.role),
+    }
   })
-  await writeStoredConfiguration(configuration)
-  return {
-    configuration,
-    roles: options.clientOnly
-      ? paired.credentials
-          .map((credential) => credential.session.role)
-          .filter((role) => role === "client")
-      : paired.credentials.map((credential) => credential.session.role),
-  }
-}
 
 export interface Prompter {
   readonly answer: (label: string, fallback: string) => Promise<string>
