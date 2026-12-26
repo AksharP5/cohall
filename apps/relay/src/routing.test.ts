@@ -29,6 +29,24 @@ const device = (name: string) =>
     ],
   })
 
+it("matches capability hints in the prompt and context across candidates", () => {
+  const { runtime, store } = openTestRelay()
+  const browser = testDevice({
+    name: "b-web",
+    capabilities: [{ id: "browser-session", label: "Browser" }],
+  })
+  const mac = testDevice({ name: "c-mac", capabilities: [{ id: "xcode", label: "Xcode" }] })
+  for (const worker of [device("a-default"), browser, mac])
+    Effect.runSync(store.upsertDevice(worker))
+  expect(runtime.runSync(resolveDelegation({ prompt: "Open CHROME" })).targetDeviceId).toBe(
+    browser.id,
+  )
+  expect(
+    runtime.runSync(resolveDelegation({ prompt: "Check the browser", context: "For an iOS app" }))
+      .targetDeviceId,
+  ).toBe(mac.id)
+})
+
 it.each([
   { platform: "windows", root: "C:\\dev", workspace: "C:\\dev\\project", matches: true },
   { platform: "windows", root: "C:\\Dev\\", workspace: "c:/dev/project", matches: true },

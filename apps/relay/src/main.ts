@@ -42,7 +42,7 @@ import { posix, win32 } from "node:path"
 import { WebSocketServer, type RawData } from "ws"
 import { loadEnvironmentConfiguration, type RelayConfiguration } from "./config.ts"
 import { Hub, settleProbe, type ConnectionSocket } from "./hub.ts"
-import { RelayStore, type PendingTask } from "./store.ts"
+import { RelayStore, type PendingTask, type RoutingDevice } from "./store.ts"
 
 export type PendingTaskLoad<T> =
   | { readonly _tag: "Task"; readonly task: T }
@@ -263,43 +263,39 @@ const pathId = <S extends Schema.Top & { readonly DecodingServices: never }>(
 const deadlineCapability = (provider: Task["provider"]) =>
   provider === "grok-bot" ? "bot-cancellation" : "task-deadlines"
 
-const scoreDevice = (
-  device: Device,
+const deviceScorer = (
   input: CreateTaskInput,
   sourceDeviceId: DeviceIdType | undefined,
   threadDeviceId: DeviceIdType | undefined,
-  occupied: ReadonlySet<DeviceIdType>,
-): number => {
+) => {
   const prompt = `${input.prompt} ${input.context ?? ""}`.toLowerCase()
   const needsXcode = /\b(xcode|ios|macos|swiftui|app store)\b/.test(prompt)
   const needsBrowser =
     /\b(browser|chrome|youtube|twitter|logged[- ]?in|signed[- ]?in|x\.com)\b/.test(prompt)
-  const paths = device.platform === "windows" ? win32 : posix
   const workspace = input.workspace
-  const matchesWorkspace =
-    workspace !== undefined &&
-    paths.isAbsolute(workspace) &&
-    device.workspaces.some(({ path }) => {
-      const child = paths.relative(path, workspace)
-      return child !== ".." && !child.startsWith(`..${paths.sep}`) && !paths.isAbsolute(child)
-    })
-  return (
-    // Idle devices win ties; workspace, capability and thread matches still outrank load.
-    (device.status === "offline"
-      ? 0
-      : device.status === "busy" || occupied.has(device.id)
-        ? 90
-        : 100) +
-    (matchesWorkspace ? 80 : 0) +
-    (needsXcode && device.capabilities.some((capability) => capability.id === "xcode") ? 60 : 0) +
-    (needsBrowser && device.capabilities.some((capability) => capability.id === "browser-session")
-      ? 40
-      : 0) +
-    // Follow-ups resume the thread's provider session on its device, unless another
-    // device holds the requested workspace.
-    (threadDeviceId === device.id ? 70 : 0) +
-    (sourceDeviceId === device.id ? -5 : 0)
-  )
+  return (device: RoutingDevice): number => {
+    const paths = device.platform === "windows" ? win32 : posix
+    const matchesWorkspace =
+      workspace !== undefined &&
+      paths.isAbsolute(workspace) &&
+      device.workspaces.some(({ path }) => {
+        const child = paths.relative(path, workspace)
+        return child !== ".." && !child.startsWith(`..${paths.sep}`) && !paths.isAbsolute(child)
+      })
+    return (
+      // Idle devices win ties; workspace, capability and thread matches still outrank load.
+      (device.status === "offline" ? 0 : device.status === "busy" ? 90 : 100) +
+      (matchesWorkspace ? 80 : 0) +
+      (needsXcode && device.capabilities.some((capability) => capability.id === "xcode") ? 60 : 0) +
+      (needsBrowser && device.capabilities.some((capability) => capability.id === "browser-session")
+        ? 40
+        : 0) +
+      // Follow-ups resume the thread's provider session on its device, unless another
+      // device holds the requested workspace.
+      (threadDeviceId === device.id ? 70 : 0) +
+      (sourceDeviceId === device.id ? -5 : 0)
+    )
+  }
 }
 
 export const resolveDelegation = (
@@ -448,7 +444,7 @@ export const resolveDelegation = (
       return { input: resolvedInput, targetDeviceId: target.id }
     }
     const devices = yield* store
-      .listDevices()
+      .routingDevices(input)
       .pipe(Effect.mapError((cause) => new RequestError({ status: 500, message: cause.message })))
     if (devices.length === 0)
       return yield* new RequestError({ status: 409, message: "No Cohall devices are registered" })
@@ -473,21 +469,12 @@ export const resolveDelegation = (
       })
     }
     const threadDeviceId = threadTurn?.deviceId
-    // Workers report busy on a 15-second heartbeat; the relay already knows what it dispatched.
-    const occupied = new Set(
-      (yield* store
-        .deviceOverview()
-        .pipe(
-          Effect.mapError((cause) => new RequestError({ status: 500, message: cause.message })),
-        ))
-        .filter((device) => device.active + device.cancelling > 0)
-        .map((device) => device.id),
-    )
-    let selected: Device | undefined
+    const scoreDevice = deviceScorer(input, sourceDeviceId, threadDeviceId)
+    let selected: RoutingDevice | undefined
     let highestScore = -Infinity
     for (const device of candidates) {
       if (blocked.has(device.id)) continue
-      const score = scoreDevice(device, input, sourceDeviceId, threadDeviceId, occupied)
+      const score = scoreDevice(device)
       if (score > highestScore) {
         highestScore = score
         selected = device
