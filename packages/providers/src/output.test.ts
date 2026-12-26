@@ -18,6 +18,32 @@ function chunks(bytes: Buffer, width: number) {
 const events = (values: readonly unknown[], width: number) =>
   chunks(Buffer.from(values.map((value) => JSON.stringify(value)).join("\n")), width)
 
+it("ignores empty provider session IDs without losing answers or resumable sessions", async () => {
+  const codex = events(
+    [
+      { type: "thread.started", thread_id: "" },
+      { type: "item.completed", item: { type: "agent_message", text: "Done" } },
+    ],
+    32,
+  )
+  await expect(readOutput("codex", codex)).resolves.toEqual({ result: "Done" })
+  expect(parseClaude('{"session_id":"","result":"Done"}', "previous")).toEqual({
+    result: "Done",
+    sessionId: "previous",
+  })
+  const openCode = events(
+    [
+      { type: "text", sessionID: "ses_valid", part: { text: "Done" } },
+      { type: "step_finish", sessionID: "" },
+    ],
+    32,
+  )
+  await expect(readOutput("opencode", openCode)).resolves.toEqual({
+    result: "Done",
+    sessionId: "ses_valid",
+  })
+})
+
 it("Codex preserves the last answer across empty messages, retries, and UTF-8 pipe boundaries", () =>
   FastCheck.assert(
     FastCheck.asyncProperty(
