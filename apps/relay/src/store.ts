@@ -1763,16 +1763,6 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
         }),
       )
     }
-    const row = db.query<DeviceRow, [string]>("SELECT * FROM devices WHERE id = ?").get(deviceId)
-    if (row === null) {
-      return yield* Effect.fail(
-        new PersistenceError({
-          operation: "RelayStore.updateDeviceStatus.read",
-          message: `Device ${deviceId} disappeared after update`,
-        }),
-      )
-    }
-    return yield* deviceFromRow(row)
   })
 
   const createDelegation = Effect.fn("RelayStore.createDelegation")(function* (
