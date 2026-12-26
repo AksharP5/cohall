@@ -444,8 +444,8 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
         providers: input.providers,
       }
       const result = input.reusedConfiguration
-        ? await profile.update(async (current) => ({
-            configuration: await makeStoredConfiguration(setup, current),
+        ? await profile.update(async () => ({
+            configuration: await makeStoredConfiguration(setup, profile.initial),
             roles: [
               ...(existing?.clientToken === undefined ? [] : (["client"] as const)),
               ...(clientOnly || existing?.deviceToken === undefined ? [] : (["device"] as const)),

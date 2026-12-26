@@ -246,8 +246,17 @@ export const configurationForUpdate = async () => {
   const resolveTarget = async () => {
     const existing = await existingConfigPath(path)
     if (existing !== undefined) return { exists: true, path: await realpath(existing) }
-    await mkdir(dirname(path), { recursive: true, mode: 0o700 })
-    return { exists: false, path: join(await realpath(dirname(path)), basename(path)) }
+    // Pin the nearest existing directory without creating a profile during validation.
+    let directory = dirname(path)
+    let missing = basename(path)
+    while (
+      directory !== dirname(directory) &&
+      (await existingConfigPath(directory)) === undefined
+    ) {
+      missing = join(basename(directory), missing)
+      directory = dirname(directory)
+    }
+    return { exists: false, path: join(await realpath(directory), missing) }
   }
   const target = await resolveTarget()
   const current = target.exists ? await readConfigurationFile(target.path) : undefined
@@ -263,15 +272,15 @@ export const configurationForUpdate = async () => {
   }
   // Reserve a private file beside the original profile before exchanging a one-use token.
   const update = async <T extends { readonly configuration: StoredConfiguration }>(
-    prepare: (current: StoredConfiguration) => Promise<T>,
+    prepare: () => Promise<T>,
   ): Promise<T> =>
     replacePrivateFile(target.path, async (file) => {
-      const result = await prepare(current ?? defaultConfiguration())
+      const result = await prepare()
       await file.writeFile(`${JSON.stringify(result.configuration, null, 2)}\n`)
       await check()
       return result
     })
-  return { current, check, update }
+  return { current, initial: current ?? defaultConfiguration(), check, update }
 }
 
 export type ConfigurationProfile = Awaited<ReturnType<typeof configurationForUpdate>>
