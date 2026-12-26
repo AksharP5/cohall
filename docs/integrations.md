@@ -348,10 +348,13 @@ UUID order and contain at most 3 MiB of JSON. Clients sort the final list by nam
 | ---------------- | ----------------------------------------------------------------- | ---------------- |
 | Default          | Complete device records, including workspaces and queue counts    | Up to 16         |
 | `?view=versions` | Device ID, name, status and version                               | Up to 256        |
+| `?view=health`   | Device records except bots, capabilities and connectedAt          | Up to 256        |
 | `?view=targets`  | Host identity and status, gateway availability, bot IDs and names | Up to 256        |
 | `?view=bots`     | Target fields plus bot descriptions                               | Up to 16         |
 
-Older paginated relays ignore `view` and return full records.
+`cohall doctor --all` uses the health view. It still reports unavailable bot
+gateways and queued work. Older relays can ignore `view` and return full records.
+If a relay rejects the health view, the CLI requests the default pages.
 
 `GET /api/devices` still returns the full array for older clients.
 Updated clients fall back to that array on older relays, retaining its 2 MiB

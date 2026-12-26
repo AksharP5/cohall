@@ -4,6 +4,7 @@ import {
   CreateTaskInput,
   CreateUpgradeOperationsInput,
   Device,
+  DeviceHealth,
   devicePageSchema,
   BotHost,
   DeviceTarget,
@@ -330,6 +331,8 @@ const makeClient = <Reply extends typeof Task | typeof TaskSnapshot>(
   const deviceUpgradePath = (id: DeviceId) =>
     `/api/operations/devices/${encodeURIComponent(id)}/upgrade`
 
+  const healthPages = listDevices("health", DeviceHealth)
+
   return {
     deviceOverview: (): Result<ReadonlyArray<DeviceOverview>> =>
       request(
@@ -354,6 +357,16 @@ const makeClient = <Reply extends typeof Task | typeof TaskSnapshot>(
         Schema.Struct({ ok: Schema.Literal(true) }),
       ).pipe(Effect.asVoid),
     devices: listDevices("full", Device),
+    deviceHealth: () =>
+      healthPages().pipe(
+        Effect.catchIf(
+          (cause) =>
+            cause instanceof RelayRequestError &&
+            cause.status === 400 &&
+            cause.message === "Unknown device view",
+          () => listDevices("full", DeviceHealth)(),
+        ),
+      ),
     deviceVersions: listDevices("versions", DeviceVersion),
     deviceTargets: listDevices("targets", DeviceTarget),
     botHosts: listDevices("bots", BotHost),

@@ -205,6 +205,9 @@ export const DeviceVersion = Schema.Struct({
 })
 export interface DeviceVersion extends Schema.Schema.Type<typeof DeviceVersion> {}
 
+export const DeviceHealth = Device.mapFields(Struct.omit(["bots", "capabilities", "connectedAt"]))
+export interface DeviceHealth extends Schema.Schema.Type<typeof DeviceHealth> {}
+
 export const DeviceOverview = Schema.Struct({
   ...DeviceVersion.fields,
   description: Device.fields.description,
@@ -226,12 +229,12 @@ export const DeviceTarget = Schema.Struct({
   bots: Schema.optionalKey(boundedArray(Bot.mapFields(Struct.pick(["id", "name"])), 256)),
 })
 export interface DeviceTarget extends Schema.Schema.Type<typeof DeviceTarget> {}
-export const DeviceView = Schema.Literals(["full", "versions", "bots", "targets"])
+export const DeviceView = Schema.Literals(["full", "versions", "bots", "targets", "health"])
 export type DeviceView = typeof DeviceView.Type
 
 export const maxDevicePageDevices = 16
 export const devicePageSize = (view: DeviceView) =>
-  view === "versions" || view === "targets" ? 256 : maxDevicePageDevices
+  view === "full" || view === "bots" ? maxDevicePageDevices : 256
 export const maxDevicePageResponseBytes = 3 * 1024 * 1024
 export const devicePageSchema = <
   S extends Schema.Top & { readonly Type: { readonly id: DeviceId } },

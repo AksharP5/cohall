@@ -254,6 +254,12 @@ it("assembles large device pages and restores name ordering", async () => {
       "/api/devices/page?view=targets",
       `/api/devices/page?view=targets&after=${firstCursor}`,
     ])
+    // Relays that validate views but predate the health view still support full pages.
+    fetch.mockResolvedValueOnce(Response.json({ error: "Unknown device view" }, { status: 400 }))
+    const health = await Effect.runPromise(client.deviceHealth())
+    expect(health.map(({ id }) => id)).toEqual(result.map(({ id }) => id))
+    expect(health[0]).not.toHaveProperty("bots")
+    expect(paths.slice(4)).toEqual(["/api/devices/page", `/api/devices/page?after=${firstCursor}`])
   } finally {
     fetch.mockRestore()
   }

@@ -737,7 +737,7 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
     noPositionals(arguments_, command)
     if (arguments_.options.has("all")) {
       const { relay } = await client()
-      print(allDeviceHealth(await Effect.runPromise(relay.devices()), version))
+      print(allDeviceHealth(await Effect.runPromise(relay.deviceHealth()), version))
       return
     }
     const { checkMcp, readMcpHostDiagnostics } = await import("./mcp-diagnostics.ts")

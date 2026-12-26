@@ -1,4 +1,4 @@
-import type { Device, DeviceVersion } from "@cohall/protocol"
+import type { DeviceHealth, DeviceVersion } from "@cohall/protocol"
 import { gatewayWarnings } from "./delegation.ts"
 
 export const deviceVersions = (devices: ReadonlyArray<DeviceVersion>, localVersion: string) => ({
@@ -14,7 +14,7 @@ export const deviceVersions = (devices: ReadonlyArray<DeviceVersion>, localVersi
   })),
 })
 
-export const allDeviceHealth = (devices: ReadonlyArray<Device>, localVersion: string) => {
+export const allDeviceHealth = (devices: ReadonlyArray<DeviceHealth>, localVersion: string) => {
   const summaries = devices.map((device) => {
     const warnings = [
       ...(device.status === "offline" ? ["Device is offline"] : []),
