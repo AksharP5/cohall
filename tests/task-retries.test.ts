@@ -126,7 +126,7 @@ it("returns an accepted task despite a lost HTTP response or restart, to its ori
     const configuration = ClientConfiguration.make({ relayUrl, token: requesterToken })
     const botInput = {
       requestId: TaskRequestId.make(crypto.randomUUID()),
-      target: `@${target.id}/Research`,
+      target: `@${target.name}/Research`,
       prompt: "Find a project",
     }
     const botTask = await Effect.runPromise(createDelegation(client, configuration, botInput))
