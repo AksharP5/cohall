@@ -176,6 +176,9 @@ export class Hub {
           socket.send(JSON.stringify(event))
           return "sent"
         } catch {
+          // The worker might have received the assignment. Reconcile on reconnect before
+          // the next queued task can take its slot.
+          socket.terminate()
           return "uncertain"
         }
       },
