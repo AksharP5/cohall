@@ -41,7 +41,7 @@ import { platform } from "node:os"
 import { posix, win32 } from "node:path"
 import { WebSocketServer, type RawData } from "ws"
 import { loadEnvironmentConfiguration, type RelayConfiguration } from "./config.ts"
-import { Hub, settleProbe, type ConnectionSocket } from "./hub.ts"
+import { Hub, sendSocketEvent, settleProbe, type ConnectionSocket } from "./hub.ts"
 import { RelayStore, type PendingTask, type RoutingDevice } from "./store.ts"
 
 export type PendingTaskLoad<T> =
@@ -756,6 +756,7 @@ export const runRelay = async (): Promise<void> => {
   }
 
   const dispatchPending = async (deviceId: DeviceIdType): Promise<void> => {
+    if (!hub.hasDevice(deviceId)) return
     await dispatchPendingOperations(deviceId)
     await dispatchPendingTasks(deviceId)
   }
@@ -778,14 +779,13 @@ export const runRelay = async (): Promise<void> => {
   }
 
   const sendError = (socket: ConnectionSocket, code: string, message: string): void => {
-    socket.send(
-      JSON.stringify(
-        SocketEvent.make({
-          _tag: "Error",
-          code: code.slice(0, 64),
-          message: message.slice(0, maxErrorMessageLength),
-        }),
-      ),
+    sendSocketEvent(
+      socket,
+      SocketEvent.make({
+        _tag: "Error",
+        code: code.slice(0, 64),
+        message: message.slice(0, maxErrorMessageLength),
+      }),
     )
   }
 
@@ -837,17 +837,16 @@ export const runRelay = async (): Promise<void> => {
           socket.close(4003, "Device registration timeout")
         }
       }, 5_000)
-      socket.send(
-        JSON.stringify(
-          SocketEvent.make({
-            _tag: "Connected",
-            serverVersion: version,
-            connectedAt: now(),
-            taskAttachments: true,
-            taskClarification: true,
-            taskDeadlines: true,
-          }),
-        ),
+      sendSocketEvent(
+        socket,
+        SocketEvent.make({
+          _tag: "Connected",
+          serverVersion: version,
+          connectedAt: now(),
+          taskAttachments: true,
+          taskClarification: true,
+          taskDeadlines: true,
+        }),
       )
       return
     }
@@ -892,20 +891,6 @@ export const runRelay = async (): Promise<void> => {
       return
     }
 
-    const settle = (taskId: TaskId, runId?: Task["runId"]): void => {
-      socket.send(
-        JSON.stringify(
-          SocketEvent.make({
-            _tag: "TaskSettled",
-            taskId,
-            ...(runId === undefined ? {} : { runId }),
-          }),
-        ),
-      )
-    }
-    const settleOperation = (operationId: OperationId): void => {
-      socket.send(JSON.stringify(SocketEvent.make({ _tag: "OperationSettled", operationId })))
-    }
     const taskTerminal =
       event._tag === "TaskFinished" ||
       event._tag === "TaskInputRequested" ||
@@ -1006,13 +991,23 @@ export const runRelay = async (): Promise<void> => {
         return false
       })
     if (processed && taskTerminal) {
-      settle(event.taskId, event.runId)
+      sendSocketEvent(
+        socket,
+        SocketEvent.make({
+          _tag: "TaskSettled",
+          taskId: event.taskId,
+          ...(event.runId === undefined ? {} : { runId: event.runId }),
+        }),
+      )
       // A stale or runless acknowledgement didn't free a slot. Resending CancelTask here
       // would make an older worker answer the same request indefinitely.
       if (!cancellationPending) await dispatchPending(deviceId)
     }
     if (processed && operationTerminal) {
-      settleOperation(event.operationId)
+      sendSocketEvent(
+        socket,
+        SocketEvent.make({ _tag: "OperationSettled", operationId: event.operationId }),
+      )
       await dispatchPending(deviceId)
     }
     if (processed && event._tag === "DeviceHeartbeat" && retryDispatchDevices.has(deviceId)) {
