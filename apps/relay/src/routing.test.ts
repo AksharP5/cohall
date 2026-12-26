@@ -6,6 +6,7 @@ import {
   Device,
   makeTaskId,
   makeThreadId,
+  type Task,
   Timestamp,
 } from "@cohall/protocol"
 import * as fc from "fast-check"
@@ -251,6 +252,61 @@ it("routes child tasks away from their parent and inherits only that parent's th
   expect(
     await runtime.runPromise(resolveDelegation({ ...input, targetDeviceId: source.id })),
   ).toMatchObject({ targetDeviceId: source.id })
+})
+
+it("keeps completed ancestors for routing and cancellation until the last descendant stops", async () => {
+  const runtime = ManagedRuntime.make(RelayStore.layer(":memory:", 1))
+  try {
+    const store = runtime.runSync(RelayStore.Service)
+    const run = Effect.runSync
+    const start = (name: string, parent?: Task) => {
+      const target = device(name)
+      run(store.upsertDevice(target))
+      const task = run(
+        store.createDelegation(
+          {
+            prompt: name,
+            ...(parent && { threadId: parent.threadId, parentTaskId: parent.id }),
+          },
+          target.id,
+          "owner",
+        ),
+      )
+      const { work } = run(store.assignTask(task.id, { markDispatched: true }))
+      return run(store.acceptTask(task.id, target.id, work.runId))
+    }
+    const root = start("root")
+    const first = start("first", root)
+    const second = start("second", first)
+    const leaf = start("leaf", second)
+    const sibling = start("sibling", root)
+    for (const task of [first, second, sibling])
+      run(store.finishTask(task.id, task.targetDeviceId, "Done", undefined, undefined, task.runId))
+
+    const child = {
+      prompt: "Follow up",
+      parentTaskId: leaf.id,
+      targetDeviceId: root.targetDeviceId,
+    }
+    expect(runtime.runSync(Effect.flip(resolveDelegation(child)))).toMatchObject({
+      status: 409,
+      message: expect.stringContaining("same worker slot"),
+    })
+    run(store.requestCancellation(root.id))
+    expect(run(store.cancelDescendants(root.id))).toMatchObject([
+      { id: leaf.id, status: "cancelling" },
+    ])
+    run(store.acknowledgeCancellation(root.id, root.targetDeviceId, root.runId))
+    expect(run(Effect.flip(store.getTask(sibling.id))).missingRecord).toBe("task")
+    run(store.recover())
+    expect(run(store.getTask(first.id)).status).toBe("completed")
+    run(store.acknowledgeCancellation(leaf.id, leaf.targetDeviceId, leaf.runId))
+    for (const task of [root, first, second])
+      expect(run(Effect.flip(store.getTask(task.id))).missingRecord).toBe("task")
+    expect(run(store.getTask(leaf.id)).status).toBe("cancelled")
+  } finally {
+    await runtime.dispose()
+  }
 })
 
 it("bounds legacy ancestor walks when history has been pruned or contains a cycle", async () => {

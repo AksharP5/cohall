@@ -640,7 +640,16 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
     const parameters = preserveTaskId === undefined ? [offset] : [preserveTaskId, offset]
     const pruned = db
       .query<{ readonly id: string; readonly thread_id: string }>(
-        `DELETE FROM tasks WHERE id IN (${staleTasks}) RETURNING id, thread_id`,
+        `DELETE FROM tasks WHERE id IN (${staleTasks}) AND id NOT IN (
+           WITH RECURSIVE ancestors(id) AS (
+             SELECT parent_task_id FROM tasks
+             WHERE parent_task_id IS NOT NULL AND status NOT IN ('completed', 'failed', 'cancelled')
+             UNION
+             SELECT tasks.parent_task_id FROM tasks JOIN ancestors ON tasks.id = ancestors.id
+             WHERE tasks.parent_task_id IS NOT NULL
+           )
+           SELECT id FROM ancestors
+         ) RETURNING id, thread_id`,
       )
       .all(...parameters)
     // Only threads that just lost a task can have become empty; scanning every thread grows with history.
@@ -2937,6 +2946,8 @@ const migrate = (db: Database): Effect.Effect<void, PersistenceError> =>
         DROP INDEX IF EXISTS tasks_target_status;
         CREATE INDEX IF NOT EXISTS tasks_parent ON tasks(parent_task_id)
           WHERE parent_task_id IS NOT NULL;
+        CREATE INDEX IF NOT EXISTS tasks_active_parent ON tasks(parent_task_id)
+          WHERE parent_task_id IS NOT NULL AND status NOT IN ('completed', 'failed', 'cancelled');
         CREATE INDEX IF NOT EXISTS tasks_terminal_history
           ON tasks(completed_at DESC, updated_at DESC, id DESC)
           WHERE status IN ('completed', 'failed', 'cancelled');

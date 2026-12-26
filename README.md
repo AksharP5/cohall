@@ -537,10 +537,11 @@ configuration.
   should be safe to retry.
 - The relay must be reachable to submit new work, but persisted tasks survive a
   relay restart.
-- The relay retains the newest 1,000 terminal tasks by default so history cannot
-  grow without bound. It acknowledges replayed task and upgrade replies after
-  pruning so workers can discard local replies; this does not restore deleted
-  history.
+- The relay keeps the newest 1,000 terminal tasks by default. It also keeps
+  older parent tasks until all their descendants finish, so it can route and
+  cancel nested work. After pruning, the relay still acknowledges replayed
+  task and upgrade replies so workers can discard them. This does not restore
+  deleted history.
 - Paired clients can ask a device's local provider to act with that user's normal
   authority. Pair only devices and users you trust.
 - Workspace roots are enforced after resolving symlinks, credentials are

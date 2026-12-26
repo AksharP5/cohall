@@ -263,6 +263,9 @@ Environment variables override stored values:
 | `COHALL_RELAY_ALLOW_REMOTE`               | Explicit non-loopback binding opt-in           |
 | `COHALL_HISTORY_TASK_LIMIT`               | Terminal tasks retained; default `1000`        |
 
+The relay also keeps older parent tasks while any descendant is unfinished.
+Once the last descendant finishes, the history limit applies to those parents again.
+
 Owner tokens require at least 32 characters and at most 512 UTF-8 bytes. They
 must fit an HTTP header and have no leading or trailing whitespace. Generate a
 compatible token with `openssl rand -hex 32`.
