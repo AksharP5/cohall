@@ -149,6 +149,12 @@ If a Grok Bot update later makes the file private, `cohall doctor` says that Coh
 has no permission to read it, and messages to those Bots stop arriving. Sending
 keeps working.
 
+The worker must reach the gateway directly over loopback. Its gateway calls
+bypass environment proxies even with `NODE_USE_ENV_PROXY=1`. Older workers need
+the gateway's loopback address in `NO_PROXY` when using an environment proxy.
+Keep `$HOME/.local/bin` on the responding Bot shell's `PATH` so it can run
+`cohall reply`. Check `cohall --version` in that shell.
+
 If Codex is also installed and signed in **on the Bot computer**, use
 `--providers codex,grok-bot` so Bots can delegate coding to that local Codex.
 Cohall does not transfer a Codex login, GitHub login, or skills from another
