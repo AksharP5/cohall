@@ -103,6 +103,13 @@ it("sets, reports, retains, and clears device specialties without changing other
   expect(await readStoredConfiguration()).toEqual({ ...original, model: "another-model" })
 })
 
+it("names a device configured before pairing after its hostname", async () => {
+  await temporary()
+  vi.spyOn(console, "log").mockImplementation(() => undefined)
+  await runCli("configure", ["--description", "Builds"])
+  expect((await readStoredConfiguration())?.deviceName).toBe(OperatingSystem.hostname())
+})
+
 it("changes or clears only the optional settings named in configure", async () => {
   const directory = await temporary()
   const original = {
