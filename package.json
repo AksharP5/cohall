@@ -50,6 +50,8 @@
     "build:packages": "bunx tsc -b packages/protocol packages/client packages/providers apps/relay apps/device",
     "typecheck": "bunx tsc -b",
     "test": "bun run build:package && vitest run",
+    "test:windows:commands": "vitest run --no-cache apps/device/src/setup.test.ts apps/device/src/cli.test.ts apps/device/src/mcp-diagnostics.test.ts apps/device/src/mcp-host-diagnostics.test.ts",
+    "test:windows:platform": "vitest run --no-cache --testNamePattern \"Windows|two-dot child names\" packages/providers/src/index.test.ts apps/device/src/upgrade.test.ts apps/device/src/service.test.ts apps/device/src/daemon.test.ts",
     "lint": "bunx oxlint . --deny-warnings",
     "format": "bunx oxfmt . '!CHANGELOG.md'",
     "format:check": "bunx oxfmt --check . '!CHANGELOG.md'",

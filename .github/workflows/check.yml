@@ -60,10 +60,9 @@ jobs:
       matrix:
         include:
           - name: services
-            tests: apps/device/src/daemon-connection.test.ts apps/device/src/relay-migration.test.ts packages/client/src/index.test.ts tests/mcp-cancellation.test.ts tests/package.test.ts
+            command: bunx vitest run apps/device/src/daemon-connection.test.ts apps/device/src/relay-migration.test.ts packages/client/src/index.test.ts tests/mcp-cancellation.test.ts tests/package.test.ts
           - name: commands
-            tests: apps/device/src/setup.test.ts apps/device/src/cli.test.ts apps/device/src/mcp-diagnostics.test.ts apps/device/src/mcp-host-diagnostics.test.ts
-            named: --testNamePattern "Windows|two-dot child names" packages/providers/src/index.test.ts apps/device/src/upgrade.test.ts apps/device/src/service.test.ts apps/device/src/daemon.test.ts
+            command: bun run --parallel --no-exit-on-error test:windows:commands test:windows:platform
     runs-on: windows-latest
     timeout-minutes: 10
     steps:
@@ -77,6 +76,4 @@ jobs:
       - run: bun install --frozen-lockfile
       - run: bun run build:package
       - run: node bin/cohall.js --version
-      - run: bunx vitest run ${{ matrix.tests }}
-      - if: matrix.named
-        run: bunx vitest run ${{ matrix.named }}
+      - run: ${{ matrix.command }}
