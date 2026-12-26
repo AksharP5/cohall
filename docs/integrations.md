@@ -13,6 +13,10 @@ automatic routing would switch away from an eligible offline device, the relay
 returns 409. Target the original device to queue the follow-up, or target
 another device to start fresh. A follow-up without a provider
 uses the provider of the thread's latest turn.
+For automatic follow-ups, the CLI and MCP request the destination without
+downloading the thread's messages or tasks. Older relays may return the full
+history window. Use `cohall thread <thread-id>` to read that history.
+
 Workspace matching uses the target device's path rules, including Windows drive
 letters and separators. The worker validates workspace access before starting
 the task. Pass a single `--workspace` to `send` or `delegate`. During device

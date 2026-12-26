@@ -1332,7 +1332,8 @@ export const runRelay = async (): Promise<void> => {
       }
       const thread = url.pathname.match(/^\/api\/threads\/([^/]+)$/)
       if (request.method === "GET" && thread?.[1] !== undefined) {
-        return json(yield* store.threadContext(yield* pathId(ThreadId, thread[1])))
+        const view = url.searchParams.get("view") === "target" ? "target" : "full"
+        return json(yield* store.threadContext(yield* pathId(ThreadId, thread[1]), view))
       }
       return yield* new RequestError({ status: 404, message: "Route not found" })
     }).pipe(
