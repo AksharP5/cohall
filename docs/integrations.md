@@ -78,7 +78,10 @@ forgotten or stops advertising the provider. Unknown device UUIDs return the
 relay's target error. After a device UUID, Cohall treats the part after the
 slash as an exact bot ID. A missing ID fails even if another bot has that name.
 To use a display name, pass the device name too, for example `@cloud/Research`.
-Names require discovery on each call.
+Names require discovery on each call. Both names can contain slashes. For
+example, `@Mac/Studio/UI/UX` can address `UI/UX` on `Mac/Studio`. If a bot
+called `Studio/UI/UX` also runs on `Mac`, Cohall asks you to use a target
+from `cohall bots` before sending the task.
 
 With a request ID, a thread follow-up must select a target or provider explicitly.
 Select the bot explicitly for a bot follow-up.
