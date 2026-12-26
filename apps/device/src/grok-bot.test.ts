@@ -392,18 +392,22 @@ describe("Grok Bot gateway", () => {
     },
   )
 
-  it.each([true, false])(
-    "waits for a starting gateway to write its discovery file, but not forever (appears: %s)",
-    async (appears) => {
+  it.each(["startup", "before dispatch", "never restored"])(
+    "waits up to two minutes for the gateway discovery file (%s)",
+    async (missing) => {
       vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] })
       const task = makeTask()
-      const fixture = await gateway(({ method }) => {
-        if (method === "promptAcceptanceStatus") return { outcome: "not-found" }
+      let lookups = 0
+      const fixture = await gateway(async ({ method }) => {
+        if (method === "promptAcceptanceStatus") {
+          if (++lookups === 2 && missing === "before dispatch") await writeFile(fixture.path, "")
+          return { outcome: "not-found" }
+        }
         if (method === "listAgents") return [bot]
         replies.receipts.set(task.id, { result: "Gateway started" })
         return { accepted: true }
       })
-      await writeFile(fixture.path, "")
+      if (missing !== "before dispatch") await writeFile(fixture.path, "")
       let settled: unknown
       void runGrokBot(fixture.path, task, new AbortController().signal).then(
         (value) => {
@@ -419,8 +423,11 @@ describe("Grok Bot gateway", () => {
           await new Promise((resolve) => setImmediate(resolve))
         }
       }
+      if (missing === "before dispatch") await vi.waitFor(() => expect(lookups).toBe(2))
       await elapse(60)
       expect(settled).toBeUndefined()
+      expect(replies.dispatched.has(task.id)).toBe(false)
+      const appears = missing !== "never restored"
       if (appears) await writeFile(fixture.path, JSON.stringify(fixture.discovery))
       await elapse(120)
       await vi.waitFor(() =>
@@ -429,6 +436,9 @@ describe("Grok Bot gateway", () => {
             ? { result: "Gateway started" }
             : expect.stringContaining("Cannot read Grok Bot gateway discovery"),
         ),
+      )
+      expect(fixture.calls.filter(({ method }) => method === "sendPrompt")).toHaveLength(
+        appears ? 1 : 0,
       )
     },
   )

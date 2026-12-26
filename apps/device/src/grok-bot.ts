@@ -333,8 +333,7 @@ export const runGrokBot = async (
     requireTime(deadline)
     acceptance = await readBeforeDispatch(lookup)
     if (acceptance.outcome === "not-found") {
-      requireTime(deadline)
-      const connection = await readConnection(path)
+      const connection = await readBeforeDispatch(() => readConnection(path))
       if (!(await claimBotDispatch(task.id, task.runId))) {
         return waitForReply(true)
       }
