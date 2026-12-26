@@ -3049,16 +3049,34 @@ const migrate = (db: Database): Effect.Effect<void, PersistenceError> =>
           ))`)
   })
 
+const openDatabase = (path: string) =>
+  Effect.acquireRelease(
+    persist("RelayStore.open", () => new Database(path)),
+    (db) => Effect.sync(() => db.close()),
+  )
+
 export const layer = (path: string, retainedTerminalTasks = 1_000) =>
   Layer.effect(
     Service,
-    Effect.acquireRelease(
-      persist("RelayStore.open", () => new Database(path)),
-      (db) => Effect.sync(() => db.close()),
-    ).pipe(
-      Effect.tap(migrate),
-      Effect.map((db) => makeService(db, retainedTerminalTasks)),
-    ),
+    Effect.gen(function* () {
+      if (path !== ":memory:") {
+        // Lock a separate file so online backups can still read the database.
+        // SQLite releases the lock even if the process dies without shutting down.
+        const lock = yield* openDatabase(`${path}.lock`)
+        yield* persist("RelayStore.lock", () => {
+          try {
+            lock.exec("BEGIN EXCLUSIVE")
+          } catch (cause) {
+            if (cause instanceof Error && "errcode" in cause && cause.errcode === 5)
+              throw new Error(`Another Cohall relay is already using ${path}`, { cause })
+            throw cause
+          }
+        })
+      }
+      const db = yield* openDatabase(path)
+      yield* migrate(db)
+      return makeService(db, retainedTerminalTasks)
+    }),
   )
 
 export const layerFromDatabase = (db: Database) =>

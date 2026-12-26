@@ -49,7 +49,7 @@ const temporaryStore = async (retainedTerminalTasks?: number) => {
   return { path, open }
 }
 
-it("releases the database on every failed migration", async () => {
+it("releases the database and its lock on every failed migration", async () => {
   const directory = await mkdtemp(join(tmpdir(), "cohall-failed-migration-"))
   const file = join(directory, "relay.db")
   const close = vi.spyOn(Database.prototype, "close")
@@ -64,7 +64,7 @@ it("releases the database on every failed migration", async () => {
       } finally {
         await runtime.dispose()
       }
-      expect(close).toHaveBeenCalledTimes(attempt)
+      expect(close).toHaveBeenCalledTimes(2 * attempt)
     }
   } finally {
     close.mockRestore()
