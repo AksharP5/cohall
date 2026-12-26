@@ -22,7 +22,7 @@ import {
   decodeExchangePairingInput,
   decodeSocketEvent,
   now,
-  isTerminalTask,
+  isSettledTask,
   taskSlot,
   version,
   type AuthSession,
@@ -308,26 +308,17 @@ export const resolveDelegation = (
 > =>
   Effect.gen(function* () {
     const store = yield* RelayStore.Service
-    const ancestors: Array<Task> = []
-    const seen = new Set<TaskId>()
-    let nextParentId = input.parentTaskId
-    while (nextParentId !== undefined && !seen.has(nextParentId)) {
-      const parentId = nextParentId
-      seen.add(parentId)
-      const parent = yield* store.getTask(parentId).pipe(
-        Effect.catch((cause) => {
-          const missing = cause.missingRecord === "task"
-          if (missing && ancestors.length > 0) return Effect.succeed(undefined)
-          return Effect.fail(
-            new RequestError({ status: missing ? 404 : 500, message: cause.message }),
-          )
-        }),
-      )
-      if (parent === undefined) break
-      ancestors.push(parent)
-      nextParentId = parent.parentTaskId
-    }
-    const parent = ancestors[0]
+    const ancestors =
+      input.parentTaskId === undefined
+        ? []
+        : yield* store
+            .taskAncestors(input.parentTaskId)
+            .pipe(
+              Effect.mapError((cause) => new RequestError({ status: 500, message: cause.message })),
+            )
+    const parent = ancestors.find((task) => task.id === input.parentTaskId)
+    if (input.parentTaskId !== undefined && parent === undefined)
+      return yield* new RequestError({ status: 404, message: `Unknown task ${input.parentTaskId}` })
     if (
       parent !== undefined &&
       input.threadId !== undefined &&
@@ -390,10 +381,7 @@ export const resolveDelegation = (
     })
     const blocked = new Set(
       ancestors
-        .filter(
-          (task) =>
-            !isTerminalTask(task) && task.status !== "needs_input" && taskSlot(task) === slot,
-        )
+        .filter((task) => !isSettledTask(task) && taskSlot(task) === slot)
         .map((task) => task.targetDeviceId),
     )
     if (input.targetDeviceId !== undefined) {
