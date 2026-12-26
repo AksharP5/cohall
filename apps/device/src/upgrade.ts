@@ -756,8 +756,16 @@ foreach ($worker in ($workers | Sort-Object { $_.ProcessId -eq $caller })) {
   # Hold a handle while verifying Windows hasn't reused the PID during the restart.
   if (!$process -or !$process.Handle) { continue }
   $current = Get-CimInstance Win32_Process -Filter "ProcessId = $($worker.ProcessId)"
-  if ($current.CreationDate -eq $worker.CreationDate) { Stop-Process -InputObject $process -Force }
-}`,
+  if ($current.CreationDate -ne $worker.CreationDate) { continue }
+  try {
+    Stop-Process -InputObject $process -Force
+  } catch {
+    # A worker can exit while Stop-Process is opening it. Check the original handle, not the PID.
+    if (!$process.WaitForExit(1000)) { throw }
+  }
+}
+# A final Get-Process miss sets PowerShell's exit status even with SilentlyContinue.
+exit 0`,
   ],
 }
 
