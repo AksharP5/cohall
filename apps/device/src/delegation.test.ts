@@ -888,6 +888,41 @@ describe("bot delegation", () => {
     })
   })
 
+  it("rejects untargeted follow-ups when retained history has no top-level root", async () => {
+    const childOnly = Task.make({
+      id: TaskId.make("55555555-5555-4555-8555-555555555555"),
+      threadId: task.threadId,
+      targetDeviceId: device.id,
+      provider: "codex",
+      parentTaskId: task.id,
+      prompt: "Nested work",
+      status: "completed",
+      createdAt: timestamp,
+      updatedAt: timestamp,
+    })
+    const relay = client([device], [childOnly])
+    await expect(
+      delegate(relay, { prompt: "Follow up", threadId: task.threadId }),
+    ).rejects.toMatchObject({
+      message: expect.stringContaining("specify --target or --provider"),
+    })
+    expect(relay.createTask).not.toHaveBeenCalled()
+
+    const explicit = client([device], [childOnly])
+    await delegate(explicit, {
+      prompt: "Follow up with provider",
+      threadId: task.threadId,
+      provider: "claude-code",
+    })
+    await delegate(explicit, {
+      prompt: "Follow up with target",
+      threadId: task.threadId,
+      target: `@${device.id}`,
+    })
+    expect(explicit.threadContext).not.toHaveBeenCalled()
+    expect(explicit.createTask).toHaveBeenCalledTimes(2)
+  })
+
   it("inherits delegation context without routing a child task back to its bot", async () => {
     const relay = client([device], [task])
     await delegate(

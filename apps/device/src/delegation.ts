@@ -310,13 +310,14 @@ export const createDelegation = Effect.fn("Cohall.createDelegation")(function* (
       .pipe(Effect.retry(outageRetry))
     const previous =
       context.latestRootTask ?? context.tasks.findLast((task) => task.parentTaskId === undefined)
-    if (previous === undefined && context.truncated) {
+    if (previous === undefined) {
       return yield* new DeviceSelectionError({
-        message: "Earlier thread targets are no longer in the retained context; specify --target",
+        message:
+          "Earlier thread targets are no longer in the retained context; specify --target or --provider",
         devices: [],
       })
     }
-    if (previous?.provider === "grok-bot" && previous.botId !== undefined) {
+    if (previous.provider === "grok-bot" && previous.botId !== undefined) {
       // A saved Bot ID identifies a conversation. A different Bot may now have that name.
       target = { deviceId: previous.targetDeviceId, botId: previous.botId }
     }

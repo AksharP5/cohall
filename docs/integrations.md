@@ -12,7 +12,10 @@ device is offline and still the best match, the follow-up queues there. If
 automatic routing would switch away from an eligible offline device, the relay
 returns 409. Target the original device to queue the follow-up, or target
 another device to start fresh. A follow-up without a provider
-uses the provider of the thread's latest turn.
+uses the provider of the thread's latest top-level turn. If an older relay
+pruned that turn and only child tasks remain, choose a destination with
+`--target` or a coding provider with `--provider`.
+
 For automatic follow-ups, the CLI and MCP request the destination without
 downloading the thread's messages or tasks. Older relays may return the full
 history window. Use `cohall thread <thread-id>` to read that history.
