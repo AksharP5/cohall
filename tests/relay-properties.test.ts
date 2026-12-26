@@ -531,6 +531,12 @@ it("sends only the requested inventory fields and keeps cached bot targets when 
   expect(invalid.status).toBe(400)
 
   const client = RelayClient.make({ baseUrl: url, token })
+  expect(await Effect.runPromise(client.deviceTargets("worker/research"))).toEqual([
+    { ...gateway, bots: [{ id: bot.id, name: bot.name }] },
+  ])
+  expect(await Effect.runPromise(client.deviceTargets("missing"))).toEqual([
+    { ...gateway, bots: [] },
+  ])
   const ids = [device.id]
   // Only the fixture writer seeds 256 peers. A disk flush per row can block
   // this process past the relay's HTTP keep-alive timeout on slow runners.
@@ -552,6 +558,25 @@ it("sends only the requested inventory fields and keeps cached bot targets when 
     expect(rows.map(({ id }) => id).sort()).toEqual(expected)
     expect(rows.at(-1)?.name).toBe("worker")
   }
+})
+
+it("keeps every possible bot match when a slash could belong to either name", async () => {
+  const { store, url, token } = await liveRelay()
+  const bots = [
+    { id: BotId.make("whole"), name: "Café/Studio/Design" },
+    { id: BotId.make("nested"), name: "Studio/Design" },
+    { id: BotId.make("Design"), name: "Artwork" },
+  ]
+  const device = testDevice({
+    name: "Café/Studio",
+    hostname: "Café",
+    providers: ["grok-bot"],
+    bots: [...bots, { id: BotId.make("other"), name: "Other" }],
+  })
+  Effect.runSync(store.upsertDevice(device))
+  const client = RelayClient.make({ baseUrl: url, token })
+  const [host] = await Effect.runPromise(client.deviceTargets("CAFÉ/studio/Design"))
+  expect(host?.bots).toEqual(bots)
 })
 
 it("previews and replaces only the selected worker's upgrade, even with duplicate names", async () => {

@@ -125,7 +125,7 @@ const selectTarget = Effect.fn("Cohall.selectTarget")(function* (
     return { deviceId, botId }
   }
 
-  const devices = yield* client.deviceTargets().pipe(Effect.retry(outageRetry))
+  const devices = yield* client.deviceTargets(value).pipe(Effect.retry(outageRetry))
   if (devices.length === 0)
     return yield* new DeviceSelectionError({
       message: "No Cohall devices are registered",

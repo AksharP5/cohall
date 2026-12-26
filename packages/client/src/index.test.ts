@@ -247,13 +247,16 @@ it("assembles large device pages and restores name ordering", async () => {
     )
     expect(paths).toEqual(["/api/devices/page", `/api/devices/page?after=${firstCursor}`])
     // Older paginated relays ignore the view and send full rows on every page.
-    const targets = await Effect.runPromise(client.deviceTargets())
+    const targets = await Effect.runPromise(client.deviceTargets("machine-01/Agent 2"))
     expect(targets.map(({ id }) => id)).toEqual(result.map(({ id }) => id))
     expect(targets[0]?.bots?.[0]).toEqual({ id: "agent-0", name: "Agent 0" })
     expect(paths.slice(2)).toEqual([
       "/api/devices/page?view=targets",
       `/api/devices/page?view=targets&after=${firstCursor}`,
     ])
+    expect(
+      fetch.mock.calls.map(([, init]) => new Headers(init?.headers).get("Cohall-Target")),
+    ).toEqual([null, null, "machine-01%2FAgent%202", "machine-01%2FAgent%202"])
     // Relays that validate views but predate the health view still support full pages.
     fetch.mockResolvedValueOnce(Response.json({ error: "Unknown device view" }, { status: 400 }))
     const health = await Effect.runPromise(client.deviceHealth())
