@@ -367,7 +367,11 @@ it("pauses, frees the worker, and resumes only the current question for its requ
   const sender = await pair("Sender")
   const other = await pair("Other sender")
   const task = await Effect.runPromise(
-    store.createDelegation({ prompt: "Ship the change" }, target.id, sender),
+    store.createDelegation(
+      { prompt: "Ship the change", context: "Keep the API stable" },
+      target.id,
+      sender,
+    ),
   )
   const assigned = (await Effect.runPromise(store.assignTask(task.id))).work
   const runId = assigned.runId
@@ -427,6 +431,8 @@ it("pauses, frees the worker, and resumes only the current question for its requ
   expect(resumed).toMatchObject({
     id: task.id,
     threadId: task.threadId,
+    prompt: "Ship the change",
+    context: "Keep the API stable",
     status: "queued",
     providerSessionId: "provider-session",
     clarifications: [{ ...question, answer: { text: "Use main" } }],

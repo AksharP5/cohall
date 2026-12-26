@@ -2420,13 +2420,26 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
     return progress
   })
 
+  const clarificationState = Effect.fn("RelayStore.clarificationState")(function* (taskId: TaskId) {
+    const state = yield* persist("RelayStore.clarificationState", () => {
+      const row = db
+        .query<ThreadTaskRow & Pick<TaskRow, "requester_id">, [string]>(
+          `SELECT ${threadTaskColumns}, requester_id FROM tasks WHERE id = ?`,
+        )
+        .get(taskId)
+      if (row === null) return null
+      return { task: decodeThreadTask(threadTaskFields(row, [])), requester: row.requester_id }
+    })
+    if (state === null) return yield* unknownTask(taskId)
+    return state
+  })
+
   const recordQuestion = Effect.fn("RelayStore.requestTaskInput")(function* (
-    taskId: TaskId,
+    task: typeof ThreadTask.Type,
     deviceId: DeviceId,
     input: RequestTaskInput,
     turnFinished = false,
   ): Effect.fn.Return<TaskClarification, PersistenceError | TaskInputError> {
-    const task = yield* getTask(taskId)
     if (task.targetDeviceId !== deviceId) {
       return yield* new TaskInputError({
         status: 403,
@@ -2482,14 +2495,14 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
           .run(
             JSON.stringify([...history, question]),
             question.at,
-            taskId,
+            task.id,
             task.status,
             input.runId,
             JSON.stringify(history),
           )
         if (result.changes === 1)
           recordTaskTraceEvent(
-            taskId,
+            task.id,
             "input_requested",
             "Worker requested clarification and is ending its turn",
             question.at,
@@ -2510,11 +2523,7 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
     principal: AuthSession | "owner",
     input: AnswerTaskInput,
   ) {
-    const task = yield* getTask(taskId)
-    const requester = yield* persist(
-      "RelayStore.answerTaskInput.requester",
-      () => queryTask(taskId)?.requester_id,
-    )
+    const { task, requester } = yield* clarificationState(taskId)
     if (principal !== "owner" && (principal.role !== "client" || requester !== principal.id)) {
       return yield* new TaskInputError({
         status: 403,
@@ -2761,7 +2770,7 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
     )
       return task
     // A terminal reply can arrive before the reconnect assignment is accepted.
-    return yield* recordQuestion(taskId, deviceId, input, true).pipe(
+    return yield* recordQuestion(task, deviceId, input, true).pipe(
       Effect.andThen(
         terminal(taskId, deviceId, "completed", "", undefined, undefined, undefined, input.runId),
       ),
@@ -3147,7 +3156,9 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
     awaitTaskChange,
     reportTaskProgress,
     requestTaskInput: (taskId: TaskId, deviceId: DeviceId, input: RequestTaskInput) =>
-      recordQuestion(taskId, deviceId, input),
+      clarificationState(taskId).pipe(
+        Effect.flatMap(({ task }) => recordQuestion(task, deviceId, input)),
+      ),
     pauseTaskForInput,
     answerTaskInput,
     listAttachments,
