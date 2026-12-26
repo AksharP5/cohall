@@ -66,8 +66,9 @@ export const reportWaitProgress = <A>(
 
 export const runMcp = async (configuration: TaskUpdateConfiguration): Promise<void> => {
   const buildNotice = await createMcpBuildNotice(process.argv[1], version)
-  const output = (value: unknown, indent = 2) =>
-    buildNotice({ content: [{ type: "text", text: JSON.stringify(value, null, indent) }] })
+  // Agent hosts limit tool output, and agents pay for the whitespace.
+  const output = (value: unknown) =>
+    buildNotice({ content: [{ type: "text", text: JSON.stringify(value) }] })
   const server = new McpServer({ name: "cohall", version })
   const serve = async () => {
     const disconnected = once(process.stdin, "end")
@@ -463,13 +464,11 @@ export const runMcp = async (configuration: TaskUpdateConfiguration): Promise<vo
       inputSchema: { thread_id: z.string().uuid() },
     },
     async ({ thread_id }, { signal }) =>
-      // Long threads can exceed host tool-output limits.
       output(
         await Effect.runPromise(
           client.threadHistory(Schema.decodeUnknownSync(ThreadId)(thread_id)),
           { signal },
         ),
-        0,
       ),
   )
 

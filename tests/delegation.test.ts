@@ -244,7 +244,7 @@ describe("headless Cohall", () => {
       })
       await mcp.connect(mcpTransport(configPath, relayUrl, "bot-test-token"))
       expect(await mcp.callTool({ name: "list_bots", arguments: {} })).toMatchObject({
-        content: [{ type: "text", text: JSON.stringify(bots, null, 2) }],
+        content: [{ type: "text", text: JSON.stringify(bots) }],
       })
       const parent = "44444444-4444-4444-8444-444444444444"
       const delegated = await mcp.callTool({
