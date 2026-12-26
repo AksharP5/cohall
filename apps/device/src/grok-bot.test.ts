@@ -1,11 +1,12 @@
 import { BotId, Task, makeDeviceId, makeTaskId, makeThreadId, now } from "@cohall/protocol"
 import { Schema } from "effect"
-import { execFileSync } from "node:child_process"
+import { execFile, execFileSync } from "node:child_process"
 import { constants } from "node:fs"
 import { chmod, mkdtemp, open, rm, symlink, writeFile } from "node:fs/promises"
 import { createServer, type Server, type ServerResponse } from "node:http"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
+import { promisify } from "node:util"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { discoverGrokBots, runGrokBot } from "./grok-bot.ts"
 
@@ -227,6 +228,57 @@ describe("Grok Bot gateway", () => {
     })
     await expect(discoverGrokBots(source.path)).rejects.toThrow("listAgents failed")
     expect(target.calls).toHaveLength(0)
+  })
+
+  it("contacts the gateway directly while doctor uses the environment proxy for the relay", async () => {
+    const fixture = await gateway(() => [bot])
+    const requests: Array<string | undefined> = []
+    const proxy = createServer((request, response) => {
+      requests.push(request.url)
+      response.writeHead(403).end()
+    })
+    proxy.on("connect", (request, socket) => {
+      requests.push(request.url)
+      socket.end("HTTP/1.1 403 Forbidden\r\n\r\n")
+    })
+    servers.push(proxy)
+    await new Promise<void>((resolve) => proxy.listen(0, "127.0.0.1", resolve))
+    const address = proxy.address()
+    if (address === null || typeof address === "string") throw new Error("Missing proxy address")
+    const host = `127.0.0.1:${address.port}`
+    const home = dirname(fixture.path)
+    await promisify(execFile)(process.execPath, ["bin/cohall.js", "doctor"], {
+      env: {
+        HOME: home,
+        COHALL_CONFIG: join(home, "config.json"),
+        COHALL_GROK_GATEWAY: fixture.path,
+        COHALL_RELAY_URL: `http://${host}`,
+        NODE_USE_ENV_PROXY: "1",
+        HTTP_PROXY: `http://${host}`,
+        NO_PROXY: "",
+      },
+    })
+    expect(requests).toEqual([expect.stringContaining(host)])
+    expect(fixture.calls).toEqual([
+      { method: "listAgents", args: {}, authorization: "Bearer private-gateway-token" },
+    ])
+  })
+
+  it("closes a stalled response body at the RPC timeout", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+    const started = Promise.withResolvers<void>()
+    const closed = Promise.withResolvers<void>()
+    const fixture = await gateway(async (_request, response) => {
+      response.once("close", closed.resolve)
+      response.write("[")
+      started.resolve()
+      await closed.promise
+    })
+    const failed = expect(discoverGrokBots(fixture.path)).rejects.toThrow("listAgents failed")
+    await started.promise
+    await vi.advanceTimersByTimeAsync(20_000)
+    await failed
+    await closed.promise
   })
 
   it("rejects oversized responses without exposing response content", async () => {

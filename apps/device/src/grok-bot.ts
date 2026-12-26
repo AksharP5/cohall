@@ -2,6 +2,7 @@ import { Bot, type RequestTaskInput, type Task } from "@cohall/protocol"
 import { Effect, Schedule, Schema } from "effect"
 import { constants } from "node:fs"
 import { open } from "node:fs/promises"
+import type { IncomingMessage } from "node:http"
 import { isIP } from "node:net"
 import { claimBotDispatch, prepareBotReply, readBotReply } from "./bot-replies.ts"
 import { readBoundedFile } from "./bounded-file.ts"
@@ -86,12 +87,12 @@ const readConnection = async (path: string) => {
     host === "0.0.0.0" || host === "localhost"
       ? "127.0.0.1"
       : host === "::" || host === "::1" || host === "[::1]"
-        ? "[::1]"
+        ? "::1"
         : host
-  if (!(normalized === "[::1]" || (isIP(normalized) === 4 && normalized.startsWith("127.")))) {
+  if (!(normalized === "::1" || (isIP(normalized) === 4 && normalized.startsWith("127.")))) {
     throw new Error("Grok Bot gateway must use a loopback address on this device")
   }
-  return { url: `${value.scheme ?? "http"}://${normalized}:${value.port}`, token: value.token }
+  return { host: normalized, port: value.port, scheme: value.scheme, token: value.token }
 }
 
 type Connection = Awaited<ReturnType<typeof readConnection>>
@@ -108,39 +109,45 @@ const rpc = async <S extends Schema.ConstraintDecoder<unknown>>(
   const combined =
     signal === undefined ? controller.signal : AbortSignal.any([signal, controller.signal])
   try {
-    const response = await fetch(`${connection.url}/api/${method}`, {
-      method: "POST",
-      redirect: "error",
-      headers: {
-        "content-type": "application/json",
-        "x-sand-slim-avatars": "1",
-        ...(connection.token === undefined || connection.token.length === 0
-          ? {}
-          : { authorization: `Bearer ${connection.token}` }),
-      },
-      body: JSON.stringify(args),
-      signal: combined,
+    const { request } = await (connection.scheme === "https"
+      ? import("node:https")
+      : import("node:http"))
+    const response = await new Promise<IncomingMessage>((resolve, reject) => {
+      const call = request(
+        {
+          // The global agents can proxy even loopback traffic under NODE_USE_ENV_PROXY.
+          agent: false,
+          host: connection.host,
+          port: connection.port,
+          path: `/api/${method}`,
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "x-sand-slim-avatars": "1",
+            ...(connection.token === undefined || connection.token.length === 0
+              ? {}
+              : { authorization: `Bearer ${connection.token}` }),
+          },
+          signal: combined,
+        },
+        resolve,
+      )
+      call.once("error", reject)
+      call.end(JSON.stringify(args))
     })
-    if (!response.ok) {
-      await response.body?.cancel().catch(() => undefined)
-      throw new GatewayError(`Grok Bot ${method} failed (HTTP ${response.status})`, response.status)
+    const status = response.statusCode
+    if (status === undefined || status < 200 || status >= 300) {
+      response.destroy()
+      throw new GatewayError(`Grok Bot ${method} failed (HTTP ${status})`, status)
     }
-    if (response.body === null) throw new GatewayError("Grok Bot returned an empty response")
-    const reader = response.body.getReader()
-    const chunks: Array<Uint8Array> = []
+    const chunks: Array<Buffer> = []
     let size = 0
-    try {
-      for (;;) {
-        const chunk = await reader.read()
-        if (chunk.done) break
-        size += chunk.value.byteLength
-        if (size > maxResponseBytes) throw new GatewayError("Grok Bot response exceeded 4 MiB")
-        chunks.push(chunk.value)
-      }
-    } finally {
-      await reader.cancel().catch(() => undefined)
-      reader.releaseLock()
+    for await (const chunk of response) {
+      size += chunk.length
+      if (size > maxResponseBytes) throw new GatewayError("Grok Bot response exceeded 4 MiB")
+      chunks.push(chunk)
     }
+    if (size === 0) throw new GatewayError("Grok Bot returned an empty response")
     let json: unknown
     try {
       json = JSON.parse(Buffer.concat(chunks, size).toString("utf8"))
@@ -149,7 +156,7 @@ const rpc = async <S extends Schema.ConstraintDecoder<unknown>>(
     }
     return decode(schema, json, `${method} response`)
   } catch (cause) {
-    // Fetch errors and decoder failures can contain bearer tokens or private response bodies.
+    // Transport errors and decoder failures can contain bearer tokens or private response bodies.
     if (signal?.aborted)
       throw new Error("Stopped waiting for Grok Bot; its run may still be active")
     if (cause instanceof GatewayError) throw cause
