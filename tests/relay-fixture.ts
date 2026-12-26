@@ -14,8 +14,13 @@ export const availablePort = async (): Promise<number> => {
   return address.port
 }
 
-export const startRelay = (directory: string, port: number, token: string) =>
-  spawn(process.execPath, ["apps/relay/src/main.ts"], {
+export const startRelay = (
+  directory: string,
+  port: number,
+  token: string,
+  onError?: (chunk: string) => void,
+) => {
+  const relay = spawn(process.execPath, ["apps/relay/src/main.ts"], {
     env: {
       ...process.env,
       COHALL_RELAY_HOST: "127.0.0.1",
@@ -23,8 +28,11 @@ export const startRelay = (directory: string, port: number, token: string) =>
       COHALL_DATA_DIR: directory,
       COHALL_TOKEN: token,
     },
-    stdio: "ignore",
+    stdio: ["ignore", "ignore", onError ? "pipe" : "ignore"],
   })
+  if (onError) relay.stderr?.setEncoding("utf8").on("data", onError)
+  return relay
+}
 
 export const stop = async (child: ChildProcess | undefined): Promise<void> => {
   if (!child || child.exitCode !== null || child.signalCode !== null) return

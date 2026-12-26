@@ -11,12 +11,12 @@ import { join } from "node:path"
 import { expect, it, onTestFinished, vi } from "vitest"
 import { WebSocket } from "ws"
 
-const connectedRelay = async () => {
+const connectedRelay = async (onError?: (chunk: string) => void) => {
   const directory = await mkdtemp(join(tmpdir(), "cohall-relay-disconnects-"))
   const port = await availablePort()
   const token = "relay-disconnects-owner-token".padEnd(64, "0")
   const baseUrl = `http://127.0.0.1:${port}`
-  const relay = startRelay(directory, port, token)
+  const relay = startRelay(directory, port, token, onError)
   onTestFinished(async () => {
     await stop(relay)
     await rm(directory, { recursive: true, force: true })
@@ -68,7 +68,10 @@ it("stops within seconds while a worker sleeps and another connection stays sile
 })
 
 it("records a departed worker as offline once storage recovers", async () => {
-  const { client, device, directory, worker } = await connectedRelay()
+  let errors = ""
+  const { client, device, directory, worker } = await connectedRelay((chunk) => {
+    errors += chunk
+  })
   const task = await Effect.runPromise(
     client.createTask({ prompt: "Interrupted", targetDeviceId: device.id }),
   )
@@ -80,10 +83,9 @@ it("records a departed worker as offline once storage recovers", async () => {
   const closed = once(worker, "close")
   worker.close()
   await closed
-  // The relay finishes its side of the close before it answers a new request.
-  await Effect.runPromise(client.devices())
-  database.exec("DROP TRIGGER disk_full")
+  await vi.waitFor(() => expect(errors).toContain("injected full disk"), { timeout: 5_000 })
   expect((await Effect.runPromise(client.getTask(task.id))).status).toBe("assigned")
+  database.exec("DROP TRIGGER disk_full")
 
   await vi.waitFor(
     async () =>
