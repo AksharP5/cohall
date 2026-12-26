@@ -226,10 +226,10 @@ on a cancelled or overdue request until it is stopped in its own app.
 cohall thread <thread-id>
 ```
 
-This returns a byte-bounded recent window of prompts and final responses as
-messages, plus task states. Run `cohall status <task-id>` for a task's full
-context and result. Check `truncated`; older entries may be outside the returned window or
-pruned by the relay's terminal-task retention limit.
+Use the messages for recent prompts and replies. Check `truncated` for omitted
+history. The relay may also have pruned older tasks. Run `cohall status <task-id>`
+for the full result or error. Neither command returns the original `--context`
+field, so keep the handoff details you will need for follow-ups.
 
 ## Input forms
 

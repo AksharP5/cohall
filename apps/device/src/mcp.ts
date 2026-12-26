@@ -433,7 +433,7 @@ export const runMcp = async (configuration: ClientConfiguration): Promise<void> 
     {
       title: "Cancel delegated work",
       description:
-        "Cancel coding work, a paused task, or a Bot task that has never been dispatched. Active Grok Bot tasks must be stopped in Grok Bot.",
+        "Cancel a queued, active, or paused task. For an active bot request, a worker with bot-cancellation stops waiting and frees the slot. The bot may keep working until stopped in its own app.",
       inputSchema: { task_id: z.string().uuid() },
     },
     async ({ task_id }, { signal }) =>
@@ -451,7 +451,7 @@ export const runMcp = async (configuration: ClientConfiguration): Promise<void> 
     {
       title: "Read a Cohall thread",
       description:
-        "Read a cross-device thread: recent prompts and results as messages, plus task status. Use task_status for a task's full context and result.",
+        "Read recent prompts, results and task states. Check truncated for omitted history. Use task_status for a full result or error. Neither tool returns the original context field.",
       inputSchema: { thread_id: z.string().uuid() },
     },
     async ({ thread_id }, { signal }) =>

@@ -8,14 +8,19 @@ When no target is selected, automatic routing prefers online devices and matchin
 workspace roots and capabilities. Between otherwise equal devices, it picks an
 idle one over one already running a task. A thread follow-up prefers the device
 that last ran its provider in the thread, so the provider session resumes. If that
-device is offline, the relay rejects the follow-up with 409 instead of starting
-a new session on another device. Target it to queue the follow-up, or target
-another device to start fresh. Targeted or not, a follow-up without a provider
+device is offline and still the best match, the follow-up queues there. If
+automatic routing would switch away from an eligible offline device, the relay
+returns 409. Target the original device to queue the follow-up, or target
+another device to start fresh. A follow-up without a provider
 uses the provider of the thread's latest turn.
 Workspace matching uses the target device's path rules, including Windows drive
 letters and separators. The worker validates workspace access before starting
 the task. Pass a single `--workspace` to `send` or `delegate`. During device
-setup, repeat `--workspace` to configure multiple allowed roots.
+setup, repeat `--workspace` to configure up to 64 allowed roots.
+
+The relay accepts up to 100 unfinished tasks per device. Queued, assigned,
+running, paused and cancelling tasks all count. A local gateway can advertise
+up to 256 bots per device.
 
 CLI prompt and context files are limited to 128 KiB each. Message files allow
 512 KiB and at most 131072 characters. Cohall enforces these limits while reading,
