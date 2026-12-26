@@ -619,7 +619,7 @@ Invoke-Expression $Inspection
   })
 
   it.runIf(process.platform === "win32")(
-    "stops the worker that a restarted Windows task leaves behind, but not one started by hand",
+    "stops only the worker belonging to the running Windows task",
     async () => {
       const startWorker = async (command: (worker: string) => ReturnType<typeof spawn>) => {
         const directory = await mkdtemp(join(tmpdir(), "cohall-task-worker-"))
@@ -653,27 +653,45 @@ setInterval(() => {}, 1000)`,
           return false
         }
       }
-      const byHand = await startWorker((worker) => spawn(process.execPath, [worker, "device"]))
-      const left = await startWorker((worker) =>
-        spawn("powershell.exe", [
+      const wrappedWorker = (worker: string) => {
+        const script = `& '${process.execPath.replaceAll("'", "''")}' '${worker.replaceAll("'", "''")}' device`
+        return spawn("powershell.exe", [
+          "-NoLogo",
           "-NoProfile",
-          "-Command",
-          `& '${process.execPath}' '${worker}' device`,
-        ]),
-      )
-      const wrapperStopped = once(left.parent, "exit")
-      left.parent.kill()
+          "-NonInteractive",
+          "-EncodedCommand",
+          Buffer.from(script, "utf16le").toString("base64"),
+        ])
+      }
+      const byHand = await startWorker((worker) => spawn(process.execPath, [worker, "device"]))
+      const unrelated = await startWorker(wrappedWorker)
+      const orphan = await startWorker(wrappedWorker)
+      const wrapperStopped = once(orphan.parent, "exit")
+      orphan.parent.kill()
       await wrapperStopped
-      expect(isRunning(left.pid)).toBe(true)
+      expect(isRunning(orphan.pid)).toBe(true)
+      const managed = await startWorker(wrappedWorker)
 
-      const taskScheduler =
-        "function Stop-ScheduledTask { [CmdletBinding()] param($TaskName, $TaskPath) Write-Error 'The task is not running' }; function Start-ScheduledTask {}; function Get-ScheduledTask { @{ State = 'Ready' } }; "
+      const taskScheduler = `
+class SchedulerFixture {
+  [void] Connect() {}
+  [object] GetFolder([string]$path) { return $this }
+  [object] GetTask([string]$name) { return $this }
+  [object] GetInstances([int]$flags) { return @{ EnginePID = ${managed.parent.pid} } }
+}
+function New-Object { [SchedulerFixture]::new() }
+function Stop-ScheduledTask { Stop-Process -Id ${managed.parent.pid} -Force }
+function Start-ScheduledTask {}
+function Get-ScheduledTask { @{ State = 'Ready' } }
+`
       await promisify(execFile)(restartScheduledTask.command, [
         ...restartScheduledTask.arguments.slice(0, -1),
         `${taskScheduler}${restartScheduledTask.arguments.at(-1)}`,
       ])
-      await vi.waitFor(() => expect(isRunning(left.pid)).toBe(false))
+      await vi.waitFor(() => expect(isRunning(managed.pid)).toBe(false))
       expect(isRunning(byHand.pid)).toBe(true)
+      expect(isRunning(unrelated.pid)).toBe(true)
+      expect(isRunning(orphan.pid)).toBe(true)
     },
     60_000,
   )

@@ -10,7 +10,7 @@ import { join } from "node:path"
 import { expect, it, vi } from "vitest"
 import { WebSocket } from "ws"
 
-it("leaves the running relay's work alone when a second relay cannot bind its port", async () => {
+it("protects running work when a second relay uses the same data directory on either port", async () => {
   const directory = await mkdtemp(join(tmpdir(), "cohall-duplicate-relay-"))
   const relayPort = await availablePort()
   const token = "duplicate-relay-owner-token".padEnd(64, "0")
@@ -42,8 +42,11 @@ it("leaves the running relay's work alone when a second relay cannot bind its po
       expect((await Effect.runPromise(client.getTask(task.id))).status).toBe("running"),
     )
 
-    duplicate = startRelay(directory, relayPort, token)
-    expect((await once(duplicate, "exit"))[0]).toBe(1)
+    for (const port of [relayPort, await availablePort()]) {
+      duplicate = startRelay(directory, port, token)
+      const [code] = await once(duplicate, "exit", { signal: AbortSignal.timeout(5_000) })
+      expect(code).toBe(1)
+    }
 
     expect(await Effect.runPromise(client.devices())).toMatchObject([{ status: "online" }])
     const note = TaskProgressInput.fields.note.make("Linking")

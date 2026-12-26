@@ -13,7 +13,15 @@ path.
 | macOS device   | At user login through launchd                                                    | Accepted tasks wait while the Mac is off, asleep, or logged out          |
 | Windows device | At user logon through Task Scheduler                                             | Accepted tasks wait while the PC is off or logged out                    |
 
-The relay's data directory must be persistent. Cohall uses at-least-once delivery:
+Use a persistent data directory for each relay. Only one relay can use it at a
+time, even on different ports. The `cohall.db.lock` file can stay in place after
+shutdown. The operating system releases the lock when the process exits.
+Online backups still work while the relay is running.
+
+Cohall 0.13.0 and earlier ignore this lock. Stop the older relay before starting
+the upgraded one. Running both against the same directory can reset active tasks.
+
+Cohall uses at-least-once delivery:
 work interrupted during execution can run again after recovery, so consequential
 tasks should be idempotent.
 
@@ -288,9 +296,10 @@ configuration file and start the exact Node.js and Cohall executables, without
 depending on a `cohall.cmd` or `cohall.ps1` shim. Reinstall the task if these paths
 change. It does not run before that user logs on.
 
-Up to Cohall 0.12.23, restarting the task left the previous worker running beside
-the new one, so upgrades did not take effect. After upgrading from one of those
-versions, run `cohall service install` once to stop leftover workers.
+When restarting the task, Cohall stops only the worker it can trace to that
+running task. Workers started by hand keep running. If an older version left
+a worker behind after its task stopped, save your work and sign out of Windows
+once. Signing back in starts the installed version.
 
 ## Upgrade running services
 

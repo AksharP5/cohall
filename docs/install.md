@@ -344,8 +344,9 @@ cohall upgrades
 cohall upgrades abandon <operation-id>
 ```
 
-All-device upgrades require the relay owner credential. They are stored by the
-relay, wait for offline devices, and run after active tasks. `cohall upgrades`
+All-device upgrades require the relay owner credential and 1 to 256 registered
+devices. The preview checks the same device count and version requirements.
+The relay stores requests for offline devices and runs them after active tasks. `cohall upgrades`
 shows the 50 newest queued, running, completed, or failed results. A `latest`
 operation applies the same downgrade check on each device when it executes;
 upgrade older daemons individually once to gain this protection. Upgrade devices
