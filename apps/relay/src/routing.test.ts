@@ -293,9 +293,7 @@ it("keeps completed ancestors for routing and cancellation until the last descen
       message: expect.stringContaining("same worker slot"),
     })
     run(store.requestCancellation(root.id))
-    expect(run(store.cancelDescendants(root.id))).toMatchObject([
-      { id: leaf.id, status: "cancelling" },
-    ])
+    expect(run(store.getTask(leaf.id)).status).toBe("cancelling")
     run(store.acknowledgeCancellation(root.id, root.targetDeviceId, root.runId))
     expect(run(Effect.flip(store.getTask(sibling.id))).missingRecord).toBe("task")
     run(store.recover())

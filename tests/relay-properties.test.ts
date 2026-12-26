@@ -393,8 +393,7 @@ it("cancels only unfinished descendants and lets Bot turns on older workers fini
           parents.push({ task, affected: entry.affected })
         }
         run(store.requestCancellation(stopped.id))
-        run(store.cancelDescendants(stopped.id))
-        run(store.cancelDescendants(stopped.id))
+        run(store.requestCancellation(stopped.id))
         expect(run(store.getTask(other.id)).status).toBe("queued")
         for (const { task, expected } of children)
           expect(run(store.getTask(task.id)).status).toBe(expected)

@@ -118,6 +118,53 @@ it("reports progress through CLI and MCP only for the authenticated target worke
     const other = await Effect.runPromise(exchangePairing(relayUrl, { token: otherPairing.token }))
     const otherClient = other.credentials.find((credential) => credential.session.role === "client")
     if (otherClient === undefined) throw new Error("Missing other client")
+    const worker = new Client({ name: "device-only", version: "1.0.0" })
+    const { runId } = await Effect.runPromise(owner.getTask(task.id))
+    if (runId === undefined) throw new Error("Missing current turn")
+    const workerEnv = {
+      COHALL_RELAY_URL: relayUrl,
+      COHALL_CONFIG: environment.COHALL_CONFIG,
+      COHALL_DATA_DIR: join(directory, "worker"),
+      COHALL_TASK_ID: task.id,
+      COHALL_DEVICE_TOKEN: deviceCredential.token,
+    }
+    await expect(
+      execa(process.execPath, ["bin/cohall.js", "request-input", "--question", "Missing turn?"], {
+        env: workerEnv,
+        extendEnv: false,
+      }),
+    ).rejects.toMatchObject({ stderr: expect.stringContaining("No client credential") })
+    try {
+      await worker.connect(
+        new StdioClientTransport({
+          command: process.execPath,
+          args: ["bin/cohall.js", "mcp"],
+          env: { ...workerEnv, COHALL_TASK_RUN_ID: runId },
+          stderr: "pipe",
+        }),
+      )
+      expect((await worker.listTools()).tools.map((tool) => tool.name).sort()).toEqual([
+        "task_progress",
+        "task_request_input",
+      ])
+      const update = await worker.callTool({
+        name: "task_progress",
+        arguments: { note: "Installing" },
+      })
+      expect(update.isError).not.toBe(true)
+      expect((await Effect.runPromise(owner.getTask(task.id))).progress?.note).toBe("Installing")
+      const ask = await worker.callTool({
+        name: "task_request_input",
+        arguments: { question: "Which package?" },
+      })
+      expect(ask.isError).not.toBe(true)
+      expect((await Effect.runPromise(owner.getTask(task.id))).clarifications).toMatchObject([
+        { question: "Which package?" },
+      ])
+    } finally {
+      await worker.close()
+    }
+
     await mcp.connect(
       new StdioClientTransport({
         command: process.execPath,
@@ -155,7 +202,6 @@ it("reports progress through CLI and MCP only for the authenticated target worke
       arguments: { question: "Which package?" },
     })
     expect(question.isError).not.toBe(true)
-    const { runId } = await Effect.runPromise(owner.getTask(task.id))
     socket.send(JSON.stringify({ _tag: "TaskFinished", taskId: task.id, runId, result: "Waiting" }))
     await vi.waitFor(
       async () => {

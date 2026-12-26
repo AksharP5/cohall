@@ -23,7 +23,7 @@ import * as z from "zod/v4"
 import { once } from "node:events"
 import { writeFile } from "node:fs/promises"
 import { resolve } from "node:path"
-import type { ClientConfiguration } from "./config.ts"
+import type { TaskUpdateConfiguration } from "./config.ts"
 import {
   acknowledgedTaskResult,
   createDelegation,
@@ -65,26 +65,17 @@ export const reportWaitProgress = <A>(
   return waiting.finally(() => clearInterval(heartbeat))
 }
 
-export const runMcp = async (configuration: ClientConfiguration): Promise<void> => {
+export const runMcp = async (configuration: TaskUpdateConfiguration): Promise<void> => {
   const buildNotice = await createMcpBuildNotice(process.argv[1], version)
   const output = (value: unknown, indent = 2) =>
     buildNotice({ content: [{ type: "text", text: JSON.stringify(value, null, indent) }] })
-  const client = RelayClient.make({
-    baseUrl: configuration.relayUrl,
-    token: configuration.token,
-  })
   const server = new McpServer({ name: "cohall", version })
-
-  const waitReportingProgress = (
-    task: Task | TaskId,
-    timeoutSeconds: number,
-    extra: RequestHandlerExtra<ServerRequest, ServerNotification>,
-  ) =>
-    reportWaitProgress(
-      Effect.runPromise(waitForTask(client, task, timeoutSeconds), { signal: extra.signal }),
-      typeof task === "string" ? task : task.id,
-      extra,
-    )
+  const serve = async () => {
+    const disconnected = once(process.stdin, "end")
+    await server.connect(createMcpHostDiagnostics(server.server))
+    await disconnected
+    await server.close()
+  }
 
   server.registerTool(
     "task_request_input",
@@ -102,7 +93,6 @@ export const runMcp = async (configuration: ClientConfiguration): Promise<void> 
       output(
         await Effect.runPromise(
           requestInput(
-            client,
             configuration,
             Schema.decodeUnknownSync(RequestTaskInput.fields.question)(question),
             task_id === undefined ? undefined : Schema.decodeUnknownSync(TaskId)(task_id),
@@ -113,31 +103,37 @@ export const runMcp = async (configuration: ClientConfiguration): Promise<void> 
       ),
   )
 
-  server.registerTool(
-    "task_answer",
-    {
-      title: "Answer a worker's question",
-      description:
-        "Answer the current clarification and resume the same task. Use input_request.id from task_status or delegate as request_id, or inputRequest.id from completion_inbox. Only the original requester or relay owner can answer. Use wait_task to collect the resumed result.",
-      inputSchema: {
-        task_id: z.string().uuid(),
-        request_id: z.string().uuid(),
-        answer: z.string().min(1).max(maxClarificationBytes),
+  const client =
+    "token" in configuration
+      ? RelayClient.make({ baseUrl: configuration.relayUrl, token: configuration.token })
+      : undefined
+  if (client !== undefined) {
+    server.registerTool(
+      "task_answer",
+      {
+        title: "Answer a worker's question",
+        description:
+          "Answer the current clarification and resume the same task. Use input_request.id from task_status or delegate as request_id, or inputRequest.id from completion_inbox. Only the original requester or relay owner can answer. Use wait_task to collect the resumed result.",
+        inputSchema: {
+          task_id: z.string().uuid(),
+          request_id: z.string().uuid(),
+          answer: z.string().min(1).max(maxClarificationBytes),
+        },
       },
-    },
-    async ({ task_id, request_id, answer }, { signal }) =>
-      output(
-        taskResult(
-          await Effect.runPromise(
-            client.answerTaskInput(
-              Schema.decodeUnknownSync(TaskId)(task_id),
-              Schema.decodeUnknownSync(AnswerTaskInput)({ requestId: request_id, answer }),
+      async ({ task_id, request_id, answer }, { signal }) =>
+        output(
+          taskResult(
+            await Effect.runPromise(
+              client.answerTaskInput(
+                Schema.decodeUnknownSync(TaskId)(task_id),
+                Schema.decodeUnknownSync(AnswerTaskInput)({ requestId: request_id, answer }),
+              ),
+              { signal },
             ),
-            { signal },
           ),
         ),
-      ),
-  )
+    )
+  }
 
   server.registerTool(
     "task_progress",
@@ -152,6 +148,19 @@ export const runMcp = async (configuration: ClientConfiguration): Promise<void> 
     async ({ task_id, note }, { signal }) =>
       output(await Effect.runPromise(reportProgress(configuration, note, task_id), { signal })),
   )
+
+  if (client === undefined || !("token" in configuration)) return serve()
+
+  const waitReportingProgress = (
+    task: Task | TaskId,
+    timeoutSeconds: number,
+    extra: RequestHandlerExtra<ServerRequest, ServerNotification>,
+  ) =>
+    reportWaitProgress(
+      Effect.runPromise(waitForTask(client, task, timeoutSeconds), { signal: extra.signal }),
+      typeof task === "string" ? task : task.id,
+      extra,
+    )
 
   // Tools without inputs declare no schema: hosts may omit `arguments`, which a schema rejects.
   server.registerTool(
@@ -465,8 +474,5 @@ export const runMcp = async (configuration: ClientConfiguration): Promise<void> 
       ),
   )
 
-  const disconnected = once(process.stdin, "end")
-  await server.connect(createMcpHostDiagnostics(server.server))
-  await disconnected
-  await server.close()
+  return serve()
 }

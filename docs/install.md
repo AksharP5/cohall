@@ -107,8 +107,12 @@ changed. Keeping the default workspace retains all configured roots;
 `init --client-only` and `join --client-only` retain worker settings and the
 saved device credential without revalidating unused workspace directories.
 The CLI and MCP use that device credential to report progress and request
-clarification. If you override `COHALL_CLIENT_TOKEN`, set `COHALL_DEVICE_TOKEN`
-as well to use a separate worker identity.
+clarification when paired with a saved client credential or on a device-only
+worker (with an inherited or supplied turn ID for clarification). If you
+override `COHALL_CLIENT_TOKEN` or fall back to the relay owner credential
+without a saved client credential, Cohall does not silently substitute the
+saved device credential. Set `COHALL_DEVICE_TOKEN` as well to use a separate
+worker identity.
 
 Explicit `join --workspace` changes still require existing directories.
 `--providers` can override the provider selection. An explicit
