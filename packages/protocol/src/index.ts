@@ -470,6 +470,9 @@ export const Task = Schema.Struct({
 }).check(Schema.makeFilter(validBotTarget), Schema.makeFilter(validClarificationState))
 export interface Task extends Schema.Schema.Type<typeof Task> {}
 
+export const TaskTurn = Schema.Struct(Struct.pick(Task.fields, ["id", "runId"]))
+export interface TaskTurn extends Schema.Schema.Type<typeof TaskTurn> {}
+
 export const TaskSnapshot = Schema.Struct(
   Struct.pick(Task.fields, [
     "id",

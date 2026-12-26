@@ -806,6 +806,7 @@ it("keeps task inputs and past answers out of status replies, including retried 
     status: "queued",
   }
   expect(created).toEqual(queued)
+  await expect(Effect.runPromise(client.getTaskTurn(task.id))).resolves.toEqual({ id: task.id })
   const ask = (question: string) => {
     const { runId } = run(store.assignTask(task.id)).work
     if (!runId) throw new Error("Missing run")

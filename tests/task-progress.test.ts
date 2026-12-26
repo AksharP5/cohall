@@ -196,7 +196,14 @@ it("reports progress through CLI and MCP only for the authenticated target worke
     expect(oversized.status).toBe(400)
     expect(await oversized.json()).toEqual({ error: expect.not.stringMatching(/^SchemaError/) })
     expect((await Effect.runPromise(owner.getTask(task.id))).progress).toEqual(latest)
-    // Without an inherited turn ID, MCP must still read the task with its client credential.
+    // Without an inherited turn ID, MCP looks up just the turn with its client credential.
+    const turn = (token: string) =>
+      fetch(`${relayUrl}/api/tasks/${task.id}?view=turn`, {
+        headers: { authorization: `Bearer ${token}` },
+      })
+    expect((await turn(deviceCredential.token)).status).toBe(401)
+    const current = await turn(otherClient.token)
+    expect(await current.json()).toEqual({ id: task.id, runId })
     const question = await mcp.callTool({
       name: "task_request_input",
       arguments: { question: "Which package?" },

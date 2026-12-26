@@ -1301,7 +1301,9 @@ export const runRelay = async (): Promise<void> => {
             return json(null)
         }
         if (trace) return json(yield* store.traceTask(id, wait !== null))
-        if (url.searchParams.get("view") === "status") return json(yield* store.getTaskStatus(id))
+        const view = url.searchParams.get("view")
+        if (view === "turn") return json(yield* store.getTaskTurn(id))
+        if (view === "status") return json(yield* store.getTaskStatus(id))
         return json(yield* store.getTask(id))
       }
       const progress = url.pathname.match(/^\/api\/tasks\/([^/]+)\/progress$/)

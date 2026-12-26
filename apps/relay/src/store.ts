@@ -20,6 +20,7 @@ import {
   SocketEvent,
   Task,
   TaskSnapshot,
+  TaskTurn,
   TaskProgress,
   TaskClarification,
   TaskRunId,
@@ -851,6 +852,19 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
     const row = yield* persist("RelayStore.getTask", () => queryTask(taskId))
     if (row === null) return yield* unknownTask(taskId)
     return yield* taskFromRow(db, row)
+  })
+
+  const getTaskTurn = Effect.fn("RelayStore.getTaskTurn")(function* (taskId: TaskId) {
+    const row = yield* persist("RelayStore.getTaskTurn", () =>
+      db
+        .query<Pick<TaskRow, "run_id">, [string]>("SELECT run_id FROM tasks WHERE id = ?")
+        .get(taskId),
+    )
+    if (row === null) return yield* unknownTask(taskId)
+    return yield* decode("RelayStore.decodeTaskTurn", TaskTurn, {
+      id: taskId,
+      ...(row.run_id === null ? {} : { runId: row.run_id }),
+    })
   })
 
   const getTaskStatus = Effect.fn("RelayStore.getTaskStatus")(function* (taskId: TaskId) {
@@ -3141,6 +3155,7 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
     expireTasks,
     findDelegation,
     getTask,
+    getTaskTurn,
     getTaskStatus,
     taskAncestors,
     getTaskTarget,

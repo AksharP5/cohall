@@ -284,7 +284,7 @@ export const requestInput = Effect.fn("Cohall.requestInput")(function* (
         message: "No client credential to look up the current turn. Pass --run-id or MCP run_id.",
       })
     const client = make({ baseUrl: configuration.relayUrl, token: configuration.token })
-    turn = (yield* client.getTask(id)).runId
+    turn = (yield* client.getTaskTurn(id)).runId
   }
   if (turn === undefined)
     return yield* new RelayRequestError({
