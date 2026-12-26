@@ -1089,6 +1089,26 @@ it("bounds outstanding work, serial assignment, and thread context", async () =>
   expect(new TextEncoder().encode(JSON.stringify(context)).byteLength).toBeLessThan(1_100_000)
 })
 
+it("keeps the newest messages and tasks within their separate UTF-8 limits", () => {
+  const { store } = openTestRelay()
+  const device = testDevice()
+  const run = Effect.runSync
+  run(store.upsertDevice(device))
+  const first = run(store.createDelegation({ prompt: "First" }, device.id, "owner"))
+  const follow = (prompt: string) =>
+    run(store.createDelegation({ threadId: first.threadId, prompt }, device.id, "owner"))
+  const large = follow("界".repeat(90_000))
+  const last = follow("Last")
+  const context = run(store.threadContext(first.threadId))
+  expect(context.truncated).toBe(true)
+  expect(context.messages.map((message) => message.content)).toEqual(["Last"])
+  expect(context.tasks.map((task) => task.id)).toEqual([first.id, large.id, last.id])
+
+  follow("Next")
+  const updated = run(store.threadContext(first.threadId))
+  expect(updated.messages.map((message) => message.content)).toEqual(["Last", "Next"])
+})
+
 it("keeps the latest thread root's target when recent history trims the task", async () => {
   const { store } = openTestRelay()
   const device = testDevice({ name: "thread-worker", providers: ["codex", "grok-bot"] })
