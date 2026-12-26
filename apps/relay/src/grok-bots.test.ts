@@ -59,7 +59,7 @@ it("routes only advertised bots and refreshes a roster without reconnecting the 
       ),
     ).resolves.toMatchObject({ targetDeviceId: device.id })
     const run = Effect.runSync
-    const saved = () => run(store.findDevice(device.id))
+    const saved = () => run(store.listDevices()).find((worker) => worker.id === device.id)
     const bots = [{ ...scout, name: "Renamed Scout" }]
     run(store.heartbeat(device.id, "busy", bots))
     expect(saved()).toMatchObject({ status: "busy", bots, connectedAt })

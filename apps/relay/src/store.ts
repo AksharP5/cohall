@@ -1135,24 +1135,27 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
     })
   })
 
-  const findDevice = Effect.fn("RelayStore.findDevice")(function* (id: DeviceId) {
-    const row = yield* persist("RelayStore.findDevice", () =>
-      db
-        .query<DeviceRow, [string]>("SELECT * FROM devices WHERE id = ? AND forgotten_at IS NULL")
-        .get(id),
-    )
-    return row === null ? undefined : yield* deviceFromRow(row)
-  })
+  const routingColumns = `id, name, platform, providers_json, capabilities_json,
+    CASE WHEN ? THEN bots_json END AS bots_json,
+    CASE WHEN ? THEN workspaces_json ELSE '[]' END AS workspaces_json`
 
-  // Assignments can precede the worker's busy heartbeat. Routing needs only the
-  // first active assignment and can skip rosters and paths unless the task names one.
+  // An explicit destination needs no workspace scoring. Only bot selection needs its roster.
+  const findRoutingDevice = (id: DeviceId, botId?: BotId) =>
+    persist("RelayStore.findRoutingDevice", () => {
+      const row = db
+        .query<RoutingRow, [number, number, string]>(
+          `SELECT ${routingColumns}, status FROM devices WHERE id = ? AND forgotten_at IS NULL`,
+        )
+        .get(Number(botId !== undefined), 0, id)
+      return row === null ? undefined : decodeRoutingDevice(routingFields(row))
+    })
+
+  // An assignment can precede the worker's busy heartbeat.
   const routingDevices = (input: CreateTaskInput) =>
     persist("RelayStore.routingDevices", () =>
       db
         .query<RoutingRow, [number, number]>(
-          `SELECT id, name, platform, providers_json, capabilities_json,
-                CASE WHEN ? THEN bots_json END AS bots_json,
-                CASE WHEN ? THEN workspaces_json ELSE '[]' END AS workspaces_json,
+          `SELECT ${routingColumns},
                 CASE WHEN status = 'online' AND EXISTS (
                   SELECT 1 FROM tasks WHERE target_device_id = devices.id
                     AND status IN ('assigned', 'running', 'cancelling')
@@ -2441,7 +2444,7 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
         message: "Input can only be requested by the current running turn",
       })
     }
-    const device = yield* findDevice(deviceId)
+    const device = yield* findRoutingDevice(deviceId)
     if (!device?.capabilities.some((capability) => capability.id === "task-clarification")) {
       return yield* new TaskInputError({
         status: 409,
@@ -3119,7 +3122,7 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
 
   return {
     recover,
-    findDevice,
+    findRoutingDevice,
     routingDevices,
     listDevices,
     deviceOverview,

@@ -29,6 +29,21 @@ const device = (name: string) =>
     ],
   })
 
+it("checks a named worker's capabilities without loading unrelated rosters or workspaces", () => {
+  const { store } = openTestRelay()
+  const worker = Device.make({
+    ...device("studio"),
+    workspaces: [{ path: "/work", label: "Projects" }],
+    capabilities: [{ id: "task-deadlines", label: "Deadlines" }],
+  })
+  Effect.runSync(store.upsertDevice(worker))
+  const target = Effect.runSync(store.findRoutingDevice(worker.id))
+  expect(target?.capabilities).toEqual(worker.capabilities)
+  expect(target?.workspaces).toEqual([])
+  expect(target?.bots).toBeUndefined()
+  expect(Effect.runSync(store.findRoutingDevice(worker.id, botId))?.bots).toEqual(worker.bots)
+})
+
 it("matches capability hints in the prompt and context across candidates", () => {
   const { runtime, store } = openTestRelay()
   const browser = testDevice({
