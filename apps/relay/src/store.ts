@@ -68,7 +68,7 @@ import {
   type TaskTraceEventKind,
   type ThreadId,
 } from "@cohall/protocol"
-import { Context, Effect, Layer, Schema } from "effect"
+import { Context, Effect, Layer, Schema, Struct } from "effect"
 import { createHash, randomBytes } from "node:crypto"
 import { EventEmitter } from "node:events"
 import { Database } from "./database.ts"
@@ -131,19 +131,22 @@ interface MessageRow {
   readonly device_id: string | null
 }
 
-interface DeviceRow {
+interface RoutingRow {
   readonly id: string
   readonly name: string
-  readonly description: string | null
-  readonly hostname: string
   readonly platform: string
-  readonly architecture: string
   readonly status: string
   readonly providers_json: string
   readonly bots_json: string | null
-  readonly bots_unavailable: number | null
   readonly capabilities_json: string
   readonly workspaces_json: string
+}
+
+interface DeviceRow extends RoutingRow {
+  readonly description: string | null
+  readonly hostname: string
+  readonly architecture: string
+  readonly bots_unavailable: number | null
   readonly version: string
   readonly last_seen_at: string
   readonly connected_at: string | null
@@ -314,20 +317,39 @@ const messageFromRow = (row: MessageRow): Message =>
     ...(row.device_id === null ? {} : { deviceId: row.device_id }),
   })
 
+const RoutingDevice = Device.mapFields(
+  Struct.pick([
+    "id",
+    "name",
+    "platform",
+    "status",
+    "providers",
+    "bots",
+    "capabilities",
+    "workspaces",
+  ]),
+)
+export type RoutingDevice = typeof RoutingDevice.Type
+const decodeRoutingDevice = Schema.decodeUnknownSync(RoutingDevice)
+
+const routingFields = (row: RoutingRow) => ({
+  id: row.id,
+  name: row.name,
+  platform: row.platform,
+  status: row.status,
+  providers: JSON.parse(row.providers_json) as unknown,
+  ...(row.bots_json === null ? {} : { bots: JSON.parse(row.bots_json) as unknown }),
+  capabilities: JSON.parse(row.capabilities_json) as unknown,
+  workspaces: JSON.parse(row.workspaces_json) as unknown,
+})
+
 const deviceFromRow = (row: DeviceRow): Effect.Effect<Device, PersistenceError> =>
   decode("RelayStore.decodeDevice", Device, {
-    id: row.id,
-    name: row.name,
+    ...routingFields(row),
     ...(row.description === null ? {} : { description: row.description }),
     hostname: row.hostname,
-    platform: row.platform,
     architecture: row.architecture,
-    status: row.status,
-    providers: JSON.parse(row.providers_json) as unknown,
-    ...(row.bots_json === null ? {} : { bots: JSON.parse(row.bots_json) as unknown }),
     ...(row.bots_unavailable === 1 ? { botsUnavailable: true } : {}),
-    capabilities: JSON.parse(row.capabilities_json) as unknown,
-    workspaces: JSON.parse(row.workspaces_json) as unknown,
     version: row.version,
     lastSeenAt: row.last_seen_at,
     ...(row.connected_at === null ? {} : { connectedAt: row.connected_at }),
@@ -971,6 +993,25 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
     )
     return row === null ? undefined : yield* deviceFromRow(row)
   })
+
+  // Assignments can precede the worker's busy heartbeat. Routing needs only the
+  // first active assignment and can skip rosters and paths unless the task names one.
+  const routingDevices = (input: CreateTaskInput) =>
+    persist("RelayStore.routingDevices", () =>
+      db
+        .query<RoutingRow, [number, number]>(
+          `SELECT id, name, platform, providers_json, capabilities_json,
+                CASE WHEN ? THEN bots_json END AS bots_json,
+                CASE WHEN ? THEN workspaces_json ELSE '[]' END AS workspaces_json,
+                CASE WHEN status = 'online' AND EXISTS (
+                  SELECT 1 FROM tasks WHERE target_device_id = devices.id
+                    AND status IN ('assigned', 'running', 'cancelling')
+                ) THEN 'busy' ELSE status END AS status
+           FROM devices WHERE forgotten_at IS NULL ORDER BY name COLLATE NOCASE, id`,
+        )
+        .all(Number(input.botId !== undefined), Number(input.workspace !== undefined))
+        .map((row) => decodeRoutingDevice(routingFields(row))),
+    )
 
   const listDevices = Effect.fn("RelayStore.listDevices")(function* (): Effect.fn.Return<
     ReadonlyArray<Device>,
@@ -2896,6 +2937,7 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
   return {
     recover,
     findDevice,
+    routingDevices,
     listDevices,
     deviceOverview,
     listDevicePage,
