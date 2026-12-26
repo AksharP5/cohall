@@ -254,6 +254,9 @@ it("assembles large device pages and restores name ordering", async () => {
       "/api/devices/page?view=targets",
       `/api/devices/page?view=targets&after=${firstCursor}`,
     ])
+    expect(
+      fetch.mock.calls.map(([, init]) => new Headers(init?.headers).get("Cohall-Target")),
+    ).toEqual([null, null, "machine-01%2FAgent%202", "machine-01%2FAgent%202"])
     // Relays that validate views but predate the health view still support full pages.
     fetch.mockResolvedValueOnce(Response.json({ error: "Unknown device view" }, { status: 400 }))
     const health = await Effect.runPromise(client.deviceHealth())
