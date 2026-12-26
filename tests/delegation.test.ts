@@ -588,6 +588,14 @@ printf '%s\n' '{"type":"text","sessionID":"44444444-4444-4444-8444-444444444444"
     await expect(
       Effect.runPromise(unrelatedDevice.listAttachments(mcpAttachmentTask.task_id)),
     ).rejects.toMatchObject({ status: 403 })
+    await expect(
+      Effect.runPromise(
+        unrelatedDevice.readAttachment(
+          mcpAttachmentTask.task_id,
+          AttachmentName.make("report.txt"),
+        ),
+      ),
+    ).rejects.toMatchObject({ status: 403 })
     await Effect.runPromise(client.acknowledgeCompletion(attachmentFinished.id))
     await Effect.runPromise(client.acknowledgeCompletion(mcpAttachmentFinished.id))
     const queued = await delegate("--no-wait", "--prompt", "Inspect the local environment")

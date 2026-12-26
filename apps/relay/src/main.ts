@@ -1217,7 +1217,7 @@ export const runRelay = async (): Promise<void> => {
       const attachments = url.pathname.match(/^\/api\/tasks\/([^/]+)\/attachments$/)
       if (request.method === "GET" && attachments?.[1] !== undefined) {
         const id = yield* pathId(TaskId, attachments[1])
-        const task = yield* store.getTask(id)
+        const task = yield* store.getTaskTarget(id)
         if (!canReadTaskAttachments(principal, task)) {
           return yield* new RequestError({
             status: 403,
@@ -1237,7 +1237,7 @@ export const runRelay = async (): Promise<void> => {
           try: () => decodeURIComponent(attachment[2]!),
           catch: () => new RequestError({ status: 400, message: "Invalid attachment name" }),
         }).pipe(Effect.flatMap((value) => pathId(AttachmentName, value)))
-        const task = yield* store.getTask(id)
+        const task = yield* store.getTaskTarget(id)
         if (!canReadTaskAttachments(principal, task)) {
           return yield* new RequestError({
             status: 403,
@@ -1287,7 +1287,7 @@ export const runRelay = async (): Promise<void> => {
       if (request.method === "POST" && progress?.[1] !== undefined) {
         const id = yield* pathId(TaskId, progress[1])
         const input = yield* body(request, decodeTaskProgressInput)
-        const task = yield* store.getTask(id)
+        const task = yield* store.getTaskTarget(id)
         const deviceId = principal === "owner" ? task.targetDeviceId : principal.deviceId
         if (deviceId === undefined) {
           return yield* new RequestError({
@@ -1302,7 +1302,7 @@ export const runRelay = async (): Promise<void> => {
       if (request.method === "POST" && inputRequest?.[1] !== undefined) {
         const id = yield* pathId(TaskId, inputRequest[1])
         const input = yield* body(request, decodeRequestTaskInput)
-        const task = yield* store.getTask(id)
+        const task = yield* store.getTaskTarget(id)
         const deviceId = principal === "owner" ? task.targetDeviceId : principal.deviceId
         if (deviceId === undefined)
           return yield* new RequestError({
