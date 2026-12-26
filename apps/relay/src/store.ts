@@ -473,6 +473,10 @@ type ThreadTaskRow = Omit<
   "prompt" | "context" | "result" | "requester_id" | "dispatched_at" | "completion_seen_at"
 >
 
+const threadTaskColumns = `id, run_id, clarifications_json, thread_id, provider, bot_id, status,
+    source_device_id, target_device_id, parent_task_id, workspace, provider_session_id,
+    error, created_at, updated_at, started_at, completed_at, expires_at, progress_note, progress_at`
+
 const threadTaskFields = (row: ThreadTaskRow, attachments: ReadonlyArray<string>) => ({
   ...taskCoreFields(row),
   ...(row.run_id === null ? {} : { runId: row.run_id }),
@@ -615,7 +619,7 @@ const recentWithin = <Row, A>(
   return { items, truncated: false }
 }
 
-const derivedTraceEvents = (task: Task): ReadonlyArray<TaskTraceEvent> => {
+const derivedTraceEvents = (task: typeof ThreadTask.Type): ReadonlyArray<TaskTraceEvent> => {
   const detail = "Derived from task timestamps; earlier trace events were not recorded"
   const events: Array<TaskTraceEvent> = [
     TaskTraceEvent.make({ kind: "queued", at: task.createdAt, detail }),
@@ -1060,7 +1064,9 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
   ): Effect.fn.Return<TaskTrace, PersistenceError> {
     // Read without yielding so a transition cannot pair an old status with a new revision.
     const snapshot = yield* persist("RelayStore.traceTask", () => {
-      const row = queryTask(taskId)
+      const row = db
+        .query<ThreadTaskRow, [string]>(`SELECT ${threadTaskColumns} FROM tasks WHERE id = ?`)
+        .get(taskId)
       if (row === null) return null
       const deviceRow = db
         .query<DeviceRow, [string]>("SELECT * FROM devices WHERE id = ?")
@@ -1077,7 +1083,7 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
     })
     if (snapshot === null) return yield* unknownTask(taskId)
     const { row, deviceRow, eventRows } = snapshot
-    const task = yield* decode("RelayStore.decodeTask", Task, taskPayloadFromRow(row, []))
+    const task = yield* decode("RelayStore.decodeThreadTask", ThreadTask, threadTaskFields(row, []))
     if (deviceRow === null) {
       return yield* Effect.fail(
         new PersistenceError({
@@ -1990,10 +1996,7 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
         threadId,
         db
           .query<ThreadTaskRow, [string]>(
-            `SELECT id, run_id, clarifications_json, thread_id, provider, bot_id, status,
-                  source_device_id, target_device_id, parent_task_id, workspace, provider_session_id,
-                  error, created_at, updated_at, started_at, completed_at, expires_at, progress_note, progress_at
-           FROM tasks WHERE thread_id = ? ORDER BY created_at DESC, rowid DESC`,
+            `SELECT ${threadTaskColumns} FROM tasks WHERE thread_id = ? ORDER BY created_at DESC, rowid DESC`,
           )
           .iterate(threadId),
         (row) => decodeThreadTask(threadTaskFields(row, taskAttachmentNames(db, row.id))),
