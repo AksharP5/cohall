@@ -165,20 +165,37 @@ See [agent integrations](integrations.md) for the common CLI and MCP behavior.
 
 ## Send work to Muse
 
-Cohall ships no Muse adapter, but its bot worker can deliver to one you run in the
-sandbox. It needs a local HTTP service that accepts the worker's `listAgents`,
-`promptAcceptanceStatus`, and `sendPrompt` calls and passes each prompt to Muse, and a
-[gateway discovery file](grok-bot.md#3-receive-messages-if-the-gateway-is-readable) with its `port` and `token`. Pair the
-sandbox as a device instead of a client, then point its worker at that file:
+Cohall ships no Muse adapter. Run a local HTTP service in the sandbox that accepts
+the worker's `listAgents`, `promptAcceptanceStatus`, and `sendPrompt` calls and passes
+each prompt to Muse. Bind it to loopback (for example, `127.0.0.1`) and put its `port`
+and `token` in a private [gateway discovery file](grok-bot.md#3-receive-messages-if-the-gateway-is-readable).
+The worker needs direct loopback access. It bypasses the proxy for these calls
+even with `NODE_USE_ENV_PROXY=1`. If an older worker uses an environment proxy,
+add the adapter's loopback address to `NO_PROXY` and keep the existing entries.
+Keep the [relay proxy settings](#relay-access) in place.
+
+Each prompt asks Muse to run `cohall reply`. Starting a worker with `npx` alone
+doesn't put `cohall` on the responding shell's `PATH`. Install it in a persistent
+location such as `$HOME/.local`.
 
 ```bash
-npx -y @akshar5/cohall configure \
-  --grok-gateway /absolute/private/path/gateway.json --providers grok-bot
-npx -y @akshar5/cohall device
+npm install --global --prefix "$HOME/.local" @akshar5/cohall
 ```
 
-Muse then appears in `cohall bots`, and answers with the `cohall reply` command in
-each prompt. This has been verified with a private adapter.
+Add `$HOME/.local/bin` to `PATH` in the environment that starts Muse's shells.
+Run `command -v cohall` and `cohall --version` in a fresh Muse shell. The shell
+also needs write access to the `bot-replies` directory beside the worker's
+configuration file.
+
+Pair the sandbox as a device, then point its worker at the discovery file.
+
+```bash
+cohall configure \
+  --grok-gateway /absolute/private/path/gateway.json --providers grok-bot
+cohall device
+```
+
+Check that Muse appears in `cohall bots`.
 
 - The worker connects over a WebSocket, which does not use the proxy settings above.
   A sandbox that reaches the relay only through a proxy needs a local tunnel to it.
