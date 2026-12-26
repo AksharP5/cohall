@@ -258,10 +258,8 @@ it.each(["codex", "claude-code", "opencode"] as const)(
       provider,
       `
       const fs = require("node:fs")
-      const args = process.argv.slice(2)
-      const file = args.find(arg => arg.startsWith("--file="))?.slice(7)
       const result = JSON.stringify({
-        args, file, prompt: file ? fs.readFileSync(file, "utf8") : input,
+        args: process.argv.slice(2), prompt: input,
         cwd: process.env.PWD ?? process.cwd(),
         config: fs.readFileSync(process.env.COHALL_CONFIG, "utf8"),
         permission: process.env.OPENCODE_PERMISSION,
@@ -290,7 +288,6 @@ it.each(["codex", "claude-code", "opencode"] as const)(
           const result = await runIn(provider, cwd, { prompt, filesDirectory, model })
           const received = JSON.parse(result.result) as {
             args: string[]
-            file?: string
             cwd: string
             prompt: string
             config: string
@@ -310,12 +307,6 @@ it.each(["codex", "claude-code", "opencode"] as const)(
                 ? "{}"
                 : JSON.stringify({ external_directory: { [join(filesDirectory, "*")]: "allow" } }),
             )
-            expect(received.args.slice(-2)).toEqual([
-              "Complete the task described in the attached Cohall prompt file.",
-              `--file=${received.file}`,
-            ])
-            if (received.file === undefined) throw new Error("Missing prompt file argument")
-            await expect(readFile(received.file)).rejects.toMatchObject({ code: "ENOENT" })
           }
         },
       ),

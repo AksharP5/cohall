@@ -24,7 +24,7 @@ import { Client as McpClient } from "@modelcontextprotocol/sdk/client/index.js"
 import { CallToolResultSchema } from "@modelcontextprotocol/sdk/types.js"
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { execFile, spawn, type ChildProcess } from "node:child_process"
-import { access, chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises"
+import { chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { createServer as createHttpServer } from "node:http"
 import { tmpdir } from "node:os"
 import { join, relative } from "node:path"
@@ -321,17 +321,9 @@ printf '%s\n' '{"result":"Claude completed the delegated work.","session_id":"33
     await writeFile(
       join(bin, "opencode"),
       `#!/usr/bin/env bash
-if [[ -n "$(cat)" ]]; then exit 87; fi
-prompt_file=""
-for argument in "$@"; do
-  if [[ -n "$prompt_file" ]]; then exit 89; fi
-  if [[ "$argument" == --file=* ]]; then
-    prompt_file="\${argument#--file=}"
-  fi
-done
-if [[ -z "$prompt_file" || ! -f "$prompt_file" ]]; then exit 88; fi
-prompt="$(cat "$prompt_file")"
-printf 'opencode thread=%s prompt_file=%s args=%s\n' "$COHALL_THREAD_ID" "$prompt_file" "$*" >> "$PROVIDER_FAKE_LOG"
+prompt="$(cat)"
+if [[ -z "$prompt" ]]; then exit 87; fi
+printf 'opencode thread=%s args=%s\n' "$COHALL_THREAD_ID" "$*" >> "$PROVIDER_FAKE_LOG"
 if [[ "$prompt" == *OPEN_CODE_ERROR* ]]; then
   printf '%s\n' '{"type":"error","sessionID":"44444444-4444-4444-8444-444444444444","error":{"name":"ProviderAuthError","data":{"message":"OpenAI API key is missing."}}}'
   exit 0
@@ -714,14 +706,6 @@ printf '%s\n' '{"type":"text","sessionID":"44444444-4444-4444-8444-444444444444"
     expect(openCodeLines).toHaveLength(2)
     expect(openCodeLines.join("\n")).not.toContain("Use opencode")
     expect(openCodeLines.join("\n")).not.toContain("OPEN_CODE_ERROR")
-    for (const line of openCodeLines) {
-      expect(line).toContain(" --file=")
-      expect(line).not.toContain(" --file ")
-      expect(line).toMatch(/ --file=\S+$/)
-      const promptPath = line.match(/prompt_file=([^ ]+)/)?.[1]
-      expect(promptPath).toBeDefined()
-      await expect(access(promptPath ?? "missing")).rejects.toMatchObject({ code: "ENOENT" })
-    }
 
     expect((await delegate("--prompt", "Check again")).status).toBe("completed")
     expect(
