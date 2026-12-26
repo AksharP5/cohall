@@ -1845,18 +1845,26 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
     })
   })
 
+  // Keep the same slot keys as taskSlot. All coding providers share a single worker slot.
+  const slotColumn =
+    "CASE WHEN provider = 'grok-bot' THEN 'grok-bot:' || COALESCE(bot_id, '') ELSE 'cli' END"
+
   const pendingTasksFor = Effect.fn("RelayStore.pendingTasksFor")(function* (
     deviceId: DeviceId,
   ): Effect.fn.Return<ReadonlyArray<PendingTask>, PersistenceError> {
     const rows = yield* persist("RelayStore.pendingTasksFor", () =>
       db
-        .query<PendingTaskRow, [string]>(
+        .query<PendingTaskRow, [string, string]>(
           `SELECT id, target_device_id, status, provider, bot_id, run_id
            FROM tasks WHERE target_device_id = ?
            AND status IN ('queued', 'cancelling')
+           AND (status = 'cancelling' OR ${slotColumn} NOT IN (
+             SELECT ${slotColumn} FROM tasks WHERE target_device_id = ?
+             AND status IN ('assigned', 'running', 'cancelling')
+           ))
            ORDER BY dispatched_at IS NULL, created_at, rowid LIMIT 100`,
         )
-        .all(deviceId),
+        .all(deviceId, deviceId),
     )
     return yield* Effect.forEach(rows, (row) =>
       decode("RelayStore.decodePendingTask", PendingTaskSchema, {
@@ -2026,8 +2034,7 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
                WHERE id = ? AND status = 'queued' AND NOT EXISTS (
                  SELECT 1 FROM tasks active
                  WHERE active.target_device_id = ? AND active.id <> ?
-                   AND CASE WHEN active.provider = 'grok-bot'
-                     THEN 'grok-bot:' || active.bot_id ELSE 'cli' END = ?
+                   AND ${slotColumn} = ?
                    AND active.status IN ('assigned', 'running', 'cancelling')
                ) AND NOT EXISTS (
                  SELECT 1 FROM device_operations active
