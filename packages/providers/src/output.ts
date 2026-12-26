@@ -245,7 +245,13 @@ const parseOpenCode = async (
   let partBytes = 0
   let oversizedMessage = false
   // OpenCode reports a full context as an error, then compacts the session and carries on.
-  let overflow: { readonly message: string; readonly messageId: string | undefined } | undefined
+  let overflow:
+    | {
+        readonly message: string
+        readonly messageId: string | undefined
+        summaryId?: string
+      }
+    | undefined
   let recovered = false
   const selectMessage = (id: string | undefined): void => {
     messageId = id
@@ -262,6 +268,7 @@ const parseOpenCode = async (
         if (text(record(event.error)?.name) !== "ContextOverflowError")
           throw new ProviderRunError({ provider: "opencode", message: failure })
         overflow = { message: failure, messageId: startedMessageId }
+        recovered = false
         return
       }
       sessionId =
@@ -279,16 +286,14 @@ const parseOpenCode = async (
         startedMessageId = nextMessageId
         return
       }
-      if (event.type !== "text") return
+      if (event.type !== "text" || part?.synthetic === true) return
       const content = textFromPart(part) ?? textFromPart(event) ?? text(event.result)
       if (content === undefined) return
-      // The interrupted message can still print its partial text; only a later one shows recovery.
-      if (
-        overflow !== undefined &&
-        content.length > 0 &&
-        nextMessageId !== undefined &&
-        nextMessageId !== overflow.messageId
-      ) {
+      if (overflow !== undefined) {
+        // OpenCode can flush the interrupted message, then prints a summary before resuming.
+        if (!content || !nextMessageId || nextMessageId === overflow.messageId) return
+        overflow.summaryId ??= nextMessageId
+        if (nextMessageId === overflow.summaryId) return
         overflow = undefined
         recovered = true
       }
@@ -325,6 +330,9 @@ const parseOpenCode = async (
       intactMessageId = undefined
     },
   )
+  if (overflow?.summaryId !== undefined || (recovered && startedMessageId !== messageId)) {
+    throw new Error("OpenCode stopped after compaction without an answer")
+  }
   if (overflow !== undefined)
     throw new ProviderRunError({ provider: "opencode", message: overflow.message })
   if (discardedEvent) {

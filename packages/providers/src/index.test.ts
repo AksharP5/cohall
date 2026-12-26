@@ -733,17 +733,50 @@ const openCodeOverflow = {
   error: { name: "ContextOverflowError", data: { message: "The prompt is too long." } },
 }
 
+const compacted = [
+  openCodeStep("step_start", "msg_summary"),
+  openCodeText("msg_summary", "prt_summary", "Summary of the session."),
+  openCodeStep("step_finish", "msg_summary"),
+  {
+    type: "text",
+    part: { id: "prt_continue", messageID: "msg_continue", synthetic: true, text: "Continue." },
+  },
+]
+
 it.each([
   {
     name: "returns the answer OpenCode gives after compacting a full context",
     after: [
       openCodeText("msg_full", "prt_partial", "Reading the"),
-      openCodeStep("step_start", "msg_summary"),
-      openCodeText("msg_summary", "prt_summary", "Summary of the session."),
+      ...compacted,
       openCodeStep("step_start", "msg_answer"),
       openCodeText("msg_answer", "prt_answer", "Fixed the failing test."),
     ],
-    expected: { status: "fulfilled", value: { result: "Fixed the failing test." } },
+    expected: {
+      status: "fulfilled",
+      value: { result: "Fixed the failing test.", sessionId: "ses_fixture" },
+    },
+  },
+  {
+    name: "does not return the compaction summary or continuation prompt as the answer",
+    after: [...compacted, openCodeStep("step_start", "msg_answer")],
+    expected: {
+      status: "rejected",
+      reason: { message: expect.stringMatching(/without an answer/), exitCode: 1 },
+    },
+  },
+  {
+    name: "reports an OpenCode failure after compaction even when it printed partial text",
+    after: [
+      ...compacted,
+      openCodeStep("step_start", "msg_answer"),
+      openCodeText("msg_answer", "prt_answer", "Checking the"),
+    ],
+    stderr: "Connection reset",
+    expected: {
+      status: "rejected",
+      reason: { message: "Connection reset\nopencode exited with status 1", exitCode: 1 },
+    },
   },
   {
     name: "reports a full context that OpenCode could not compact",
@@ -757,16 +790,18 @@ it.each([
       reason: { message: "OpenCode ContextOverflowError: The prompt is too long." },
     },
   },
-])("$name", async ({ after, expected }) => {
+])("$name", async ({ after, expected, stderr = "" }) => {
   const events = [openCodeStep("step_start", "msg_full"), openCodeOverflow, ...after]
   // OpenCode 1.19 exits with status 1 after any reported error, even one it recovered from.
   const directory = await providerFixture(
     "opencode",
     `for (const event of ${JSON.stringify(events)}) console.log(JSON.stringify(event))
+process.stderr.write(${JSON.stringify(stderr)})
 process.exitCode = 1`,
   )
   const [outcome] = await Promise.allSettled([runIn("opencode", directory)])
-  expect(outcome).toMatchObject(expected)
+  if (expected.status === "fulfilled") expect(outcome).toEqual(expected)
+  else expect(outcome).toMatchObject(expected)
 })
 
 // OpenCode runs shell commands in their own session, outside the provider's process group.

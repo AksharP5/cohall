@@ -427,6 +427,7 @@ const runOnce = (options: RunOptions): Effect.Effect<RunResult, ProviderError> =
           const exitCode = exit._tag === "Success" ? exit.value : undefined
           const recovered =
             exitCode === 1 &&
+            stderr.text.trim() === "" &&
             output._tag === "Success" &&
             typeof output.value !== "string" &&
             output.value.recovered === true
@@ -466,7 +467,10 @@ const runOnce = (options: RunOptions): Effect.Effect<RunResult, ProviderError> =
               message: "Provider session ID exceeded 4 KiB",
             })
           }
-          return result
+          return {
+            result: result.result,
+            ...(result.sessionId === undefined ? {} : { sessionId: result.sessionId }),
+          }
         } finally {
           if (!finished) {
             terminate()
