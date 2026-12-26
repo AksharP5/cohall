@@ -60,11 +60,13 @@ Use a device UUID or `@device-uuid/bot-id` from `cohall bots` for retries. These
 targets bypass live name discovery, including submissions without a request ID.
 With a request ID, the original task can still be recovered after its target is
 forgotten or stops advertising the provider. Unknown device UUIDs return the
-relay's target error. Names need discovery on each call. Qualified Bot names such as
-`@device-uuid/Research` also work with request IDs while the Bot is still advertised.
+relay's target error. After a device UUID, Cohall treats the part after the
+slash as an exact bot ID. A missing ID fails even if another bot has that name.
+To use a display name, pass the device name too, for example `@cloud/Research`.
+Names require discovery on each call.
+
 With a request ID, a thread follow-up must select a target or provider explicitly.
-Select the Bot explicitly
-for a Bot follow-up.
+Select the bot explicitly for a bot follow-up.
 
 Sending already waits out a relay or network outage of about 15 seconds. It repeats the
 submission with one ID, so a lost response does not create a second task. Use your own
