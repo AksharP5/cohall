@@ -692,8 +692,11 @@ it("keeps all recent task IDs in thread history when handoff context fills the f
   run(store.upsertDevice(target))
   const context = "Project notes ".repeat(9000)
   const root = run(store.createDelegation({ prompt: "Start", context }, target.id, "owner"))
-  const tasks = [root]
-  for (let i = 1; i < 20; i++) {
+  const { work } = run(store.assignTask(root.id))
+  run(store.acceptTask(root.id, target.id, work.runId))
+  const result = "Review complete. ".repeat(7000)
+  const tasks = [run(store.finishTask(root.id, target.id, result))]
+  for (let i = 1; i < 19; i++) {
     tasks.push(
       run(
         store.createDelegation(
@@ -708,6 +711,7 @@ it("keeps all recent task IDs in thread history when handoff context fills the f
   const full = await Effect.runPromise(client.threadContext(root.threadId))
   expect(full.truncated).toBe(true)
   expect(full.tasks.at(-1)?.context).toBe(context)
+  expect(full.messages[1]?.content).toBe(result)
   const response = await fetch(`${url}/api/threads/${root.threadId}?view=history`, {
     headers: { authorization: "Bearer " + token },
   })
@@ -715,7 +719,7 @@ it("keeps all recent task IDs in thread history when handoff context fills the f
   expect(history).toEqual({
     thread: full.thread,
     messages: full.messages,
-    tasks: tasks.map(({ prompt: _prompt, context: _context, ...task }) => task),
+    tasks: tasks.map(({ prompt: _prompt, context: _context, result: _result, ...task }) => task),
     truncated: false,
   })
   const { stdout } = await execa(process.execPath, ["bin/cohall.js", "thread", root.threadId], {

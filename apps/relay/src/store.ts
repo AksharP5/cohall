@@ -1946,13 +1946,13 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
   })
 
   const readThread = Effect.fn("RelayStore.readThread")(function* (threadId: ThreadId) {
-    const threadRow = yield* persist("RelayStore.threadContext.thread", () =>
+    const threadRow = yield* persist("RelayStore.readThread", () =>
       db.query<ThreadRow, [string]>("SELECT * FROM threads WHERE id = ?").get(threadId),
     )
     if (threadRow === null) {
       return yield* Effect.fail(
         new PersistenceError({
-          operation: "RelayStore.threadContext",
+          operation: "RelayStore.readThread",
           message: `Unknown thread ${threadId}`,
         }),
       )
