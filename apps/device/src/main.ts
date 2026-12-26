@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 import { version } from "@cohall/protocol/version"
-import { printHelp } from "./help.ts"
+import { isGuideCommand, printHelp } from "./help.ts"
 
 const main = async (): Promise<void> => {
   const command = process.argv[2]
@@ -22,6 +22,11 @@ const main = async (): Promise<void> => {
       (firstArgument === "help" && command !== "delegate" && command !== "send"))
   ) {
     printHelp()
+    return
+  }
+  if (commandArguments.length === 0 && isGuideCommand(command)) {
+    const { printGuide } = await import("./guides.ts")
+    printGuide(command)
     return
   }
   if (["device", "mcp"].includes(command) && process.argv.length > 3) {

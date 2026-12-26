@@ -24,7 +24,8 @@ import { mkdir, open, stat, writeFile } from "node:fs/promises"
 import { homedir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import skill from "../../../skills/cohall/SKILL.md" with { type: "text" }
-import onboarding from "../../../docs/onboarding.md" with { type: "text" }
+import { isGuideCommand } from "./help.ts"
+import { printGuide } from "./guides.ts"
 import {
   StoredConfiguration,
   clientCredentialForRelay,
@@ -346,10 +347,17 @@ const clientCommands = new Set([
 export const runCli = async (command: string, raw: ReadonlyArray<string>): Promise<void> => {
   const arguments_ = parseArguments(raw)
 
-  if (command === "onboard") {
+  if (isGuideCommand(command)) {
     allowOptions(arguments_, [])
+    if (command === "skill" && arguments_.positionals.length > 0) {
+      if (arguments_.positionals[0] !== "install" || arguments_.positionals.length > 2) {
+        throw new Error("Usage: cohall skill [install [agents|claude|opencode|all]]")
+      }
+      print({ installed: await installSkill(arguments_.positionals[1] ?? "all") })
+      return
+    }
     noPositionals(arguments_, command)
-    console.log(onboarding.trimEnd())
+    printGuide(command)
     return
   }
 
@@ -708,48 +716,6 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
     })
     await writeStoredConfiguration(configuration)
     print({ configured: true, config_path: configurationPath() })
-    return
-  }
-
-  if (command === "skill") {
-    allowOptions(arguments_, [])
-    if (arguments_.positionals.length === 0) {
-      console.log(skill.trimEnd())
-      return
-    }
-    if (arguments_.positionals[0] !== "install" || arguments_.positionals.length > 2) {
-      throw new Error("Usage: cohall skill [install [agents|claude|opencode|all]]")
-    }
-    print({ installed: await installSkill(arguments_.positionals[1] ?? "all") })
-    return
-  }
-
-  if (command === "integrations") {
-    allowOptions(arguments_, [])
-    noPositionals(arguments_, command)
-    print({
-      cli_skill: "npx -y @akshar5/cohall skill install all",
-      // Codex starts MCP servers without the caller's environment unless env_vars names it.
-      codex_mcp: [
-        "[mcp_servers.cohall]",
-        'command = "npx"',
-        'args = ["-y", "@akshar5/cohall", "mcp"]',
-        'env_vars = ["COHALL_CONFIG", "COHALL_THREAD_ID", "COHALL_TASK_ID", "COHALL_TASK_RUN_ID"]',
-        // Codex ends tool calls after 300 seconds by default; Cohall waits up to 900.
-        "tool_timeout_sec = 960",
-      ].join("\n"),
-      claude_mcp:
-        "claude mcp add --transport stdio --scope user cohall -- npx -y @akshar5/cohall mcp",
-      stdio_config: {
-        command: "npx",
-        args: ["-y", "@akshar5/cohall", "mcp"],
-      },
-      opencode_mcp: {
-        type: "local",
-        command: ["npx", "-y", "@akshar5/cohall", "mcp"],
-        enabled: true,
-      },
-    })
     return
   }
 

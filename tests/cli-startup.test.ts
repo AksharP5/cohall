@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process"
-import { copyFile, mkdtemp, readdir, rm, writeFile } from "node:fs/promises"
+import { copyFile, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -65,7 +65,7 @@ it.each(["delegate", "send"])("treats help as a positional prompt for %s", async
   }
 })
 
-it("prints version and help without loading runtime dependencies", async () => {
+it("prints version, help and setup guides without loading runtime dependencies", async () => {
   const directory = await mkdtemp(join(tmpdir(), "cohall-startup-"))
   const packaged = fileURLToPath(new URL("../bin/", import.meta.url))
   try {
@@ -73,9 +73,23 @@ it("prints version and help without loading runtime dependencies", async () => {
     await Promise.all(
       (await readdir(packaged))
         .filter((name) => name.endsWith(".js"))
-        .map((name) => copyFile(join(packaged, name), join(directory, name))),
+        .map(async (name) => {
+          const path = join(packaged, name)
+          if ((await readFile(path, "utf8")).includes("node_modules/effect/")) return
+          await copyFile(path, join(directory, name))
+        }),
     )
     const entrypoint = join(directory, "cohall.js")
+    for (const [command, source] of [
+      ["onboard", "../docs/onboarding.md"],
+      ["skill", "../skills/cohall/SKILL.md"],
+    ] as const) {
+      const result = await execute(process.execPath, [entrypoint, command])
+      const guide = await readFile(new URL(source, import.meta.url), "utf8")
+      expect(result.stdout).toBe(`${guide.trimEnd()}\n`)
+    }
+    const integrations = await execute(process.execPath, [entrypoint, "integrations"])
+    expect(JSON.parse(integrations.stdout)).toHaveProperty("codex_mcp")
     for (const command of ["--version", "version"]) {
       const result = await execute(process.execPath, [entrypoint, command])
       expect(result.stdout).toBe(`${metadata.version}\n`)
