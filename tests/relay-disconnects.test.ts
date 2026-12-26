@@ -8,10 +8,13 @@ import { mkdtemp, rm } from "node:fs/promises"
 import { connect } from "node:net"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { expect, it, onTestFinished, vi } from "vitest"
+import { expect, it, type TestContext, vi } from "vitest"
 import { WebSocket } from "ws"
 
-const connectedRelay = async (onError?: (chunk: string) => void) => {
+const listeningRelay = async (
+  onTestFinished: TestContext["onTestFinished"],
+  onError?: (chunk: string) => void,
+) => {
   const directory = await mkdtemp(join(tmpdir(), "cohall-relay-disconnects-"))
   const port = await availablePort()
   const token = "relay-disconnects-owner-token".padEnd(64, "0")
@@ -24,6 +27,14 @@ const connectedRelay = async (onError?: (chunk: string) => void) => {
   await vi.waitFor(async () => expect((await fetch(`${baseUrl}/api/health`)).ok).toBe(true), {
     timeout: 10_000,
   })
+  return { baseUrl, token, directory, port, relay }
+}
+
+const connectedRelay = async (
+  onTestFinished: TestContext["onTestFinished"],
+  onError?: (chunk: string) => void,
+) => {
+  const { baseUrl, token, directory, port, relay } = await listeningRelay(onTestFinished, onError)
   const client = RelayClient.make({ baseUrl, token })
   const device = testDevice()
   const worker = new WebSocket(`${baseUrl.replace("http", "ws")}/ws/device`)
@@ -39,8 +50,10 @@ const connectedRelay = async (onError?: (chunk: string) => void) => {
   return { client, device, directory, port, relay, worker }
 }
 
-it("records connected workers as offline and requeues their tasks before the relay exits", async () => {
-  const { client, device, directory, relay } = await connectedRelay()
+it.concurrent("records connected workers as offline and requeues their tasks before the relay exits", async ({
+  onTestFinished,
+}) => {
+  const { client, device, directory, relay } = await connectedRelay(onTestFinished)
   await Effect.runPromise(client.createTask({ prompt: "Still running", targetDeviceId: device.id }))
   const exited = once(relay, "exit", { signal: AbortSignal.timeout(5_000) })
   relay.kill("SIGTERM")
@@ -52,8 +65,10 @@ it("records connected workers as offline and requeues their tasks before the rel
   expect(database.query("SELECT status FROM tasks").get()).toEqual({ status: "queued" })
 })
 
-it("stops within seconds while a worker sleeps and another connection stays silent", async () => {
-  const { port, relay, worker } = await connectedRelay()
+it.concurrent("stops within seconds while a worker sleeps and another connection stays silent", async ({
+  onTestFinished,
+}) => {
+  const { port, relay, worker } = await connectedRelay(onTestFinished)
   // A paused socket never answers the relay's close, like a laptop with its lid shut.
   worker.pause()
   const silent = connect(port, "127.0.0.1")
@@ -67,9 +82,11 @@ it("stops within seconds while a worker sleeps and another connection stays sile
   expect(await exited).toEqual([0, null])
 })
 
-it("records a departed worker as offline once storage recovers", async () => {
+it.concurrent("records a departed worker as offline once storage recovers", async ({
+  onTestFinished,
+}) => {
   let errors = ""
-  const { client, device, directory, worker } = await connectedRelay((chunk) => {
+  const { client, device, directory, worker } = await connectedRelay(onTestFinished, (chunk) => {
     errors += chunk
   })
   const task = await Effect.runPromise(
@@ -93,4 +110,18 @@ it("records a departed worker as offline once storage recovers", async () => {
     { timeout: 10_000 },
   )
   expect((await Effect.runPromise(client.getTask(task.id))).status).toBe("queued")
+})
+
+it.concurrent("closes an authenticated connection that never registers a device", async ({
+  onTestFinished,
+}) => {
+  const { baseUrl, token } = await listeningRelay(onTestFinished)
+  const socket = new WebSocket(baseUrl.replace("http", "ws") + "/ws/device")
+  onTestFinished(() => socket.terminate())
+  await once(socket, "open")
+  const connected = once(socket, "message")
+  const closed = once(socket, "close")
+  socket.send(JSON.stringify({ _tag: "Authenticate", token }))
+  expect(JSON.parse(String((await connected)[0]))).toMatchObject({ _tag: "Connected" })
+  expect((await closed)[0]).toBe(4003)
 })
