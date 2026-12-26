@@ -343,7 +343,7 @@ export const runMcp = async (configuration: TaskUpdateConfiguration): Promise<vo
     async ({ task_id }, { signal }) =>
       output(
         taskResult(
-          await Effect.runPromise(client.getTask(Schema.decodeUnknownSync(TaskId)(task_id)), {
+          await Effect.runPromise(client.getTaskStatus(Schema.decodeUnknownSync(TaskId)(task_id)), {
             signal,
           }),
         ),

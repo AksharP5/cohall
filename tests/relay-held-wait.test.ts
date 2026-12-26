@@ -40,7 +40,9 @@ it("holds a task request until the worker finishes, the session is revoked, or t
     owner.createTask({ prompt: "Finish while a client waits", targetDeviceId: device.id }),
   )
   let answered = false
-  const waiting = Effect.runPromise(owner.getTask(task.id, 20)).finally(() => (answered = true))
+  const waiting = Effect.runPromise(owner.getTaskStatus(task.id, 20)).finally(
+    () => (answered = true),
+  )
   const run = { taskId: task.id, ...(task.runId === undefined ? {} : { runId: task.runId }) }
   socket.send(JSON.stringify({ _tag: "TaskAccepted", ...run }))
   await vi.waitFor(async () =>
@@ -57,11 +59,16 @@ it("holds a task request until the worker finishes, the session is revoked, or t
   const received = await update
   expect(received.progress).toEqual(progress)
   expect(received.revision).not.toBe(trace.revision)
+  await expect(Effect.runPromise(owner.getTaskStatus(task.id))).resolves.toMatchObject({
+    status: "running",
+    progress,
+  })
   expect(answered).toBe(false)
   socket.send(JSON.stringify({ _tag: "TaskFinished", ...run, result: "Done" }))
   await expect(waiting).resolves.toMatchObject({ status: "completed", result: "Done" })
   await expect(Effect.runPromise(owner.getTask(task.id, 20))).resolves.toMatchObject({
     status: "completed",
+    prompt: "Finish while a client waits",
   })
   await expect(Effect.runPromise(owner.getTask(task.id, 60))).rejects.toMatchObject({ status: 400 })
 
@@ -79,6 +86,9 @@ it("holds a task request until the worker finishes, the session is revoked, or t
   if (!revision) throw new Error("Missing trace revision")
   const rejected = Promise.all([
     expect(Effect.runPromise(client.getTask(open.id, 2))).rejects.toMatchObject({ status: 401 }),
+    expect(Effect.runPromise(client.getTaskStatus(open.id, 2))).rejects.toMatchObject({
+      status: 401,
+    }),
     expect(
       Effect.runPromise(client.traceTask(open.id, { waitSeconds: 2, after: revision })),
     ).rejects.toMatchObject({ status: 401 }),

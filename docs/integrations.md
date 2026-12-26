@@ -231,6 +231,13 @@ and clear when work is requeued, pauses for input, or finishes.
 Reporting progress requires an updated relay; it does not change task status
 or acknowledge a completion.
 
+The CLI and MCP use `GET /api/tasks/<task-id>?view=status` for status checks
+and waits. This returns task and target IDs, provider, status, deadline, progress,
+result or error, and the current question in `clarifications` when input is
+needed. Add `&wait=20` to hold the request for up to 20 seconds (allowed range
+1 to 25). Omit `view` for the full task, including the original prompt, context
+and clarification history. Older relays ignore `view` and return the full task.
+
 ## CLI plus skill
 
 ```bash

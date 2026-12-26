@@ -1194,7 +1194,7 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
   if (command === "status") {
     allowOptions(arguments_, [])
     const id = Schema.decodeUnknownSync(TaskId)(identifier(arguments_, "task id"))
-    print(taskResult(await Effect.runPromise(relay.getTask(id))))
+    print(taskResult(await Effect.runPromise(relay.getTaskStatus(id))))
     return
   }
   if (command === "attachments") {

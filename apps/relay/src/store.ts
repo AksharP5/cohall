@@ -18,6 +18,7 @@ import {
   Provider,
   SocketEvent,
   Task,
+  TaskSnapshot,
   TaskProgress,
   TaskClarification,
   TaskRunId,
@@ -431,32 +432,52 @@ const taskAttachmentNames = (db: Database, taskId: string): ReadonlyArray<string
     .all(taskId)
     .map((item) => item.name)
 
-const taskPayloadFromRow = (row: TaskRow, attachments: ReadonlyArray<string>) => ({
+type TaskSnapshotRow = Pick<
+  TaskRow,
+  | "id"
+  | "thread_id"
+  | "provider"
+  | "bot_id"
+  | "status"
+  | "target_device_id"
+  | "expires_at"
+  | "result"
+  | "error"
+  | "progress_note"
+  | "progress_at"
+  | "clarifications_json"
+>
+
+const taskSnapshotFields = (row: TaskSnapshotRow) => ({
   id: row.id,
-  ...(row.run_id === null ? {} : { runId: row.run_id }),
-  ...(row.clarifications_json === null
-    ? {}
-    : { clarifications: JSON.parse(row.clarifications_json) as unknown }),
   threadId: row.thread_id,
-  prompt: row.prompt,
   provider: row.provider,
   ...(row.bot_id === null ? {} : { botId: row.bot_id }),
   status: row.status,
   targetDeviceId: row.target_device_id,
+  ...(row.expires_at === null ? {} : { expiresAt: row.expires_at }),
+  ...(row.result === null ? {} : { result: row.result }),
+  ...(row.error === null ? {} : { error: row.error }),
+  ...(row.progress_note === null
+    ? {}
+    : { progress: { note: row.progress_note, at: row.progress_at } }),
+  ...(row.clarifications_json === null
+    ? {}
+    : { clarifications: JSON.parse(row.clarifications_json) as unknown }),
+})
+
+const taskPayloadFromRow = (row: TaskRow, attachments: ReadonlyArray<string>) => ({
+  ...taskSnapshotFields(row),
+  ...(row.run_id === null ? {} : { runId: row.run_id }),
+  prompt: row.prompt,
   createdAt: row.created_at,
   updatedAt: row.updated_at,
-  ...(row.expires_at === null ? {} : { expiresAt: row.expires_at }),
   ...(row.context === null ? {} : { context: row.context }),
   ...(row.source_device_id === null ? {} : { sourceDeviceId: row.source_device_id }),
   ...(row.parent_task_id === null ? {} : { parentTaskId: row.parent_task_id }),
   ...(row.workspace === null ? {} : { workspace: row.workspace }),
   ...(row.provider_session_id === null ? {} : { providerSessionId: row.provider_session_id }),
-  ...(row.result === null ? {} : { result: row.result }),
   ...(attachments.length === 0 ? {} : { inputAttachmentNames: attachments }),
-  ...(row.error === null ? {} : { error: row.error }),
-  ...(row.progress_note === null
-    ? {}
-    : { progress: { note: row.progress_note, at: row.progress_at } }),
   ...(row.started_at === null ? {} : { startedAt: row.started_at }),
   ...(row.completed_at === null ? {} : { completedAt: row.completed_at }),
 })
@@ -805,6 +826,21 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
     const row = yield* persist("RelayStore.getTask", () => queryTask(taskId))
     if (row === null) return yield* unknownTask(taskId)
     return yield* taskFromRow(db, row)
+  })
+
+  const getTaskStatus = Effect.fn("RelayStore.getTaskStatus")(function* (taskId: TaskId) {
+    const row = yield* persist("RelayStore.getTaskStatus", () =>
+      db
+        .query<TaskSnapshotRow, [string]>(
+          `SELECT id, thread_id, provider, bot_id, status, target_device_id, expires_at,
+                result, error, progress_note, progress_at,
+                CASE WHEN status = 'needs_input' THEN json_array(json_extract(clarifications_json, '$[#-1]')) END AS clarifications_json
+           FROM tasks WHERE id = ?`,
+        )
+        .get(taskId),
+    )
+    if (row === null) return yield* unknownTask(taskId)
+    return yield* decode("RelayStore.decodeTaskStatus", TaskSnapshot, taskSnapshotFields(row))
   })
 
   // Older relays could prune a link in the chain. UNION also bounds cycles.
@@ -3032,6 +3068,7 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
     expireTasks,
     findDelegation,
     getTask,
+    getTaskStatus,
     taskAncestors,
     getTaskTarget,
     awaitTaskChange,
