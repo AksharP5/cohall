@@ -854,9 +854,9 @@ const relayAnswering = async (replies: ReadonlyArray<readonly [number, unknown]>
 const restarting = [503, { error: "Restarting" }] as const
 const notRunning = [409, { error: "Task must be running to report progress" }] as const
 
-it("delivers a worker's update once the restarted relay has its worker back", async () => {
+it("delivers a worker's update through a relay restart", async () => {
   const progress = { note: "Halfway", at: now() }
-  const { client, requests } = await relayAnswering([restarting, notRunning, [200, progress]], {
+  const { client, requests } = await relayAnswering([restarting, [200, progress]], {
     taskProgress: true,
   })
   const update = client.reportTaskProgress(
@@ -864,7 +864,7 @@ it("delivers a worker's update once the restarted relay has its worker back", as
     Schema.decodeUnknownSync(TaskProgressInput)({ note: progress.note }),
   )
   expect(await Effect.runPromise(update)).toEqual(progress)
-  expect(requests).toHaveLength(3)
+  expect(requests).toHaveLength(2)
 })
 
 it.each([

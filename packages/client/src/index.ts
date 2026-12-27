@@ -343,33 +343,24 @@ const makeClient = <Reply extends typeof Task | typeof TaskSnapshot>(
     readonly path: string
     readonly schema: S
     readonly input: TaskProgressInput | RequestTaskInput
-  }): Result<S["Type"]> => {
-    const attempt = Effect.gen(function* () {
-      const health = yield* request(
-        `${update.operation}.support`,
-        "/api/health",
-        Schema.Struct({
-          taskProgress: Schema.optionalKey(Schema.Boolean),
-          taskClarification: Schema.optionalKey(Schema.Boolean),
-        }),
-      )
-      if (health[update.support] !== true) return undefined
-      return yield* request(update.operation, update.path, update.schema, {
-        method: "POST",
-        body: JSON.stringify(update.input),
-      })
-    })
-    return attempt.pipe(
-      Effect.catchIf(isRelayOutage, () =>
-        attempt.pipe(
-          Effect.retry({
-            ...outageRetry,
-            // A restarted relay answers 409 until the worker running the task reconnects.
-            while: (cause) =>
-              isRelayOutage(cause) || (cause instanceof RelayRequestError && cause.status === 409),
+  }): Result<S["Type"]> =>
+    rideOutOutage(
+      Effect.gen(function* () {
+        const health = yield* request(
+          `${update.operation}.support`,
+          "/api/health",
+          Schema.Struct({
+            taskProgress: Schema.optionalKey(Schema.Boolean),
+            taskClarification: Schema.optionalKey(Schema.Boolean),
           }),
-        ),
-      ),
+        )
+        if (health[update.support] !== true) return undefined
+        return yield* request(update.operation, update.path, update.schema, {
+          method: "POST",
+          body: JSON.stringify(update.input),
+        })
+      }),
+    ).pipe(
       Effect.flatMap((updated) =>
         updated === undefined
           ? Effect.fail(
@@ -378,7 +369,6 @@ const makeClient = <Reply extends typeof Task | typeof TaskSnapshot>(
           : Effect.succeed(updated),
       ),
     )
-  }
 
   // Older relays discard unknown body fields on the fleet route.
   const deviceUpgradePath = (id: DeviceId) =>

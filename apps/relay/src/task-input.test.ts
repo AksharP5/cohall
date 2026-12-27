@@ -5,6 +5,7 @@ import {
   ClarificationId,
   Device,
   RequestTaskInput,
+  TaskProgressInput,
   TaskRunId,
   makeDeviceId,
   maxTaskClarifications,
@@ -134,7 +135,7 @@ it.each(["queued", "assigned"] as const)(
     })
     await expect(
       Effect.runPromise(store.requestTaskInput(task.id, target.id, input)),
-    ).rejects.toMatchObject({ status: 409 })
+    ).rejects.toMatchObject({ status: 503 })
     await expect(
       Effect.runPromise(store.pauseTaskForInput(task.id, makeDeviceId(), input)),
     ).rejects.toMatchObject({ message: `Task ${task.id} belongs to another device` })
@@ -576,4 +577,30 @@ it("preserves an interrupted questioning turn across disconnect and restart unti
     await restored?.dispose()
     await rm(directory, { recursive: true, force: true })
   }
+})
+
+it("asks a worker to retry an update until it reconnects, unless its run was replaced", async () => {
+  const { store } = openTestRelay()
+  const target = worker()
+  await Effect.runPromise(store.upsertDevice(target))
+  const task = await Effect.runPromise(
+    store.createDelegation({ prompt: "Ship the change" }, target.id, "owner"),
+  )
+  const update = async (runId: TaskRunId) => {
+    const question = Schema.decodeUnknownSync(RequestTaskInput)({ runId, question: "Which one?" })
+    const { note } = Schema.decodeUnknownSync(TaskProgressInput)({ note: "Halfway" })
+    const [progress, asked] = await Promise.all([
+      Effect.runPromise(Effect.flip(store.reportTaskProgress(task.id, target.id, note))),
+      Effect.runPromise(Effect.flip(store.requestTaskInput(task.id, target.id, question))),
+    ])
+    return [progress, asked]
+  }
+  const { runId } = (await Effect.runPromise(store.assignTask(task.id))).work
+  if (runId === undefined) throw new Error("Missing worker turn")
+  expect(await update(runId)).toMatchObject([{ status: 409 }, { status: 409 }])
+
+  await Effect.runPromise(store.acceptTask(task.id, target.id, runId))
+  await Effect.runPromise(store.requeueTasksFor(target.id))
+  expect(await update(runId)).toMatchObject([{ status: 503 }, { status: 503 }])
+  expect((await update(TaskRunId.make(crypto.randomUUID())))[1]).toMatchObject({ status: 409 })
 })
