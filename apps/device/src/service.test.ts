@@ -834,7 +834,7 @@ function Get-ScheduledTask {
 Invoke-Expression $Check
 `,
         )
-        for (const state of ["Running", "Ready", "Disabled", "missing", "not-found", "error"]) {
+        const checkState = async (state: string) => {
           const restarts: Array<ReadonlyArray<string>> = []
           const runner: CommandRunner = {
             run: async (command, arguments_) => {
@@ -872,12 +872,18 @@ Invoke-Expression $Check
               "Could not inspect",
             )
             expect(restarts).toHaveLength(0)
-            continue
+            return
           }
           const result = await restartDeviceService({ platform: "win32", runner })
           expect(result.running).toBe(state === "Running")
           expect(result.restarted).toBe(state === "Running")
           expect(restarts).toHaveLength(state === "Running" ? 1 : 0)
+        }
+        const states = ["Running", "Ready", "Disabled", "missing", "not-found", "error"]
+        // Give every PowerShell process time to release the shared script, even on failure.
+        const checks = await Promise.allSettled(states.map(checkState))
+        for (const check of checks) {
+          if (check.status === "rejected") throw check.reason
         }
       } finally {
         await rm(directory, { recursive: true })
