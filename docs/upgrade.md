@@ -72,10 +72,11 @@ code 0**, set this in its worker command and restart the worker once:
 COHALL_EXIT_ON_UPGRADE=1 cohall device
 ```
 
-After `cohall upgrade --device` or `--all` changes the version, the worker checks
-the new CLI, finishes outstanding work and waits for the relay to acknowledge
-the upgrade and task results. It then exits so the supervisor can start the new
-version. Check `cohall versions` after it reconnects.
+With `cohall upgrade --device` or `--all`, the worker finishes current tasks
+before installing the upgrade. Once it verifies a version change, it leaves
+new work for the replacement, even if the relay connection drops. It waits for
+the relay to acknowledge the upgrade and earlier results before exiting.
+Check `cohall versions` after the supervisor restarts it.
 
 Leave this off for a terminal, a supervisor that only restarts on failure, or a
 service installed by Cohall. Local installs and `--no-restart` still require a
