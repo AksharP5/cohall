@@ -350,15 +350,19 @@ export const InputAttachment = Schema.Struct({
   name: AttachmentName,
   data: Schema.String.check(
     Schema.isMaxLength(Math.ceil(maxAttachmentBytes / 3) * 4),
-    Schema.makeFilter((value) =>
-      value.length > 0 &&
-      value.length % 4 === 0 &&
-      (value.length / 4) * 3 - (value.endsWith("==") ? 2 : value.endsWith("=") ? 1 : 0) <=
-        maxAttachmentBytes &&
-      /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(value)
-        ? undefined
-        : "Expected nonempty base64 data",
-    ),
+    Schema.makeFilter((value) => {
+      const invalid = "Expected nonempty base64 data"
+      if (value.length === 0 || value.length % 4 !== 0) return invalid
+      const padding = value.endsWith("==") ? 2 : value.endsWith("=") ? 1 : 0
+      const bytes = (value.length / 4) * 3 - padding
+      if (bytes > maxAttachmentBytes) return invalid
+      try {
+        // atob ignores whitespace. Require every quartet to account for its decoded bytes.
+        return atob(value).length === bytes ? undefined : invalid
+      } catch {
+        return invalid
+      }
+    }),
   ),
 })
 export interface InputAttachment extends Schema.Schema.Type<typeof InputAttachment> {}
