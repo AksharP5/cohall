@@ -2253,8 +2253,10 @@ const makeService = (
       return db
         .query<ThreadRow>(
           `SELECT thread_id AS id, COALESCE(NULLIF(substr(prompt, 1, 72), ''), 'Task') AS title,
-                created_at, MAX(updated_at) OVER () AS updated_at, NULL AS default_device_id
-           FROM tasks WHERE thread_id = ? AND requester_id = ?
+                created_at, NULL AS default_device_id,
+                (SELECT MAX(updated_at) FROM tasks
+                 WHERE thread_id = first.thread_id AND requester_id = first.requester_id) AS updated_at
+           FROM tasks AS first WHERE thread_id = ? AND requester_id = ?
            ORDER BY created_at, rowid LIMIT 1`,
         )
         .get(threadId, requester)
@@ -3761,6 +3763,9 @@ const migrate = (db: Database): Effect.Effect<void, PersistenceError> =>
     if (!taskColumns.some((column) => column.name === "requester_id")) {
       db.exec("ALTER TABLE tasks ADD COLUMN requester_id TEXT")
     }
+    // Find the latest visible change without reading the prompt and result of every turn.
+    db.exec(`CREATE INDEX IF NOT EXISTS tasks_requester_thread_updated
+        ON tasks(requester_id, thread_id, updated_at) WHERE requester_id IS NOT NULL`)
     if (!taskColumns.some((column) => column.name === "completion_seen_at")) {
       db.exec("ALTER TABLE tasks ADD COLUMN completion_seen_at TEXT")
     }

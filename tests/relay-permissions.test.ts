@@ -226,10 +226,17 @@ it("keeps provider continuations separate and lets a paired worker delegate an a
     return event.task
   }
   const root = await turn(client, { prompt: "restricted" }, "own-session")
+  const original = (await run(client.threadContext(root.threadId, "target"))).thread
   const shared = await turn(owner, { threadId: root.threadId, prompt: "private" }, "other-session")
   expect(shared.providerSessionId).toBeUndefined()
+  expect((await run(client.threadHistory(root.threadId))).thread).toEqual(original)
   const next = await turn(client, { threadId: root.threadId, prompt: "followup" }, "own-session")
   expect(next.providerSessionId).toBe("own-session")
+  expect((await run(client.threadContext(root.threadId, "target"))).thread).toEqual({
+    ...original,
+    title: "restricted",
+    updatedAt: (await run(client.getTask(next.id))).updatedAt,
+  })
   const parent = await run(owner.createTask({ targetDeviceId: b.id, prompt: "parent only" }))
   b.socket.send(JSON.stringify({ _tag: "TaskAccepted", taskId: parent.id, runId: parent.runId }))
   await vi.waitFor(async () => expect((await run(owner.getTask(parent.id))).status).toBe("running"))
