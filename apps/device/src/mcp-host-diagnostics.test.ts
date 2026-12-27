@@ -36,7 +36,7 @@ const withHost = async (
     }
     response.setHeader("content-type", "application/json")
     if (request.url === "/api/devices") return void response.end("[]")
-    if (request.url === "/api/devices/page") {
+    if (request.url?.split("?")[0] === "/api/devices/page") {
       return void response.writeHead(404).end(JSON.stringify({ error: "Route not found" }))
     }
     response.writeHead(403).end(JSON.stringify({ error: resultText }))

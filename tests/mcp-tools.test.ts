@@ -1,3 +1,5 @@
+import { testDevice } from "../apps/relay/src/test-fixtures.ts"
+import { BotId } from "../packages/protocol/src/index.ts"
 import { Client as McpClient } from "@modelcontextprotocol/sdk/client/index.js"
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { mkdtemp, readFile, realpath, rm } from "node:fs/promises"
@@ -51,6 +53,25 @@ it("accepts calls without arguments to tools that take none", async () => {
         expect(omitted.isError).not.toBe(true)
         expect(omitted).toEqual(await client.callTool({ name, arguments: {} }))
       }
+    },
+  )
+})
+
+it("keeps bot listings out of list_devices even if an older relay sends them", async () => {
+  const bot = { id: BotId.make("research"), name: "Research", description: "Summarize reports" }
+  const device = testDevice({
+    providers: ["grok-bot"],
+    workspaces: [{ path: "/project", label: "Project" }],
+  })
+  await withMcp(
+    { "/api/devices": JSON.stringify([{ ...device, bots: [bot] }]) },
+    async (client) => {
+      const devices = await client.callTool({ name: "list_devices" })
+      expect(devices.content).toMatchObject([{ text: JSON.stringify([device]) }])
+      const bots = await client.callTool({ name: "list_bots" })
+      expect(bots.content).toMatchObject([
+        { text: expect.stringContaining(`@${device.id}/research`) },
+      ])
     },
   )
 })
