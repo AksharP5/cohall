@@ -60,16 +60,16 @@ a worker with a new token registers it as a new device, so remove the old entry 
 
 ### Without a terminal
 
-Scripts and agents pass the token on stdin or in a file that only they can read. They
-must also pass `--workspace`, because nothing is prompted:
+Scripts and agents pass the token on stdin or in a file that only they can read.
+For a new worker, supply at least one existing workspace:
 
 ```bash
 cohall init --relay https://your-relay.example --workspace "$HOME/dev" \
   --token-file /path/to/token
 ```
 
-Keep tokens out of command arguments and shell history. `cohall join` takes the same
-options as `init` but only saves the configuration. It does not install the skill.
+Keep tokens out of command arguments and shell history. Use `cohall join` to pair
+without installing the skill or starting a worker. It does not accept `--service`.
 
 ### A machine that only sends work
 

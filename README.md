@@ -1,11 +1,15 @@
 # Cohall
 
-Cohall lets the coding agents on your own computers hand work to each other. Your
-laptop's agent can ask your Mac to build the iOS app, or ask a server to run the tests
-against its Docker services, and get the answer back in the same conversation.
+Cohall lets coding agents delegate tasks between your computers. From your laptop,
+ask a Mac to build an iOS app or a server to run tests against its Docker services.
+The answer comes back to the same conversation.
 
 It works with Codex, Claude Code, OpenCode, and any other agent that can run a command
 or connect to an MCP server. You host it yourself.
+
+```bash
+cohall send @macbook 'Build the iOS app and explain any signing errors.'
+```
 
 https://github.com/user-attachments/assets/7db8ebb2-da77-484f-bba9-703a44f95f4a
 
@@ -41,16 +45,8 @@ Trimmed and mixed for this video.
 Workers connect out to the relay, so they need no open ports. Provider logins stay on
 the computer they belong to.
 
-## What you can ask
-
-Once the skill is installed, ask your agent in plain language:
-
-- "Ask `@macbook` to build the iOS app and diagnose the signing error."
-- "Have `@server` reproduce this failure against its Docker services."
-- "Queue the full test suite on `@server`, keep working here, and report back."
-
-Your agent includes a short brief with the relevant facts from your conversation. It
-does not send the transcript.
+With the skill installed, you can say "Queue the full test suite on `@server` and keep
+working here." Your agent sends a short brief. Cohall does not copy your conversation.
 
 ## Set up with your agent
 
@@ -62,9 +58,9 @@ Set up Cohall on this device. Follow https://github.com/AksharP5/cohall/blob/mai
 
 ## Set up by hand
 
-You need Node.js 24 or newer on every machine, and Codex, Claude Code, or OpenCode
-installed and signed in on each computer that will accept work. Install Cohall on all of
-them:
+Use Node.js 24 or newer. On each worker, sign in to Codex, Claude Code, or OpenCode.
+[Computers that only send work](docs/install.md#a-machine-that-only-sends-work) need
+no provider. Install Cohall on each machine:
 
 ```bash
 npm install --global @akshar5/cohall
@@ -96,8 +92,8 @@ address.
 
 ### 2. Connect each computer
 
-On the relay machine, create a pairing token. It works once and expires after ten
-minutes:
+On the relay machine, open a second terminal and create a pairing token. It works
+once and expires after ten minutes:
 
 ```bash
 cohall pair --label "MacBook"
@@ -110,39 +106,40 @@ holds your projects. It asks which providers may take work, then for the token:
 cohall init --relay https://your-relay.example --name macbook --workspace "$HOME/dev" --service
 ```
 
-This pairs the computer, installs the Cohall skill for your agents, and starts a worker
-in the background that starts again whenever you log in. On a Linux server, also run
-`loginctl enable-linger "$USER"` so it starts at boot. To let the relay machine accept work too, pair it the
-same way with `--relay http://127.0.0.1:8787`, which keeps `cohall pair` working there.
+This pairs the computer, installs the Cohall skill, and starts a worker that runs at
+login. On a Linux server, run `loginctl enable-linger "$USER"` for startup at boot.
+To accept work on the relay machine too, pair it with `--relay http://127.0.0.1:8787`
+so `cohall pair` keeps working there.
 
 ### 3. Check it
 
+From the relay machine or a paired client, use the name you gave the worker:
+
 ```bash
 cohall doctor
-cohall delegate --target @macbook "Reply with exactly cohall-ready."
+cohall send @macbook 'Reply with exactly cohall-ready.'
 ```
 
-Cohall runs Codex unless you name another provider. Add `--provider claude-code` or
-`--provider opencode` for a computer without Codex.
+Look for `"status": "completed"` and `"result": "cohall-ready"`. The default provider
+is Codex. For another provider, add `--provider claude-code` or `--provider opencode`.
 
 ## Everyday commands
 
-| Command                                  | What it does                                     |
-| ---------------------------------------- | ------------------------------------------------ |
-| `cohall devices`                         | List your computers and what they can do         |
-| `cohall delegate --target @server "..."` | Send work and wait for the result                |
-| `cohall delegate --no-wait ...`          | Send work and return at once                     |
-| `cohall inbox`                           | Show finished work and questions waiting for you |
-| `cohall status <task-id>`                | Show a task's state and full result              |
-| `cohall answer <task-id> ...`            | Answer a question from a worker                  |
-| `cohall cancel <task-id>`                | Stop a task                                      |
-| `cohall trace <task-id> --follow`        | Watch a task as it runs                          |
-| `cohall devices --watch`                 | Watch all computers and their queues             |
-| `cohall doctor`                          | Check the setup and explain what is wrong        |
-| `cohall upgrade`                         | Upgrade Cohall and restart its services          |
+| Command                               | What it does                                     |
+| ------------------------------------- | ------------------------------------------------ |
+| `cohall devices`                      | List your computers and what they can do         |
+| `cohall send @server "..."`           | Send work and wait for the result                |
+| `cohall send @server --no-wait "..."` | Send work and return at once                     |
+| `cohall inbox`                        | Show finished work and questions waiting for you |
+| `cohall status <task-id>`             | Show a task's state and full result              |
+| `cohall answer <task-id> ...`         | Answer a question from a worker                  |
+| `cohall cancel <task-id>`             | Stop a task                                      |
+| `cohall trace <task-id> --follow`     | Watch a task as it runs                          |
+| `cohall devices --watch`              | Watch all computers and their queues             |
+| `cohall doctor`                       | Check the setup and explain what is wrong        |
+| `cohall upgrade`                      | Upgrade Cohall and restart its services          |
 
-`cohall --help` lists every command. [Using Cohall](docs/usage.md) covers follow-ups,
-files, deadlines, and named bots.
+`cohall --help` lists every command.
 
 ## Before you rely on it
 
