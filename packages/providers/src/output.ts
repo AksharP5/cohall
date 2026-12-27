@@ -100,37 +100,39 @@ const forEachJsonEvent = async (
     if (size <= maxJsonBytes) chunks.push(chunk)
     else chunks = []
   }
-  const emit = (): void => {
+  const parseLine = (line: string): void => {
+    if (line.trim().length === 0) return
+    const event = record(JSON.parse(line) as unknown)
+    if (event !== undefined) onEvent(event)
+  }
+  const finishLine = (): void => {
     if (size > maxJsonBytes) {
       size = 0
       onOversized()
       return
     }
-    const line = Buffer.concat(chunks, size).toString("utf8")
+    parseLine(Buffer.concat(chunks, size).toString("utf8"))
     chunks = []
     size = 0
-    if (line.trim().length === 0) {
-      return
-    }
-    const event = record(JSON.parse(line) as unknown)
-    if (event !== undefined) {
-      onEvent(event)
-    }
   }
 
   for await (const chunk of stdout) {
     const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk))
     let start = 0
     for (let newline = bytes.indexOf(0x0a, start); newline !== -1;) {
-      append(bytes.subarray(start, newline))
-      emit()
+      if (size === 0 && newline - start <= maxJsonBytes) {
+        parseLine(bytes.toString("utf8", start, newline))
+      } else {
+        append(bytes.subarray(start, newline))
+        finishLine()
+      }
       start = newline + 1
       newline = bytes.indexOf(0x0a, start)
     }
-    append(bytes.subarray(start))
+    if (start < bytes.length) append(bytes.subarray(start))
   }
   if (size > 0) {
-    emit()
+    finishLine()
   }
 }
 
