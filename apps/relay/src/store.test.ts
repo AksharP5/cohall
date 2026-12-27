@@ -1550,6 +1550,25 @@ it("keeps upgrades behind a dispatched bot task while the worker reconnects", ()
   expect(run(store.assignOperation(upgrade.id)).claimed).toBe(true)
 })
 
+it("keeps every unfinished upgrade visible when the fleet exceeds the history limit", () => {
+  const { store } = openTestRelay()
+  const run = Effect.runSync
+  for (let i = 0; i < 52; i++) run(store.upsertDevice(testDevice({ status: "offline" })))
+  run(store.createUpgradeOperations({ target: "0.12.8", restart: true }))
+  const pending = run(store.createUpgradeOperations({ target: "0.12.9", restart: true }))
+  const [assigned, running] = pending
+  if (!assigned || !running) throw new Error("Expected two upgrade operations")
+  run(store.assignOperation(assigned.id))
+  run(store.assignOperation(running.id))
+  run(store.acceptOperation(running.id, running.targetDeviceId))
+
+  const listed = run(store.listOperations())
+  expect(listed.filter((item) => item.status === "failed")).toHaveLength(50)
+  expect(new Set(listed.filter((item) => item.status !== "failed").map((item) => item.id))).toEqual(
+    new Set(pending.map((item) => item.id)),
+  )
+})
+
 it("replaces a waiting upgrade request instead of letting an offline device block the fleet", () => {
   const { store } = openTestRelay()
   const run = Effect.runSync
