@@ -80,6 +80,7 @@ import { Context, Effect, Layer, Schema, Struct } from "effect"
 import { createHash, randomBytes } from "node:crypto"
 import { EventEmitter } from "node:events"
 import { Database } from "./database.ts"
+import type { RelayConfiguration } from "./config.ts"
 
 export class PersistenceError extends Schema.TaggedError<PersistenceError>()(
   "RelayStore.PersistenceError",
@@ -688,7 +689,10 @@ const terminalOperationsSql = "('completed', 'failed')"
 const slotColumn =
   "CASE WHEN provider = 'grok-bot' THEN 'grok-bot:' || COALESCE(bot_id, '') ELSE 'cli' END"
 
-const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
+const makeService = (
+  db: Database,
+  retainedTerminalTasks: RelayConfiguration["historyTaskLimit"],
+) => {
   const traceChanges = new EventEmitter().setMaxListeners(0)
   const taskSettlements = new EventEmitter().setMaxListeners(0)
 
@@ -785,66 +789,101 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
       setImmediate(() => taskSettlements.emit(taskId))
   }
 
-  const pruneTerminalHistory = (preserveTaskId?: TaskId): void => {
-    const exclusion = preserveTaskId === undefined ? "" : "AND id <> ?"
-    const parameters =
-      preserveTaskId === undefined
-        ? [retainedTerminalTasks]
-        : [preserveTaskId, retainedTerminalTasks]
+  const activeAncestors = `ancestors(id) AS (
+    SELECT parent_task_id FROM tasks
+    WHERE parent_task_id IS NOT NULL AND status NOT IN ${terminalStatusesSql}
+    UNION
+    SELECT tasks.parent_task_id FROM tasks JOIN ancestors ON tasks.id = ancestors.id
+    WHERE tasks.parent_task_id IS NOT NULL
+  )`
+
+  const removeHistory = (selection: string, ...parameters: Array<string | number>) => {
     const pruned = db
-      .query<{ readonly id: string; readonly thread_id: string }>(
-        `DELETE FROM tasks WHERE id IN (
-           WITH RECURSIVE stale AS MATERIALIZED (
-             SELECT id, thread_id, parent_task_id, provider, rowid AS sequence FROM tasks
-             WHERE status IN ${terminalStatusesSql}
-               ${exclusion}
-             ORDER BY completed_at, updated_at, id
-             LIMIT (SELECT MAX(0, total - ?) FROM terminal_tasks_count)
-           ), ancestors(id) AS (
-             SELECT parent_task_id FROM tasks
-             WHERE parent_task_id IS NOT NULL AND status NOT IN ${terminalStatusesSql}
-             UNION
-             SELECT tasks.parent_task_id FROM tasks JOIN ancestors ON tasks.id = ancestors.id
-             WHERE tasks.parent_task_id IS NOT NULL
-           )
-           SELECT id FROM stale
-           WHERE id NOT IN (SELECT id FROM ancestors)
-             AND (
-               parent_task_id IS NOT NULL
-               OR sequence <> (
-                 SELECT rowid FROM tasks
-                 WHERE tasks.thread_id = stale.thread_id AND tasks.provider = stale.provider
-                   AND tasks.parent_task_id IS NULL
-                 ORDER BY created_at DESC, rowid DESC LIMIT 1
-               )
-               -- Keep the latest turn per provider only while the thread has other retained work.
-               OR NOT EXISTS (
-                 SELECT 1 FROM tasks AS retained
-                 WHERE retained.thread_id = stale.thread_id
-                   AND (retained.id NOT IN (SELECT id FROM stale)
-                     OR retained.id IN (SELECT id FROM ancestors))
-               )
-             )
-         ) RETURNING id, thread_id`,
+      .query<{ readonly id: string; readonly thread_id: string; readonly prefix: string }>(
+        `DELETE FROM tasks WHERE id IN (${selection})
+         RETURNING id, thread_id, substr(prompt, 1, 72) AS prefix`,
       )
       .all(...parameters)
     // Only threads that just lost a task can have become empty; scanning every thread grows with history.
     for (const task of pruned) {
       db.query("DELETE FROM messages WHERE task_id = ?").run(task.id)
-      db.query(
-        `DELETE FROM threads WHERE id = ?1
-           AND NOT EXISTS (SELECT 1 FROM tasks WHERE thread_id = ?1)
-           AND NOT EXISTS (SELECT 1 FROM messages WHERE thread_id = ?1)`,
-      ).run(task.thread_id)
+      const removed = db
+        .query(
+          `DELETE FROM threads WHERE id = ?
+           AND NOT EXISTS (SELECT 1 FROM tasks WHERE thread_id = threads.id)
+           AND NOT EXISTS (SELECT 1 FROM messages WHERE thread_id = threads.id)`,
+        )
+        .run(task.thread_id)
+      if (removed.changes === 0) {
+        db.query(
+          `UPDATE threads SET title = COALESCE((
+             SELECT NULLIF(substr(prompt, 1, 72), '') FROM tasks WHERE thread_id = threads.id
+             ORDER BY created_at, rowid LIMIT 1
+           ), 'Earlier task removed') WHERE id = ? AND title IN (?, ?)`,
+        ).run(task.thread_id, task.prefix, task.prefix.slice(0, 72))
+      }
     }
+    return pruned.length
   }
 
-  const pruneTerminalOperations = (preserveOperationId?: OperationId): void => {
-    const exclusion = preserveOperationId === undefined ? "" : "AND id <> ?"
+  const pruneTerminalHistory = (preserveTaskId?: TaskId): void => {
+    if (retainedTerminalTasks === "unlimited") return
+    const exclusion = preserveTaskId === undefined ? "" : "AND id <> ?"
     const parameters =
-      preserveOperationId === undefined
+      preserveTaskId === undefined
         ? [retainedTerminalTasks]
-        : [preserveOperationId, retainedTerminalTasks]
+        : [preserveTaskId, retainedTerminalTasks]
+    removeHistory(
+      `WITH RECURSIVE ${activeAncestors}, stale AS MATERIALIZED (
+         SELECT id, thread_id, parent_task_id, provider, rowid AS sequence FROM tasks
+         WHERE status IN ${terminalStatusesSql} ${exclusion}
+         ORDER BY completed_at, updated_at, id
+         LIMIT (SELECT MAX(0, total - ?) FROM terminal_tasks_count)
+       )
+       SELECT id FROM stale
+       WHERE id NOT IN (SELECT id FROM ancestors)
+         AND (
+           parent_task_id IS NOT NULL
+           OR sequence <> (
+             SELECT rowid FROM tasks
+             WHERE tasks.thread_id = stale.thread_id AND tasks.provider = stale.provider
+               AND tasks.parent_task_id IS NULL
+             ORDER BY created_at DESC, rowid DESC LIMIT 1
+           )
+           -- Keep the latest turn per provider only while the thread has other retained work.
+           OR NOT EXISTS (
+             SELECT 1 FROM tasks AS retained
+             WHERE retained.thread_id = stale.thread_id
+               AND (retained.id NOT IN (SELECT id FROM stale)
+                 OR retained.id IN (SELECT id FROM ancestors))
+           )
+         )`,
+      ...parameters,
+    )
+  }
+
+  const pruneExpiredHistory = Effect.fn("RelayStore.pruneExpiredHistory")((days: number) =>
+    persist("RelayStore.pruneExpiredHistory", () => {
+      const cutoff = new Date(Date.now() - days * 86_400_000).toISOString()
+      const batchSize = 128
+      const removed = db.transaction(() =>
+        removeHistory(
+          `WITH RECURSIVE ${activeAncestors}
+           SELECT id FROM tasks WHERE status IN ${terminalStatusesSql}
+           AND completed_at <= ? AND id NOT IN (SELECT id FROM ancestors)
+           ORDER BY completed_at, updated_at, id LIMIT ?`,
+          cutoff,
+          batchSize,
+        ),
+      )()
+      return removed === batchSize
+    }),
+  )
+
+  const pruneTerminalOperations = (preserveOperationId?: OperationId): void => {
+    const limit = retainedTerminalTasks === "unlimited" ? 1_000 : retainedTerminalTasks
+    const exclusion = preserveOperationId === undefined ? "" : "AND id <> ?"
+    const parameters = preserveOperationId === undefined ? [limit] : [preserveOperationId, limit]
     db.query(
       `DELETE FROM device_operations
        WHERE id IN (
@@ -3243,6 +3282,7 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
 
   return {
     recover,
+    pruneExpiredHistory,
     findRoutingDevice,
     routingDevices,
     listDevices,
@@ -3560,7 +3600,10 @@ const openDatabase = (path: string) =>
     (db) => Effect.sync(() => db.close()),
   )
 
-export const layer = (path: string, retainedTerminalTasks = 1_000) =>
+export const layer = (
+  path: string,
+  retainedTerminalTasks: RelayConfiguration["historyTaskLimit"] = 1_000,
+) =>
   Layer.effect(
     Service,
     Effect.gen(function* () {

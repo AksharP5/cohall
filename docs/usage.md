@@ -187,15 +187,16 @@ computer along with its credentials. Cancel its unfinished tasks first.
 
 ## Limits
 
-| What                                  | Limit                                     |
-| ------------------------------------- | ----------------------------------------- |
-| Unfinished tasks per computer         | 100                                       |
-| Finished tasks the relay keeps        | 1,000, set by `COHALL_HISTORY_TASK_LIMIT` |
-| Prompt file, context file             | 128 KiB each                              |
-| Prompt, context, and answers together | 1 MiB                                     |
-| Text result                           | 128 KiB                                   |
-| Questions per task                    | 10, up to 4 KiB each                      |
-| Attached files                        | 2 in and 2 out, 256 KiB each              |
+| What                                  | Limit                                        |
+| ------------------------------------- | -------------------------------------------- |
+| Unfinished tasks per computer         | 100                                          |
+| Finished tasks the relay keeps        | 1,000, set by `COHALL_HISTORY_TASK_LIMIT`    |
+| Age of finished tasks                 | No limit unless `COHALL_HISTORY_DAYS` is set |
+| Prompt file, context file             | 128 KiB each                                 |
+| Prompt, context, and answers together | 1 MiB                                        |
+| Text result                           | 128 KiB                                      |
+| Questions per task                    | 10, up to 4 KiB each                         |
+| Attached files                        | 2 in and 2 out, 256 KiB each                 |
 
 When the relay removes an old task, its files and any unread inbox entry go with it.
-See [retention and exceptions](security.md#what-stays-on-disk) before lowering the limit.
+See [retention and exceptions](security.md#how-long-does-history-last) before lowering either limit.

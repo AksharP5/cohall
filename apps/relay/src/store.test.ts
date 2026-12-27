@@ -15,6 +15,7 @@ import {
   RequestTaskInput,
   type Task,
   TaskProgressInput,
+  TaskRequestId,
   Timestamp,
   taskDeadlineError,
 } from "@cohall/protocol"
@@ -1251,10 +1252,75 @@ it("removes a thread with its last pruned task and keeps threads with retained t
     message: `Unknown thread ${abandoned.threadId}`,
   })
   const context = await Effect.runPromise(store.threadContext(continued.threadId))
+  expect(context.thread.title).toBe("Second turn")
   expect(context.messages.map((message) => message.content)).toEqual([
     "Second turn",
     "Answer to Second turn",
   ])
+})
+
+it("expires finished tasks by completion time, retaining active work and used request IDs", () => {
+  const { store } = openTestRelay()
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date("2030-01-01T00:00:00Z") })
+  onTestFinished(() => {
+    vi.useRealTimers()
+  })
+  const run = Effect.runSync
+  const device = testDevice()
+  run(store.upsertDevice(device))
+  const input = {
+    prompt: "Private first turn",
+    requestId: TaskRequestId.make(crypto.randomUUID()),
+    attachments: [{ name: "private.txt", data: "YQ==" }],
+  }
+  const first = run(store.createDelegation(input, device.id, "owner"))
+  const finish = (task: Task) => {
+    run(store.assignTask(task.id))
+    run(store.acceptTask(task.id, device.id))
+    run(store.finishTask(task.id, device.id, "Private reply"))
+  }
+  finish(first)
+  const parent = run(store.createDelegation({ prompt: "Parent" }, device.id, "owner"))
+  const child = run(
+    store.createDelegation(
+      {
+        prompt: "Child",
+        threadId: parent.threadId,
+        parentTaskId: parent.id,
+      },
+      device.id,
+      "owner",
+    ),
+  )
+  finish(parent)
+  vi.setSystemTime("2030-01-01T23:59:59Z")
+  run(store.pruneExpiredHistory(1))
+  expect(run(store.getTask(first.id)).status).toBe("completed")
+  const next = run(
+    store.createDelegation(
+      {
+        threadId: first.threadId,
+        provider: "opencode",
+        prompt: "New turn",
+      },
+      device.id,
+      "owner",
+    ),
+  )
+  vi.setSystemTime("2030-01-02T00:00:00Z")
+  run(store.pruneExpiredHistory(1))
+  const history = run(store.threadHistory(first.threadId))
+  expect(history.thread.title).toBe("New turn")
+  expect(history.messages.map((m) => m.content)).toEqual(["New turn"])
+  expect(history.tasks.map((t) => t.id)).toEqual([next.id])
+  expect(run(Effect.flip(store.listAttachments(first.id))).missingRecord).toBe("task")
+  expect(run(Effect.flip(store.findDelegation(input, "owner")))).toMatchObject({ status: 410 })
+  expect(run(store.getTask(parent.id)).result).toBe("Private reply")
+  expect(run(store.getTask(child.id)).status).toBe("queued")
+  finish(child)
+  run(store.pruneExpiredHistory(1))
+  expect(run(Effect.flip(store.getTask(parent.id))).missingRecord).toBe("task")
+  expect(run(store.getTask(child.id)).status).toBe("completed")
 })
 
 it("stores task files with completion, rejects invalid results atomically, and prunes files with tasks", async () => {
