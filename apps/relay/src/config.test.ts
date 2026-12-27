@@ -1,9 +1,20 @@
 import { Effect } from "effect"
-import { mkdtemp, readFile, readdir, rm } from "node:fs/promises"
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  rm,
+  stat,
+  symlink,
+  writeFile,
+} from "node:fs/promises"
 import { homedir, platform, tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { defaultDataDirectory, loadEnvironmentConfiguration } from "./config.ts"
+import { relayDataDirectory } from "./paths.ts"
 
 const directories: Array<string> = []
 const previous = {
@@ -68,14 +79,53 @@ it("rejects weak configured owner credentials", async () => {
   )
 })
 
+it("does not treat a blank relay directory as the working directory", () => {
+  vi.stubEnv("COHALL_DATA_DIR", "")
+  expect(relayDataDirectory).toThrow("COHALL_DATA_DIR")
+})
+
+it("checks settings before creating a directory or an owner credential", async () => {
+  const directory = await configure()
+  vi.stubEnv("COHALL_DATA_DIR", join(directory, "relay"))
+  vi.stubEnv("COHALL_TOKEN", undefined)
+  vi.stubEnv("COHALL_RELAY_PORT", "invalid")
+  await expect(Effect.runPromise(loadEnvironmentConfiguration)).rejects.toThrow("port")
+  expect(await readdir(directory)).toEqual([])
+})
+
+it.skipIf(platform() === "win32")(
+  "leaves shared folders and symlink targets untouched",
+  async () => {
+    const root = await configure()
+    const directory = join(root, "shared")
+    await mkdir(directory)
+    await chmod(directory, 0o755)
+    await symlink(directory, join(root, "alias"))
+    vi.stubEnv("COHALL_TOKEN", undefined)
+    vi.stubEnv("COHALL_DATA_DIR", join(root, "alias"))
+    await expect(Effect.runPromise(loadEnvironmentConfiguration)).rejects.toThrow(
+      "private relay data",
+    )
+    await writeFile(join(directory, "README.md"), "shared project")
+    vi.stubEnv("COHALL_DATA_DIR", directory)
+    await expect(Effect.runPromise(loadEnvironmentConfiguration)).rejects.toThrow(
+      "private relay data",
+    )
+    expect((await stat(directory)).mode & 0o777).toBe(0o755)
+    expect(await readdir(directory)).toEqual(["README.md"])
+  },
+)
+
 it("shares the persisted owner token across concurrent first starts", async () => {
   const directory = await configure()
+  if (platform() !== "win32") await chmod(directory, 0o755)
   delete process.env.COHALL_TOKEN
   const configurations = await Promise.all(
     Array.from({ length: 16 }, () => Effect.runPromise(loadEnvironmentConfiguration)),
   )
   const token = (await readFile(join(directory, "owner-token"), "utf8")).trim()
   expect(configurations.every((configuration) => configuration.token === token)).toBe(true)
+  if (platform() !== "win32") expect((await stat(directory)).mode & 0o777).toBe(0o700)
   expect(await readdir(directory)).toEqual(["owner-token"])
 })
 

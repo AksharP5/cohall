@@ -191,6 +191,11 @@ These configure the relay:
 | `COHALL_HISTORY_TASK_LIMIT`              | 100 to 100,000 finished tasks and upgrades each. Default 1,000. Use `unlimited` for tasks only         |
 | `COHALL_HISTORY_DAYS`                    | [Expire finished tasks](security.md#how-long-does-history-last) after 1 to 36,500 days. Off by default |
 
+Choose a dedicated folder for `COHALL_DATA_DIR` or leave the variable unset.
+A blank value is an error. On Linux and macOS, Cohall makes new and empty folders
+private. It leaves shared folders with files untouched. For an existing relay,
+check the path and ownership before making its folder private (`chmod 700`).
+
 Leave `COHALL_TOKEN` unset for a new relay. It generates a random owner credential
 and saves it in `owner-token`. Keep that file and the database on
 [encrypted storage](security.md#what-stays-on-disk). The default directory depends on the OS.
