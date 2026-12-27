@@ -20,10 +20,14 @@ Check attachments, questions, progress notes and error output for secrets before
 
 ## What stays on disk?
 
-The relay saves queued work so it can reach a sleeping computer and keeps results for
-clients that reconnect later. `cohall.db` holds prompts, context, replies, questions,
-errors, thread messages, session IDs and attachments without encryption. A thread title
-can contain the start of its first prompt. `cohall inbox ack` only clears the inbox entry.
+The relay saves queued work for sleeping computers and results for clients that
+reconnect later. Offline delivery would work with encrypted data, but Cohall
+currently writes plaintext to `cohall.db`.
+
+Besides prompts and results, the database holds context, questions, replies, errors,
+session IDs and attachments. Thread messages can repeat prompts and results. A thread
+title can contain the start of its first prompt. `cohall inbox ack` only clears the
+inbox entry.
 
 The relay keeps 1,000 finished tasks across all clients by default. History has no
 time limit. Unfinished tasks are separate. The relay can keep extra finished tasks
@@ -32,10 +36,31 @@ to preserve parent relationships and thread routing. To keep less, set
 limit can immediately remove history**, including unread results and files. Pruning
 doesn't erase old backups or guarantee that deleted bytes are gone from disk.
 
-Keep the [data directory](install.md#environment-variables), including SQLite's journal
-files, on encrypted storage. Run the relay under a separate account when other users
-or agents share the host. Disk encryption protects a locked disk. A running relay and
-processes with access to its files can still read the data.
+## What does encryption protect?
+
+### What you can do today
+
+- **Lost or stolen disk.** Keep the [data directory](install.md#environment-variables),
+  including SQLite's journal files, on an encrypted volume. Once the volume is
+  unlocked, processes with file access can read the data. Use a separate relay
+  account when other users or agents share the host.
+- **Copied backup.** [Encrypt the whole backup](#encrypt-a-backup) before moving it.
+  A file copied off an unlocked volume loses that protection. Keep the passphrase
+  separate from the archive.
+
+If the relay or another paired client must never see the content, keep the work
+local or use a separate relay you trust.
+
+### What would require changes to Cohall
+
+- **Database encryption** would protect a copy of `cohall.db` and its journal data
+  if the [key stayed separate](https://cheatsheetseries.owasp.org/cheatsheets/Cryptographic_Storage_Cheat_Sheet.html#separation-of-keys-and-data).
+  The relay would need the key at startup and could still read history. You'd
+  need the key to restore the database and separate protection for the owner token.
+- **End-to-end encryption** would let the relay queue work without reading it. Only
+  authorized devices would hold the keys. The relay could still see routing details
+  such as the target and timing. To read old tasks on a replacement device,
+  you'd need a trusted device or a recovery key.
 
 ## Encrypt a backup
 

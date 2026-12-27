@@ -160,6 +160,8 @@ is Codex. For another provider, add `--provider claude-code` or `--provider open
 - [Using Cohall](docs/usage.md): follow-ups, questions, files, deadlines, named bots, and
   managing devices
 - [Installation and configuration](docs/install.md): pairing, providers, and settings
+- [Security and privacy](docs/security.md) covers who can read tasks, how long they
+  stay on the relay and [what encryption protects](docs/security.md#what-does-encryption-protect).
 - [Agent integrations](docs/integrations.md): the skill, and MCP for Codex, Claude Code,
   and OpenCode
 - [Running as a service](docs/services.md): autostart, hosting and moving a relay, and
