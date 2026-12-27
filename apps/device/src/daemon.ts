@@ -28,7 +28,7 @@ import { WebSocket, type RawData } from "ws"
 import type { DeviceConfiguration } from "./config.ts"
 import { discoverGrokBots, runGrokBot } from "./grok-bot.ts"
 import { cleanupBotReply, cleanupExpiredBotReplies } from "./bot-replies.ts"
-import { upgrade, type UpgradeOptions, type UpgradeResult } from "./upgrade.ts"
+import { upgrade } from "./upgrade.ts"
 import { prepareTaskFiles, type TaskFiles } from "./task-attachments.ts"
 import { taskPrivacy } from "./task-privacy.ts"
 
@@ -65,6 +65,7 @@ interface State {
   >
   readonly completed: Set<string>
   operation: DeviceOperation | undefined
+  exitAfterUpgrade: OperationId | "ready" | undefined
   readonly operationQueue: Array<DeviceOperation>
   readonly operationTerminal: Map<OperationId, string>
   readonly completedOperations: Set<OperationId>
@@ -366,6 +367,16 @@ const drain = (configuration: DeviceConfiguration, state: State): void => {
       executeOperation(configuration, state, operation)
       return
     }
+    if (
+      state.exitAfterUpgrade === "ready" &&
+      state.queue.length === 0 &&
+      state.terminal.size === 0 &&
+      state.operationTerminal.size === 0
+    ) {
+      state.stopping = true
+      state.socket?.close(1000, "Upgrade installed")
+      return
+    }
   }
   const occupied = new Set([...state.tasks.values()].map(({ task }) => taskSlot(task)))
   for (let index = 0; index < state.queue.length;) {
@@ -570,9 +581,15 @@ const executeOperation = (
     return
   }
   state.operation = operation
+  state.exitAfterUpgrade = undefined
   send(state, SocketEvent.make({ _tag: "OperationAccepted", operationId: operation.id }))
-  void performDeviceOperation(operation, version)
-    .then((result) => {
+  void performDeviceOperation(operation, version, {
+    exitOnUpgrade: configuration.exitOnUpgrade === true,
+  })
+    .then(({ result, exitAfterAck }) => {
+      if (exitAfterAck && !state.completedOperations.has(operation.id)) {
+        state.exitAfterUpgrade = operation.id
+      }
       sendOperationTerminal(
         state,
         operation.id,
@@ -631,31 +648,36 @@ const scheduleOperation = (
   executeOperation(configuration, state, operation)
 }
 
-export const performDeviceOperation = (
+export const performDeviceOperation = async (
   operation: DeviceOperation,
   currentVersion: string,
-  runUpgrade: (options: UpgradeOptions) => Promise<UpgradeResult> = upgrade,
-): Promise<string> =>
-  runUpgrade({
+  {
+    runUpgrade = upgrade,
+    exitOnUpgrade = false,
+  }: {
+    readonly runUpgrade?: typeof upgrade
+    readonly exitOnUpgrade?: boolean
+  } = {},
+) => {
+  const result = await runUpgrade({
     currentVersion,
     target: operation.requestedVersion,
     restart: operation.restart,
     dryRun: false,
     delegated: true,
-  }).then((result) => {
-    // A service manager replaces this process before or right after it reports its own restart.
-    const replaced =
-      result.installed_version === currentVersion ||
-      result.services_restarted.some((service) => /device/i.test(service))
-    return JSON.stringify(
-      replaced
-        ? result
-        : {
-            ...result,
-            next: `This worker still runs ${currentVersion}. Restart it on the device to use ${result.installed_version}.`,
-          },
-    )
+    ...(exitOnUpgrade && operation.restart ? { verifyEntrypoint: true } : {}),
   })
+  // A service manager may have already scheduled this worker's replacement.
+  const needsRestart =
+    result.installed_version !== currentVersion &&
+    !result.services_restarted.some((service) => /device/i.test(service))
+  const exitAfterAck =
+    needsRestart && operation.restart && exitOnUpgrade && result.upgraded && !result.dry_run
+  const next = exitAfterAck
+    ? "This worker will exit for its supervisor after the relay acknowledges the upgrade and outstanding work finishes."
+    : `This worker still runs ${currentVersion}. Restart it on the device to use ${result.installed_version}.`
+  return { result: JSON.stringify(needsRestart ? { ...result, next } : result), exitAfterAck }
+}
 
 const schedule = (configuration: DeviceConfiguration, state: State, task: Task): void => {
   if (state.stopping) return
@@ -883,6 +905,7 @@ const connect = (
                 void cleanupBotReply(event.taskId, event.runId).catch(() => {
                   console.error(`Could not remove local bot reply for settled task ${event.taskId}`)
                 })
+                if (state.exitAfterUpgrade === "ready") drain(configuration, state)
                 return
               }
               if (event._tag === "OperationAssigned") {
@@ -896,6 +919,8 @@ const connect = (
                   (operation) => operation.id === event.operationId,
                 )
                 if (index !== -1) state.operationQueue.splice(index, 1)
+                if (state.exitAfterUpgrade === event.operationId) state.exitAfterUpgrade = "ready"
+                if (state.exitAfterUpgrade === "ready") drain(configuration, state)
                 return
               }
               if (event._tag === "Error") {
@@ -946,6 +971,7 @@ export const runDaemon = (
     tasks: new Map(),
     completed: new Set(),
     operation: undefined,
+    exitAfterUpgrade: undefined,
     operationQueue: [],
     operationTerminal: new Map(),
     completedOperations: new Set(),
@@ -962,14 +988,17 @@ export const runDaemon = (
     attemptedAt = Date.now() + delay
     return delay
   }
-  const connections = connect(configuration, state).pipe(
-    Effect.andThen(Effect.suspend(() => Effect.sleep(reconnectDelay()))),
-    Effect.forever,
-  )
+  const connections = Effect.gen(function* () {
+    while (!state.stopping) {
+      yield* connect(configuration, state)
+      if (!state.stopping) yield* Effect.sleep(reconnectDelay())
+    }
+  })
   const cleanup = Effect.promise(cleanupExpiredBotReplies).pipe(
     Effect.repeat(Schedule.spaced("1 hour")),
   )
-  return Effect.all([connections, cleanup], { concurrency: 2, discard: true }).pipe(
+  return Effect.raceFirst(connections, cleanup).pipe(
+    Effect.asVoid,
     Effect.ensuring(
       Effect.promise(async () => {
         state.stopping = true

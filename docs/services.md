@@ -28,7 +28,8 @@ copy other environment variables from your shell, so save settings with
 `cohall configure`.
 
 Some cloud computers have no systemd user manager. There, have the host's own supervisor
-run `cohall device`, and run only one worker per pairing.
+run `cohall device`, and run only one worker per pairing. If it restarts the worker
+on a clean exit, it can also [pick up remote upgrades](upgrade.md#custom-worker-supervisors).
 
 ### Check it
 

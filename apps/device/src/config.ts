@@ -81,6 +81,7 @@ export type TaskUpdateConfiguration =
 export const DeviceConfiguration = Schema.Struct({
   relayUrl: Schema.NonEmptyString,
   token: Schema.NonEmptyString,
+  exitOnUpgrade: Schema.optionalKey(Schema.Literal(true)),
   id: DeviceId,
   name: Device.fields.name,
   description: Device.fields.description,
@@ -507,6 +508,7 @@ export const loadDeviceConfiguration = Effect.tryPromise({
     return Schema.decodeUnknownSync(DeviceConfiguration)({
       relayUrl,
       token,
+      ...(process.env.COHALL_EXIT_ON_UPGRADE === "1" ? { exitOnUpgrade: true } : {}),
       id:
         process.env.COHALL_DEVICE_ID === undefined
           ? stored.deviceId

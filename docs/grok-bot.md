@@ -104,7 +104,8 @@ too.
 These computers may have no systemd, so start `cohall device` from the computer's own
 supervisor or a recurring routine. Keep Cohall's configuration and Tailscale's state on
 storage that survives updates. The Bot's shell needs `cohall` on its `PATH` to send its
-answer back.
+answer back. A supervisor that restarts on clean exits can also
+[pick up remote upgrades](upgrade.md#custom-worker-supervisors).
 
 `cohall bots` now lists the Bots, and [named bots](usage.md#named-bots) explains how to
 message them. If a Grok Bot update makes the gateway private, `cohall doctor` says so.

@@ -86,6 +86,7 @@ const run = (
   relayUrl: string,
   grokGateway?: string,
   providers?: DeviceConfiguration["providers"],
+  options: Pick<DeviceConfiguration, "exitOnUpgrade"> = {},
 ): Promise<void> => {
   const controller = new AbortController()
   controllers.push(controller)
@@ -95,6 +96,7 @@ const run = (
     id: DeviceId.make("11111111-1111-4111-8111-111111111111"),
     name: "test-device",
     workspaces: [process.cwd()],
+    ...options,
     ...(grokGateway === undefined ? {} : { grokGateway }),
     ...(providers === undefined ? {} : { providers }),
   })
@@ -1470,6 +1472,48 @@ describe("device relay connection", () => {
     expect(events).not.toContain("OperationFailed")
   })
 
+  it("replays unacknowledged work before exiting for a supervisor", async () => {
+    const { server, relayUrl } = await startServer()
+    const upgrade = vi.spyOn(Upgrades, "upgrade").mockResolvedValue({
+      ...upgradeResult,
+      services_restarted: [],
+    })
+    const provider = vi.spyOn(Providers, "run").mockReturnValue(Effect.succeed({ result: "Done" }))
+    const task = assignedTask("Outstanding work")
+    const reports: Array<string> = []
+    const replies: Array<string> = []
+    const closed = Promise.withResolvers<number>()
+    server.on("connection", (socket) => {
+      const send = (event: SocketEvent) => socket.send(JSON.stringify(event))
+      socket.on("message", (message) => {
+        const event = Schema.decodeUnknownSync(SocketEvent)(JSON.parse(message.toString()))
+        if (event._tag === "Authenticate") sendConnected(socket)
+        if (event._tag === "DeviceHello" && reports.length === 0) {
+          send({ _tag: "OperationAssigned", operation: upgradeOperation })
+        }
+        if (event._tag === "OperationFinished") {
+          reports.push(event.result)
+          if (reports.length === 1) return socket.close()
+          send({ _tag: "TaskAssigned", task })
+          send({ _tag: "OperationSettled", operationId: upgradeOperation.id })
+        }
+        if (event._tag === "TaskFinished") {
+          replies.push(event.result)
+          if (replies.length === 1) return socket.close()
+          socket.once("close", closed.resolve)
+          send({ _tag: "TaskSettled", taskId: task.id })
+        }
+      })
+    })
+    const stopped = run(relayUrl, undefined, undefined, { exitOnUpgrade: true })
+    await expect(closed.promise).resolves.toBe(1000)
+    await stopped
+    expect(reports).toEqual([expect.stringContaining("supervisor"), reports[0]])
+    expect(replies).toEqual(["Done", "Done"])
+    expect(upgrade).toHaveBeenCalledOnce()
+    expect(provider).toHaveBeenCalledOnce()
+  }, 10_000)
+
   it("skips an abandoned queued upgrade after the active upgrade exits", async () => {
     const { server, relayUrl } = await startServer()
     const firstUpgrade = Promise.withResolvers<UpgradeResult>()
@@ -1613,17 +1657,21 @@ it("maps a typed upgrade operation to the built-in upgrader", async () => {
   let received: UpgradeOptions | undefined
 
   await expect(
-    performDeviceOperation(upgradeOperation, "1.2.2", (options) => {
-      received = options
-      return Promise.resolve(upgradeResult)
+    performDeviceOperation(upgradeOperation, "1.2.2", {
+      runUpgrade: (options) => {
+        received = options
+        return Promise.resolve(upgradeResult)
+      },
+      exitOnUpgrade: true,
     }),
-  ).resolves.toBe(JSON.stringify(upgradeResult))
+  ).resolves.toEqual({ result: JSON.stringify(upgradeResult), exitAfterAck: false })
   expect(received).toEqual({
     currentVersion: "1.2.2",
     target: "1.2.3",
     restart: true,
     dryRun: false,
     delegated: true,
+    verifyEntrypoint: true,
   })
 })
 
@@ -1633,9 +1681,23 @@ it.each([
 ])(
   "says when an upgraded worker keeps running its old version after restarting $restarted",
   async ({ restarted, told }) => {
-    const reported = await performDeviceOperation(upgradeOperation, "1.2.2", () =>
-      Promise.resolve({ ...upgradeResult, services_restarted: restarted }),
-    )
-    expect(reported.includes("still runs 1.2.2")).toBe(told)
+    const { result, exitAfterAck } = await performDeviceOperation(upgradeOperation, "1.2.2", {
+      runUpgrade: () => Promise.resolve({ ...upgradeResult, services_restarted: restarted }),
+    })
+    expect(result.includes("still runs 1.2.2")).toBe(told)
+    expect(exitAfterAck).toBe(false)
   },
 )
+
+it("keeps a supervised worker running when the owner requests --no-restart", async () => {
+  const { result, exitAfterAck } = await performDeviceOperation(
+    { ...upgradeOperation, restart: false },
+    "1.2.2",
+    {
+      runUpgrade: () => Promise.resolve({ ...upgradeResult, services_restarted: [] }),
+      exitOnUpgrade: true,
+    },
+  )
+  expect(exitAfterAck).toBe(false)
+  expect(result).toContain("still runs 1.2.2")
+})

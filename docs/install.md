@@ -172,6 +172,7 @@ These override the file.
 | `COHALL_DEVICE_PROVIDERS`       | Comma-separated providers, or `auto`               |
 | `COHALL_DEVICE_WORKSPACES`      | Comma-separated workspace folders                  |
 | `COHALL_DEVICE_WORKSPACES_JSON` | The same as a JSON array, for paths with commas    |
+| `COHALL_EXIT_ON_UPGRADE`        | `1` for supervisors that restart on clean exit     |
 | `COHALL_MODEL`                  | Model for the provider                             |
 | `COHALL_SANDBOX`                | Codex sandbox                                      |
 | `COHALL_GROK_GATEWAY`           | Gateway file for [named bots](usage.md#named-bots) |
