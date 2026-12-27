@@ -15,6 +15,7 @@ import {
   DeviceVersion,
   ErrorResponse,
   ExchangePairingInput,
+  fitsAuthorizationHeader,
   PairingCredential,
   PairingResult,
   Task,
@@ -161,11 +162,8 @@ const jsonBody = async (
   }
   try {
     return JSON.parse(text) as unknown
-  } catch (cause) {
-    throw new RelayDecodeError({
-      operation,
-      message: cause instanceof Error ? cause.message : String(cause),
-    })
+  } catch {
+    throw new RelayDecodeError({ operation, message: "Relay returned invalid JSON" })
   }
 }
 
@@ -214,16 +212,29 @@ const requestError = (operation: string, cause: unknown): RelayClientError => {
   })
 }
 
+interface RelayRequestInit extends RequestInit {
+  readonly token?: string
+}
+
 const fetchBody = <A>(
   operation: string,
   url: string,
-  init: RequestInit,
+  { token, ...init }: RelayRequestInit,
   read: (response: Response) => Promise<A>,
 ): Effect.Effect<A, RelayClientError> =>
   Effect.tryPromise({
     try: async (signal) => {
+      // Fetch includes the header value in some errors. Check credentials before passing them in.
+      if (token !== undefined && !fitsAuthorizationHeader(token))
+        throw new RelayDecodeError({
+          operation,
+          message: "Invalid Cohall credential. Check for whitespace or invalid header characters.",
+        })
       const response = await fetch(url, {
         ...init,
+        ...(token === undefined
+          ? {}
+          : { headers: { ...init.headers, authorization: `Bearer ${token}` } }),
         redirect: "manual",
         signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]),
       })
@@ -251,7 +262,7 @@ const jsonRequest = <S extends Schema.Top & { readonly DecodingServices: never }
   operation: string,
   url: string,
   schema: S,
-  init: RequestInit,
+  init: RelayRequestInit,
   maxBytes = maxJsonResponseBytes,
 ): Effect.Effect<S["Type"], RelayClientError> =>
   fetchBody(operation, url, init, (response) => jsonBody(response, operation, maxBytes)).pipe(
@@ -267,7 +278,7 @@ const makeClient = <Reply extends typeof Task | typeof TaskSnapshot>(
   taskResponse: Reply,
 ) => {
   const baseUrl = normalizeBaseUrl(options.baseUrl)
-  const authorization = `Bearer ${options.token}`
+  const token = options.token
   const taskView = taskResponse === TaskSnapshot ? "?view=status" : ""
   const traceOptions = taskResponse === TaskSnapshot ? { bots: "omit" } : undefined
   const request = <S extends Schema.Top & { readonly DecodingServices: never }>(
@@ -283,7 +294,8 @@ const makeClient = <Reply extends typeof Task | typeof TaskSnapshot>(
       schema,
       {
         ...init,
-        headers: { authorization, "content-type": "application/json", ...init?.headers },
+        token,
+        headers: { "content-type": "application/json", ...init?.headers },
       },
       maxBytes,
     )
@@ -548,7 +560,7 @@ const makeClient = <Reply extends typeof Task | typeof TaskSnapshot>(
       fetchBody(
         "RelayClient.readAttachment",
         `${baseUrl}/api/tasks/${encodeURIComponent(taskId)}/attachments/${encodeURIComponent(name)}${direction === undefined ? "" : `?direction=${direction}`}`,
-        { headers: { authorization } },
+        { token },
         (response) =>
           responseBytes(
             response,

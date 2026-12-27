@@ -567,7 +567,7 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
       ...(configuration === undefined
         ? {}
         : {
-            relay_url: configuration.relayUrl,
+            relay_url: normalizeRelayUrl(configuration.relayUrl),
             device_id: configuration.deviceId,
             device_name: configuration.deviceName,
             device_description: configuration.deviceDescription,

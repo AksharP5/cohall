@@ -175,7 +175,11 @@ export const guidedSetupInput = async (
 ): Promise<GuidedSetupInput> => {
   const existing = profile === undefined ? await readStoredConfiguration() : profile.current
   const relayUrl = setupRelayUrl(
-    options.relayUrl ?? (await prompter.answer("Relay URL", existing?.relayUrl ?? "")),
+    options.relayUrl ??
+      (await prompter.answer(
+        "Relay URL",
+        existing === undefined ? "" : normalizeRelayUrl(existing.relayUrl),
+      )),
   )
   const credentials = credentialsForRelay(existing, relayUrl)
   const hasRequiredCredentials = options.clientOnly

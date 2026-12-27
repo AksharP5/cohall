@@ -209,8 +209,10 @@ keep their original format.
 
 ## Troubleshooting
 
-Start with `cohall doctor`. It checks the configuration, relay, credentials, providers,
-and workspaces, and never prints tokens. `cohall doctor --all` covers every machine.
+Start with `cohall doctor`. It checks configuration, relay access, credentials, providers
+and workspaces. `cohall doctor --all` covers the machines your client can see.
+If a credential is invalid, check for extra whitespace or line breaks locally.
+Keep tokens out of relay URLs. Never share your configuration file.
 
 | Problem                                      | Try                                                                                       |
 | -------------------------------------------- | ----------------------------------------------------------------------------------------- |

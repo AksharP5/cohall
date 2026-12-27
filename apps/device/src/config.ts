@@ -187,7 +187,8 @@ const readConfigurationFile = async (path: string): Promise<StoredConfiguration>
     if (platform() !== "win32" && (metadata.mode & 0o077) !== 0) await file.chmod(0o600)
     return configuration
   } catch (cause) {
-    throw new Error(`Invalid Cohall configuration at ${path}: ${String(cause)}`)
+    const reason = cause instanceof SyntaxError ? "invalid JSON" : String(cause)
+    throw new Error(`Invalid Cohall configuration at ${path}: ${reason}`)
   } finally {
     await file.close()
   }
