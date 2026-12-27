@@ -414,6 +414,22 @@ it("uses the local relay owner's credential for client diagnostics", async () =>
   expect(checkMcp).toHaveBeenCalledWith(expect.any(String), "http://127.0.0.1:1", ownerToken)
 })
 
+it("reads versions after losing the first connection and stops on rejection", async () => {
+  await temporary()
+  const fetch = vi
+    .fn<typeof globalThis.fetch>()
+    .mockRejectedValueOnce(new TypeError("connection reset"))
+    .mockResolvedValueOnce(Response.json({ devices: [] }))
+    .mockResolvedValueOnce(Response.json({ error: "Unauthorized" }, { status: 401 }))
+  vi.stubGlobal("fetch", fetch)
+  const output = vi.spyOn(console, "log").mockImplementation(() => undefined)
+
+  await runCli("versions", [])
+  expect(JSON.parse(String(output.mock.lastCall?.[0]))).toMatchObject({ devices: [] })
+  await expect(runCli("versions", [])).rejects.toMatchObject({ status: 401 })
+  expect(fetch).toHaveBeenCalledTimes(3)
+})
+
 it("prints one compact JSON snapshot when a device watch is redirected", async () => {
   await temporary()
   const overview = [{ name: "worker" }]
