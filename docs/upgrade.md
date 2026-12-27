@@ -22,24 +22,27 @@ need a restart from you.
 
 ## All machines
 
-From a machine with the relay owner's credential:
+Each worker needs a global Cohall installation. Run the upgrade from a machine with
+the relay owner's credential.
 
 ```bash
 cohall versions
 cohall upgrade --all --dry-run
 cohall upgrade --all
 cohall upgrades
+cohall versions
 ```
 
-`cohall versions` retries once after a second if the relay connection drops or a gateway
-returns HTTP 502, 503, or 504.
-
 Use `--device <device-id>` instead of `--all` for one machine. Offline machines upgrade
-when they reconnect, and busy ones finish their work first. `cohall upgrades` shows the
-progress and any errors.
+when they reconnect. Busy workers finish their work first.
 
-Each machine needs a global installation. If one is gone for good, clear its entry with
-`cohall upgrades abandon <operation-id>`.
+`cohall upgrades` lists every unfinished request and the last 50 completed or failed
+requests. Check
+`cohall versions` after workers reconnect. `current` means the worker's reported version
+matches your local CLI. For an offline worker, that's its last known version.
+
+If a machine is gone for good, `cohall upgrades abandon <operation-id>` marks its request
+as failed. It cannot stop an installer already running on that machine.
 
 ## Go back to an older version
 

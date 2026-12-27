@@ -1435,7 +1435,12 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
     const rows = yield* persist("RelayStore.listOperations", () =>
       db
         .query<DeviceOperationRow, []>(
-          "SELECT * FROM device_operations ORDER BY created_at DESC, id DESC LIMIT 50",
+          `SELECT * FROM device_operations
+           WHERE status IN ('queued', 'assigned', 'running') OR rowid IN (
+             SELECT rowid FROM device_operations WHERE status IN ('completed', 'failed')
+             ORDER BY created_at DESC, id DESC LIMIT 50
+           )
+           ORDER BY created_at DESC, id DESC`,
         )
         .all(),
     )
