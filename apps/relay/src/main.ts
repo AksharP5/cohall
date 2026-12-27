@@ -137,7 +137,17 @@ export const relayListenOptions = (
   throw new Error("Cohall received multiple systemd sockets but none was named cohall-relay")
 }
 
-const taskResponse = (url: URL, task: Task, status = 200): Response => {
+interface RelayResponse {
+  readonly status: number
+  readonly body: string | Uint8Array
+}
+
+const json = (value: unknown, status = 200): RelayResponse => ({
+  status,
+  body: JSON.stringify(value),
+})
+
+const taskResponse = (url: URL, task: Task, status = 200): RelayResponse => {
   if (url.searchParams.get("view") !== "status") return json(task, status)
   const { clarifications, ...fields } = task
   return json(
@@ -150,15 +160,6 @@ const taskResponse = (url: URL, task: Task, status = 200): Response => {
     status,
   )
 }
-
-const json = (value: unknown, status = 200): Response =>
-  Response.json(value, {
-    status,
-    headers: {
-      "cache-control": "no-store",
-      "x-content-type-options": "nosniff",
-    },
-  })
 
 const requestBody = (request: IncomingMessage, limit: number): Promise<Buffer | undefined> => {
   if (request.method === "GET" || request.method === "HEAD") {
@@ -183,7 +184,7 @@ const requestBody = (request: IncomingMessage, limit: number): Promise<Buffer | 
     }
     const onEnd = (): void => {
       cleanup()
-      resolve(Buffer.concat(chunks, size))
+      resolve(chunks.length === 1 ? chunks[0] : Buffer.concat(chunks, size))
     }
     const onError = (cause: Error): void => {
       cleanup()
@@ -197,31 +198,28 @@ const requestBody = (request: IncomingMessage, limit: number): Promise<Buffer | 
 
 export const maxTaskRequestBodyBytes = 3 * 1024 * 1024
 
-const webRequest = async (request: IncomingMessage): Promise<Request> => {
-  const headers = new Headers()
-  for (let index = 0; index < request.rawHeaders.length; index += 2) {
-    const name = request.rawHeaders[index]
-    const value = request.rawHeaders[index + 1]
-    if (name !== undefined && value !== undefined) {
-      headers.append(name, value)
-    }
-  }
-  const pathname = new URL(request.url ?? "/", "http://cohall.local").pathname
+const readRequest = async (request: IncomingMessage) => {
+  const url = new URL(request.url ?? "/", "http://cohall.local")
+  if (url.username || url.password || request.method === "TRACE" || request.method === "TRACK")
+    throw new Error("Invalid request")
   const payload = await requestBody(
     request,
-    pathname === "/api/tasks" ? maxTaskRequestBodyBytes : maxAttachmentBytes,
+    url.pathname === "/api/tasks" ? maxTaskRequestBodyBytes : maxAttachmentBytes,
   )
-  return new Request(new URL(request.url ?? "/", "http://cohall.local"), {
-    method: request.method ?? "GET",
-    headers,
-    ...(payload === undefined ? {} : { body: new Uint8Array(payload) }),
-  })
+  return { method: request.method, url, headers: request.headers, payload }
 }
 
-const sendResponse = async (target: ServerResponse, response: Response): Promise<void> => {
-  target.statusCode = response.status
-  response.headers.forEach((value, name) => target.setHeader(name, value))
-  target.end(Buffer.from(await response.arrayBuffer()))
+type RelayRequest = Awaited<ReturnType<typeof readRequest>>
+
+const sendResponse = (target: ServerResponse, { status, body }: RelayResponse): void => {
+  target.statusCode = status
+  target.setHeader("cache-control", "no-store")
+  target.setHeader("x-content-type-options", "nosniff")
+  target.setHeader(
+    "content-type",
+    typeof body === "string" ? "application/json" : "application/octet-stream",
+  )
+  target.end(body)
 }
 
 const socketText = (message: RawData): string => {
@@ -245,11 +243,11 @@ const rejectUpgrade = (socket: NodeJS.WritableStream, status: number, message: s
 }
 
 const body = <A, E, R>(
-  request: Request,
+  request: RelayRequest,
   decode: (input: unknown) => Effect.Effect<A, E, R>,
 ): Effect.Effect<A, RequestError, R> =>
-  Effect.tryPromise({
-    try: () => request.json(),
+  Effect.try({
+    try: () => JSON.parse(new TextDecoder().decode(request.payload)) as unknown,
     catch: () => new RequestError({ status: 400, message: "Expected a JSON request body" }),
   }).pipe(
     Effect.flatMap(decode),
@@ -590,10 +588,10 @@ export const runRelay = async (): Promise<void> => {
   const unavailable = () => json({ error: "Relay storage is unavailable; retry shortly" }, 503)
 
   const principalFor = async (
-    request: Request,
+    request: RelayRequest,
     allowDevice = false,
   ): Promise<Principal | "unavailable" | undefined> => {
-    const authorization = request.headers.get("authorization")
+    const authorization = request.headers.authorization
     if (authorization?.startsWith("Bearer ") !== true) {
       return undefined
     }
@@ -1031,7 +1029,11 @@ export const runRelay = async (): Promise<void> => {
     }
   }
 
-  const api = async (request: Request, url: URL, disconnected: AbortSignal): Promise<Response> => {
+  const api = async (
+    request: RelayRequest,
+    disconnected: AbortSignal,
+  ): Promise<RelayResponse | null> => {
+    const { url } = request
     if (url.pathname === "/api/health" && request.method === "GET") {
       return json({
         ok: true,
@@ -1063,7 +1065,7 @@ export const runRelay = async (): Promise<void> => {
     }
 
     if (url.pathname === "/api/device/credential" && request.method === "GET") {
-      const authorization = request.headers.get("authorization")
+      const authorization = request.headers.authorization
       const token =
         authorization?.startsWith("Bearer ") === true
           ? authorization.slice("Bearer ".length)
@@ -1119,9 +1121,7 @@ export const runRelay = async (): Promise<void> => {
         const view = url.searchParams.get("view") ?? "full"
         if (!Schema.is(DeviceView)(view))
           return yield* new RequestError({ status: 400, message: "Unknown device view" })
-        const hint = Schema.decodeUnknownOption(DeviceTargetHint)(
-          request.headers.get("Cohall-Target"),
-        )
+        const hint = Schema.decodeUnknownOption(DeviceTargetHint)(request.headers["cohall-target"])
         return json(
           yield* store.listDevicePage(
             after === null ? undefined : yield* pathId(DeviceId, after),
@@ -1259,13 +1259,7 @@ export const runRelay = async (): Promise<void> => {
         const direction =
           directionInput === null ? undefined : yield* pathId(AttachmentDirection, directionInput)
         const data = yield* store.readAttachment(id, name, direction)
-        return new Response(new Uint8Array(data), {
-          headers: {
-            "content-type": "application/octet-stream",
-            "cache-control": "no-store",
-            "x-content-type-options": "nosniff",
-          },
-        })
+        return { status: 200, body: data }
       }
       const task = url.pathname.match(/^\/api\/tasks\/([^/]+)(\/trace)?$/)
       if (request.method === "GET" && task?.[1] !== undefined) {
@@ -1290,7 +1284,7 @@ export const runRelay = async (): Promise<void> => {
             AbortSignal.any([disconnected, stopping.signal]),
             after,
           )
-          if (disconnected.aborted) return new Response(null, { status: 204 })
+          if (disconnected.aborted) return null
           // The session may have been revoked even if the wait timed out.
           if (principal !== "owner") {
             const current = yield* Effect.promise(() => principalFor(request))
@@ -1496,18 +1490,17 @@ export const runRelay = async (): Promise<void> => {
     })
   })
 
-  const server = createServer((incoming, outgoing) => {
+  const server = createServer({ joinDuplicateHeaders: true }, (incoming, outgoing) => {
     const disconnected = new AbortController()
     outgoing.once("close", () => disconnected.abort())
-    void webRequest(incoming)
+    void readRequest(incoming)
       .then((request) => {
-        const url = new URL(request.url)
-        return url.pathname.startsWith("/api/")
-          ? api(request, url, disconnected.signal)
+        return request.url.pathname.startsWith("/api/")
+          ? api(request, disconnected.signal)
           : json({ name: "Cohall relay", version, status: "running" })
       })
       .then((response) => {
-        if (disconnected.signal.aborted) return
+        if (response === null || disconnected.signal.aborted) return
         // An idle keep-alive connection would hold up shutdown.
         if (stopping.signal.aborted) outgoing.setHeader("connection", "close")
         return sendResponse(outgoing, response)

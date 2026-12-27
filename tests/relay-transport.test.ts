@@ -1,20 +1,73 @@
 import { testDevice } from "../apps/relay/src/test-fixtures.ts"
 import { availablePort, startRelay, stop } from "./relay-fixture.ts"
-import { RelayClient } from "../packages/client/src/index.ts"
+import { exchangePairing, RelayClient } from "../packages/client/src/index.ts"
 import {
   BotId,
   Device,
   makeDeviceId,
   maxSocketPayloadBytes,
+  PairingCredential,
 } from "../packages/protocol/src/index.ts"
-import { Effect } from "effect"
+import { Effect, Schema } from "effect"
 import { once } from "node:events"
 import { mkdtemp, rm } from "node:fs/promises"
+import { get } from "node:http"
 import { connect } from "node:net"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { expect, it, vi } from "vitest"
 import { WebSocket } from "ws"
+
+it("rejects duplicate credentials and limits pairing requests by UTF-8 bytes", async ({
+  onTestFinished,
+}) => {
+  const port = await availablePort()
+  const directory = await mkdtemp(join(tmpdir(), "cohall-http-"))
+  const token = "http-owner".padEnd(64, "0")
+  const baseUrl = `http://127.0.0.1:${port}`
+  const relay = startRelay(directory, port, token)
+  onTestFinished(async () => {
+    await stop(relay)
+    await rm(directory, { recursive: true, force: true })
+  })
+  await vi.waitFor(async () => expect((await fetch(`${baseUrl}/api/health`)).ok).toBe(true), {
+    timeout: 10_000,
+  })
+
+  // Node normally keeps just the first Authorization value.
+  const status = await new Promise<number | undefined>((resolve, reject) => {
+    const headers = [
+      "Host",
+      "localhost",
+      "Authorization",
+      `Bearer ${token}`,
+      "Authorization",
+      "Bearer other",
+    ]
+    get(`${baseUrl}/api/auth/sessions`, { headers }, (response) => {
+      response.resume()
+      resolve(response.statusCode)
+    }).on("error", reject)
+  })
+  expect(status).toBe(401)
+
+  const post = (body: string) =>
+    fetch(`${baseUrl}/api/auth/pairings`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${token}` },
+      body,
+    })
+  const pairing = await post('\uFEFF{"label":"Zürich","roles":["client"]}')
+  expect(pairing.status).toBe(201)
+  expect(pairing.headers.get("cache-control")).toBe("no-store")
+  expect(pairing.headers.get("x-content-type-options")).toBe("nosniff")
+  expect(pairing.headers.get("content-type")).toBe("application/json")
+  const invite = Schema.decodeUnknownSync(PairingCredential)(await pairing.json())
+  const { credentials } = await Effect.runPromise(exchangePairing(baseUrl, { token: invite.token }))
+  expect(credentials[0]?.session.label).toBe("Zürich")
+  expect((await post("{")).status).toBe(400)
+  expect((await post("ü".repeat(131_073))).status).toBe(413)
+})
 
 it("isolates invalid connections and requeues work when a device connection fails", async () => {
   const relayPort = await availablePort()
