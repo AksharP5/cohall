@@ -189,6 +189,23 @@ it("preserves deadlines through clarification and restart, expires queued work, 
   }
 })
 
+it("refuses a queued task at its deadline before the next expiry sweep", () => {
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date("2030-01-01T00:00:00Z") })
+  const { store } = openTestRelay()
+  const target = worker()
+  Effect.runSync(store.upsertDevice(target))
+  const expiresAt = Timestamp.make("2030-01-01T00:00:01Z")
+  const task = Effect.runSync(
+    store.createDelegation({ prompt: "Work", expiresAt }, target.id, "owner"),
+  )
+
+  vi.setSystemTime(expiresAt)
+  expect(Effect.runSync(store.assignTask(task.id, { markDispatched: true }))).toMatchObject({
+    claimed: false,
+    work: { status: "failed", error: taskDeadlineError },
+  })
+})
+
 it.each(["queued", "running"] as const)(
   "honors a %s task's elapsed deadline before manual cancellation",
   async (status) => {

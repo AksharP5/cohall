@@ -20,10 +20,13 @@ interface Principal {
 
 export type SendOutcome = "sent" | "not_sent" | "uncertain"
 
-export const sendSocketEvent = (socket: ConnectionSocket, event: SocketEvent): SendOutcome => {
+export const sendSocketEvent = (
+  socket: ConnectionSocket,
+  event: SocketEvent | string,
+): SendOutcome => {
   if (socket.readyState !== WebSocket.OPEN) return "not_sent"
   try {
-    socket.send(JSON.stringify(event))
+    socket.send(typeof event === "string" ? event : JSON.stringify(event))
     return "sent"
   } catch {
     // The worker may have received the event. Reconcile pending work on reconnect.
@@ -174,7 +177,7 @@ export class Hub {
 
   openChannel(
     deviceId: DeviceId,
-  ): { readonly send: (event: SocketEvent) => SendOutcome } | undefined {
+  ): { readonly send: (event: SocketEvent | string) => SendOutcome } | undefined {
     const socket = this.#devices.get(deviceId)
     if (socket?.readyState !== WebSocket.OPEN || !this.isAuthorized(socket)) {
       return undefined
