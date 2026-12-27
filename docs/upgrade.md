@@ -66,8 +66,9 @@ as failed. It cannot stop an installer already running on that machine.
 
 ## Go back to an older version
 
-Older versions can't open an encrypted database. Before downgrading a relay,
-finish pending work and stop it. Use the current CLI to run
+**Releases before 0.15.0** can't open an encrypted database. Only export
+plaintext when going back to one of those releases. Finish pending work,
+stop the relay and use the current CLI to run
 `cohall relay backup ./downgrade --plaintext` on private encrypted storage.
 This exports readable task history and the owner credential. Leave the encrypted
 original and its key intact. Restore the export with the older CLI into a new
