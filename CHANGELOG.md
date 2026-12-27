@@ -2,6 +2,12 @@
 
 ## [0.16.0](https://github.com/AksharP5/cohall/compare/v0.15.0...v0.16.0) (2026-12-27)
 
+### Before you upgrade
+
+* **Automatic routing with `--workspace` requires a matching root.** Check `cohall devices`. Work waits for a matching offline computer. If none matches, Cohall creates no task. For an unlisted symlink that resolves inside an allowed root, name the worker with `--target`.
+* **Run the relay as the owner of its data folder.** On Linux and macOS, check that the folder is private. Cohall leaves shared folders with files untouched. Unset a blank `COHALL_DATA_DIR` to use the default. [Back up first](https://github.com/AksharP5/cohall/blob/v0.16.0/docs/security.md#back-up-and-restore). Existing pairings and storage encryption settings carry over.
+* **Update both the CLI and relay** to retry a role mismatch with the same pairing token. To refresh a standard skill, use `cohall skill install all --replace`. For a customized skill, compare it with `cohall skill` and merge your changes.
+* **Custom worker supervisors** that relaunch on exit code 0 can [opt into remote restarts](https://github.com/AksharP5/cohall/blob/v0.16.0/docs/upgrade.md#custom-worker-supervisors) with `COHALL_EXIT_ON_UPGRADE=1`. Restart the worker once to pick up this setting.
 
 ### Features
 
