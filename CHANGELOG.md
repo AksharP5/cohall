@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.14.4](https://github.com/AksharP5/cohall/compare/v0.14.3...v0.14.4) (2026-12-27)
+
+
+### Bug Fixes
+
+* **upgrade:** refresh stale npm metadata before downloading a release ([#545](https://github.com/AksharP5/cohall/issues/545)) ([7ae6fea](https://github.com/AksharP5/cohall/commit/7ae6fea1a968a40a06b779081038c5b5d2ea5cee))
+
 ## [0.14.3](https://github.com/AksharP5/cohall/compare/v0.14.2...v0.14.3) (2026-12-27)
 
 
