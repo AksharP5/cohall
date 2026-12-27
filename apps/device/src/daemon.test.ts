@@ -928,7 +928,7 @@ describe("device relay connection", () => {
     expect(provider).toHaveBeenCalledTimes(2)
   })
 
-  it("replays the completed result and file after reconnecting", async () => {
+  it("replays files only while the reconnected relay supports them", async () => {
     const { server, relayUrl } = await startServer()
     const task = assignedTask("Return a report file")
     let disconnected = false
@@ -955,7 +955,8 @@ describe("device relay connection", () => {
     server.on("connection", (socket) => {
       connections += 1
       const first = connections === 1
-      socket.once("message", () => sendConnected(socket, { taskAttachments: true }))
+      const supportsFiles = connections <= 2
+      socket.once("message", () => sendConnected(socket, { taskAttachments: supportsFiles }))
       socket.on("close", () => {
         if (first) {
           disconnected = true
@@ -979,15 +980,22 @@ describe("device relay connection", () => {
             result: event.result,
             ...(event.attachments === undefined ? {} : { attachments: event.attachments }),
           })
+          // Lose the acknowledgement, then reconnect to a relay without attachment support.
+          if (supportsFiles) return socket.close()
           socket.send(JSON.stringify({ _tag: "TaskSettled", taskId: task.id }))
         }
       })
     })
     void run(relayUrl)
-    await vi.waitFor(() => expect(finished).toHaveLength(1), { timeout: 8_000 })
+    await vi.waitFor(() => expect(finished).toHaveLength(2), { timeout: 8_000 })
     expect(finished[0]).toEqual({
       result: "Done",
       attachments: [{ name: "report.txt", data: Buffer.from("answer").toString("base64") }],
+    })
+    expect(finished[1]).toEqual({
+      result: expect.stringContaining(
+        "Done\n\n[Output files omitted: the relay does not support attachments",
+      ),
     })
   })
 

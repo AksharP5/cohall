@@ -307,22 +307,26 @@ const withOmittedFilesNote = (result: string, note: string): string => {
   return `${result.slice(0, 131_072 - message.length)}${message}`
 }
 
-const omitOutputFiles = (event: TaskTerminalEvent, note: string): TaskTerminalEvent => {
-  if (event._tag !== "TaskFinished" || (event.attachments?.length ?? 0) === 0) {
-    return event
-  }
-  const { attachments: _attachments, ...completion } = event
-  return { ...completion, result: withOmittedFilesNote(event.result, note) }
-}
-
 const sendTerminal = (state: State, event: TaskTerminalEvent): void => {
-  const safeEvent = state.supportsAttachments
-    ? event
-    : omitOutputFiles(event, "the relay does not support attachments. Upgrade the relay and retry.")
+  let pending = event
+  let payload = JSON.stringify(event)
+  if (event._tag === "TaskFinished" && event.attachments?.length) {
+    const oversized = Buffer.byteLength(payload) > maxSocketPayloadBytes
+    if (oversized || !state.supportsAttachments) {
+      const note = oversized
+        ? "the combined result exceeded the 1 MiB transfer limit. Shorten the result or files and retry."
+        : "the relay does not support attachments. Upgrade the relay and retry."
+      const { attachments: _attachments, ...completion } = event
+      pending = { ...completion, result: withOmittedFilesNote(event.result, note) }
+      payload = JSON.stringify(pending)
+    }
+  }
   const key = taskRunKey(event.taskId, event.runId)
   remember(state.completed, state.terminal, key, 1_000)
-  state.terminal.set(key, safeEvent)
-  send(state, safeEvent)
+  state.terminal.set(key, pending)
+  if (state.socket?.readyState === WebSocket.OPEN) {
+    state.socket.send(payload)
+  }
 }
 
 const sendOperationTerminal = (
@@ -520,17 +524,10 @@ const execute = (configuration: DeviceConfiguration, state: State, task: Task): 
             : { attachments: result.attachments }),
         })
       }
-      const bounded =
-        Buffer.byteLength(JSON.stringify(finished)) > maxSocketPayloadBytes
-          ? omitOutputFiles(
-              finished,
-              "the combined result exceeded the 1 MiB transfer limit. Shorten the result or files and retry.",
-            )
-          : finished
       if (result.sessionId !== undefined) {
         state.sessions.set(sessionKey(task), result.sessionId)
       }
-      sendTerminal(state, bounded)
+      sendTerminal(state, finished)
     })
     .catch((cause: unknown) => {
       sendTerminal(
