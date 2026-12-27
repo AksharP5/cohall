@@ -52,7 +52,7 @@ Usage:
   cohall relay restore <directory> [--key-file <path>]
   cohall relay use <url> [--no-restart] [--allow-http]
   cohall mcp
-  cohall skill [install [agents|claude|opencode|all]]
+  cohall skill [install [agents|claude|opencode|all] [--replace]]
   cohall integrations
 
 Providers: codex, claude-code, opencode, grok-bot.

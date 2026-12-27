@@ -738,6 +738,69 @@ it.each([true, false])(
   },
 )
 
+it("preserves local skill edits on setup and refresh until a target is explicitly replaced", async () => {
+  const home = await temporary()
+  await storeWorkerConfiguration(home)
+  const log = vi.spyOn(console, "log").mockImplementation(() => undefined)
+  const directory = join(home, ".agents", "skills", "cohall")
+  const path = join(directory, "SKILL.md")
+  await Filesystem.mkdir(directory, { recursive: true })
+  await writeFile(path, "local edit")
+  await runCli("init", ["--client-only"])
+  expect(JSON.parse(log.mock.calls.at(-1)?.[0])).toMatchObject({
+    initialized: true,
+    skipped_skills: [{ path, reason: expect.stringContaining("agents --replace") }],
+  })
+  expect(await Filesystem.readFile(path, "utf8")).toBe("local edit")
+  await runCli("skill", ["install", "all"])
+  expect(await Filesystem.readFile(path, "utf8")).toBe("local edit")
+  await runCli("skill", ["install", "agents", "--replace"])
+  expect(await Filesystem.readFile(path, "utf8")).toBe("test skill")
+  await expect(runCli("init", ["--replace"])).rejects.toThrow("--replace")
+})
+
+it("leaves shared skill directories and linked files alone even with --replace", async () => {
+  const home = await temporary()
+  const log = vi.spyOn(console, "log").mockImplementation(() => undefined)
+  const shared = join(home, "shared")
+  const original = join(shared, "SKILL.md")
+  const other = join(home, "other.md")
+  const agents = join(home, ".agents", "skills")
+  const claude = join(home, ".claude", "skills", "cohall")
+  await Filesystem.mkdir(shared)
+  await writeFile(original, "shared instructions")
+  await writeFile(other, "shared file")
+  await Filesystem.mkdir(agents, { recursive: true })
+  await Filesystem.mkdir(claude, { recursive: true })
+  await Filesystem.symlink(shared, join(agents, "cohall"), "junction")
+  await Filesystem.link(other, join(claude, "SKILL.md"))
+  await runCli("skill", ["install", "all", "--replace"])
+  expect(await Filesystem.readFile(original, "utf8")).toBe("shared instructions")
+  expect(await Filesystem.readFile(join(claude, "SKILL.md"), "utf8")).toBe("shared file")
+  const result = JSON.parse(log.mock.calls.at(-1)?.[0])
+  expect(result.installed).toEqual([
+    join(home, ".config", "opencode", "skills", "cohall", "SKILL.md"),
+  ])
+  expect(result.skipped_skills).toHaveLength(2)
+})
+
+it("finishes setup when one agent cannot install its skill", async () => {
+  const home = await temporary()
+  const config = await storeWorkerConfiguration(home)
+  await writeFile(join(home, ".claude"), "not a directory")
+  const log = vi.spyOn(console, "log").mockImplementation(() => undefined)
+  await runCli("init", ["--client-only"])
+  expect(JSON.parse(log.mock.calls.at(-1)?.[0])).toMatchObject({
+    initialized: true,
+    skipped_skills: [{ path: join(home, ".claude", "skills", "cohall", "SKILL.md") }],
+    skills: [
+      join(home, ".agents", "skills", "cohall", "SKILL.md"),
+      join(home, ".config", "opencode", "skills", "cohall", "SKILL.md"),
+    ],
+  })
+  expect(await readStoredConfiguration()).toEqual(config)
+})
+
 it("requires a workspace for a new device set up without a terminal", async () => {
   await temporary()
   await expect(runCli("init", ["--relay", "https://relay.example"])).rejects.toThrow(

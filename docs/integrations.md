@@ -15,13 +15,19 @@ Pair the machine [first](install.md#pair-a-machine). Both use its saved configur
 cohall skill install all
 ```
 
-This replaces `SKILL.md` for Codex (`~/.agents/skills/cohall`), Claude Code
-(`~/.claude/skills/cohall`), and OpenCode (`~/.config/opencode/skills/cohall`). Any other
-agent with shell access can follow the output of `cohall skill`.
+Like `cohall init`, this installs missing copies of `SKILL.md` and lists conflicts
+under `skipped_skills`. Use a target in place of `all` to install just one.
 
-Upgrading the CLI leaves installed skills alone. Run the command above to refresh
-standard copies. If you customize or symlink the skill, compare it with `cohall skill`
-and merge changes by hand. Both `init` and `skill install` write through symlinks.
+| Target           | Skill directory                    |
+| ---------------- | ---------------------------------- |
+| `agents` (Codex) | `~/.agents/skills/cohall`          |
+| `claude`         | `~/.claude/skills/cohall`          |
+| `opencode`       | `~/.config/opencode/skills/cohall` |
+
+After upgrading, compare any local edits with `cohall skill`. To replace a
+standard copy, run `cohall skill install agents --replace` with the target you
+want. Even with `--replace`, Cohall skips linked files and linked directories.
+Merge changes to shared skills at their source.
 
 ## MCP
 
