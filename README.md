@@ -45,6 +45,10 @@ Trimmed and mixed for this video.
 Workers connect out to the relay, so they need no open ports. Provider logins stay on
 the computer they belong to.
 
+**Pair only computers you trust.** A paired client can run work on your machines and
+read other clients' tasks by ID. The relay stores task text and files unencrypted.
+See [who can read your data and how to protect it](docs/security.md).
+
 With the skill installed, you can say "Queue the full test suite on `@server` and keep
 working here." Your agent sends a short brief. Cohall does not copy your conversation.
 
@@ -143,16 +147,13 @@ is Codex. For another provider, add `--provider claude-code` or `--provider open
 
 ## Before you rely on it
 
-- **Pairing gives real access.** Anyone holding a paired credential can have an agent act
-  as you on your workers. Pair only computers and people you trust, and keep the relay on
-  a private network or behind HTTPS.
 - **Workers run unattended.** Nobody is there to approve a command, so each provider's
   own permission settings decide what it may do. See
   [providers](docs/install.md#providers).
 - **Interrupted work can run twice.** If a worker restarts in the middle of a task, the task
   may start again. Make consequential work safe to repeat.
-- **The relay can read your tasks.** It stores prompts and results as plain text in its
-  data directory.
+- **Backups include the owner token.** [Encrypt the whole backup](docs/security.md#encrypt-a-backup)
+  before you move it off the relay.
 
 ## Documentation
 

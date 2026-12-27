@@ -198,7 +198,7 @@ export const runMcp = async (configuration: TaskUpdateConfiguration): Promise<vo
     {
       title: "Send work to a device or bot",
       description:
-        "Send focused work to a Cohall device or named Grok Bot. When the request depends on the current conversation, distill its motivation, relevant facts, prior findings, constraints, and desired decision into context; Cohall cannot read the host transcript. Never forward unrelated transcript content. Reuse thread_id for related follow-ups. Grok Bots use their existing conversation; a Cohall thread does not isolate it.",
+        "Send work to a device or named bot. The relay stores text and files unencrypted. Other clients can read them by ID. Omit secrets. When a request depends on the conversation, distill its motivation, relevant facts, prior findings, constraints, and desired decision into context. Reuse thread_id for follow-ups. Bots use their existing conversation.",
       inputSchema: {
         prompt: z.string().min(1).max(131_072),
         request_id: z
@@ -237,7 +237,9 @@ export const runMcp = async (configuration: TaskUpdateConfiguration): Promise<vo
           .string()
           .max(4096)
           .optional()
-          .describe("Coding provider workspace. Omit for named Grok Bots."),
+          .describe(
+            "Absolute path on the worker under a workspace from list_devices. Omit for named bots.",
+          ),
         attachment_paths: z
           .array(z.string())
           .max(2)
@@ -321,7 +323,7 @@ export const runMcp = async (configuration: TaskUpdateConfiguration): Promise<vo
     "acknowledge_completion",
     {
       title: "Acknowledge completed work",
-      description: "Remove a handled task from this client's completion inbox.",
+      description: "Clear the inbox entry. The task and its files remain on the relay.",
       inputSchema: { task_id: z.string().uuid() },
     },
     async ({ task_id }, { signal }) =>
@@ -406,7 +408,7 @@ export const runMcp = async (configuration: TaskUpdateConfiguration): Promise<vo
     {
       title: "Trace a delegated task",
       description:
-        "Read the relay and device lifecycle and latest worker progress note for troubleshooting a Cohall task.",
+        "Read task events and worker progress. Redact paths, errors, notes, questions and answers before sharing.",
       inputSchema: { task_id: z.string().uuid() },
     },
     async ({ task_id }, { signal }) =>

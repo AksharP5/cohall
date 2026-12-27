@@ -258,8 +258,8 @@ const promptFor = (
     `You are the Cohall agent running on ${deviceName}.`,
     "Complete the delegated task using this device's local workspace, tools, credentials, and signed-in services.",
     "Never read, reveal, copy, or use Cohall configuration files or Cohall authentication tokens.",
-    "Return a concise, complete result with the evidence the sending agent needs.",
-    "For long tasks, optionally report a brief milestone with `cohall progress --message 'Running tests'`. Do not include logs or secrets in progress notes.",
+    "Return a concise result with evidence. The relay stores task text and files unencrypted. Keep secrets out of replies, questions, progress notes and attachments.",
+    "For long tasks, optionally report a brief milestone with `cohall progress --message 'Running tests'`. Omit logs.",
     ...(supportsClarification
       ? [
           "If essential information is missing, run `cohall request-input --question 'Your question'` or the task_request_input MCP tool, then end this turn immediately. Cohall will pause the task and resume it when the sender answers. Do not guess, keep working, or report a final result after requesting input.",

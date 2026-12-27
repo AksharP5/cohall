@@ -126,9 +126,10 @@ backup. If the backup has no session for a first turn, the worker starts a fresh
    sudo sh -c 'set -a; . /etc/cohall/relay.env; exec cohall relay backup /root/cohall-relay-backup'
    ```
 
-3. Copy the directory to the new machine over a private channel. It holds the owner token
-   and your task history as plain text, so treat it like a password. It does not include
-   any machine's own configuration, service files, or proxy settings.
+3. [Encrypt the backup](security.md#encrypt-a-backup), transfer the encrypted file and
+   unpack it on private storage on the new machine. The directory holds the owner
+   token and task history in plaintext. It excludes device configurations, service files
+   and proxy settings. For the packaged service, unpack it in `/root`.
 
 4. Restore it before you start the new relay. The data directory must not exist yet:
 
@@ -184,6 +185,5 @@ and workspaces, and never prints tokens. `cohall doctor --all` covers every mach
 | A task seems stuck                           | `cohall trace <task-id> --follow`                                                         |
 | Two devices share a name after pairing again | `cohall forget <device-id>` for the offline one                                           |
 
-A trace includes progress notes, questions, and answers. Read it before you share it.
-It leaves out prompts, results, credentials, and the worker's bot list. Use `cohall bots`
-to look up a bot ID.
+A trace omits the prompt and result fields. Redact error messages, progress notes,
+questions, answers, device details and paths before sharing it.
