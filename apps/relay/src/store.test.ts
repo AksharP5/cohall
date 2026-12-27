@@ -190,7 +190,7 @@ it("prunes history without scanning retained task and message bodies", async () 
     for (const sql of pruning) {
       const plan = database
         .query<{ readonly detail: string }>(`EXPLAIN QUERY PLAN ${sql}`)
-        .all(task.id, 999)
+        .all(task.id, 1_000)
         .map((row) => row.detail)
       expect(plan).not.toContain("SCAN messages")
       expect(plan).not.toContain("SCAN tasks")
@@ -1192,35 +1192,40 @@ it("forgets only offline devices and revokes their registration", async () => {
   })
 })
 
-it("prunes the oldest terminal task history", async () => {
+it("keeps exactly the latest results after a restart and a failed completion", async () => {
   const database = await temporaryStore(2)
   const store = await database.open()
-  const deviceId = DeviceId.make("33333333-3333-4333-8333-333333333333")
-  await Effect.runPromise(store.upsertDevice(testDevice({ id: deviceId, name: "history-device" })))
-  const tasks = []
-  for (let index = 0; index < 3; index += 1) {
-    tasks.push(
-      await Effect.runPromise(
-        Effect.gen(function* () {
-          const task = yield* store.createDelegation({ prompt: `task-${index}` }, deviceId, "owner")
-          yield* store.assignTask(task.id)
-          yield* store.acceptTask(task.id, deviceId)
-          return yield* store.finishTask(task.id, deviceId, `result-${index}`)
-        }),
-      ),
-    )
-  }
-  const oldest = tasks[0]
-  const newest = tasks[2]
-  if (oldest === undefined || newest === undefined) {
-    throw new Error("Expected three completed tasks")
-  }
-  await expect(Effect.runPromise(store.getTask(oldest.id))).rejects.toMatchObject({
-    message: expect.stringContaining("Unknown task"),
+  const run = Effect.runSync
+  const device = testDevice()
+  run(store.upsertDevice(device))
+  const create = (prompt: string) => run(store.createDelegation({ prompt }, device.id, "owner"))
+  const oldest = create("First")
+  const retained = create("Second")
+  const latest = create("Third")
+  vi.useFakeTimers({ toFake: ["Date"] })
+  onTestFinished(() => {
+    vi.useRealTimers()
   })
-  await expect(Effect.runPromise(store.getTask(newest.id))).resolves.toMatchObject({
-    result: "result-2",
-  })
+  run(store.finishTask(oldest.id, device.id, "First result"))
+  vi.setSystemTime(Date.now() + 1_000)
+  run(store.finishTask(retained.id, device.id, "Second result"))
+
+  const reopened = await database.open()
+  const finish = reopened.finishTask(latest.id, device.id, "Third result")
+  const connection = new Database(database.path)
+  try {
+    connection.exec(`CREATE TRIGGER fail_pruning BEFORE DELETE ON tasks
+      BEGIN SELECT RAISE(FAIL, 'storage unavailable'); END`)
+    expect(run(Effect.flip(finish)).message).toBe("storage unavailable")
+    expect(run(reopened.getTask(oldest.id)).result).toBe("First result")
+    connection.exec("DROP TRIGGER fail_pruning")
+  } finally {
+    connection.close()
+  }
+  run(finish)
+  expect(run(Effect.flip(reopened.getTask(oldest.id))).missingRecord).toBe("task")
+  expect(run(reopened.getTask(retained.id)).result).toBe("Second result")
+  expect(run(reopened.getTask(latest.id)).result).toBe("Third result")
 })
 
 it("removes a thread with its last pruned task and keeps threads with retained turns", async () => {
