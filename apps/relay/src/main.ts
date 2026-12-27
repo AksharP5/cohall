@@ -626,12 +626,14 @@ export const runRelay = async (): Promise<void> => {
       if (missing === "task-attachments") {
         return {
           task: await Effect.runPromise(
-            store.failTask(
-              task.id,
-              task.targetDeviceId,
-              "Target worker no longer supports task file attachments. Upgrade the worker and retry.",
-              task.runId,
-            ),
+            store
+              .failTask(
+                task.id,
+                task.targetDeviceId,
+                "Target worker no longer supports task file attachments. Upgrade the worker and retry.",
+                task.runId,
+              )
+              .pipe(Effect.andThen(store.getTask(task.id))),
           ),
           slotOccupied: false,
         }
