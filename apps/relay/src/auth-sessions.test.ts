@@ -10,7 +10,7 @@ const pair = (store: ReturnType<typeof openTestRelay>["store"]) => {
   const invite = Effect.runSync(
     store.createPairing({ label: "Worker", roles: ["client", "device"] }),
   )
-  const result = Effect.runSync(store.exchangePairing(invite.token))
+  const result = Effect.runSync(store.exchangePairing(invite.token, "worker"))
   const client = result.credentials.find(({ session }) => session.role === "client")
   const device = result.credentials.find(({ session }) => session.role === "device")
   if (client === undefined || device === undefined) throw new Error("Expected paired credentials")

@@ -3311,7 +3311,7 @@ const makeService = (
           if (!roles.has("client")) {
             return new InvalidPairingError({
               message:
-                "This token is for a worker. Retry without --client-only before the token expires.",
+                "This token is for a worker. Pairing without --client-only replaces any existing worker and removes client access. For a client, request a client token.",
             })
           }
           roles.delete("device")

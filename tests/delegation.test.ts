@@ -801,10 +801,13 @@ if (!process.argv.includes('resume')) {
     )
     const tokenFile = join(directory, "pairing-token")
     await writeFile(tokenFile, replacement.token, { mode: 0o600 })
-    await runCohall(["join", "--client-only", "--token-file", tokenFile], {
-      ...baseEnvironment,
-      COHALL_CONFIG: configPath,
+    const joinEnvironment = { ...baseEnvironment, COHALL_CONFIG: configPath }
+    await expect(
+      runCohall(["join", "--token-file", tokenFile], joinEnvironment),
+    ).rejects.toMatchObject({
+      stderr: expect.stringContaining("Retry with --client-only"),
     })
+    await runCohall(["join", "--client-only", "--token-file", tokenFile], joinEnvironment)
     const senderPairing = await Effect.runPromise(
       owner.createPairing({ label: "Requester", roles: ["client"] }),
     )
