@@ -1811,8 +1811,14 @@ it("cancels a rolled-back assignment immediately unless dispatch evidence remain
   )
 
   // An oversized assignment fails atomically inside assignTask without stranding the slot.
-  const oversized = run(store.createDelegation({ prompt: "x".repeat(1_000) }, device.id, "owner"))
-  const failed = run(store.assignTask(oversized.id, { markDispatched: true, maxPayloadBytes: 256 }))
+  const oversized = run(
+    store.createDelegation(
+      { prompt: "\u0001".repeat(100_000), context: "\u0001".repeat(100_000) },
+      device.id,
+      "owner",
+    ),
+  )
+  const failed = run(store.assignTask(oversized.id, { markDispatched: true }))
   expect(failed.claimed).toBe(false)
   expect(failed.work.status).toBe("failed")
 
@@ -1830,17 +1836,11 @@ it("rolls back assignTask if materializing the claimed row fails before commit",
   run(store.upsertDevice(device))
   const task = run(store.createDelegation({ prompt: "Work" }, device.id, "owner"))
   const original = Database.prototype.query
-  let failedAttachmentRead = false
   const spy = vi.spyOn(Database.prototype, "query").mockImplementation(function (
     this: Database,
     sql: string,
   ) {
-    if (!failedAttachmentRead && sql.includes("FROM task_attachments")) {
-      failedAttachmentRead = true
-      // Let getTask's initial read succeed, fail only the read inside assignTask's transaction.
-      return original.call(this, sql)
-    }
-    if (failedAttachmentRead && sql.includes("FROM task_attachments")) {
+    if (sql.includes("FROM task_attachments")) {
       throw new Error("storage unavailable")
     }
     return original.call(this, sql)

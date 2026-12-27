@@ -17,7 +17,7 @@ import {
   PairingCredential,
   PairingResult,
   Provider,
-  SocketEvent,
+  type SocketEvent,
   Task,
   TaskSnapshot,
   TaskTurn,
@@ -51,6 +51,7 @@ import {
   makeTaskId,
   makeThreadId,
   maxAttachmentBytes,
+  maxSocketPayloadBytes,
   devicePageSize,
   maxDevicePageResponseBytes,
   maxTaskAttachments,
@@ -58,7 +59,6 @@ import {
   taskDeadlinePassed,
   taskDeadlineError,
   now,
-  taskSlot,
   isSettledTask,
   isTerminalTask,
   terminalTaskStatuses,
@@ -679,7 +679,12 @@ const interruptedTaskStatus = `CASE
 // unfinished work for each device without reading the retained prompts and results.
 const allTaskTargetsSql = "target_device_id IN (SELECT id FROM devices)"
 const outstandingStatusesSql = "('queued', 'assigned', 'running', 'needs_input', 'cancelling')"
+const occupiedStatusesSql = "('assigned', 'running', 'cancelling')"
 const terminalStatusesSql = "('completed', 'failed', 'cancelled')"
+
+// Keep the same slot keys as taskSlot. All coding providers share a single worker slot.
+const slotColumn =
+  "CASE WHEN provider = 'grok-bot' THEN 'grok-bot:' || COALESCE(bot_id, '') ELSE 'cli' END"
 
 const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
   const traceChanges = new EventEmitter().setMaxListeners(0)
@@ -1203,7 +1208,7 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
           `SELECT ${routingColumns},
                 CASE WHEN status = 'online' AND EXISTS (
                   SELECT 1 FROM tasks WHERE target_device_id = devices.id
-                    AND status IN ('assigned', 'running', 'cancelling')
+                    AND status IN ${occupiedStatusesSql}
                 ) THEN 'busy' ELSE status END AS status
            FROM devices WHERE forgotten_at IS NULL
            ORDER BY CASE WHEN devices.status = 'offline' THEN last_seen_at END DESC,
@@ -2173,10 +2178,6 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
     })
   })
 
-  // Keep the same slot keys as taskSlot. All coding providers share a single worker slot.
-  const slotColumn =
-    "CASE WHEN provider = 'grok-bot' THEN 'grok-bot:' || COALESCE(bot_id, '') ELSE 'cli' END"
-
   const pendingTasksFor = Effect.fn("RelayStore.pendingTasksFor")(function* (
     deviceId: DeviceId,
   ): Effect.fn.Return<ReadonlyArray<PendingTask>, PersistenceError> {
@@ -2189,7 +2190,7 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
            AND status IN ('queued', 'cancelling')
            AND (status = 'cancelling' OR ${slotColumn} NOT IN (
              SELECT ${slotColumn} FROM tasks WHERE target_device_id = ?
-             AND status IN ('assigned', 'running', 'cancelling')
+             AND status IN ${occupiedStatusesSql}
            ))
            AND (status = 'cancelling' OR dispatched_at IS NOT NULL OR parent_task_id IS NOT NULL
              OR NOT EXISTS (
@@ -2323,27 +2324,29 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
 
   const assignTask = Effect.fn("RelayStore.assignTask")(function* (
     taskId: TaskId,
-    options?: {
-      readonly markDispatched?: boolean
-      readonly maxPayloadBytes?: number
-    },
-  ): Effect.fn.Return<
-    Assignment<Task> & { readonly previousDispatchedAt?: Timestamp | null },
-    PersistenceError
-  > {
-    const current = yield* getTask(taskId).pipe(Effect.flatMap(expireTask))
-    if (current.status !== "queued") {
-      return { work: current, claimed: false }
-    }
+    options?: { readonly markDispatched?: boolean },
+  ) {
     const timestamp = now()
     const markDispatched = options?.markDispatched === true ? 1 : 0
     const outcome = yield* persist("RelayStore.assignTask", () =>
       db.transaction(() => {
         const prior = db
-          .query<{ readonly dispatched_at: string | null }, [string]>(
-            "SELECT dispatched_at FROM tasks WHERE id = ?",
+          .query<
+            Pick<TaskRow, "target_device_id" | "status" | "expires_at" | "dispatched_at"> & {
+              readonly slot: string
+            },
+            [string]
+          >(
+            `SELECT target_device_id, status, expires_at, dispatched_at, ${slotColumn} AS slot
+             FROM tasks WHERE id = ?`,
           )
           .get(taskId)
+        if (
+          prior?.status !== "queued" ||
+          (prior.expires_at !== null &&
+            taskDeadlinePassed({ expiresAt: Timestamp.make(prior.expires_at) }))
+        )
+          return undefined
         // Reconcile work already sent before a disconnect. While draining for an upgrade,
         // only start new children if a task on this device may be waiting for them.
         const updatedRow = db
@@ -2371,7 +2374,7 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
                  SELECT 1 FROM tasks active
                  WHERE active.target_device_id = ? AND active.id <> ?
                    AND ${slotColumn} = ?
-                   AND active.status IN ('assigned', 'running', 'cancelling')
+                   AND active.status IN ${occupiedStatusesSql}
                ) AND NOT EXISTS (
                  SELECT 1 FROM device_operations active
                  WHERE active.target_device_id = ?
@@ -2391,23 +2394,20 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
             timestamp,
             crypto.randomUUID(),
             taskId,
-            current.targetDeviceId,
+            prior.target_device_id,
             taskId,
-            taskSlot(current),
-            current.targetDeviceId,
+            prior.slot,
+            prior.target_device_id,
           )
-        if (updatedRow === null) {
-          return { claimed: false as const, row: queryTask(taskId) }
-        }
+        if (updatedRow === null) return undefined
         // Materialize and size-check the assignment before committing so a read failure cannot strand it.
         const attachments = taskAttachmentNames(db, taskId)
         const assignedTask = decodeTask(taskPayloadFromRow(updatedRow, attachments))
-        if (
-          options?.maxPayloadBytes !== undefined &&
-          Buffer.byteLength(
-            JSON.stringify(SocketEvent.make({ _tag: "TaskAssigned", task: assignedTask })),
-          ) > options.maxPayloadBytes
-        ) {
+        const frame = JSON.stringify({
+          _tag: "TaskAssigned",
+          task: assignedTask,
+        } satisfies SocketEvent)
+        if (Buffer.byteLength(frame) > maxSocketPayloadBytes) {
           const error =
             "Task prompt, context, and clarification history exceed the 1 MiB transfer limit. Retry with a shorter prompt or context."
           const failedRow = db
@@ -2417,12 +2417,12 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
                WHERE id = ?
                RETURNING *`,
             )
-            .get(error, timestamp, timestamp, prior?.dispatched_at ?? null, taskId)
+            .get(error, timestamp, timestamp, prior.dispatched_at, taskId)
           recordTaskTraceEvent(taskId, "failed", error, timestamp)
           pruneTerminalHistory(taskId)
           return {
             claimed: false as const,
-            task:
+            work:
               failedRow === null
                 ? assignedTask
                 : decodeTask(taskPayloadFromRow(failedRow, attachments)),
@@ -2436,28 +2436,16 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
         )
         return {
           claimed: true as const,
-          task: assignedTask,
+          work: assignedTask,
+          frame,
           previousDispatchedAt:
-            prior?.dispatched_at === null || prior?.dispatched_at === undefined
-              ? null
-              : Timestamp.make(prior.dispatched_at),
+            prior.dispatched_at === null ? null : Timestamp.make(prior.dispatched_at),
         }
       })(),
     )
-    if (outcome.claimed) {
-      return {
-        work: outcome.task,
-        claimed: true,
-        previousDispatchedAt: outcome.previousDispatchedAt,
-      }
-    }
-    if ("task" in outcome) {
-      return { work: outcome.task, claimed: false }
-    }
-    return {
-      work: outcome.row === null ? yield* getTask(taskId) : yield* taskFromRow(db, outcome.row),
-      claimed: false,
-    }
+    if (outcome !== undefined) return outcome
+    const work = yield* getTask(taskId).pipe(Effect.flatMap(expireTask))
+    return { work, claimed: false as const }
   })
 
   const requireTarget = Effect.fn("RelayStore.requireTarget")(function* (
@@ -3513,6 +3501,8 @@ const migrate = (db: Database): Effect.Effect<void, PersistenceError> =>
     if (!taskColumns.some((column) => column.name === "bot_id")) {
       db.exec("ALTER TABLE tasks ADD COLUMN bot_id TEXT")
     }
+    db.exec(`CREATE INDEX IF NOT EXISTS tasks_occupied_slots
+        ON tasks(target_device_id, ${slotColumn}) WHERE status IN ${occupiedStatusesSql}`)
     if (!taskColumns.some((column) => column.name === "requester_id")) {
       db.exec("ALTER TABLE tasks ADD COLUMN requester_id TEXT")
     }

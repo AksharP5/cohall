@@ -640,17 +640,9 @@ export const runRelay = async (): Promise<void> => {
     const channel = hub.openChannel(task.targetDeviceId)
     if (channel === undefined) return { task, slotOccupied: false }
     // Claim, materialize, size-check, and mark dispatched in one transaction so failures cannot strand work.
-    const {
-      work: assigned,
-      claimed,
-      previousDispatchedAt,
-    } = Effect.runSync(
-      store.assignTask(task.id, {
-        markDispatched: true,
-        maxPayloadBytes: maxSocketPayloadBytes,
-      }),
-    )
-    if (!claimed || assigned.status !== "assigned") {
+    const assignment = Effect.runSync(store.assignTask(task.id, { markDispatched: true }))
+    const assigned = assignment.work
+    if (!assignment.claimed || assigned.status !== "assigned") {
       if (assigned.status === "cancelling") sendCancellation(assigned)
       return {
         task: assigned,
@@ -661,7 +653,7 @@ export const runRelay = async (): Promise<void> => {
           assigned.status === "cancelling",
       }
     }
-    const sendOutcome = channel.send(SocketEvent.make({ _tag: "TaskAssigned", task: assigned }))
+    const sendOutcome = channel.send(assignment.frame)
     if (sendOutcome === "sent") {
       return { task: assigned, slotOccupied: true }
     }
@@ -670,7 +662,7 @@ export const runRelay = async (): Promise<void> => {
         store.rollbackAssignment(
           task.id,
           sendOutcome === "not_sent"
-            ? { restoreDispatchedAt: previousDispatchedAt ?? null }
+            ? { restoreDispatchedAt: assignment.previousDispatchedAt }
             : undefined,
         ),
       ),
