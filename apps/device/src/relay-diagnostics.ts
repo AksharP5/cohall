@@ -8,7 +8,7 @@ const checkDeviceCredential = (relayUrl: string, deviceToken: string) =>
       .verifyDeviceCredential()
       .pipe(
         Effect.match({
-          onSuccess: () => undefined,
+          onSuccess: ({ device }) => device,
           onFailure: (error) => {
             const status = error instanceof RelayRequestError ? error.status : undefined
             if (status === 401 || status === 403)
@@ -80,7 +80,7 @@ export const checkRelay = async (
         ? "Invalid Cohall health response. Check the relay address and any login page or proxy."
         : undefined
 
-  const [clientAuthentication, deviceCredentialWarning] = await Promise.all([
+  const [clientAuthentication, deviceCheck] = await Promise.all([
     clientToken === undefined
       ? { status: "not configured" as const }
       : health === undefined
@@ -90,5 +90,10 @@ export const checkRelay = async (
       ? checkDeviceCredential(relayUrl, deviceToken)
       : undefined,
   ])
-  return { relayWarning, clientAuthentication, deviceCredentialWarning }
+  return {
+    relayWarning,
+    clientAuthentication,
+    deviceCredentialWarning: typeof deviceCheck === "string" ? deviceCheck : undefined,
+    device: typeof deviceCheck === "string" ? undefined : deviceCheck,
+  }
 }

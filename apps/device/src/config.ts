@@ -40,6 +40,7 @@ export const StoredConfiguration = Schema.Struct({
   workspaces: WorkspaceList,
   clientToken: Schema.optionalKey(Schema.NonEmptyString),
   deviceToken: Schema.optionalKey(Schema.NonEmptyString),
+  workerOnly: Schema.optionalKey(Schema.Literal(true)),
   providers: Schema.optionalKey(ProviderList),
   model: Schema.optionalKey(Schema.NonEmptyString),
   sandbox: Schema.optionalKey(Sandbox),
@@ -339,6 +340,7 @@ export const makeStoredConfiguration = async (
   const {
     clientToken: _client,
     deviceToken: _device,
+    workerOnly,
     providers: savedProviders,
     ...settings
   } = existing
@@ -357,6 +359,7 @@ export const makeStoredConfiguration = async (
         : await Effect.runPromise(parseWorkspaces("", JSON.stringify(input.workspaces))),
     ...(clientToken === undefined ? {} : { clientToken }),
     ...(deviceToken === undefined ? {} : { deviceToken }),
+    ...(workerOnly && deviceToken !== undefined && clientToken === undefined ? { workerOnly } : {}),
     ...(providers === undefined ? {} : { providers }),
   })
 }
@@ -419,11 +422,18 @@ const ownerTokenForRelay = async (relayUrl: string): Promise<string | undefined>
 export const clientCredentialForRelay = async (
   stored: StoredConfiguration | undefined,
   relayUrl: string,
-): Promise<string | undefined> =>
-  process.env.COHALL_CLIENT_TOKEN ??
-  credentialsForRelay(stored, relayUrl).clientToken ??
-  // A relay host without a client pairing can act for the owner.
-  (await ownerTokenForRelay(relayUrl).catch(() => undefined))
+): Promise<string | undefined> => {
+  const credentials = credentialsForRelay(stored, relayUrl)
+  const client = process.env.COHALL_CLIENT_TOKEN ?? credentials.clientToken
+  if (client !== undefined) return client
+  // A worker-only profile must not silently inherit a local relay's owner access.
+  if (
+    process.env.COHALL_TOKEN === undefined &&
+    (credentials.deviceToken ?? process.env.COHALL_DEVICE_TOKEN) !== undefined
+  )
+    return undefined
+  return ownerTokenForRelay(relayUrl).catch(() => undefined)
+}
 
 const noClientCredentialMessage =
   "No client credential. Run cohall join with a pairing token on stdin, set COHALL_CLIENT_TOKEN, or run this command on the relay host."

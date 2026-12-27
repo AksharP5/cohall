@@ -316,6 +316,7 @@ const deviceScorer = (
 export const resolveDelegation = (
   input: CreateTaskInput,
   sourceDeviceId?: DeviceIdType,
+  restricted?: AuthSession,
 ): Effect.Effect<
   { readonly input: CreateTaskInput; readonly targetDeviceId: DeviceIdType },
   RequestError,
@@ -355,7 +356,7 @@ export const resolveDelegation = (
     const threadTurn =
       parent === undefined && input.threadId !== undefined && input.botId === undefined
         ? yield* store
-            .threadTurn(input.threadId, input.provider)
+            .threadTurn(input.threadId, input.provider, restricted?.id)
             .pipe(
               Effect.mapError((cause) => new RequestError({ status: 500, message: cause.message })),
             )
@@ -399,7 +400,13 @@ export const resolveDelegation = (
         .filter((task) => !isSettledTask(task) && taskSlot(task) === slot)
         .map((task) => task.targetDeviceId),
     )
+    const allowed = restricted?.scope?.targets
     if (input.targetDeviceId !== undefined) {
+      if (allowed !== undefined && !allowed.includes(input.targetDeviceId))
+        return yield* new RequestError({
+          status: 403,
+          message: "This client cannot send work to that device",
+        })
       const target = yield* store
         .findRoutingDevice(input.targetDeviceId, input.botId)
         .pipe(Effect.mapError((cause) => new RequestError({ status: 500, message: cause.message })))
@@ -446,9 +453,11 @@ export const resolveDelegation = (
       }
       return { input: resolvedInput, targetDeviceId: target.id }
     }
-    const devices = yield* store
+    const roster = yield* store
       .routingDevices(input)
       .pipe(Effect.mapError((cause) => new RequestError({ status: 500, message: cause.message })))
+    const devices =
+      allowed === undefined ? roster : roster.filter((device) => allowed.includes(device.id))
     if (devices.length === 0)
       return yield* new RequestError({ status: 409, message: "No Cohall devices are registered" })
     const providerDevices = devices.filter(
@@ -1069,7 +1078,14 @@ export const runRelay = async (): Promise<void> => {
       if (principal === undefined) {
         return json({ error: "Unauthorized" }, 401)
       }
-      return json({ ok: true })
+      const id = principal === "owner" ? undefined : principal.deviceId
+      if (id === undefined) return json({ ok: true })
+      return run(
+        Effect.gen(function* () {
+          const store = yield* RelayStore.Service
+          return json({ ok: true, device: yield* store.deviceVersion(id) })
+        }),
+      ).catch(unavailable)
     }
 
     const attachmentRoute =
@@ -1090,11 +1106,28 @@ export const runRelay = async (): Promise<void> => {
       return json({ error: "Owner token required" }, 403)
     }
     const sourceDeviceId = principal === "owner" ? undefined : principal.deviceId
+    const restricted =
+      principal !== "owner" && principal.scope !== undefined ? principal : undefined
+    const targets = restricted?.scope?.targets
 
     const effect = Effect.gen(function* () {
       const store = yield* RelayStore.Service
-      if (url.pathname === "/api/auth/pairings" && request.method === "POST") {
+      if (restricted !== undefined) {
+        const taskId = url.pathname.match(/^\/api\/tasks\/([^/]+)/)?.[1]
+        if (taskId !== undefined)
+          yield* store.requireOwnTask(yield* pathId(TaskId, taskId), restricted.id)
+      }
+      const restrictedPairing = url.pathname === "/api/auth/pairings/restricted"
+      if (
+        (url.pathname === "/api/auth/pairings" || restrictedPairing) &&
+        request.method === "POST"
+      ) {
         const input = yield* body(request, decodeCreatePairingInput)
+        if (restrictedPairing !== (input.scope !== undefined))
+          return json(
+            { error: "Use the restricted pairing route with an explicit client scope" },
+            400,
+          )
         return json(yield* store.createPairing(input), 201)
       }
       if (url.pathname === "/api/auth/sessions" && request.method === "GET") {
@@ -1108,7 +1141,7 @@ export const runRelay = async (): Promise<void> => {
         return json(session)
       }
       if (url.pathname === "/api/devices/overview" && request.method === "GET") {
-        return json(yield* store.deviceOverview())
+        return json(yield* store.deviceOverview(targets))
       }
       if (url.pathname === "/api/devices/page" && request.method === "GET") {
         const after = url.searchParams.get("after")
@@ -1122,16 +1155,17 @@ export const runRelay = async (): Promise<void> => {
             view,
             {
               omitBots: url.searchParams.get("bots") === "omit",
+              targets,
               ...(hint._tag === "Some" ? { target: hint.value } : {}),
             },
           ),
         )
       }
       if (url.pathname === "/api/devices" && request.method === "GET") {
-        return json(yield* store.listDevices())
+        return json(yield* store.listDevices(targets))
       }
       if (url.pathname === "/api/usage" && request.method === "GET") {
-        return json(yield* store.usage())
+        return json(yield* store.usage(restricted?.id))
       }
       if (url.pathname === "/api/operations" && request.method === "GET") {
         return json(yield* store.listOperations())
@@ -1196,12 +1230,14 @@ export const runRelay = async (): Promise<void> => {
               : existing
           return taskResponse(url, task)
         }
+        if (restricted !== undefined) yield* store.checkDelegation(requestedInput, restricted)
         const { input, targetDeviceId: target } = yield* resolveDelegation(
           requestedInput,
           sourceDeviceId,
+          restricted,
         )
         const providerSessionId =
-          input.threadId === undefined || input.provider === "grok-bot"
+          input.threadId === undefined || input.provider === "grok-bot" || restricted !== undefined
             ? undefined
             : yield* store.sessionFor(input.threadId, target, input.provider ?? "codex")
         const task = yield* store.createDelegation(
@@ -1287,6 +1323,8 @@ export const runRelay = async (): Promise<void> => {
             const current = yield* Effect.promise(() => principalFor(request))
             if (current === "unavailable") return unavailable()
             if (current === undefined) return json({ error: "Unauthorized" }, 401)
+            if (current !== "owner" && current.scope !== undefined)
+              yield* store.requireOwnTask(id, current.id)
           }
           if (
             change._tag === "None" &&
@@ -1353,8 +1391,10 @@ export const runRelay = async (): Promise<void> => {
       if (request.method === "GET" && thread?.[1] !== undefined) {
         const id = yield* pathId(ThreadId, thread[1])
         const view = url.searchParams.get("view")
-        if (view === "history") return json(yield* store.threadHistory(id))
-        return json(yield* store.threadContext(id, view === "target" ? "target" : "full"))
+        if (view === "history") return json(yield* store.threadHistory(id, restricted?.id))
+        return json(
+          yield* store.threadContext(id, view === "target" ? "target" : "full", restricted?.id),
+        )
       }
       return yield* new RequestError({ status: 404, message: "Route not found" })
     }).pipe(

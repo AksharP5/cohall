@@ -20,8 +20,8 @@ existing workspace roots. Cohall requires Node.js 24 or newer. Follow
 installation and autostart; obtain it when missing. Provider login requires the
 owner's account and should stay on the machine that runs that provider.
 
-Pair only trusted machines. Even a client-only pairing can send work to any worker
-and read other clients' tasks by ID. Keep tokens out of chat, command arguments,
+Pair only trusted machines. By default a client can use any worker and read
+other clients' tasks by ID. Keep tokens out of chat, command arguments,
 shell history and logs. Use a hidden terminal prompt, stdin or a private token file.
 
 ## Host a relay
@@ -44,6 +44,11 @@ shell history and logs. Use a hidden terminal prompt, stdin or a private token f
    ```bash
    cohall pair --label "Workstation"
    ```
+
+   Use `--worker-only` for a machine that only receives work. For a client,
+   `--restricted` limits access to its own tasks and `--allow-device <id>` also
+   limits where it can send them. [Check the pairing options](security.md#choose-access-when-pairing)
+   before granting full access. Revoke any superseded credentials.
 
    For the packaged Linux relay, use the `sudo` form in the service instructions. The
    printed `join_instructions` contain the address that `pair` used, so replace a loopback
@@ -94,9 +99,10 @@ shell history and logs. Use a hidden terminal prompt, stdin or a private token f
 
 ## Verify before calling setup complete
 
-1. Run `cohall doctor`. Confirm relay access and client authentication. A worker
-   should be online or busy with the intended providers and workspaces.
-   `doctor --all` checks the other registered workers.
+1. Run `cohall doctor`. Confirm relay access and client authentication. For a
+   worker-only pairing, the client should show `not configured`. A worker should
+   be online or busy with the intended providers and workspaces.
+   Run `doctor --all` from a client to check the workers it can see.
 2. If using MCP, check the real host connection in the doctor report after
    asking the harness to call `list_devices`. A successful server self-test
    alone does not establish that the harness loaded it.

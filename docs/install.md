@@ -80,8 +80,10 @@ cohall pair --client-only --label "Automation"                        # on the r
 cohall init --relay https://your-relay.example --client-only          # on the new machine
 ```
 
-It needs no workspace, provider, or service. A client can still send work to your
-workers and read [other clients' tasks by ID](security.md#who-can-read-a-task).
+It needs no workspace, provider, or service. Use `cohall pair --client-only --restricted`
+to limit it to its own tasks. For a machine that only receives work, use
+`cohall pair --worker-only` and follow the normal worker setup.
+[See all pairing options](security.md#choose-access-when-pairing).
 
 ### Pair from another machine
 

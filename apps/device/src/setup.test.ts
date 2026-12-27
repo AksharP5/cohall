@@ -305,64 +305,80 @@ it("rejects an invalid device name before exchanging credentials or replacing co
   }
 })
 
-it("joins with a 128-character device name and stores both scoped credentials", async () => {
-  const workspace = await temporary()
-  const deviceId = "22222222-2222-4222-8222-222222222222"
-  const timestamp = "2026-08-09T12:00:00.000Z"
-  const server = createServer((request, response) => {
-    expect(request.url).toBe("/api/auth/pair")
-    response.writeHead(200, { "content-type": "application/json" })
-    response.end(
-      JSON.stringify({
-        credentials: [
-          {
-            token: "client-secret",
-            session: {
-              id: "33333333-3333-4333-8333-333333333333",
-              label: "Workstation client",
-              role: "client",
-              createdAt: timestamp,
-              expiresAt: timestamp,
-              lastSeenAt: timestamp,
+it.each([true, false])(
+  "persists the intended credentials and reuses a worker-only=%s join",
+  async (workerOnly) => {
+    const workspace = await temporary()
+    const deviceId = "22222222-2222-4222-8222-222222222222"
+    const timestamp = "2026-08-09T12:00:00.000Z"
+    const server = createServer((request, response) => {
+      expect(request.url).toBe("/api/auth/pair")
+      response.writeHead(200, { "content-type": "application/json" })
+      response.end(
+        JSON.stringify({
+          credentials: [
+            ...(workerOnly
+              ? []
+              : [
+                  {
+                    token: "client-secret",
+                    session: {
+                      id: "33333333-3333-4333-8333-333333333333",
+                      label: "Workstation client",
+                      role: "client",
+                      createdAt: timestamp,
+                      expiresAt: timestamp,
+                      lastSeenAt: timestamp,
+                    },
+                  },
+                ]),
+            {
+              token: "device-secret",
+              session: {
+                id: "44444444-4444-4444-8444-444444444444",
+                label: "Workstation device",
+                role: "device",
+                createdAt: timestamp,
+                expiresAt: timestamp,
+                lastSeenAt: timestamp,
+                deviceId,
+              },
             },
-          },
-          {
-            token: "device-secret",
-            session: {
-              id: "44444444-4444-4444-8444-444444444444",
-              label: "Workstation device",
-              role: "device",
-              createdAt: timestamp,
-              expiresAt: timestamp,
-              lastSeenAt: timestamp,
-              deviceId,
-            },
-          },
-        ],
-      }),
-    )
-  })
-  servers.push(server)
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve))
-  const address = server.address()
-  if (address === null || typeof address === "string") {
-    throw new Error("Test server did not expose a TCP address")
-  }
+          ],
+        }),
+      )
+    })
+    servers.push(server)
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve))
+    const address = server.address()
+    if (address === null || typeof address === "string") {
+      throw new Error("Test server did not expose a TCP address")
+    }
 
-  const result = await joinRelay({
-    relayUrl: `http://127.0.0.1:${address.port}`,
-    readToken: async () => "pairing-secret",
-    clientOnly: false,
-    deviceName: "n".repeat(128),
-    workspaces: [workspace],
-    providers: ["codex"],
-  })
+    const result = await joinRelay({
+      relayUrl: `http://127.0.0.1:${address.port}`,
+      readToken: async () => "pairing-secret",
+      clientOnly: false,
+      deviceName: "n".repeat(128),
+      workspaces: [workspace],
+      providers: ["codex"],
+    })
 
-  expect(result.roles).toEqual(["client", "device"])
-  expect(result.configuration).toMatchObject({
-    deviceId,
-    deviceName: "n".repeat(128),
-    clientToken: "client-secret",
-    deviceToken: "device-secret",
-  })
-})
+    expect(result.roles).toEqual(workerOnly ? ["device"] : ["client", "device"])
+    expect(result.configuration).toMatchObject({
+      deviceId,
+      deviceName: "n".repeat(128),
+      deviceToken: "device-secret",
+    })
+    expect(result.configuration.clientToken).toBe(workerOnly ? undefined : "client-secret")
+    const options = {
+      clientOnly: false,
+      workspaces: [workspace],
+      relayUrl: result.configuration.relayUrl,
+    }
+    expect((await guidedSetupInput(options, prompter({}))).reusedConfiguration).toBe(true)
+    expect(
+      (await guidedSetupInput({ ...options, clientOnly: true }, prompter({}))).reusedConfiguration,
+    ).toBe(!workerOnly)
+  },
+)
