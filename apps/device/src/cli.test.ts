@@ -619,6 +619,23 @@ it("validates the device name and workspace before reading a join token", async 
   await expect(Filesystem.stat(profile)).rejects.toMatchObject({ code: "ENOENT" })
 })
 
+it("rejects malformed timeouts and conflicting targets before looking up a bot", async () => {
+  await temporary()
+  const calls = vi.fn<typeof fetch>()
+  vi.stubGlobal("fetch", calls)
+  for (const command of ["send", "delegate"]) {
+    for (const flags of [[], ["--no-wait"]]) {
+      await expect(
+        runCli(command, ["--target", "@Research", "Hello", "--timeout", "oops", ...flags]),
+      ).rejects.toThrow("--timeout must be an integer between 5 and 86400")
+    }
+  }
+  await expect(
+    runCli("send", ["@Research", "--target", "@Writer", "Hello", "--no-wait"]),
+  ).rejects.toThrow("either a positional target or --target")
+  expect(calls).not.toHaveBeenCalled()
+})
+
 it("rejects invalid numeric waits before submitting either task command", async () => {
   await temporary()
   const calls = vi.fn<typeof fetch>()
