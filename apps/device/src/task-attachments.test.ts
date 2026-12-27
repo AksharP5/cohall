@@ -182,7 +182,7 @@ it.skipIf(process.platform === "win32").each(["input", "output"] as const)(
   },
 )
 
-it.each([502, 503, 504])(
+it.concurrent.each([502, 503, 504])(
   "recovers attachment bytes after HTTP %s, and stops on permanent failure",
   async (outage) => {
     const requests: Array<string> = []
@@ -199,12 +199,16 @@ it.each([502, 503, 504])(
       name: "worker",
       workspaces: [process.cwd()],
     })
-    const stage = (name: string) =>
+    const stage = (...names: string[]) =>
       Effect.runPromise(
         Effect.scoped(
-          prepareTaskFiles(configuration, makeTaskId(), [AttachmentName.make(name)]).pipe(
+          prepareTaskFiles(
+            configuration,
+            makeTaskId(),
+            names.map((name) => AttachmentName.make(name)),
+          ).pipe(
             Effect.flatMap((files) =>
-              Effect.promise(() => readFile(join(files.input, name), "utf8")),
+              Effect.promise(() => readFile(join(files.input, "notes.txt"), "utf8")),
             ),
           ),
         ),
@@ -212,8 +216,11 @@ it.each([502, 503, 504])(
     try {
       await expect(stage("notes.txt")).resolves.toBe("notes")
       expect(requests).toHaveLength(2)
-      await expect(stage("missing.txt")).rejects.toMatchObject({ status: 404 })
-      expect(requests).toHaveLength(3)
+      requests.length = 0
+      await expect(stage("notes.txt", "missing.txt")).rejects.toMatchObject({ status: 404 })
+      expect(requests.filter((path) => path.endsWith("/missing.txt"))).toHaveLength(1)
+      // The 404 cancels the other download before it retries.
+      expect(requests.filter((path) => path.endsWith("/notes.txt")).length).toBeLessThan(2)
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()))
     }
