@@ -2569,18 +2569,13 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
         message: "Only the original requester or relay owner can answer",
       })
     }
+    const history = task.clarifications ?? []
+    // The worker may have asked another question before a lost response is retried.
+    const question = history.find((entry) => entry.id === input.requestId)
+    if (question?.answer?.text === input.answer) return yield* getTask(taskId)
     if (taskDeadlinePassed(task))
       return yield* new TaskInputError({ status: 409, message: taskDeadlineError })
-    const history = task.clarifications ?? []
-    const question = history.at(-1)
-    // A retry after a lost response must not report the saved answer as a failure.
-    if (question?.id === input.requestId && question.answer?.text === input.answer)
-      return yield* getTask(taskId)
-    if (
-      task.status !== "needs_input" ||
-      question?.id !== input.requestId ||
-      question.answer !== undefined
-    ) {
+    if (task.status !== "needs_input" || question === undefined || question.answer !== undefined) {
       return yield* new TaskInputError({
         status: 409,
         message: "This question is no longer awaiting an answer; check task status",

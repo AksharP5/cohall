@@ -71,7 +71,8 @@ cohall wait <task-id>
 ```
 
 The same task then continues where it stopped. Only the client that sent the task, or the
-relay owner, can answer.
+relay owner, can answer. If the reply gets lost, repeat the same command. It returns the
+current task, including any new question, without changing the saved answer.
 
 A worker asks with `cohall request-input --question '...'` and then ends its turn. It can
 report a milestone with `cohall progress --message 'Running tests'`, which shows up in

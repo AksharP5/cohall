@@ -1337,6 +1337,7 @@ export const runRelay = async (): Promise<void> => {
           principal,
           yield* body(request, decodeAnswerTaskInput),
         )
+        if (task.status !== "queued") return taskResponse(url, task)
         return taskResponse(
           url,
           yield* Effect.tryPromise({
