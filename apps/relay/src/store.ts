@@ -2557,6 +2557,9 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
       return yield* new TaskInputError({ status: 409, message: taskDeadlineError })
     const history = task.clarifications ?? []
     const question = history.at(-1)
+    // A retry after a lost response must not report the saved answer as a failure.
+    if (question?.id === input.requestId && question.answer?.text === input.answer)
+      return yield* getTask(taskId)
     if (
       task.status !== "needs_input" ||
       question?.id !== input.requestId ||

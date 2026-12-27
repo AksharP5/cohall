@@ -438,8 +438,13 @@ it("pauses, frees the worker, and resumes only the current question for its requ
     clarifications: [{ ...question, answer: { text: "Use main" } }],
   })
   expect(resumed.runId).not.toBe(runId)
+  expect(await Effect.runPromise(store.answerTaskInput(task.id, sender, answer))).toEqual(resumed)
+  const changedAnswer = Schema.decodeUnknownSync(AnswerTaskInput)({
+    ...answer,
+    answer: "Use the release branch",
+  })
   await expect(
-    Effect.runPromise(store.answerTaskInput(task.id, sender, answer)),
+    Effect.runPromise(store.answerTaskInput(task.id, sender, changedAnswer)),
   ).rejects.toMatchObject({ status: 409 })
   expect((await Effect.runPromise(store.inboxFor(sender))).items).toEqual([])
   expect(

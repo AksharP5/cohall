@@ -70,6 +70,9 @@ export const outageRetry = {
   schedule: Schedule.spaced("1 second").pipe(Schedule.upTo({ duration: "15 seconds" })),
 }
 
+const rideOutOutage = <A>(operation: Result<A>): Result<A> =>
+  operation.pipe(Effect.retry(outageRetry))
+
 export class RelayDecodeError extends Schema.TaggedError<RelayDecodeError>()(
   "RelayClient.DecodeError",
   { operation: Schema.String, message: Schema.String },
@@ -333,6 +336,50 @@ const makeClient = <Reply extends typeof Task | typeof TaskSnapshot>(
       })
   }
 
+  const updateRunningTask = <S extends typeof TaskProgress | typeof TaskClarification>(update: {
+    readonly operation: string
+    readonly support: "taskProgress" | "taskClarification"
+    readonly unsupported: string
+    readonly path: string
+    readonly schema: S
+    readonly input: TaskProgressInput | RequestTaskInput
+  }): Result<S["Type"]> => {
+    const attempt = Effect.gen(function* () {
+      const health = yield* request(
+        `${update.operation}.support`,
+        "/api/health",
+        Schema.Struct({
+          taskProgress: Schema.optionalKey(Schema.Boolean),
+          taskClarification: Schema.optionalKey(Schema.Boolean),
+        }),
+      )
+      if (health[update.support] !== true) return undefined
+      return yield* request(update.operation, update.path, update.schema, {
+        method: "POST",
+        body: JSON.stringify(update.input),
+      })
+    })
+    return attempt.pipe(
+      Effect.catchIf(isRelayOutage, () =>
+        attempt.pipe(
+          Effect.retry({
+            ...outageRetry,
+            // A restarted relay answers 409 until the worker running the task reconnects.
+            while: (cause) =>
+              isRelayOutage(cause) || (cause instanceof RelayRequestError && cause.status === 409),
+          }),
+        ),
+      ),
+      Effect.flatMap((updated) =>
+        updated === undefined
+          ? Effect.fail(
+              new RelayRequestError({ operation: update.operation, message: update.unsupported }),
+            )
+          : Effect.succeed(updated),
+      ),
+    )
+  }
+
   // Older relays discard unknown body fields on the fleet route.
   const deviceUpgradePath = (id: DeviceId) =>
     `/api/operations/devices/${encodeURIComponent(id)}/upgrade`
@@ -443,30 +490,22 @@ const makeClient = <Reply extends typeof Task | typeof TaskSnapshot>(
         )
       }),
     requestTaskInput: (taskId: TaskId, input: RequestTaskInput): Result<TaskClarification> =>
-      Effect.gen(function* () {
-        const health = yield* request(
-          "RelayClient.clarificationSupport",
-          "/api/health",
-          Schema.Struct({ taskClarification: Schema.optionalKey(Schema.Boolean) }),
-        )
-        if (health.taskClarification !== true)
-          return yield* new RelayRequestError({
-            operation: "RelayClient.requestTaskInput",
-            message: "Upgrade the Cohall relay before requesting clarification",
-          })
-        return yield* request(
-          "RelayClient.requestTaskInput",
-          `/api/tasks/${encodeURIComponent(taskId)}/input`,
-          TaskClarification,
-          { method: "POST", body: JSON.stringify(input) },
-        )
+      updateRunningTask({
+        operation: "RelayClient.requestTaskInput",
+        support: "taskClarification",
+        unsupported: "Upgrade the Cohall relay before requesting clarification",
+        path: `/api/tasks/${encodeURIComponent(taskId)}/input`,
+        schema: TaskClarification,
+        input,
       }),
     answerTaskInput: (taskId: TaskId, input: AnswerTaskInput): Result<Reply["Type"]> =>
-      request(
-        "RelayClient.answerTaskInput",
-        `/api/tasks/${encodeURIComponent(taskId)}/answer${taskView}`,
-        taskResponse,
-        { method: "POST", body: JSON.stringify(input) },
+      rideOutOutage(
+        request(
+          "RelayClient.answerTaskInput",
+          `/api/tasks/${encodeURIComponent(taskId)}/answer${taskView}`,
+          taskResponse,
+          { method: "POST", body: JSON.stringify(input) },
+        ),
       ),
     /** With `waitSeconds`, the relay answers once the task settles or that time passes. */
     getTask: (taskId: TaskId, waitSeconds?: number): Result<Task> =>
@@ -488,30 +527,21 @@ const makeClient = <Reply extends typeof Task | typeof TaskSnapshot>(
         TaskSnapshot,
       ),
     reportTaskProgress: (taskId: TaskId, input: TaskProgressInput): Result<TaskProgress> =>
-      Effect.gen(function* () {
-        const health = yield* request(
-          "RelayClient.progressSupport",
-          "/api/health",
-          Schema.Struct({ taskProgress: Schema.optionalKey(Schema.Boolean) }),
-        )
-        if (health.taskProgress !== true) {
-          return yield* new RelayRequestError({
-            operation: "RelayClient.reportTaskProgress",
-            message: "Upgrade the Cohall relay before reporting task progress",
-          })
-        }
-        return yield* request(
-          "RelayClient.reportTaskProgress",
-          `/api/tasks/${encodeURIComponent(taskId)}/progress`,
-          TaskProgress,
-          { method: "POST", body: JSON.stringify(input) },
-        )
+      updateRunningTask({
+        operation: "RelayClient.reportTaskProgress",
+        support: "taskProgress",
+        unsupported: "Upgrade the Cohall relay before reporting task progress",
+        path: `/api/tasks/${encodeURIComponent(taskId)}/progress`,
+        schema: TaskProgress,
+        input,
       }),
     listAttachments: (taskId: TaskId): Result<ReadonlyArray<TaskAttachment>> =>
-      request(
-        "RelayClient.listAttachments",
-        `/api/tasks/${encodeURIComponent(taskId)}/attachments`,
-        Schema.Array(TaskAttachment),
+      rideOutOutage(
+        request(
+          "RelayClient.listAttachments",
+          `/api/tasks/${encodeURIComponent(taskId)}/attachments`,
+          Schema.Array(TaskAttachment),
+        ),
       ),
     readAttachment: (
       taskId: TaskId,
@@ -531,13 +561,16 @@ const makeClient = <Reply extends typeof Task | typeof TaskSnapshot>(
             "Attachment exceeded 256 KiB",
           ),
       ),
-    inbox: (): Result<TaskInbox> => request("RelayClient.inbox", "/api/inbox", TaskInbox),
+    inbox: (): Result<TaskInbox> =>
+      rideOutOutage(request("RelayClient.inbox", "/api/inbox", TaskInbox)),
     acknowledgeCompletion: (taskId: TaskId): Result<TaskInboxItem> =>
-      request(
-        "RelayClient.acknowledgeCompletion",
-        `/api/inbox/${encodeURIComponent(taskId)}/ack`,
-        TaskInboxItem,
-        { method: "POST" },
+      rideOutOutage(
+        request(
+          "RelayClient.acknowledgeCompletion",
+          `/api/inbox/${encodeURIComponent(taskId)}/ack`,
+          TaskInboxItem,
+          { method: "POST" },
+        ),
       ),
     traceTask: (
       taskId: TaskId,
@@ -548,12 +581,14 @@ const makeClient = <Reply extends typeof Task | typeof TaskSnapshot>(
         params.set("wait", String(follow.waitSeconds))
         if (follow.after !== undefined) params.set("after", follow.after)
       }
-      return request(
-        "RelayClient.traceTask",
-        `/api/tasks/${encodeURIComponent(taskId)}/trace${params.size === 0 ? "" : `?${params}`}`,
-        TaskTrace,
-        undefined,
-        maxTraceResponseBytes,
+      return rideOutOutage(
+        request(
+          "RelayClient.traceTask",
+          `/api/tasks/${encodeURIComponent(taskId)}/trace${params.size === 0 ? "" : `?${params}`}`,
+          TaskTrace,
+          undefined,
+          maxTraceResponseBytes,
+        ),
       )
     },
     waitForTraceChange: (
@@ -571,17 +606,21 @@ const makeClient = <Reply extends typeof Task | typeof TaskSnapshot>(
       )
     },
     cancelTask: (taskId: TaskId): Result<Reply["Type"]> =>
-      request(
-        "RelayClient.cancelTask",
-        `/api/tasks/${encodeURIComponent(taskId)}/cancel${taskView}`,
-        taskResponse,
-        { method: "POST" },
+      rideOutOutage(
+        request(
+          "RelayClient.cancelTask",
+          `/api/tasks/${encodeURIComponent(taskId)}/cancel${taskView}`,
+          taskResponse,
+          { method: "POST" },
+        ),
       ),
     threadHistory: (threadId: ThreadId): Result<ThreadHistory> =>
-      request(
-        "RelayClient.threadHistory",
-        `/api/threads/${encodeURIComponent(threadId)}?view=history`,
-        ThreadHistory,
+      rideOutOutage(
+        request(
+          "RelayClient.threadHistory",
+          `/api/threads/${encodeURIComponent(threadId)}?view=history`,
+          ThreadHistory,
+        ),
       ),
     threadContext: (threadId: ThreadId, view: "full" | "target" = "full"): Result<ThreadContext> =>
       request(

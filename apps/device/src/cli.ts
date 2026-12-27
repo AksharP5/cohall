@@ -1,4 +1,4 @@
-import { RelayClient, RelayRequestError } from "@cohall/client"
+import { RelayClient, RelayRequestError, outageRetry } from "@cohall/client"
 import {
   AuthSessionId,
   AttachmentName,
@@ -1201,7 +1201,9 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
   if (command === "status") {
     allowOptions(arguments_, [])
     const id = Schema.decodeUnknownSync(TaskId)(identifier(arguments_, "task id"))
-    print(taskResult(await Effect.runPromise(relay.getTaskStatus(id))))
+    print(
+      taskResult(await Effect.runPromise(relay.getTaskStatus(id).pipe(Effect.retry(outageRetry)))),
+    )
     return
   }
   if (command === "attachments") {
