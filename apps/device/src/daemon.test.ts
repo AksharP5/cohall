@@ -1507,6 +1507,7 @@ describe("device relay connection", () => {
         if (event._tag === "DeviceHello" && reports.length === 0) {
           send({ _tag: "TaskAssigned", task })
           send({ _tag: "OperationAssigned", operation: upgradeOperation })
+          send({ _tag: "TaskAssigned", task: assignedTask("Queued behind the running task") })
           send({ _tag: "TaskAssigned", task: child })
         }
         if ("taskId" in event && event.taskId === next.id) nextEvents.push(event._tag)
@@ -1517,6 +1518,7 @@ describe("device relay connection", () => {
             return
           }
           replies.push(event.result)
+          if (event.taskId !== task.id) send({ _tag: "TaskSettled", taskId: event.taskId })
         }
         if (event._tag === "OperationFinished") {
           reports.push(event.result)

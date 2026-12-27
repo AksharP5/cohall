@@ -677,7 +677,7 @@ export const performDeviceOperation = async (
   const exitAfterAck =
     needsRestart && operation.restart && exitOnUpgrade && result.upgraded && !result.dry_run
   const next = exitAfterAck
-    ? "This worker will exit for its supervisor after the relay acknowledges the upgrade and outstanding work finishes."
+    ? "This worker will exit for its supervisor after the relay acknowledges the upgrade and earlier task results."
     : `This worker still runs ${currentVersion}. Restart it on the device to use ${result.installed_version}.`
   return { result: JSON.stringify(needsRestart ? { ...result, next } : result), exitAfterAck }
 }
