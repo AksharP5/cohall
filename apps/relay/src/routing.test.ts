@@ -491,6 +491,23 @@ it("keeps newer follow-up destinations when an older root stays active", () => {
   expect(run(Effect.flip(store.threadContext(threadId))).message).toContain("Unknown thread")
 })
 
+it("keeps a child's reply through unrelated completions until its parent finishes", () => {
+  const { store, run, start, finish } = openRoutingHistory(1)
+  const sender = device("sender")
+  const worker = device("worker")
+  for (const target of [sender, worker]) run(store.upsertDevice(target))
+  const parent = start({ prompt: "Review the report" }, sender)
+  const child = start(
+    { prompt: "Check a claim", parentTaskId: parent.id, threadId: parent.threadId },
+    worker,
+  )
+  finish(child)
+  finish(start({ prompt: "Unrelated" }, worker))
+  expect(run(store.getTask(child.id)).result).toBe("Done")
+  finish(parent)
+  expect(run(Effect.flip(store.getTask(child.id))).missingRecord).toBe("task")
+})
+
 it("keeps the top-level root while a completed child stays retained", () => {
   const { store, run, start, finish } = openRoutingHistory(1)
   const bot = Device.make({ ...device("bot"), providers: ["grok-bot"] })
