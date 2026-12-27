@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.14.3](https://github.com/AksharP5/cohall/compare/v0.14.2...v0.14.3) (2026-12-27)
+
+
+### Bug Fixes
+
+* **client:** keep worker questions working when the relay restarts during lookup ([#542](https://github.com/AksharP5/cohall/issues/542)) ([88c71d5](https://github.com/AksharP5/cohall/commit/88c71d510284b9d3092ba684dd027745bd5e6ba0))
+
+
+### Performance Improvements
+
+* **mcp:** keep bot rosters out of device discovery ([#541](https://github.com/AksharP5/cohall/issues/541)) ([fd79ae4](https://github.com/AksharP5/cohall/commit/fd79ae4cbe4df16a4624ea7a0831fdf2cdf360a6))
+* **protocol:** speed up validation of file attachments ([#540](https://github.com/AksharP5/cohall/issues/540)) ([bf6af40](https://github.com/AksharP5/cohall/commit/bf6af40b204641a619c785ddccdad7907d925d9b))
+* **relay:** send task results and attachments directly over HTTP ([#538](https://github.com/AksharP5/cohall/issues/538)) ([cd77d4e](https://github.com/AksharP5/cohall/commit/cd77d4ef2aa4dccc4750f581d883fe5906069910))
+
 ## [0.14.2](https://github.com/AksharP5/cohall/compare/v0.14.1...v0.14.2) (2026-12-27)
 
 
