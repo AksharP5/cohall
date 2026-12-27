@@ -14,6 +14,7 @@ import {
   DeviceOperation,
   DeviceUsage,
   Message,
+  OperationId,
   PairingCredential,
   PairingResult,
   Provider,
@@ -71,7 +72,6 @@ import {
   type CreateTaskInput,
   type InputAttachment,
   type CreateUpgradeOperationsInput,
-  type OperationId,
   type OperationStatus,
   type TaskTraceEventKind,
   type ThreadId,
@@ -681,6 +681,8 @@ const allTaskTargetsSql = "target_device_id IN (SELECT id FROM devices)"
 const outstandingStatusesSql = "('queued', 'assigned', 'running', 'needs_input', 'cancelling')"
 const occupiedStatusesSql = "('assigned', 'running', 'cancelling')"
 const terminalStatusesSql = "('completed', 'failed', 'cancelled')"
+const activeOperationsSql = "('queued', 'assigned', 'running')"
+const terminalOperationsSql = "('completed', 'failed')"
 
 // Keep the same slot keys as taskSlot. All coding providers share a single worker slot.
 const slotColumn =
@@ -797,7 +799,7 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
              WHERE status IN ${terminalStatusesSql}
                ${exclusion}
              ORDER BY completed_at, updated_at, id
-             LIMIT (SELECT MAX(0, total - ?) FROM terminal_task_count)
+             LIMIT (SELECT MAX(0, total - ?) FROM terminal_tasks_count)
            ), ancestors(id) AS (
              SELECT parent_task_id FROM tasks
              WHERE parent_task_id IS NOT NULL AND status NOT IN ${terminalStatusesSql}
@@ -839,16 +841,17 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
 
   const pruneTerminalOperations = (preserveOperationId?: OperationId): void => {
     const exclusion = preserveOperationId === undefined ? "" : "AND id <> ?"
-    const offset =
-      preserveOperationId === undefined ? retainedTerminalTasks : retainedTerminalTasks - 1
-    const parameters = preserveOperationId === undefined ? [offset] : [preserveOperationId, offset]
+    const parameters =
+      preserveOperationId === undefined
+        ? [retainedTerminalTasks]
+        : [preserveOperationId, retainedTerminalTasks]
     db.query(
       `DELETE FROM device_operations
        WHERE id IN (
          SELECT id FROM device_operations
-         WHERE status IN ('completed', 'failed') ${exclusion}
-         ORDER BY completed_at DESC, updated_at DESC, id DESC
-         LIMIT -1 OFFSET ?
+         WHERE status IN ${terminalOperationsSql} ${exclusion}
+         ORDER BY completed_at, updated_at, id
+         LIMIT (SELECT MAX(0, total - ?) FROM terminal_device_operations_count)
        )`,
     ).run(...parameters)
   }
@@ -1444,11 +1447,12 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
     const rows = yield* persist("RelayStore.listOperations", () =>
       db
         .query<DeviceOperationRow, []>(
-          `SELECT * FROM device_operations
-           WHERE status IN ('queued', 'assigned', 'running') OR rowid IN (
-             SELECT rowid FROM device_operations WHERE status IN ('completed', 'failed')
+          `WITH recent AS (
+             SELECT * FROM device_operations WHERE status IN ${terminalOperationsSql}
              ORDER BY created_at DESC, id DESC LIMIT 50
            )
+           SELECT * FROM device_operations WHERE status IN ${activeOperationsSql}
+           UNION ALL SELECT * FROM recent
            ORDER BY created_at DESC, id DESC`,
         )
         .all(),
@@ -1818,6 +1822,7 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
         timestamp,
         id,
       )
+      pruneTerminalOperations(OperationId.make(id))
     }
   }
 
@@ -3354,6 +3359,29 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
   }
 }
 
+// The relay is the sole writer. Count once per connection so pruning reads only excess rows.
+// Updating the count in the same transaction also handles rollbacks.
+const terminalCountSql = (table: "tasks" | "device_operations") => {
+  const statuses = table === "tasks" ? terminalStatusesSql : terminalOperationsSql
+  return `
+    CREATE TEMP TABLE IF NOT EXISTS terminal_${table}_count AS
+      SELECT COUNT(*) AS total FROM ${table}
+      WHERE status IN ${statuses};
+    CREATE TEMP TRIGGER IF NOT EXISTS count_terminal_${table}_insert AFTER INSERT ON main.${table}
+      WHEN NEW.status IN ${statuses}
+      BEGIN UPDATE terminal_${table}_count SET total = total + 1; END;
+    CREATE TEMP TRIGGER IF NOT EXISTS count_terminal_${table}_update AFTER UPDATE OF status ON main.${table}
+      WHEN (NEW.status IN ${statuses}) <> (OLD.status IN ${statuses})
+      BEGIN
+        UPDATE terminal_${table}_count SET total = total
+          + CASE WHEN NEW.status IN ${statuses} THEN 1 ELSE -1 END;
+      END;
+    CREATE TEMP TRIGGER IF NOT EXISTS count_terminal_${table}_delete AFTER DELETE ON main.${table}
+      WHEN OLD.status IN ${statuses}
+      BEGIN UPDATE terminal_${table}_count SET total = total - 1; END;
+  `
+}
+
 const migrate = (db: Database): Effect.Effect<void, PersistenceError> =>
   persist("RelayStore.migrate", () => {
     db.exec("PRAGMA journal_mode = WAL")
@@ -3404,23 +3432,7 @@ const migrate = (db: Database): Effect.Effect<void, PersistenceError> =>
         CREATE INDEX IF NOT EXISTS tasks_terminal_history
           ON tasks(completed_at DESC, updated_at DESC, id DESC)
           WHERE status IN ${terminalStatusesSql};
-        -- The relay is the sole writer. Count once per connection, then read only the oldest
-        -- excess entries at each completion. The count rolls back with the tasks.
-        CREATE TEMP TABLE IF NOT EXISTS terminal_task_count AS
-          SELECT COUNT(*) AS total FROM tasks
-          WHERE status IN ${terminalStatusesSql};
-        CREATE TEMP TRIGGER IF NOT EXISTS count_terminal_insert AFTER INSERT ON main.tasks
-          WHEN NEW.status IN ${terminalStatusesSql}
-          BEGIN UPDATE terminal_task_count SET total = total + 1; END;
-        CREATE TEMP TRIGGER IF NOT EXISTS count_terminal_update AFTER UPDATE OF status ON main.tasks
-          WHEN (NEW.status IN ${terminalStatusesSql}) <> (OLD.status IN ${terminalStatusesSql})
-          BEGIN
-            UPDATE terminal_task_count SET total = total
-              + CASE WHEN NEW.status IN ${terminalStatusesSql} THEN 1 ELSE -1 END;
-          END;
-        CREATE TEMP TRIGGER IF NOT EXISTS count_terminal_delete AFTER DELETE ON main.tasks
-          WHEN OLD.status IN ${terminalStatusesSql}
-          BEGIN UPDATE terminal_task_count SET total = total - 1; END;
+        ${terminalCountSql("tasks")}
         CREATE TABLE IF NOT EXISTS task_requests (
           requester_id TEXT NOT NULL, request_id TEXT NOT NULL, input_hash TEXT NOT NULL,
           task_id TEXT REFERENCES tasks(id) ON DELETE SET NULL,
@@ -3456,6 +3468,13 @@ const migrate = (db: Database): Effect.Effect<void, PersistenceError> =>
         );
         CREATE INDEX IF NOT EXISTS device_operations_target_status
           ON device_operations(target_device_id, status);
+        CREATE INDEX IF NOT EXISTS device_operations_active
+          ON device_operations(created_at) WHERE status IN ${activeOperationsSql};
+        CREATE INDEX IF NOT EXISTS device_operations_recent
+          ON device_operations(created_at) WHERE status IN ${terminalOperationsSql};
+        CREATE INDEX IF NOT EXISTS device_operations_history
+          ON device_operations(completed_at) WHERE status IN ${terminalOperationsSql};
+        ${terminalCountSql("device_operations")}
         CREATE TABLE IF NOT EXISTS auth_pairings (
           token_hash TEXT PRIMARY KEY, label TEXT NOT NULL, roles_json TEXT NOT NULL,
           expires_at TEXT NOT NULL, created_at TEXT NOT NULL, used_at TEXT

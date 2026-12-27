@@ -36,10 +36,13 @@ cohall versions
 Use `--device <device-id>` instead of `--all` for one machine. Offline machines upgrade
 when they reconnect. Busy workers finish their work first.
 
-`cohall upgrades` lists every unfinished request and the last 50 completed or failed
-requests. Check
-`cohall versions` after workers reconnect. `current` means the worker's reported version
-matches your local CLI. For an offline worker, that's its last known version.
+`cohall upgrades` lists every unfinished request and the latest 50 completed or failed
+requests, ordered by request time. The relay keeps 1,000 finished upgrades by default.
+[`COHALL_HISTORY_TASK_LIMIT`](install.md#environment-variables) applies separately to
+tasks and upgrades.
+
+Check `cohall versions` after workers reconnect. `current` means the worker's reported
+version matches your local CLI. For an offline worker, that's its last known version.
 
 If a machine is gone for good, `cohall upgrades abandon <operation-id>` marks its request
 as failed. It cannot stop an installer already running on that machine.
