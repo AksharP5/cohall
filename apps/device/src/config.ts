@@ -296,12 +296,14 @@ export const savedRelayUrl = (
 export const credentialsForRelay = (
   configuration: StoredConfiguration | undefined,
   relayUrl: string,
-): { readonly clientToken?: string; readonly deviceToken?: string } => {
+): Pick<StoredConfiguration, "clientToken" | "deviceToken" | "workerOnly"> => {
   if (configuration === undefined) return {}
   if (savedRelayUrl(configuration) !== normalizeRelayUrl(relayUrl)) return {}
+  const { clientToken, deviceToken, workerOnly } = configuration
   return {
-    ...(configuration.clientToken === undefined ? {} : { clientToken: configuration.clientToken }),
-    ...(configuration.deviceToken === undefined ? {} : { deviceToken: configuration.deviceToken }),
+    ...(clientToken === undefined ? {} : { clientToken }),
+    ...(deviceToken === undefined ? {} : { deviceToken }),
+    ...(workerOnly && deviceToken !== undefined && clientToken === undefined ? { workerOnly } : {}),
   }
 }
 
@@ -320,7 +322,7 @@ export const makeStoredConfiguration = async (
   const {
     clientToken: _client,
     deviceToken: _device,
-    workerOnly,
+    workerOnly: _workerOnly,
     providers: savedProviders,
     ...settings
   } = existing
@@ -339,7 +341,7 @@ export const makeStoredConfiguration = async (
         : await Effect.runPromise(parseWorkspaces("", JSON.stringify(input.workspaces))),
     ...(clientToken === undefined ? {} : { clientToken }),
     ...(deviceToken === undefined ? {} : { deviceToken }),
-    ...(workerOnly && deviceToken !== undefined && clientToken === undefined ? { workerOnly } : {}),
+    ...(retained.workerOnly && clientToken === undefined ? { workerOnly: true } : {}),
     ...(providers === undefined ? {} : { providers }),
   })
 }

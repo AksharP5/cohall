@@ -123,6 +123,23 @@ it("sets, reports, retains, and clears device specialties without changing other
   expect(await readStoredConfiguration()).toEqual({ ...original, model: "another-model" })
 })
 
+it("keeps worker-only pairing through settings edits until the relay changes", async () => {
+  const directory = await temporary()
+  const { clientToken: _client, ...worker } = await storeWorkerConfiguration(directory)
+  await writeStoredConfiguration({ ...worker, workspaces: [directory], workerOnly: true })
+  vi.spyOn(console, "log").mockImplementation(() => undefined)
+
+  await runCli("configure", ["--description", "Builds"])
+  const saved = await readStoredConfiguration()
+  expect(saved).toMatchObject({ workerOnly: true, deviceToken: worker.deviceToken })
+  expect(saved?.clientToken).toBeUndefined()
+
+  await runCli("configure", ["--relay", "https://another.example"])
+  const moved = await readStoredConfiguration()
+  expect(moved?.workerOnly).toBeUndefined()
+  expect(moved?.deviceToken).toBeUndefined()
+})
+
 it("names a device configured before pairing after its hostname", async () => {
   await temporary()
   vi.spyOn(console, "log").mockImplementation(() => undefined)

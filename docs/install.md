@@ -152,8 +152,9 @@ Restart the worker afterwards. The file is at:
 - macOS: `~/Library/Application Support/Cohall/config.json`
 - Windows: `%APPDATA%\Cohall\config.json`
 
-If the relay's address changes, use
-[`cohall relay use`](services.md#move-a-relay), which keeps your credentials.
+Editing settings keeps the current pairing, including worker-only access.
+`cohall configure --relay` clears the pairing when the address changes. To move
+the same relay, use [`cohall relay use`](services.md#move-a-relay) to keep your credentials.
 
 ### Environment variables
 
