@@ -288,6 +288,16 @@ const providerHint = (devices: ReadonlyArray<RoutingDevice>): string => {
     : "Run cohall doctor on the worker to check installed providers."
 }
 
+const advertisesWorkspace = (device: RoutingDevice, workspace: string): boolean => {
+  const paths = device.platform === "windows" ? win32 : posix
+  if (!paths.isAbsolute(workspace)) return false
+  return device.workspaces.some(({ path }) => {
+    if (!paths.isAbsolute(path)) return false
+    const child = paths.relative(path, workspace)
+    return child !== ".." && !child.startsWith(`..${paths.sep}`) && !paths.isAbsolute(child)
+  })
+}
+
 const deviceScorer = (
   input: CreateTaskInput,
   sourceDeviceId: DeviceIdType | undefined,
@@ -297,26 +307,14 @@ const deviceScorer = (
   const needsXcode = /\b(xcode|ios|macos|swiftui|app store)\b/.test(prompt)
   const needsBrowser =
     /\b(browser|chrome|youtube|twitter|logged[- ]?in|signed[- ]?in|x\.com)\b/.test(prompt)
-  const workspace = input.workspace
   return (device: RoutingDevice): number => {
-    const paths = device.platform === "windows" ? win32 : posix
-    const matchesWorkspace =
-      workspace !== undefined &&
-      paths.isAbsolute(workspace) &&
-      device.workspaces.some(({ path }) => {
-        const child = paths.relative(path, workspace)
-        return child !== ".." && !child.startsWith(`..${paths.sep}`) && !paths.isAbsolute(child)
-      })
     return (
-      // Idle devices win ties; workspace, capability and thread matches still outrank load.
+      // Idle devices win ties. Capability and thread matches still outrank load.
       (device.status === "offline" ? 0 : device.status === "busy" ? 90 : 100) +
-      (matchesWorkspace ? 80 : 0) +
       (needsXcode && device.capabilities.some((capability) => capability.id === "xcode") ? 60 : 0) +
       (needsBrowser && device.capabilities.some((capability) => capability.id === "browser-session")
         ? 40
         : 0) +
-      // Follow-ups resume the thread's provider session on its device, unless another
-      // device holds the requested workspace.
       (threadDeviceId === device.id ? 70 : 0) +
       (sourceDeviceId === device.id ? -5 : 0)
     )
@@ -466,10 +464,21 @@ export const resolveDelegation = (
     const roster = yield* store
       .routingDevices(input)
       .pipe(Effect.mapError((cause) => new RequestError({ status: 500, message: cause.message })))
-    const devices =
+    const visible =
       allowed === undefined ? roster : roster.filter((device) => allowed.includes(device.id))
-    if (devices.length === 0)
+    if (visible.length === 0)
       return yield* new RequestError({ status: 409, message: "No Cohall devices are registered" })
+    const workspace = input.workspace
+    const devices =
+      workspace === undefined
+        ? visible
+        : visible.filter((device) => advertisesWorkspace(device, workspace))
+    if (devices.length === 0)
+      return yield* new RequestError({
+        status: 409,
+        message:
+          "No worker advertises this workspace. Use an absolute path under a root from cohall devices, or name the worker with --target for a symlink.",
+      })
     const providerDevices = devices.filter(
       (device) =>
         device.providers.includes(provider) &&
@@ -509,7 +518,7 @@ export const resolveDelegation = (
       )
         return yield* new RequestError({
           status: 409,
-          message: `No Cohall device advertises the ${provider} provider. ${providerHint(devices)}`,
+          message: `No matching Cohall device advertises the ${provider} provider. ${providerHint(devices)}`,
         })
       return yield* new RequestError({
         status: 409,

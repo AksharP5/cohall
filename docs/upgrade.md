@@ -32,6 +32,10 @@ After an upgrade, [refresh standard skills](integrations.md#skill) with
 `cohall skill install all --replace` only if you haven't customized them.
 Reconnect any running MCP servers.
 
+For scripts that pass `--workspace` without a target, check the roots in
+`cohall devices`. Automatic routing now requires a matching root. Name the
+worker with `--target` for an unlisted symlink that resolves inside a root.
+
 ## All machines
 
 Each worker needs a global Cohall installation. Run the upgrade from a machine with

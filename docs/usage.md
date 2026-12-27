@@ -16,14 +16,17 @@ cohall send @macbook \
   --context 'It failed after local checks passed. I need the root cause and the evidence.'
 ```
 
-- `--target` is a name or ID from `cohall devices`. Without it, Cohall picks an online
-  computer whose workspaces and providers fit, and prefers an idle one.
+- `--target` is a name or ID from `cohall devices`. Without it, Cohall chooses among
+  workers that support the request. If only an offline worker matches, the task
+  waits for it to reconnect.
 - New coding tasks use `codex`. Follow-ups use the thread's last provider. If that
   provider is missing, Cohall lists the available choices. Pass `--provider claude-code`
   or `--provider opencode` to switch.
-- `--workspace` takes an absolute path on the worker. Use a folder listed in
-  `cohall devices` or a directory inside it. Your shell expands `$HOME` on the sending
-  computer. Omit `--workspace` to use the worker's first folder.
+- `--workspace` takes an absolute path on the worker. Automatic routing requires
+  a root listed in `cohall devices` or a path inside it. If none matches, Cohall
+  creates no task. For a symlink outside the advertised roots, name the worker
+  with `--target`. The worker always checks the resolved path. Your shell expands
+  `$HOME` on the sender. Omit `--workspace` to use the worker's first folder.
 - `--context` carries what the other agent needs to know. Cohall doesn't send your
   chat transcript. The relay [stores the context](security.md#what-stays-on-disk)
   even though `cohall thread` omits that field.

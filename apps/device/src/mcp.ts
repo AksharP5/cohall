@@ -238,7 +238,7 @@ export const runMcp = async (configuration: TaskUpdateConfiguration): Promise<vo
           .max(4096)
           .optional()
           .describe(
-            "Absolute path on the worker under a workspace from list_devices. Omit for named bots.",
+            "Absolute path on the worker. Automatic routing requires a matching root from list_devices. Name the target for an unlisted symlink. Omit for bots.",
           ),
         attachment_paths: z
           .array(z.string())
