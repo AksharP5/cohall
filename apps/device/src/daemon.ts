@@ -361,22 +361,24 @@ const drain = (configuration: DeviceConfiguration, state: State): void => {
   if (state.stopping || state.operation !== undefined) {
     return
   }
-  if (state.tasks.size === 0) {
-    // Leave later upgrades unaccepted. The relay reassigns them to the replacement on reconnect.
-    const operation =
-      state.exitAfterUpgrade === undefined ? state.operationQueue.shift() : undefined
-    if (operation !== undefined) {
-      executeOperation(configuration, state, operation)
-      return
-    }
+  if (state.exitAfterUpgrade !== undefined) {
+    // Installation starts only after accepted tasks finish. The relay requeues
+    // unaccepted assignments for the replacement when this connection closes.
     if (
       state.exitAfterUpgrade === "ready" &&
-      state.queue.length === 0 &&
+      state.tasks.size === 0 &&
       state.terminal.size === 0 &&
       state.operationTerminal.size === 0
     ) {
       state.stopping = true
       state.socket?.close(1000, "Upgrade installed")
+    }
+    return
+  }
+  if (state.tasks.size === 0) {
+    const operation = state.operationQueue.shift()
+    if (operation !== undefined) {
+      executeOperation(configuration, state, operation)
       return
     }
   }
@@ -675,13 +677,13 @@ export const performDeviceOperation = async (
   const exitAfterAck =
     needsRestart && operation.restart && exitOnUpgrade && result.upgraded && !result.dry_run
   const next = exitAfterAck
-    ? "This worker will exit for its supervisor after the relay acknowledges the upgrade and outstanding work finishes."
+    ? "This worker will exit for its supervisor after the relay acknowledges the upgrade and earlier task results."
     : `This worker still runs ${currentVersion}. Restart it on the device to use ${result.installed_version}.`
   return { result: JSON.stringify(needsRestart ? { ...result, next } : result), exitAfterAck }
 }
 
 const schedule = (configuration: DeviceConfiguration, state: State, task: Task): void => {
-  if (state.stopping) return
+  if (state.stopping || state.exitAfterUpgrade !== undefined) return
   if (
     hasCompletedRun(state, task) ||
     state.queue.some((queued) => queued.id === task.id && queued.runId === task.runId)
@@ -700,12 +702,6 @@ const schedule = (configuration: DeviceConfiguration, state: State, task: Task):
     )
     return
   }
-  // A running task can be waiting for a child on another local worker slot.
-  if (
-    state.exitAfterUpgrade === "ready" &&
-    (task.parentTaskId === undefined || state.tasks.size === 0)
-  )
-    return
   if (
     [...state.tasks.values()].some(({ task: active }) => taskSlot(active) === taskSlot(task)) ||
     state.operation !== undefined

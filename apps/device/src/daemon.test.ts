@@ -1472,13 +1472,14 @@ describe("device relay connection", () => {
     expect(events).not.toContain("OperationFailed")
   })
 
-  it("replays unacknowledged work before exiting for a supervisor", async () => {
+  it("replays unsettled results but leaves new work for the replacement after an upgrade", async () => {
     const { server, relayUrl } = await startServer()
     const upgrade = vi.spyOn(Upgrades, "upgrade").mockResolvedValue({
       ...upgradeResult,
       services_restarted: [],
     })
-    const task = assignedTask("Outstanding work")
+    const task = assignedTask("Finish before upgrading")
+    const next = assignedTask("For the replacement")
     const child = Task.make({
       ...assignedTask("Help the running task"),
       parentTaskId: task.id,
@@ -1496,6 +1497,7 @@ describe("device relay connection", () => {
     })
     const reports: Array<string> = []
     const replies: Array<string> = []
+    const nextEvents: Array<SocketEvent["_tag"]> = []
     const closed = Promise.withResolvers<number>()
     server.on("connection", (socket) => {
       const send = (event: SocketEvent) => socket.send(JSON.stringify(event))
@@ -1503,17 +1505,12 @@ describe("device relay connection", () => {
         const event = Schema.decodeUnknownSync(SocketEvent)(JSON.parse(message.toString()))
         if (event._tag === "Authenticate") sendConnected(socket)
         if (event._tag === "DeviceHello" && reports.length === 0) {
-          send({ _tag: "OperationAssigned", operation: upgradeOperation })
-        }
-        if (event._tag === "OperationFinished") {
-          reports.push(event.result)
-          if (reports.length === 1) return socket.close()
           send({ _tag: "TaskAssigned", task })
-          send({ _tag: "OperationSettled", operationId: upgradeOperation.id })
-          send({ _tag: "OperationAssigned", operation: retry })
-          send({ _tag: "TaskAssigned", task: assignedTask("For the replacement") })
+          send({ _tag: "OperationAssigned", operation: upgradeOperation })
+          send({ _tag: "TaskAssigned", task: assignedTask("Queued behind the running task") })
           send({ _tag: "TaskAssigned", task: child })
         }
+        if ("taskId" in event && event.taskId === next.id) nextEvents.push(event._tag)
         if (event._tag === "TaskFinished") {
           if (event.taskId === child.id) {
             send({ _tag: "TaskSettled", taskId: child.id })
@@ -1521,8 +1518,20 @@ describe("device relay connection", () => {
             return
           }
           replies.push(event.result)
-          if (replies.length === 1) return socket.close()
+          if (event.taskId !== task.id) send({ _tag: "TaskSettled", taskId: event.taskId })
+        }
+        if (event._tag === "OperationFinished") {
+          reports.push(event.result)
+          if (reports.length === 1) return socket.close()
           socket.once("close", closed.resolve)
+          // On reconnect the relay can dispatch before acknowledging the replay.
+          send({ _tag: "TaskAssigned", task: next })
+          send({ _tag: "OperationSettled", operationId: upgradeOperation.id })
+          send({ _tag: "OperationAssigned", operation: retry })
+          send({ _tag: "CancelTask", taskId: next.id })
+        }
+        if (event._tag === "TaskCancelled") {
+          send({ _tag: "TaskSettled", taskId: event.taskId })
           send({ _tag: "TaskSettled", taskId: task.id })
         }
       })
@@ -1532,6 +1541,7 @@ describe("device relay connection", () => {
     await stopped
     expect(reports).toEqual([expect.stringContaining("supervisor"), reports[0]])
     expect(replies).toEqual(["Done", "Done"])
+    expect(nextEvents).toEqual(["TaskCancelled"])
     expect(upgrade).toHaveBeenCalledOnce()
     expect(provider).toHaveBeenCalledOnce()
     expect(helper).toHaveBeenCalledOnce()
