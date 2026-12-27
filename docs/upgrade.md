@@ -31,6 +31,9 @@ cohall upgrade --all
 cohall upgrades
 ```
 
+`cohall versions` retries once after a second if the relay connection drops or a gateway
+returns HTTP 502, 503, or 504.
+
 Use `--device <device-id>` instead of `--all` for one machine. Offline machines upgrade
 when they reconnect, and busy ones finish their work first. `cohall upgrades` shows the
 progress and any errors.

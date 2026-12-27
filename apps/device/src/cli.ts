@@ -964,7 +964,10 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
     allowOptions(arguments_, [])
     noPositionals(arguments_, command)
     const { relay } = await client()
-    print(deviceVersions(await Effect.runPromise(relay.deviceVersions()), version))
+    const devices = await Effect.runPromise(
+      relay.deviceVersions().pipe(Effect.retry({ ...outageRetry, times: 1 })),
+    )
+    print(deviceVersions(devices, version))
     return
   }
 
