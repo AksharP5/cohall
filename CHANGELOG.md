@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.14.5](https://github.com/AksharP5/cohall/compare/v0.14.4...v0.14.5) (2026-12-27)
+
+
+### Bug Fixes
+
+* **cli:** retry versions once after a lost connection ([#552](https://github.com/AksharP5/cohall/issues/552)) ([9ee8447](https://github.com/AksharP5/cohall/commit/9ee844747c1fe1292763a2c772b6607924b75a7e))
+* **doctor:** report failed device credential checks ([#547](https://github.com/AksharP5/cohall/issues/547)) ([17cecee](https://github.com/AksharP5/cohall/commit/17cecee7644aebd333f0253aa34cb138413ae918))
+
+
+### Performance Improvements
+
+* **client:** sort device lists with one key per name ([#548](https://github.com/AksharP5/cohall/issues/548)) ([2e77feb](https://github.com/AksharP5/cohall/commit/2e77febf34a19d54add9eb940bdb4fa10e755489))
+* **doctor:** run local checks while waiting for the relay ([#549](https://github.com/AksharP5/cohall/issues/549)) ([f9f69fc](https://github.com/AksharP5/cohall/commit/f9f69fc162a3dce20e935b2e6f832b81df8dea77))
+
 ## [0.14.4](https://github.com/AksharP5/cohall/compare/v0.14.3...v0.14.4) (2026-12-27)
 
 
