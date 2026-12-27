@@ -39,7 +39,7 @@ const withHost = async (
     if (request.url === "/api/devices/page") {
       return void response.writeHead(404).end(JSON.stringify({ error: "Route not found" }))
     }
-    response.writeHead(503).end(JSON.stringify({ error: resultText }))
+    response.writeHead(403).end(JSON.stringify({ error: resultText }))
   })
   await new Promise<void>((resolve) => relay.listen(0, "127.0.0.1", resolve))
   const address = relay.address()
