@@ -159,7 +159,9 @@ backup. If the backup has no session for a first turn, the worker starts a fresh
 
 6. Check `cohall devices`.
 
-A backup also works while the relay is running, for example before an upgrade.
+You can also back up a running relay before an upgrade. New backups omit unused
+SQLite pages that can hold deleted task data. This leaves the live database and
+older backups unchanged. Anyone with the backup can still read retained tasks.
 
 ## Startup behavior
 

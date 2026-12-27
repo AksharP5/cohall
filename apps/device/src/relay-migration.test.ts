@@ -30,6 +30,40 @@ afterEach(async () => {
 })
 
 describe("relay migration", () => {
+  it("backs up current rows without copying deleted task content from unused pages", async () => {
+    const root = await temporary()
+    const source = join(root, "source")
+    const backup = join(root, "backup")
+    await mkdir(source)
+    vi.stubEnv("COHALL_DATA_DIR", source)
+    vi.stubEnv("COHALL_TOKEN", "x".repeat(64))
+    const database = new DatabaseSync(join(source, "cohall.db"))
+    const marker = "pruned task content"
+    try {
+      database.exec(`
+        PRAGMA journal_mode = WAL;
+        PRAGMA secure_delete = OFF;
+        CREATE TABLE tasks (id TEXT PRIMARY KEY, prompt TEXT NOT NULL);
+      `)
+      database.prepare("INSERT INTO tasks VALUES ('old', ?)").run(marker.repeat(4096))
+      database.exec("DELETE FROM tasks; INSERT INTO tasks VALUES ('new', 'still queued')")
+      await backupRelay(backup)
+    } finally {
+      database.close()
+    }
+
+    const path = join(backup, "cohall.db")
+    expect((await readFile(path)).includes(marker)).toBe(false)
+    const snapshot = new DatabaseSync(path, { readOnly: true })
+    try {
+      expect(snapshot.prepare("SELECT prompt FROM tasks").all()).toEqual([
+        { prompt: "still queued" },
+      ])
+    } finally {
+      snapshot.close()
+    }
+  })
+
   it.each(
     ["wal", "delete"].flatMap((journal) =>
       ["environment", "file-lf", "file-crlf"].map((source) => ({ journal, source })),
