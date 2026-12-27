@@ -90,6 +90,7 @@ export interface UpgradeOptions {
   readonly uid?: number
   readonly statePath?: string
   readonly delegated?: boolean
+  readonly verifyEntrypoint?: boolean
   readonly runner?: CommandRunner
   readonly resolveExecutable?: (command: string) => Promise<string>
 }
@@ -1485,6 +1486,14 @@ export const upgrade = async (options: UpgradeOptions): Promise<UpgradeResult> =
     throw new Error(`Installed Cohall ${nextVersion}, expected ${resolvedTarget}`)
   }
   const upgraded = nextVersion !== options.currentVersion
+  if (upgraded && options.verifyEntrypoint) {
+    const probe = await runner.run(process.execPath, [installation.entrypoint, "--version"], 10_000)
+    if (probe.exitCode !== 0 || probe.stdout.trim() !== nextVersion) {
+      throw new Error(
+        `Installed Cohall ${nextVersion}, but the new CLI did not report that version. Keeping the worker running. Check cohall --version on the device.`,
+      )
+    }
+  }
 
   const initial: RestartReceipt = {
     version: nextVersion,

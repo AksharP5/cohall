@@ -123,4 +123,5 @@ cohall upgrades
 
 This goes straight to the worker, without a prompt to Muse. The worker must run from the
 global installation above, not from `npx`. Restart it through the sandbox's scheduler
-afterwards, then check `cohall versions`.
+afterwards, then check `cohall versions`. If the scheduler relaunches a worker that exits
+cleanly, you can [automate this step](upgrade.md#custom-worker-supervisors).

@@ -511,6 +511,29 @@ describe("latest upgrades", () => {
     },
   )
 
+  it("does not hand off a supervised worker to a stale executable", async () => {
+    const { root, entrypoint } = await installation("1.2.4")
+    const runner: CommandRunner = {
+      run: async (command, args) =>
+        command === process.execPath && args[1] === "--version"
+          ? success("1.2.3\n")
+          : { exitCode: 3, stdout: "", stderr: "" },
+    }
+    await expect(
+      upgrade({
+        currentVersion: "1.2.3",
+        target: "1.2.4",
+        restart: true,
+        dryRun: false,
+        verifyEntrypoint: true,
+        entrypoint,
+        statePath: join(root, "receipt.json"),
+        runner,
+        resolveExecutable,
+      }),
+    ).rejects.toThrow("Keeping the worker running")
+  })
+
   it.each([
     ["1.2.3", "1.2.5"],
     ["1.2.5", "1.2.3"],
@@ -538,17 +561,20 @@ describe("latest upgrades", () => {
         updatedAt: now(),
       })
 
-      const output = await performDeviceOperation(operation, running, (options) =>
-        upgrade({
-          ...options,
-          entrypoint,
-          statePath: join(root, "receipt.json"),
-          runner,
-          resolveExecutable,
-        }),
-      )
+      const { result, exitAfterAck } = await performDeviceOperation(operation, running, {
+        exitOnUpgrade: true,
+        runUpgrade: (options) =>
+          upgrade({
+            ...options,
+            entrypoint,
+            statePath: join(root, "receipt.json"),
+            runner,
+            resolveExecutable,
+          }),
+      })
 
-      expect(JSON.parse(output)).toMatchObject({
+      expect(exitAfterAck).toBe(false)
+      expect(JSON.parse(result)).toMatchObject({
         installed_version: installed,
         requested_version: "latest",
       })

@@ -25,8 +25,7 @@ databases and their backups stay plaintext until a
 [one-time conversion](security.md#encrypt-an-existing-relay).
 
 Installing the package directly with npm, Bun, or pnpm also works, but services keep
-running the old version until you restart them. Workers under your own supervisor always
-need a restart from you.
+running the old version until you restart them.
 
 After an upgrade, [refresh standard skills](integrations.md#skill) with
 `cohall skill install all --replace` only if you haven't customized them.
@@ -63,6 +62,24 @@ version matches your local CLI. For an offline worker, that's its last known ver
 
 If a machine is gone for good, `cohall upgrades abandon <operation-id>` marks its request
 as failed. It cannot stop an installer already running on that machine.
+
+## Custom worker supervisors
+
+If your supervisor launches exactly one global worker and restarts it on **exit
+code 0**, set this in its worker command and restart the worker once:
+
+```bash
+COHALL_EXIT_ON_UPGRADE=1 cohall device
+```
+
+After `cohall upgrade --device` or `--all` changes the version, the worker checks
+the new CLI, finishes outstanding work and waits for the relay to acknowledge
+the upgrade and task results. It then exits so the supervisor can start the new
+version. Check `cohall versions` after it reconnects.
+
+Leave this off for a terminal, a supervisor that only restarts on failure, or a
+service installed by Cohall. Local installs and `--no-restart` still require a
+manual restart under a custom supervisor.
 
 ## Go back to an older version
 
