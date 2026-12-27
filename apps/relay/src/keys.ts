@@ -131,10 +131,10 @@ const publish = (path: string, value: string) => {
   }
 }
 
-const readKey = (path: string, id?: string): RelayKey => {
+const readKey = (path: string, kind: "managed" | "external", id?: string): RelayKey => {
   let bytes: Buffer
   try {
-    bytes = Buffer.from(readHex(path, path === configuredFile() ? "external" : "managed"), "hex")
+    bytes = Buffer.from(readHex(path, kind), "hex")
   } catch (cause) {
     if (cause instanceof Error && "code" in cause && cause.code === "ENOENT")
       throw new Error(
@@ -176,12 +176,15 @@ const saveManagedKey = (dataDirectory: string, bytes: Buffer): RelayKey => {
   const id = digest(bytes)
   const path = join(directory, id + ".key")
   publish(path, bytes.toString("hex"))
-  return readKey(path, id)
+  return readKey(path, "managed", id)
 }
 
 export const findKey = (id: string, file?: string): RelayKey => {
   if (!hex.test(id)) throw new Error("Invalid relay key ID")
-  return readKey(file ?? configuredFile() ?? join(keyDirectory(), id + ".key"), id)
+  const external = file ?? configuredFile()
+  return external === undefined
+    ? readKey(join(keyDirectory(), id + ".key"), "managed", id)
+    : readKey(external, "external", id)
 }
 
 const rememberKey = (directory: string, key: RelayKey) => {
@@ -197,7 +200,9 @@ export const restoreKey = (directory: string, key: RelayKey) => {
   const external = configuredFile()
   return rememberKey(
     directory,
-    external === undefined ? saveManagedKey(directory, key.bytes) : readKey(external, key.id),
+    external === undefined
+      ? saveManagedKey(directory, key.bytes)
+      : readKey(external, "external", key.id),
   )
 }
 
@@ -215,7 +220,9 @@ export const relayKey = (directory: string, create = false): RelayKey => {
       `Missing ${marker}. The database may be damaged. Restore the relay key ID or set COHALL_RELAY_KEY_FILE to the original key file.`,
     )
   const key =
-    configured === undefined ? saveManagedKey(directory, randomBytes(32)) : readKey(configured)
+    configured === undefined
+      ? saveManagedKey(directory, randomBytes(32))
+      : readKey(configured, "external")
   if (create) return rememberKey(directory, key)
   assertKeyOutside(directory, key.path)
   return key

@@ -2,6 +2,8 @@
 
 Cohall needs Node.js 24 or newer. The relay includes native encryption support
 for x64 and ARM64 Linux (glibc 2.34+ or musl), macOS and Windows.
+On older glibc releases, existing plaintext relays can still run and back up.
+Use a supported host to create, encrypt or restore a relay.
 To have an agent do the setup, give it the
 [onboarding guide](onboarding.md), or run `npx -y @akshar5/cohall onboard` to print it.
 

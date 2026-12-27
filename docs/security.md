@@ -154,6 +154,10 @@ only detect accidental damage. Use
 
 Conversion can't erase old disk blocks or earlier copies. If `cohall.db` is a
 link, [restore a backup into a new directory](services.md#move-a-relay) instead.
+An interrupted conversion can leave an encrypted `.cohall-encrypt-*` directory.
+Check free space before retrying. A failed restore of a plaintext backup can
+leave a sensitive `.<name>.restore-*` directory next to the target if the
+process was killed.
 
 ### Manage the key
 

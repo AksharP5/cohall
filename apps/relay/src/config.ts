@@ -4,7 +4,6 @@ import { randomUUID } from "node:crypto"
 import { chmod, link, mkdir, open, readFile, unlink } from "node:fs/promises"
 import { platform } from "node:os"
 import { join } from "node:path"
-import { assertRelayOwner } from "./keys.ts"
 import { relayDataDirectory } from "./paths.ts"
 export { defaultDataDirectory } from "./paths.ts"
 
@@ -82,7 +81,6 @@ export const loadEnvironmentConfiguration = Effect.tryPromise({
     const dataDirectory = relayDataDirectory()
     await mkdir(dataDirectory, { recursive: true, mode: 0o700 })
     if (platform() !== "win32") {
-      assertRelayOwner(dataDirectory)
       await chmod(dataDirectory, 0o700)
     }
     const token = process.env.COHALL_TOKEN ?? (await tokenFrom(join(dataDirectory, "owner-token")))

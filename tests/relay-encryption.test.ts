@@ -225,6 +225,14 @@ it.skipIf(process.platform === "win32")(
     db.exec("CREATE TABLE data(id)")
     db.close()
     expect(storageStatus()).toMatchObject({ storage: "encrypted", key_file: link })
+    const backup = join(root, "mounted-backup")
+    await backupRelay(backup)
+    vi.stubEnv("COHALL_RELAY_KEY_FILE", undefined)
+    vi.stubEnv("COHALL_RELAY_KEY_DIR", join(root, "replacement-keys"))
+    vi.stubEnv("COHALL_DATA_DIR", join(root, "restored"))
+    const restored = await restoreRelay(backup, link)
+    expect(restored.key_file).not.toBe(link)
+    expect(storageStatus().storage).toBe("encrypted")
   },
 )
 

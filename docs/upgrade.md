@@ -2,6 +2,11 @@
 
 ## One machine
 
+On a Windows **relay host**, let tasks finish and stop the relay before upgrading.
+Windows locks the loaded SQLite driver. If you leave it running, npm can warn
+that it couldn't remove the old file. Start the relay again after upgrading.
+Worker-only machines can upgrade normally.
+
 ```bash
 cohall upgrade
 ```
