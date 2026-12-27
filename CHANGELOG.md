@@ -1,5 +1,33 @@
 # Changelog
 
+## [0.16.0](https://github.com/AksharP5/cohall/compare/v0.15.0...v0.16.0) (2026-12-27)
+
+
+### Features
+
+* **device:** let custom supervisors restart workers after remote upgrades ([#597](https://github.com/AksharP5/cohall/issues/597)) ([455b7ea](https://github.com/AksharP5/cohall/commit/455b7eaffe4c28fa051eaf3e93827fc928c7b7f2))
+
+
+### Bug Fixes
+
+* **auth:** keep pairing tokens usable after a role mismatch ([#589](https://github.com/AksharP5/cohall/issues/589)) ([ef7f020](https://github.com/AksharP5/cohall/commit/ef7f020db7497a1845ff406923b01897f61500c7))
+* **cli:** find the running user relay when status has no local database ([#588](https://github.com/AksharP5/cohall/issues/588)) ([a7ddd37](https://github.com/AksharP5/cohall/commit/a7ddd379f63709fb6bf77e5f54410b489ed60224))
+* **cli:** keep inline values out of unknown option errors ([#598](https://github.com/AksharP5/cohall/issues/598)) ([d8d9b2a](https://github.com/AksharP5/cohall/commit/d8d9b2a1f0cbe9d0a593529de3f8013ea8409a5e))
+* **cli:** keep worker-only pairing when settings change ([#596](https://github.com/AksharP5/cohall/issues/596)) ([f52da4d](https://github.com/AksharP5/cohall/commit/f52da4d8c7b67d31e8496ea25b8206672aa31e8d))
+* **cli:** preserve custom agent skills during setup ([#585](https://github.com/AksharP5/cohall/issues/585)) ([80bfe38](https://github.com/AksharP5/cohall/commit/80bfe383c69d51e6b653d3ab4c9d8aaaf3523611))
+* **privacy:** keep malformed credentials and JSON out of diagnostics ([#593](https://github.com/AksharP5/cohall/issues/593)) ([679f72e](https://github.com/AksharP5/cohall/commit/679f72ec734d355b62e94d453a55248d5a7d1973))
+* **relay:** leave shared folders untouched during setup ([#599](https://github.com/AksharP5/cohall/issues/599)) ([01f9099](https://github.com/AksharP5/cohall/commit/01f9099eb997e24d16307e744daeb6e323b5cb2e))
+* **relay:** require a matching workspace before automatic routing ([#594](https://github.com/AksharP5/cohall/issues/594)) ([957052a](https://github.com/AksharP5/cohall/commit/957052a87f2829351fdbbfe1a3077fa0f20320a2))
+* **relay:** retain child replies until the parent finishes ([#591](https://github.com/AksharP5/cohall/issues/591)) ([facde8f](https://github.com/AksharP5/cohall/commit/facde8f46cdf0c5556c6405cb5ee893d351c9ff9))
+* **relay:** show available providers when the requested one is missing ([#592](https://github.com/AksharP5/cohall/issues/592)) ([2e6bbd0](https://github.com/AksharP5/cohall/commit/2e6bbd0cccadf891ca837531ad48126bb63b038d))
+
+
+### Performance Improvements
+
+* **cli:** start local relay commands without loading the network client ([#587](https://github.com/AksharP5/cohall/issues/587)) ([85c4f94](https://github.com/AksharP5/cohall/commit/85c4f94db816581f56a7579316596405ddd2694f))
+* **relay:** count restricted usage without reading task contents ([#600](https://github.com/AksharP5/cohall/issues/600)) ([65c8253](https://github.com/AksharP5/cohall/commit/65c8253e3340e2259774b89b13881308f9821054))
+* **relay:** look up a restricted thread without reading every prompt ([#590](https://github.com/AksharP5/cohall/issues/590)) ([f3911c9](https://github.com/AksharP5/cohall/commit/f3911c907711ad8ac117fc039e33e15b0946b633))
+
 ## [0.15.0](https://github.com/AksharP5/cohall/compare/v0.14.9...v0.15.0) (2026-12-27)
 
 ### Before you upgrade
