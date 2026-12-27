@@ -10,8 +10,7 @@ export { assertKeyOutside, deriveKey, findKey, syncPath, type RelayKey } from ".
 
 const fileName = "cohall.db"
 
-export const storageStatus = () => {
-  const data_directory = relayDataDirectory()
+export const storageStatus = (data_directory = relayDataDirectory()) => {
   const path = join(data_directory, fileName)
   const storage = databaseKind(path)
   if (storage === "new")

@@ -58,6 +58,12 @@ reconnect later. **New relays encrypt the database automatically.** Existing
 plaintext databases stay readable across an upgrade. Run `cohall relay status`
 as the relay user to [check or convert yours](#encrypt-an-existing-relay).
 
+On Linux, if `COHALL_DATA_DIR` is unset and the default directory has no
+database, `status` also checks your running `cohall-relay.service` **user**
+unit. When it finds the service, set `COHALL_DATA_DIR` to the reported
+`data_directory` for other commands. For a [system service](services.md#linux-relay),
+run the command with the service's account and settings.
+
 Besides prompts and results, the database holds context, questions, replies, errors,
 session IDs and attachments. Thread messages can repeat prompts and results. A thread
 title can contain the start of its first prompt. `cohall inbox ack` only clears the
