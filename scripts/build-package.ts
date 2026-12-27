@@ -1,5 +1,5 @@
 import type { BunPlugin } from "bun"
-import { existsSync } from "node:fs"
+import { existsSync, readFileSync } from "node:fs"
 import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises"
 import { dirname, join, resolve } from "node:path"
 
@@ -12,8 +12,8 @@ interface PackageMetadata {
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null
 
-const readPackageMetadata = async (path: string): Promise<PackageMetadata | undefined> => {
-  const parsed: unknown = JSON.parse(await readFile(path, "utf8"))
+const readPackageMetadata = (path: string): PackageMetadata | undefined => {
+  const parsed: unknown = JSON.parse(readFileSync(path, "utf8"))
   if (!isRecord(parsed) || typeof parsed.name !== "string" || typeof parsed.version !== "string") {
     return undefined
   }
@@ -21,22 +21,6 @@ const readPackageMetadata = async (path: string): Promise<PackageMetadata | unde
     name: parsed.name,
     version: parsed.version,
     ...(typeof parsed.license === "string" ? { license: parsed.license } : {}),
-  }
-}
-
-const findPackageDirectory = async (
-  filePath: string,
-): Promise<{ readonly directory: string; readonly metadata: PackageMetadata } | undefined> => {
-  let current = dirname(resolve(filePath))
-  while (true) {
-    const manifest = join(current, "package.json")
-    if (existsSync(manifest)) {
-      const metadata = await readPackageMetadata(manifest)
-      if (metadata !== undefined) return { directory: current, metadata }
-    }
-    const parent = dirname(current)
-    if (parent === current) return undefined
-    current = parent
   }
 }
 
@@ -51,13 +35,23 @@ const writeThirdPartyLicenses = async (
     string,
     { readonly directory: string; readonly metadata: PackageMetadata }
   >()
+  const visited = new Set<string>()
   for (const input of Object.keys(inputs)) {
     if (!input.replaceAll("\\", "/").includes("node_modules/")) continue
-    const found = await findPackageDirectory(input)
-    if (found === undefined) {
-      throw new Error(`Could not locate package.json for bundled dependency input: ${input}`)
+    let directory = dirname(resolve(input))
+    while (!visited.has(directory)) {
+      visited.add(directory)
+      const manifest = join(directory, "package.json")
+      const metadata = existsSync(manifest) ? readPackageMetadata(manifest) : undefined
+      if (metadata !== undefined) {
+        packages.set(`${metadata.name}@${metadata.version}`, { directory, metadata })
+        break
+      }
+      const parent = dirname(directory)
+      if (parent === directory)
+        throw new Error(`Could not locate package.json for bundled dependency input: ${input}`)
+      directory = parent
     }
-    packages.set(`${found.metadata.name}@${found.metadata.version}`, found)
   }
   const sorted = [...packages.values()].sort((left, right) =>
     `${left.metadata.name}@${left.metadata.version}`.localeCompare(
@@ -90,7 +84,7 @@ const writeThirdPartyLicenses = async (
   await writeFile(outputPath, `${sections.join("\n\n")}\n`, "utf8")
 }
 
-const metadata = await readPackageMetadata(resolve("package.json"))
+const metadata = readPackageMetadata(resolve("package.json"))
 if (metadata === undefined) {
   throw new Error("package.json must contain string name and version fields")
 }
