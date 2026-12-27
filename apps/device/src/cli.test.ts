@@ -1071,6 +1071,18 @@ it("sends command-like text literally across positional, short and long prompt f
   await expect(runCli("delegate", ["--promtp", "text"])).rejects.toThrow("Unknown option: --promtp")
 })
 
+it("reports unknown options without echoing inline values", async () => {
+  await expect(runCli("join", ["--token=private-value"])).rejects.toThrow(
+    new Error("Provide the pairing token on stdin or with --token-file, never as an argument"),
+  )
+  await expect(runCli("send", ["--promtp=private text"])).rejects.toThrow(
+    new Error("Unknown option: --promtp"),
+  )
+  await expect(runCli("--token=private-value", [])).rejects.toThrow(
+    new Error("Unknown Cohall command: --token"),
+  )
+})
+
 it("names a mistyped command on a machine without client access", async () => {
   const directory = await temporary()
   vi.stubEnv("COHALL_CLIENT_TOKEN", undefined)

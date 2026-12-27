@@ -74,8 +74,9 @@ cohall init --relay https://your-relay.example --workspace "$HOME/dev" \
   --token-file /path/to/token
 ```
 
-Keep tokens out of command arguments and shell history. Use `cohall join` to pair
-without installing the skill or starting a worker. It does not accept `--service`.
+Never pass `--token=...`. The shell can save it in history and other processes
+may see it even if Cohall rejects the option. Use `cohall join` to pair without
+installing the skill or starting a worker. It does not accept `--service`.
 
 ### A machine that only sends work
 

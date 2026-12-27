@@ -99,7 +99,11 @@ export const parseArguments = (values: ReadonlyArray<string>): Arguments => {
       continue
     }
     if (!valueOptions.has(name)) {
-      throw new Error(`Unknown option: ${argument}`)
+      if (name === "token")
+        throw new Error(
+          "Provide the pairing token on stdin or with --token-file, never as an argument",
+        )
+      throw new Error(`Unknown option: ${rawName}`)
     }
     const value = inline ?? values[index + 1]
     if (value === undefined || (inline === undefined && (value === "--" || isKnownOption(value)))) {
