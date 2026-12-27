@@ -42,7 +42,8 @@ when they reconnect. Busy workers finish their work first.
 `cohall upgrades` lists every unfinished request and the latest 50 completed or failed
 requests, ordered by request time. The relay keeps 1,000 finished upgrades by default.
 [`COHALL_HISTORY_TASK_LIMIT`](install.md#environment-variables) applies separately to
-tasks and upgrades.
+tasks and upgrades. With `unlimited`, the relay still keeps 1,000 finished upgrades.
+`COHALL_HISTORY_DAYS` only expires tasks.
 
 Check `cohall versions` after workers reconnect. `current` means the worker's reported
 version matches your local CLI. For an offline worker, that's its last known version.

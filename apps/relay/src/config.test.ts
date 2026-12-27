@@ -107,3 +107,24 @@ it("validates the retained terminal task limit", async () => {
   process.env.COHALL_HISTORY_TASK_LIMIT = "99"
   await expect(Effect.runPromise(loadEnvironmentConfiguration)).rejects.toThrow()
 })
+
+it("keeps age limits opt-in and rejects invalid values before pruning", async () => {
+  await configure()
+  vi.stubEnv("COHALL_HISTORY_DAYS", undefined)
+  vi.stubEnv("COHALL_HISTORY_TASK_LIMIT", undefined)
+  const initial = await Effect.runPromise(loadEnvironmentConfiguration)
+  expect(initial.historyTaskLimit).toBe(1000)
+  expect(initial.historyDays).toBeUndefined()
+  vi.stubEnv("COHALL_HISTORY_DAYS", "7")
+  vi.stubEnv("COHALL_HISTORY_TASK_LIMIT", "unlimited")
+  await expect(Effect.runPromise(loadEnvironmentConfiguration)).resolves.toMatchObject({
+    historyDays: 7,
+    historyTaskLimit: "unlimited",
+  })
+  for (const days of ["", "0", "-1", "0.5", "7d"]) {
+    vi.stubEnv("COHALL_HISTORY_DAYS", days)
+    await expect(Effect.runPromise(loadEnvironmentConfiguration)).rejects.toThrow(
+      "COHALL_HISTORY_DAYS",
+    )
+  }
+})

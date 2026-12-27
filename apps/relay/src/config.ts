@@ -12,7 +12,11 @@ export const RelayConfiguration = Schema.Struct({
   dataDirectory: Schema.NonEmptyString,
   databasePath: Schema.NonEmptyString,
   allowRemote: Schema.Boolean,
-  historyTaskLimit: Schema.Int.check(Schema.isBetween({ minimum: 100, maximum: 100_000 })),
+  historyTaskLimit: Schema.Union([
+    Schema.Int.check(Schema.isBetween({ minimum: 100, maximum: 100_000 })),
+    Schema.Literal("unlimited"),
+  ]),
+  historyDays: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0))),
 })
 export interface RelayConfiguration extends Schema.Schema.Type<typeof RelayConfiguration> {}
 
@@ -93,7 +97,10 @@ export const loadEnvironmentConfiguration = Effect.tryPromise({
     }
     const token = process.env.COHALL_TOKEN ?? (await tokenFrom(join(dataDirectory, "owner-token")))
     assertOwnerToken(token)
-    const historyTaskLimit = Number(process.env.COHALL_HISTORY_TASK_LIMIT ?? "1000")
+    const limit = process.env.COHALL_HISTORY_TASK_LIMIT ?? "1000"
+    const days = process.env.COHALL_HISTORY_DAYS
+    if (days !== undefined && (!/^[1-9]\d*$/.test(days) || Number(days) > 36_500))
+      throw new Error("COHALL_HISTORY_DAYS must be a whole number from 1 to 36500, or unset")
     return Schema.decodeUnknownSync(RelayConfiguration)({
       host,
       port,
@@ -101,7 +108,8 @@ export const loadEnvironmentConfiguration = Effect.tryPromise({
       dataDirectory,
       databasePath: join(dataDirectory, "cohall.db"),
       allowRemote,
-      historyTaskLimit,
+      historyTaskLimit: limit === "unlimited" ? limit : Number(limit),
+      ...(days === undefined ? {} : { historyDays: Number(days) }),
     })
   },
   catch: (cause) => (cause instanceof Error ? cause : new Error(String(cause))),

@@ -1553,6 +1553,7 @@ export const runRelay = async (): Promise<void> => {
         ? `[${address.address}]:${address.port}`
         : `${address?.address ?? configuration.host}:${address?.port ?? configuration.port}`
   console.log(`Cohall relay listening on http://${listener}`)
+  let nextHistorySweep = 0
   const enforceDeadlines = Effect.gen(function* () {
     const store = yield* RelayStore.Service
     const overdue = yield* store.expireTasks()
@@ -1562,6 +1563,11 @@ export const runRelay = async (): Promise<void> => {
       yield* Effect.tryPromise(() => dispatchPending(deviceId)).pipe(
         Effect.catch(() => Effect.void),
       )
+    }
+    if (configuration.historyDays !== undefined && performance.now() >= nextHistorySweep) {
+      nextHistorySweep = performance.now() + 60_000
+      const more = yield* store.pruneExpiredHistory(configuration.historyDays)
+      if (more) nextHistorySweep = 0
     }
   }).pipe(
     Effect.catch((cause) => Effect.logError(cause)),

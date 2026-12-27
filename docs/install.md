@@ -165,13 +165,14 @@ These override the file.
 
 These configure the relay:
 
-| Variable                                 | Purpose                                                             |
-| ---------------------------------------- | ------------------------------------------------------------------- |
-| `COHALL_RELAY_HOST`, `COHALL_RELAY_PORT` | Listening address, `127.0.0.1` and `8787` by default                |
-| `COHALL_RELAY_ALLOW_REMOTE`              | Set to `true` to listen on another address                          |
-| `COHALL_DATA_DIR`                        | Database and owner token                                            |
-| `COHALL_TOKEN`                           | Owner token, at least 32 characters. The relay creates one if unset |
-| `COHALL_HISTORY_TASK_LIMIT`              | Finished tasks and upgrades, 100 to 100,000 each. Default 1,000     |
+| Variable                                 | Purpose                                                                                                |
+| ---------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| `COHALL_RELAY_HOST`, `COHALL_RELAY_PORT` | Listening address, `127.0.0.1` and `8787` by default                                                   |
+| `COHALL_RELAY_ALLOW_REMOTE`              | Set to `true` to listen on another address                                                             |
+| `COHALL_DATA_DIR`                        | Database and owner token                                                                               |
+| `COHALL_TOKEN`                           | Owner token, at least 32 characters. The relay creates one if unset                                    |
+| `COHALL_HISTORY_TASK_LIMIT`              | 100 to 100,000 finished tasks and upgrades each. Default 1,000. Use `unlimited` for tasks only         |
+| `COHALL_HISTORY_DAYS`                    | [Expire finished tasks](security.md#how-long-does-history-last) after 1 to 36,500 days. Off by default |
 
 Leave `COHALL_TOKEN` unset for a new relay. It generates a random owner credential
 and saves it in `owner-token`. Keep that file and the database on

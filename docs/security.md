@@ -29,12 +29,27 @@ session IDs and attachments. Thread messages can repeat prompts and results. A t
 title can contain the start of its first prompt. `cohall inbox ack` only clears the
 inbox entry.
 
-The relay keeps 1,000 finished tasks across all clients by default. History has no
-time limit. Unfinished tasks are separate. The relay can keep extra finished tasks
-to preserve parent relationships and thread routing. To keep less, set
-`COHALL_HISTORY_TASK_LIMIT=100` in the relay's environment. **Restarting with a lower
-limit can immediately remove history**, including unread results and files. Pruning
-doesn't erase old backups or guarantee that deleted bytes are gone from disk.
+### How long does history last?
+
+By default the relay keeps 1,000 finished tasks across all clients with no time
+limit. Set these variables on the relay and restart it to change retention.
+
+- `COHALL_HISTORY_DAYS=7` expires tasks seven days after they finish. Use `1`
+  for 24 hours or `30` for 30 days. Leave it unset to disable expiry.
+- `COHALL_HISTORY_TASK_LIMIT=100` keeps fewer tasks. Use `unlimited` to remove
+  the count limit. With both limits off, history can grow until the disk fills.
+
+The first limit reached applies. **Startup can remove unread results and files**,
+including after a restore. The relay checks for expired tasks every minute and
+works through large backlogs in batches. It keeps unfinished tasks and their
+ancestors. Age expiry also waits for a parent to finish before removing a child's
+answer. The count limit can keep extra tasks for thread routing. After a turn
+expires, you may need to name the target again.
+
+Pruning removes task messages and replaces titles derived from the prompts it
+removes. A title left behind by an older relay can stay until the thread is empty.
+Used request IDs stay in place to prevent duplicate work. Pruning doesn't erase
+backups, provider history or all traces on disk.
 
 ## What does encryption protect?
 
