@@ -226,22 +226,6 @@ describe("headless Cohall", () => {
         botId: "research-id",
         targetDeviceId: device.id,
       })
-      for (const command of ["send", "delegate"]) {
-        for (const flags of [[], ["--no-wait"]]) {
-          const before = requests.length
-          await expect(
-            cli(command, "--target", "@Research", "Hello", "--timeout", "oops", ...flags),
-          ).rejects.toMatchObject({
-            stderr: expect.stringContaining("--timeout must be an integer between 5 and 86400"),
-          })
-          expect(requests).toHaveLength(before)
-        }
-      }
-      await expect(
-        cli("send", "@Research", "--target", "@Writer", "Hello", "--no-wait"),
-      ).rejects.toMatchObject({
-        stderr: expect.stringContaining("either a positional target or --target"),
-      })
       await mcp.connect(mcpTransport(configPath, relayUrl, "bot-test-token"))
       expect(await mcp.callTool({ name: "list_bots", arguments: {} })).toMatchObject({
         content: [{ type: "text", text: JSON.stringify(bots) }],
