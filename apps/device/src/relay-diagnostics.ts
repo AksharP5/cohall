@@ -1,4 +1,4 @@
-import { RelayClient, RelayRequestError } from "@cohall/client"
+import { RelayClient, RelayDecodeError, RelayRequestError } from "@cohall/client"
 import { compareVersions } from "@cohall/protocol"
 import { Effect, Option, Schema } from "effect"
 
@@ -13,6 +13,8 @@ const checkDeviceCredential = (relayUrl: string, deviceToken: string) =>
             const status = error instanceof RelayRequestError ? error.status : undefined
             if (status === 401 || status === 403)
               return "Device credential was rejected by the relay; pair this device again with a new pairing token"
+            if (error instanceof RelayDecodeError)
+              return `Could not verify the device credential. ${error.message}`
             const detail = status === undefined ? "" : ` (HTTP ${status})`
             return `Could not verify the device credential${detail}. Check the relay and try again.`
           },

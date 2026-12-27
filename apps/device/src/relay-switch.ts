@@ -57,8 +57,8 @@ const verifyLegacyDeviceCredential = (relayUrl: string, token: string): Promise<
         } else if (event._tag === "Error") {
           finish(new Error(event.message))
         }
-      } catch (cause) {
-        finish(new Error(`New relay returned an invalid device response: ${String(cause)}`))
+      } catch {
+        finish(new Error("New relay returned an invalid device response"))
       }
     })
     socket.once("error", (cause) => finish(cause))

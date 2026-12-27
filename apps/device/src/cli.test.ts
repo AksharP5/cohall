@@ -82,6 +82,25 @@ afterEach(async () => {
   await Promise.all(directories.splice(0).map((path) => rm(path, { recursive: true, force: true })))
 })
 
+it("keeps malformed profile contents and embedded credentials out of config output", async () => {
+  const directory = await temporary()
+  const path = join(directory, "config.json")
+  const configuration = await storeWorkerConfiguration(directory)
+  const output = vi.spyOn(console, "log").mockImplementation(() => undefined)
+  await writeFile(path, '{"clientToken":private-value}')
+  await expect(runCli("config", [])).rejects.toThrow(
+    new Error(`Invalid Cohall configuration at ${path}: invalid JSON`),
+  )
+  await writeStoredConfiguration({
+    ...configuration,
+    relayUrl: "https://user:private-value@relay.example",
+  })
+  await expect(runCli("config", [])).rejects.toThrow(
+    new Error("Relay URL cannot include credentials, a query, or a fragment"),
+  )
+  expect(output).not.toHaveBeenCalled()
+})
+
 it("sets, reports, retains, and clears device specialties without changing other settings", async () => {
   const directory = await temporary()
   const original = await storeWorkerConfiguration(directory)

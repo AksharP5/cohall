@@ -141,6 +141,36 @@ it("says how to replace a credential the relay no longer accepts", async () => {
   }
 })
 
+it("does not quote credential fragments from bad headers or malformed pairing replies", async () => {
+  const requests: Array<string | undefined> = []
+  const server = createServer((request, response) => {
+    requests.push(request.url)
+    if (request.headers.authorization === "Bearer from-file") {
+      response.end("[]")
+      return
+    }
+    response.end('{"token":private-value}')
+  })
+  onTestFinished(() => {
+    server.close()
+  })
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve))
+  const { port } = server.address() as AddressInfo
+  const baseUrl = `http://127.0.0.1:${port}`
+  const client = make({ baseUrl, token: "private-value\nother" })
+  await expect(Effect.runPromise(client.inbox())).rejects.toMatchObject({
+    message: "Invalid Cohall credential. Check for whitespace or invalid header characters.",
+  })
+  await expect(
+    Effect.runPromise(exchangePairing(baseUrl, { token: "example" })),
+  ).rejects.toMatchObject({
+    message: "Relay returned invalid JSON",
+  })
+  expect(requests).toEqual(["/api/auth/pair"])
+  const fromFile = make({ baseUrl, token: "from-file\r\n" })
+  await expect(Effect.runPromise(fromFile.authSessions())).resolves.toEqual([])
+})
+
 it("reports a redirect as a relay configuration error", async () => {
   const requests: Array<string | undefined> = []
   const server = createServer((request, response) => {

@@ -11,6 +11,7 @@ import {
   normalizeRelayUrl,
   parseProviders,
   readStoredConfiguration,
+  savedRelayUrl,
   configurationForUpdate,
   type ConfigurationProfile,
 } from "./config.ts"
@@ -175,7 +176,7 @@ export const guidedSetupInput = async (
 ): Promise<GuidedSetupInput> => {
   const existing = profile === undefined ? await readStoredConfiguration() : profile.current
   const relayUrl = setupRelayUrl(
-    options.relayUrl ?? (await prompter.answer("Relay URL", existing?.relayUrl ?? "")),
+    options.relayUrl ?? (await prompter.answer("Relay URL", savedRelayUrl(existing) ?? "")),
   )
   const credentials = credentialsForRelay(existing, relayUrl)
   const hasRequiredCredentials = options.clientOnly

@@ -18,6 +18,9 @@ const boundedArray = <S extends Schema.Top>(schema: S, maxLength: number) =>
   Schema.Array(schema).check(Schema.isMaxLength(maxLength))
 const count = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER }))
 
+export const fitsAuthorizationHeader = (token: string): boolean =>
+  token.trim() === token && /^[\t\x20-\x7e\x80-\xff]+$/.test(token)
+
 export const assertOwnerToken = (token: string): void => {
   if (token.length < 32) {
     throw new Error("The Cohall relay owner token must be at least 32 characters")
@@ -25,7 +28,7 @@ export const assertOwnerToken = (token: string): void => {
   if (new TextEncoder().encode(token).byteLength > maxAuthTokenBytes) {
     throw new Error(`The Cohall relay owner token must be at most ${maxAuthTokenBytes} UTF-8 bytes`)
   }
-  if (token.trim() !== token || !/^[\t\x20-\x7e\x80-\xff]+$/.test(token)) {
+  if (!fitsAuthorizationHeader(token)) {
     throw new Error(
       "The Cohall relay owner token must fit an HTTP header without leading or trailing whitespace",
     )
