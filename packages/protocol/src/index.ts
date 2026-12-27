@@ -159,6 +159,7 @@ export interface PairingCredential extends Schema.Schema.Type<typeof PairingCred
 
 export const ExchangePairingInput = Schema.Struct({
   token: bounded(256),
+  mode: Schema.optionalKey(Schema.Literals(["client-only", "worker"])),
 })
 export interface ExchangePairingInput extends Schema.Schema.Type<typeof ExchangePairingInput> {}
 

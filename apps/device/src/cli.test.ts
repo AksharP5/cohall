@@ -598,7 +598,7 @@ it("prompts for a hidden join token in a terminal and submits it on Enter", asyn
   await vi.waitFor(() => expect(String(process.stderr.read())).toContain("Pairing token: "))
   terminal.write("pairing-secret\r")
   await expect(joining).rejects.toThrow("Pairing credential is invalid")
-  expect(exchanged).toHaveBeenCalledWith({ token: "pairing-secret" })
+  expect(exchanged).toHaveBeenCalledWith({ token: "pairing-secret", mode: "client-only" })
   expect(String(process.stderr.read())).not.toContain("pairing-secret")
 })
 
@@ -844,7 +844,7 @@ it.each(["init", "join"] as const)(
       "https://relay.example/api/auth/pair",
       expect.objectContaining({
         method: "POST",
-        body: JSON.stringify({ token: "new-pairing-token" }),
+        body: JSON.stringify({ token: "new-pairing-token", mode: "client-only" }),
       }),
     )
     expect(await readStoredConfiguration()).toMatchObject({

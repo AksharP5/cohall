@@ -87,6 +87,8 @@ shell history and logs. Use a hidden terminal prompt, stdin or a private token f
    Without a terminal, `--workspace` is required, the device name defaults to the
    hostname, and providers to `auto`.
    Client-only setup adds `--client-only` and uses a client-only pairing.
+   If the relay says the role is wrong, confirm the intended role with the owner
+   before retrying. Never start a worker to work around a pairing error.
    `init` writes configuration and installs missing skills for Codex, Claude Code
    and OpenCode. Check `skipped_skills` for [local edits or links](https://github.com/AksharP5/cohall/blob/main/docs/integrations.md#skill).
    Keep customizations and merge changes from `cohall skill` at their source.
