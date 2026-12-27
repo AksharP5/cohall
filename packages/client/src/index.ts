@@ -512,10 +512,12 @@ const makeClient = <Reply extends typeof Task | typeof TaskSnapshot>(
         Task,
       ),
     getTaskTurn: (taskId: TaskId): Result<TaskTurn> =>
-      request(
-        "RelayClient.getTaskTurn",
-        `/api/tasks/${encodeURIComponent(taskId)}?view=turn`,
-        TaskTurn,
+      rideOutOutage(
+        request(
+          "RelayClient.getTaskTurn",
+          `/api/tasks/${encodeURIComponent(taskId)}?view=turn`,
+          TaskTurn,
+        ),
       ),
     getTaskStatus: (taskId: TaskId, waitSeconds?: number): Result<TaskSnapshot> =>
       request(
