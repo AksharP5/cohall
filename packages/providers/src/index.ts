@@ -211,9 +211,9 @@ const waitForProcessGroups = async (
   groups: ReadonlyArray<number>,
   timeoutMs: number,
 ): Promise<boolean> => {
-  const deadline = Date.now() + timeoutMs
+  const deadline = AbortSignal.timeout(timeoutMs)
   while (groups.some((group) => signalGroup(group, 0))) {
-    if (Date.now() >= deadline) {
+    if (deadline.aborted) {
       return false
     }
     await new Promise((resolve) => setTimeout(resolve, 25))
