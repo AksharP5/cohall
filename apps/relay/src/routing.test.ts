@@ -44,6 +44,30 @@ it("checks a named worker's capabilities without loading unrelated rosters or wo
   expect(Effect.runSync(store.findRoutingDevice(worker.id, botId))?.bots).toEqual(worker.bots)
 })
 
+it("updates named targets when a worker changes bots, loses its gateway or reconnects", () => {
+  const { store } = openTestRelay()
+  const worker = device("studio")
+  const targets = (target: string) =>
+    Effect.runSync(store.listDevicePage(undefined, "targets", { target })).devices[0]
+  Effect.runSync(store.upsertDevice(worker))
+  expect(targets("studio/research")).toMatchObject({ bots: [{ id: botId }] })
+
+  const replacement = { id: otherBotId, name: "Design" }
+  Effect.runSync(store.heartbeat(worker.id, "busy", [replacement]))
+  expect(targets("studio/research")).toMatchObject({ status: "busy", bots: [] })
+  expect(targets("DESIGN")).toMatchObject({ bots: [replacement] })
+
+  Effect.runSync(store.heartbeat(worker.id, "online", [], true))
+  expect(targets(otherBotId)).toMatchObject({
+    status: "online",
+    bots: [replacement],
+    botsUnavailable: true,
+  })
+  Effect.runSync(store.upsertDevice(worker))
+  expect(targets("design")).toMatchObject({ bots: [] })
+  expect(targets("research")).not.toHaveProperty("botsUnavailable")
+})
+
 it("matches capability hints in the prompt and context across candidates", () => {
   const { runtime, store } = openTestRelay()
   const browser = testDevice({
