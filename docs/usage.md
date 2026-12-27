@@ -1,13 +1,17 @@
 # Using Cohall
 
-Your agent runs these commands for you once the skill is installed. The MCP tools do the
-same things. You can also run them yourself. Most print JSON.
+Most commands print JSON. In scripts, check for `"status": "completed"` before
+using `result`. The CLI can exit successfully after reporting a failed task.
 
 ## Send work
 
+`cohall send @macbook` is short for `cohall delegate --target @macbook`. Both take
+the same options.
+
 ```bash
-cohall delegate --target @macbook \
-  --workspace "$HOME/dev/project" \
+cohall devices
+cohall send @macbook \
+  --workspace /Users/sam/dev/project \
   --prompt 'Find out why deployment 184 failed.' \
   --context 'It failed after local checks passed. I need the root cause and the evidence.'
 ```
@@ -16,8 +20,9 @@ cohall delegate --target @macbook \
   computer whose workspaces and providers fit, and prefers an idle one.
 - `--provider` is `codex`, `claude-code`, or `opencode`. The default is `codex`, or the
   provider the thread last used.
-- `--workspace` is a path on the target computer, inside one of its allowed folders. The
-  default is the first folder it allows.
+- `--workspace` takes an absolute path on the worker. Use a folder listed in
+  `cohall devices` or a directory inside it. Your shell expands `$HOME` on the sending
+  computer. Omit `--workspace` to use the worker's first folder.
 - `--context` carries what the other agent needs to know. It cannot see your
   conversation.
 
@@ -26,7 +31,7 @@ stdin.
 
 ## Wait, or come back later
 
-`delegate` waits up to 15 minutes. Change that with `--timeout <seconds>`, up to 24
+`send` and `delegate` wait up to 15 minutes. Change that with `--timeout <seconds>`, up to 24
 hours. When the wait ends, the task keeps running.
 
 To send work and move on:
