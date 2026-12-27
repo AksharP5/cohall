@@ -108,6 +108,8 @@ it.each([
   { platform: "windows", root: "C:\\Dev\\", workspace: "c:/dev/project", matches: true },
   { platform: "linux", root: "/", workspace: "/dev/project", matches: true },
   { platform: "linux", root: "/dev/", workspace: "/dev/project", matches: true },
+  { platform: "linux", root: "/dev", workspace: "project", matches: false },
+  { platform: "linux", root: "/dev", workspace: "/dev/..cache", matches: true },
   { platform: "linux", root: "/dev", workspace: "/dev/../other", matches: false },
   { platform: "windows", root: "C:\\dev", workspace: "D:\\dev\\project", matches: false },
   { platform: "linux", root: "/", workspace: "C:\\dev\\project", matches: false },
@@ -121,11 +123,32 @@ it.each([
   })
   await Effect.runPromise(store.upsertDevice(fallback))
   await Effect.runPromise(store.upsertDevice(matching))
+  const route = runtime.runPromise(
+    resolveDelegation({ prompt: "Inspect the project", workspace: test.workspace }),
+  )
+  if (test.matches) await expect(route).resolves.toMatchObject({ targetDeviceId: matching.id })
+  else
+    await expect(route).rejects.toMatchObject({
+      status: 409,
+      message: expect.stringContaining("workspace"),
+    })
+})
+
+it("queues for a sleeping workspace instead of sending work to an unrelated online worker", () => {
+  const { runtime, store } = openTestRelay()
+  const online = testDevice({ workspaces: [{ path: "/other", label: "Other" }] })
+  const sleeping = testDevice({
+    name: "asleep",
+    status: "offline",
+    workspaces: [{ path: "/work", label: "Work" }],
+  })
+  for (const worker of [online, sleeping]) Effect.runSync(store.upsertDevice(worker))
+  const input = { prompt: "Inspect", workspace: "/work/repo" }
+  expect(runtime.runSync(resolveDelegation(input)).targetDeviceId).toBe(sleeping.id)
+  // Workers resolve local aliases and enforce their own canonical roots.
   expect(
-    await runtime.runPromise(
-      resolveDelegation({ prompt: "Inspect the project", workspace: test.workspace }),
-    ),
-  ).toMatchObject({ targetDeviceId: test.matches ? matching.id : fallback.id })
+    runtime.runSync(resolveDelegation({ ...input, targetDeviceId: online.id })).targetDeviceId,
+  ).toBe(online.id)
 })
 
 it("offers only visible coding providers without switching a new task away from Codex", () => {
@@ -224,12 +247,17 @@ it.each(["windows", "linux"] as const)(
             workspaces: [{ path: advertised, label: "Repo" }],
           }),
         )
-        const route = (workspace: string) =>
-          runtime.runSync(resolveDelegation({ prompt: "Inspect", workspace })).targetDeviceId
-        expect(route(root)).toBe(target.id)
-        expect(route(root + "/" + children.join("/"))).toBe(target.id)
-        expect(route(root + "-other/" + children.join("/"))).toBe(fallback.id)
-        expect(route(root + "/../sibling/" + children.join("/"))).toBe(fallback.id)
+        const route = (workspace: string) => resolveDelegation({ prompt: "Inspect", workspace })
+        expect(runtime.runSync(route(root)).targetDeviceId).toBe(target.id)
+        expect(runtime.runSync(route(root + "/" + children.join("/"))).targetDeviceId).toBe(
+          target.id,
+        )
+        expect(
+          runtime.runSync(Effect.flip(route(root + "-other/" + children.join("/")))).status,
+        ).toBe(409)
+        expect(
+          runtime.runSync(Effect.flip(route(root + "/../sibling/" + children.join("/")))).status,
+        ).toBe(409)
       }),
       { seed: 205, numRuns: 36 },
     )

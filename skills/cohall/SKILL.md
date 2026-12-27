@@ -57,10 +57,12 @@ test run while you keep working. Do ordinary local work yourself.
 
    Providers are `codex`, `claude-code`, and `opencode`. Without `--provider`, Cohall uses
    Codex, or the thread's provider for a follow-up. If it's unavailable, use an
-   advertised alternative only when the user allows that provider. Use an absolute path under a
-   workspace from `cohall devices`. Your shell expands `$HOME` on the sender.
-   Omit `--workspace` for the worker's first folder. Leave out `--target` only when
-   any matching computer will do.
+   advertised alternative only when the user allows that provider.
+
+   Use an absolute path under a root from `cohall devices`. Your shell expands
+   `$HOME` on the sender. Omit `--workspace` for the worker's first folder. Omit
+   `--target` only when any matching computer will do. A matching worker may be
+   asleep. If no root matches, check the path and target before retrying.
 
 4. Read the JSON result. Work succeeded only when `status` is `completed`. Report
    `failed`, `cancelled`, and `cancelling` as they are. For `needs_input`, follow
