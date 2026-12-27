@@ -1478,8 +1478,18 @@ describe("device relay connection", () => {
       ...upgradeResult,
       services_restarted: [],
     })
-    const provider = vi.spyOn(Providers, "run").mockReturnValue(Effect.succeed({ result: "Done" }))
     const task = assignedTask("Outstanding work")
+    const child = Task.make({
+      ...assignedTask("Help the running task"),
+      parentTaskId: task.id,
+      provider: "grok-bot",
+      botId: BotId.make("helper"),
+    })
+    const parent = Promise.withResolvers<Providers.RunResult>()
+    const provider = vi
+      .spyOn(Providers, "run")
+      .mockReturnValue(Effect.promise(() => parent.promise))
+    const helper = vi.spyOn(Grok, "runGrokBot").mockResolvedValue({ result: "Ready" })
     const retry = DeviceOperation.make({
       ...upgradeOperation,
       id: OperationId.make(crypto.randomUUID()),
@@ -1502,8 +1512,14 @@ describe("device relay connection", () => {
           send({ _tag: "OperationSettled", operationId: upgradeOperation.id })
           send({ _tag: "OperationAssigned", operation: retry })
           send({ _tag: "TaskAssigned", task: assignedTask("For the replacement") })
+          send({ _tag: "TaskAssigned", task: child })
         }
         if (event._tag === "TaskFinished") {
+          if (event.taskId === child.id) {
+            send({ _tag: "TaskSettled", taskId: child.id })
+            parent.resolve({ result: "Done" })
+            return
+          }
           replies.push(event.result)
           if (replies.length === 1) return socket.close()
           socket.once("close", closed.resolve)
@@ -1518,6 +1534,7 @@ describe("device relay connection", () => {
     expect(replies).toEqual(["Done", "Done"])
     expect(upgrade).toHaveBeenCalledOnce()
     expect(provider).toHaveBeenCalledOnce()
+    expect(helper).toHaveBeenCalledOnce()
   }, 10_000)
 
   it("skips an abandoned queued upgrade after the active upgrade exits", async () => {

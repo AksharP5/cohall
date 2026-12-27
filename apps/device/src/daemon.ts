@@ -681,7 +681,7 @@ export const performDeviceOperation = async (
 }
 
 const schedule = (configuration: DeviceConfiguration, state: State, task: Task): void => {
-  if (state.stopping || state.exitAfterUpgrade === "ready") return
+  if (state.stopping) return
   if (
     hasCompletedRun(state, task) ||
     state.queue.some((queued) => queued.id === task.id && queued.runId === task.runId)
@@ -700,6 +700,12 @@ const schedule = (configuration: DeviceConfiguration, state: State, task: Task):
     )
     return
   }
+  // A running task can be waiting for a child on another local worker slot.
+  if (
+    state.exitAfterUpgrade === "ready" &&
+    (task.parentTaskId === undefined || state.tasks.size === 0)
+  )
+    return
   if (
     [...state.tasks.values()].some(({ task: active }) => taskSlot(active) === taskSlot(task)) ||
     state.operation !== undefined
