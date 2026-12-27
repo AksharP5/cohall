@@ -1569,6 +1569,24 @@ it("keeps every unfinished upgrade visible when the fleet exceeds the history li
   )
 })
 
+it("bounds upgrade history when a returning worker has already upgraded", async () => {
+  const { open } = await temporaryStore(1)
+  const run = Effect.runSync
+  const worker = testDevice({ version: "0.12.8", status: "offline" })
+  const store = await open()
+  run(store.upsertDevice(worker))
+  const request = { target: "0.12.9", restart: true }
+  const [first] = run(store.createUpgradeOperations(request))
+  if (!first) throw new Error("Expected an upgrade operation")
+  run(store.finishOperation(first.id, worker.id, "Done"))
+  const [waiting] = run(store.createUpgradeOperations(request))
+  if (!waiting) throw new Error("Expected a waiting operation")
+
+  const reopened = await open()
+  run(reopened.upsertDevice({ ...worker, version: "0.12.10", status: "online" }))
+  expect(run(reopened.listOperations())).toMatchObject([{ id: waiting.id, status: "failed" }])
+})
+
 it("replaces a waiting upgrade request instead of letting an offline device block the fleet", () => {
   const { store } = openTestRelay()
   const run = Effect.runSync

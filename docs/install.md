@@ -168,7 +168,7 @@ These configure the relay:
 | `COHALL_RELAY_ALLOW_REMOTE`              | Set to `true` to listen on another address                          |
 | `COHALL_DATA_DIR`                        | Database and owner token                                            |
 | `COHALL_TOKEN`                           | Owner token, at least 32 characters. The relay creates one if unset |
-| `COHALL_HISTORY_TASK_LIMIT`              | Finished tasks to keep, 100 to 100,000. Default 1,000               |
+| `COHALL_HISTORY_TASK_LIMIT`              | Finished tasks and upgrades, 100 to 100,000 each. Default 1,000     |
 
 The relay's data directory defaults to:
 
