@@ -88,22 +88,17 @@ const DeviceWithoutBots = Device.mapFields(Struct.omit(["bots"]))
 
 type NamedDevice = Pick<Device, "id" | "name">
 
-const compareDevices = (left: NamedDevice, right: NamedDevice): number => {
-  // SQLite NOCASE folds ASCII, stops at NUL, then compares the original byte lengths.
-  const key = (name: string) =>
-    Buffer.from(name.replace(/[A-Z]/g, (letter) => letter.toLowerCase()))
-  const a = key(left.name)
-  const b = key(right.name)
-  const prefix = (bytes: Buffer) => {
-    const nul = bytes.indexOf(0)
-    return nul < 0 ? bytes : bytes.subarray(0, nul)
-  }
-  return (
-    Buffer.compare(prefix(a), prefix(b)) ||
-    a.length - b.length ||
-    (left.id < right.id ? -1 : left.id > right.id ? 1 : 0)
-  )
-}
+// Pages arrive in ID order. A stable sort keeps that tie-breaker for equal names.
+const sortDevices = <D extends NamedDevice>(devices: ReadonlyArray<D>) =>
+  devices
+    .map((device) => {
+      // SQLite NOCASE folds ASCII, stops at NUL, then compares the original byte lengths.
+      const bytes = Buffer.from(device.name.replace(/[A-Z]/g, (letter) => letter.toLowerCase()))
+      const nul = bytes.indexOf(0)
+      return { device, prefix: nul < 0 ? bytes : bytes.subarray(0, nul), length: bytes.length }
+    })
+    .sort((a, b) => Buffer.compare(a.prefix, b.prefix) || a.length - b.length)
+    .map(({ device }) => device)
 
 const maxJsonResponseBytes = 2 * 1024 * 1024
 const maxTraceResponseBytes = 4 * 1024 * 1024
@@ -338,7 +333,7 @@ const makeClient = <Reply extends typeof Task | typeof TaskSnapshot>(
           devices.push(...page.devices)
           cursor = page.nextCursor
         }
-        return devices.sort(compareDevices)
+        return sortDevices(devices)
       })
   }
 
