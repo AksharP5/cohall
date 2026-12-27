@@ -403,7 +403,8 @@ describe("Grok Bot gateway", () => {
       let lookups = 0
       const fixture = await gateway(async ({ method }) => {
         if (method === "promptAcceptanceStatus") {
-          if (++lookups === 2 && missing === "before dispatch") await writeFile(fixture.path, "")
+          if (lookups === 1 && missing === "before dispatch") await writeFile(fixture.path, "")
+          lookups += 1
           return { outcome: "not-found" }
         }
         if (method === "listAgents") return [bot]
@@ -420,25 +421,29 @@ describe("Grok Bot gateway", () => {
           settled = String(error)
         },
       )
-      const elapse = async (seconds: number) => {
-        for (let step = 0; step < seconds && settled === undefined; step += 1) {
-          await vi.advanceTimersByTimeAsync(1000)
-          await new Promise((resolve) => setImmediate(resolve))
-        }
-      }
       if (missing === "before dispatch") await vi.waitFor(() => expect(lookups).toBe(2))
-      await elapse(60)
+      for (let second = 0; second < 60 && settled === undefined; second++) {
+        await vi.advanceTimersByTimeAsync(1_000)
+        await new Promise((resolve) => setImmediate(resolve))
+      }
       expect(settled).toBeUndefined()
       expect(replies.dispatched.has(task.id)).toBe(false)
       const appears = missing !== "never restored"
       if (appears) await writeFile(fixture.path, JSON.stringify(fixture.discovery))
-      await elapse(120)
-      await vi.waitFor(() =>
-        expect(settled).toEqual(
-          appears
-            ? { result: "Gateway started" }
-            : expect.stringContaining("Cannot read Grok Bot gateway discovery"),
-        ),
+
+      // Give real file reads time to finish between retries on the simulated clock.
+      const limit = Date.now() + 65_000
+      await vi.waitFor(
+        async () => {
+          if (Date.now() < limit) await vi.advanceTimersByTimeAsync(5_000)
+          expect(settled).toBeDefined()
+        },
+        { interval: 20, timeout: 5_000 },
+      )
+      expect(settled).toEqual(
+        appears
+          ? { result: "Gateway started" }
+          : expect.stringContaining("Cannot read Grok Bot gateway discovery"),
       )
       expect(fixture.calls.filter(({ method }) => method === "sendPrompt")).toHaveLength(
         appears ? 1 : 0,
