@@ -800,16 +800,25 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
     } catch {
       // An unrecognized relay version leaves the credential unchecked.
     }
-    const deviceCredentialRejected =
+    const deviceCredentialWarning =
       deviceToken !== undefined && relayChecksDeviceCredentials
         ? await Effect.runPromise(
-            RelayClient.make({ baseUrl: relayUrl, token: deviceToken }).verifyDeviceCredential(),
-          ).then(
-            () => false,
-            (cause: unknown) =>
-              cause instanceof RelayRequestError && (cause.status === 401 || cause.status === 403),
+            RelayClient.make({ baseUrl: relayUrl, token: deviceToken })
+              .verifyDeviceCredential()
+              .pipe(
+                Effect.match({
+                  onSuccess: () => undefined,
+                  onFailure: (error) => {
+                    const status = error instanceof RelayRequestError ? error.status : undefined
+                    if (status === 401 || status === 403)
+                      return "Device credential was rejected by the relay; pair this device again with a new pairing token"
+                    const detail = status === undefined ? "" : ` (HTTP ${status})`
+                    return `Could not verify the device credential${detail}. Check the relay and try again.`
+                  },
+                }),
+              ),
           )
-        : false
+        : undefined
     const workspaceConfiguration = await environmentWorkspaces(configuration).then(
       (workspaces) => ({ workspaces, warning: undefined }),
       (cause: unknown) => ({
@@ -879,13 +888,9 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
         ? [`MCP host diagnostics unavailable: ${mcpHost.error}`]
         : []),
       ...(clientAuthentication.status === "error" ? [clientAuthentication.error] : []),
-      ...(deviceCredentialRejected
-        ? [
-            "Device credential was rejected by the relay; pair this device again with a new pairing token",
-          ]
-        : []),
+      ...(deviceCredentialWarning === undefined ? [] : [deviceCredentialWarning]),
       ...(hasDeviceCredential &&
-      !deviceCredentialRejected &&
+      deviceCredentialWarning === undefined &&
       health !== undefined &&
       clientAuthentication.status !== "error" &&
       currentDevice?.status !== "online" &&
