@@ -955,6 +955,37 @@ describe("package installation", () => {
     expect(commands).toEqual([expect.stringMatching(/^cache add /)])
   })
 
+  it.each([packageName, "another-package"])(
+    "reports a missing npm version of %s without retrying or installing",
+    async (name) => {
+      const { run } = await linuxUpgradeFixture("1.2.3")
+      const commands: string[] = []
+      const detail = `No matching version found for ${name}@1.2.4.`
+      await expect(
+        run({
+          currentVersion: "1.2.2",
+          target: "1.2.4",
+          runner: {
+            run: async (command, args) => {
+              if (command !== "npm") return { ...success(), exitCode: 3 }
+              commands.push(args.join(" "))
+              return {
+                ...success(),
+                exitCode: 1,
+                stderr: `npm error code ETARGET\nnpm error notarget ${detail}`,
+              }
+            },
+          },
+        }),
+      ).rejects.toThrow(
+        name === packageName
+          ? "npm could not find Cohall 1.2.4. Cohall 1.2.3 is still installed. Check the version or try again in a few minutes if it was just published."
+          : detail,
+      )
+      expect(commands).toEqual([expect.stringMatching(/^cache add /)])
+    },
+  )
+
   it.each(["recovers", "stays unavailable", "denies access"] as const)(
     "only retries the pinned download when the registry %s",
     async (outcome) => {

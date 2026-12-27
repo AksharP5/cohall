@@ -50,8 +50,9 @@ Without `--to`, Cohall never replaces a newer version with an older one.
 
 ## If an upgrade fails
 
-- **The package is not available yet.** npm can list a release a few minutes before you
-  can download it. Try again shortly. Your installed version keeps working.
+- **npm can't find or download a release.** If you used `--to`, check the version.
+  A new release can take a few minutes to appear on npm. If npm lists it but the
+  download returns 404, try again shortly.
 - **A service did not restart.** Fix or start the service, then run the same upgrade
   command again. It finishes the restarts it still owes.
 - **The error names a different Cohall executable.** You have two copies, and the service
