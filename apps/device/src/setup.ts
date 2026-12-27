@@ -182,7 +182,7 @@ export const guidedSetupInput = async (
   const hasRequiredCredentials = options.clientOnly
     ? credentials.clientToken !== undefined
     : credentials.deviceToken !== undefined &&
-      (credentials.clientToken !== undefined || existing?.workerOnly === true)
+      (credentials.clientToken !== undefined || credentials.workerOnly === true)
   let workspaces = options.clientOnly ? (existing?.workspaces ?? []) : options.workspaces
   if (!options.clientOnly && workspaces.length === 0) {
     const fallback = existing?.workspaces[0] ?? options.cwd
