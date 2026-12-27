@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.14.9](https://github.com/AksharP5/cohall/compare/v0.14.8...v0.14.9) (2026-12-27)
+
+
+### Bug Fixes
+
+* **upgrade:** finish downloads when npm lists a release early ([#576](https://github.com/AksharP5/cohall/issues/576)) ([4d32200](https://github.com/AksharP5/cohall/commit/4d32200d0256ee0d68f7e862ba556f0d39d1206b))
+
 ## [0.14.8](https://github.com/AksharP5/cohall/compare/v0.14.7...v0.14.8) (2026-12-27)
 
 
