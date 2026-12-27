@@ -24,7 +24,7 @@ import {
   writeFile,
 } from "node:fs/promises"
 import { basename, dirname, join, resolve } from "node:path"
-import { backup as sqliteBackup, DatabaseSync } from "node:sqlite"
+import { DatabaseSync } from "node:sqlite"
 import { WebSocket } from "ws"
 import {
   StoredConfiguration,
@@ -151,16 +151,10 @@ export const backupRelay = async (destinationInput: string): Promise<RelayBackup
     const ownerTokenPath = join(destination, "owner-token")
     const database = new DatabaseSync(sourceDatabase, { readOnly: true })
     try {
-      await sqliteBackup(database, databasePath)
+      // A page-for-page backup also copies free pages that can still hold pruned prompts and files.
+      database.prepare("VACUUM INTO ?").run(databasePath)
     } finally {
       database.close()
-    }
-    // A WAL-mode copy grows -wal and -shm files whenever it is opened read-only.
-    const copy = new DatabaseSync(databasePath)
-    try {
-      copy.exec("PRAGMA journal_mode = DELETE")
-    } finally {
-      copy.close()
     }
     verifyDatabase(databasePath)
     const token = await ownerToken(sourceDirectory)
@@ -183,7 +177,7 @@ export const backupRelay = async (destinationInput: string): Promise<RelayBackup
       database: databasePath,
       created_at: createdAt,
       warning:
-        "This backup contains relay credentials and task history. Transfer and store it privately.",
+        "This backup contains relay credentials and task history in plaintext. Encrypt it before transfer or storage.",
     }
   } catch (cause) {
     await rm(destination, { recursive: true, force: true })
