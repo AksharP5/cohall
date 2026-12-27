@@ -837,6 +837,12 @@ const makeService = (
     WHERE tasks.parent_task_id IS NOT NULL
   )`
 
+  const safeToPrune = `stale.id NOT IN (SELECT id FROM ancestors)
+    AND NOT EXISTS (
+      SELECT 1 FROM tasks parent WHERE parent.id = stale.parent_task_id
+      AND parent.status NOT IN ${terminalStatusesSql}
+    )`
+
   // SQLite text substr stops at NUL. Read enough UTF-8 bytes for the 72-character title.
   const promptPrefix = "CAST(substr(CAST(prompt AS BLOB), 1, 288) AS TEXT)"
   const removeHistory = (selection: string, ...parameters: Array<string | number>) => {
@@ -888,7 +894,7 @@ const makeService = (
          LIMIT (SELECT MAX(0, total - ?) FROM terminal_tasks_count)
        )
        SELECT id FROM stale
-       WHERE id NOT IN (SELECT id FROM ancestors)
+       WHERE ${safeToPrune}
          AND (
            parent_task_id IS NOT NULL
            OR sequence <> (
@@ -916,12 +922,8 @@ const makeService = (
       return db.transaction(() => {
         const removed = removeHistory(
           `WITH RECURSIVE ${activeAncestors}
-           SELECT id FROM tasks WHERE status IN ${terminalStatusesSql}
-           AND completed_at <= ? AND id NOT IN (SELECT id FROM ancestors)
-           AND NOT EXISTS (
-             SELECT 1 FROM tasks parent WHERE parent.id = tasks.parent_task_id
-             AND parent.status NOT IN ${terminalStatusesSql}
-           )
+           SELECT id FROM tasks AS stale WHERE status IN ${terminalStatusesSql}
+           AND completed_at <= ? AND ${safeToPrune}
            ORDER BY completed_at, updated_at, id LIMIT ?`,
           cutoff,
           batchSize,
