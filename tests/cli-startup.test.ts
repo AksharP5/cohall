@@ -65,7 +65,7 @@ it.each(["delegate", "send"])("treats help as a positional prompt for %s", async
   }
 })
 
-it("prints version, help and setup guides without loading runtime dependencies", async () => {
+it("prints version, help, guides and local relay status without the client runtime", async () => {
   const directory = await mkdtemp(join(tmpdir(), "cohall-startup-"))
   const packaged = fileURLToPath(new URL("../bin/", import.meta.url))
   try {
@@ -80,6 +80,20 @@ it("prints version, help and setup guides without loading runtime dependencies",
         }),
     )
     const entrypoint = join(directory, "cohall.js")
+    const data = join(directory, "empty")
+    const status = await execute(process.execPath, [entrypoint, "relay", "status"], {
+      env: { PATH: process.env.PATH, COHALL_DATA_DIR: data },
+    })
+    expect(JSON.parse(status.stdout)).toMatchObject({
+      data_directory: data,
+      storage: "not initialized",
+    })
+    await expect(
+      execute(process.execPath, [entrypoint, "relay", "status", "--plaintext"]),
+    ).rejects.toMatchObject({
+      code: 1,
+      stderr: expect.stringContaining("--plaintext is not valid"),
+    })
     for (const [command, source] of [
       ["onboard", "../docs/onboarding.md"],
       ["skill", "../skills/cohall/SKILL.md"],

@@ -32,9 +32,14 @@ const main = async (): Promise<void> => {
   if (["device", "mcp"].includes(command) && process.argv.length > 3) {
     throw new Error(`${command} does not accept arguments`)
   }
-  if (command === "relay" && commandArguments.length === 0) {
-    const { runRelay } = await import("@cohall/relay")
-    await runRelay()
+  if (command === "relay") {
+    if (commandArguments.length === 0) {
+      const { runRelay } = await import("@cohall/relay")
+      await runRelay()
+      return
+    }
+    const { runRelayCommand } = await import("./relay-command.ts")
+    console.log(JSON.stringify(await runRelayCommand(commandArguments), null, 2))
     return
   }
   if (command === "device") {
