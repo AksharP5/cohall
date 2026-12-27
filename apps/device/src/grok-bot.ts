@@ -6,6 +6,7 @@ import type { IncomingMessage } from "node:http"
 import { isIP } from "node:net"
 import { claimBotDispatch, prepareBotReply, readBotReply, watchBotReply } from "./bot-replies.ts"
 import { readBoundedFile } from "./bounded-file.ts"
+import { taskPrivacy } from "./task-privacy.ts"
 
 const maxResponseBytes = 4 * 1024 * 1024
 const maxDiscoveryBytes = 64 * 1024
@@ -208,7 +209,7 @@ const taskPrompt = (task: Task, command: string, supportsClarification: boolean)
     task.prompt,
     task.context === undefined ? "" : `Context:\n${task.context}`,
     `This request came through Cohall. Thread: ${task.threadId}. Task: ${task.id}.`,
-    "Keep secrets out of questions and replies. The relay stores them unencrypted.",
+    taskPrivacy,
     `You may use your own tools and delegate work to another Cohall device when the request calls for it. Discover devices with: ${command} devices`,
     `Delegation example: ${command} delegate --thread ${task.threadId} --parent ${task.id} --target @device --provider codex --prompt 'Concrete task' --context 'Relevant context'`,
     "When finished, hand the final answer back to Cohall so it reaches the requesting device. Write it to a UTF-8 file on this computer, then run:",

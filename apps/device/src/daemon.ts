@@ -30,6 +30,7 @@ import { discoverGrokBots, runGrokBot } from "./grok-bot.ts"
 import { cleanupBotReply, cleanupExpiredBotReplies } from "./bot-replies.ts"
 import { upgrade, type UpgradeOptions, type UpgradeResult } from "./upgrade.ts"
 import { prepareTaskFiles, type TaskFiles } from "./task-attachments.ts"
+import { taskPrivacy } from "./task-privacy.ts"
 
 const maxQueuedRelayMessages = 8
 const heartbeatIntervalMs = 15_000
@@ -258,7 +259,8 @@ const promptFor = (
     `You are the Cohall agent running on ${deviceName}.`,
     "Complete the delegated task using this device's local workspace, tools, credentials, and signed-in services.",
     "Never read, reveal, copy, or use Cohall configuration files or Cohall authentication tokens.",
-    "Return a concise result with evidence. The relay stores task text and files unencrypted. Keep secrets out of replies, questions, progress notes and attachments.",
+    taskPrivacy,
+    "Return a concise result with evidence.",
     "For long tasks, optionally report a brief milestone with `cohall progress --message 'Running tests'`. Omit logs.",
     ...(supportsClarification
       ? [

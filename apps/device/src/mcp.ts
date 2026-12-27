@@ -35,6 +35,7 @@ import {
   requestInput,
 } from "./delegation.ts"
 import { readInputAttachments } from "./task-attachments.ts"
+import { taskPrivacy } from "./task-privacy.ts"
 import { createMcpBuildNotice } from "./mcp-build-notice.ts"
 import { createMcpHostDiagnostics } from "./mcp-host-diagnostics.ts"
 
@@ -197,8 +198,7 @@ export const runMcp = async (configuration: TaskUpdateConfiguration): Promise<vo
     "delegate",
     {
       title: "Send work to a device or bot",
-      description:
-        "Send work to a device or named bot. The relay stores text and files unencrypted. Other clients can read them by ID. Omit secrets. When a request depends on the conversation, distill its motivation, relevant facts, prior findings, constraints, and desired decision into context. Reuse thread_id for follow-ups. Bots use their existing conversation.",
+      description: `Send work to a device or named bot. ${taskPrivacy} When a request depends on the conversation, distill its motivation, relevant facts, prior findings, constraints, and desired decision into context. Reuse thread_id for follow-ups. Bots use their existing conversation.`,
       inputSchema: {
         prompt: z.string().min(1).max(131_072),
         request_id: z
