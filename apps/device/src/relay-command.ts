@@ -7,7 +7,23 @@ export const runRelayCommand = async (raw: ReadonlyArray<string>) => {
     allowOptions(arguments_, [])
     if (arguments_.positionals.length !== 1) throw new Error(`Usage: cohall relay ${action}`)
     const { storageStatus, encryptRelay } = await import("@cohall/relay/storage")
-    return action === "encrypt" ? encryptRelay() : storageStatus()
+    if (action === "encrypt") return encryptRelay()
+    const local = storageStatus()
+    if (
+      local.storage !== "not initialized" ||
+      process.env.COHALL_DATA_DIR !== undefined ||
+      process.platform !== "linux"
+    )
+      return local
+    const { userRelayDirectory } = await import("./relay-service.ts")
+    const directory = userRelayDirectory()
+    if (directory === undefined) return local
+    const status = storageStatus(directory)
+    return {
+      ...status,
+      service: "systemd-user:cohall-relay.service",
+      next: `Set COHALL_DATA_DIR to the displayed data_directory for other relay commands. ${status.next}`,
+    }
   }
   if (action === "backup" || action === "restore") {
     allowOptions(arguments_, action === "backup" ? ["plaintext"] : ["key-file"])
