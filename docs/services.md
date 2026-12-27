@@ -182,5 +182,6 @@ and workspaces, and never prints tokens. `cohall doctor --all` covers every mach
 | A task seems stuck                           | `cohall trace <task-id> --follow`                                                         |
 | Two devices share a name after pairing again | `cohall forget <device-id>` for the offline one                                           |
 
-A trace leaves out prompts, results, and credentials, but it includes progress notes and
-questions. Read it before you share it.
+A trace includes progress notes, questions, and answers. Read it before you share it.
+It leaves out prompts, results, credentials, and the worker's bot list. Use `cohall bots`
+to look up a bot ID.
