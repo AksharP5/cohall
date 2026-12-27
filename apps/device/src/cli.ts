@@ -1,4 +1,4 @@
-import { RelayClient, RelayRequestError, outageRetry } from "@cohall/client"
+import { RelayClient, outageRetry } from "@cohall/client"
 import {
   AuthSessionId,
   AttachmentName,
@@ -14,11 +14,10 @@ import {
   TaskRunId,
   ThreadId,
   assertDeviceOperationSupport,
-  compareVersions,
   makeDeviceId,
   version,
 } from "@cohall/protocol"
-import { Effect, Option, Schema } from "effect"
+import { Effect, Schema } from "effect"
 import { mkdir, open, stat, writeFile } from "node:fs/promises"
 import { homedir, hostname } from "node:os"
 import { dirname, join, resolve } from "node:path"
@@ -54,6 +53,7 @@ import {
   requestInput,
 } from "./delegation.ts"
 import { allDeviceHealth, deviceVersions } from "./device-overview.ts"
+import { checkRelay } from "./relay-diagnostics.ts"
 import { discoverGrokBots } from "./grok-bot.ts"
 import { writeBotReply } from "./bot-replies.ts"
 import {
@@ -309,6 +309,28 @@ const client = async (load = loadClientConfiguration) => {
       baseUrl: configuration.relayUrl,
       token: configuration.token,
     }),
+  }
+}
+
+const checkWorkspaces = async (configuration: StoredConfiguration | undefined) => {
+  try {
+    const workspaces = await environmentWorkspaces(configuration)
+    const missingWorkspaces = (
+      await Promise.all(
+        workspaces.map(async (workspace) =>
+          (await stat(workspace).catch(() => undefined))?.isDirectory() === true
+            ? undefined
+            : workspace,
+        ),
+      )
+    ).filter((workspace) => workspace !== undefined)
+    return { workspaces, missingWorkspaces, warning: undefined }
+  } catch (cause) {
+    return {
+      workspaces: [],
+      missingWorkspaces: [],
+      warning: cause instanceof Error ? cause.message : String(cause),
+    }
   }
 }
 
@@ -753,20 +775,6 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
       process.env.COHALL_RELAY_URL ?? configuration?.relayUrl ?? "http://127.0.0.1:8787",
     )
     const storedCredentials = credentialsForRelay(configuration, relayUrl)
-    const response = await fetch(`${relayUrl}/api/health`, {
-      redirect: "manual",
-      signal: AbortSignal.timeout(10_000),
-    }).catch(() => undefined)
-    const relayRedirected =
-      response !== undefined &&
-      response.status >= 300 &&
-      response.status < 400 &&
-      response.headers.has("location")
-    const health = Option.getOrUndefined(
-      Schema.decodeUnknownOption(
-        Schema.Struct({ ok: Schema.Literal(true), version: Schema.optionalKey(Schema.String) }),
-      )(response?.ok === true ? await response.json().catch(() => undefined) : undefined),
-    )
     const selectedProviders = environmentProviders(configuration)
     const providerExecutables = Object.fromEntries(
       Provider.literals
@@ -777,110 +785,32 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
         ]),
     )
     const grokGateway = process.env.COHALL_GROK_GATEWAY ?? configuration?.grokGateway
-    const grokBots =
-      grokGateway === undefined
-        ? undefined
-        : await discoverGrokBots(grokGateway).catch((cause: unknown) =>
-            cause instanceof Error ? cause : new Error(String(cause)),
-          )
     const clientToken = await clientCredentialForRelay(configuration, relayUrl)
-    const mcpHost = await readMcpHostDiagnostics()
-    const mcp =
-      clientToken === undefined
-        ? { status: "not configured" as const }
-        : await checkMcp(process.argv[1] ?? "", relayUrl, clientToken)
     const deviceToken = process.env.COHALL_DEVICE_TOKEN ?? storedCredentials.deviceToken
     const hasDeviceCredential = deviceToken !== undefined
-    const relayVersion = health?.version
-    // Relays before 0.10.2 reject device tokens on HTTP routes they do not have.
-    let relayChecksDeviceCredentials = false
-    try {
-      relayChecksDeviceCredentials =
-        relayVersion !== undefined && compareVersions(relayVersion, "0.10.2") >= 0
-    } catch {
-      // An unrecognized relay version leaves the credential unchecked.
-    }
-    const deviceCredentialWarning =
-      deviceToken !== undefined && relayChecksDeviceCredentials
-        ? await Effect.runPromise(
-            RelayClient.make({ baseUrl: relayUrl, token: deviceToken })
-              .verifyDeviceCredential()
-              .pipe(
-                Effect.match({
-                  onSuccess: () => undefined,
-                  onFailure: (error) => {
-                    const status = error instanceof RelayRequestError ? error.status : undefined
-                    if (status === 401 || status === 403)
-                      return "Device credential was rejected by the relay; pair this device again with a new pairing token"
-                    const detail = status === undefined ? "" : ` (HTTP ${status})`
-                    return `Could not verify the device credential${detail}. Check the relay and try again.`
-                  },
-                }),
-              ),
-          )
-        : undefined
-    const workspaceConfiguration = await environmentWorkspaces(configuration).then(
-      (workspaces) => ({ workspaces, warning: undefined }),
-      (cause: unknown) => ({
-        workspaces: [],
-        warning: cause instanceof Error ? cause.message : String(cause),
-      }),
-    )
-    const { workspaces } = workspaceConfiguration
-    const missingWorkspaces = (
-      await Promise.all(
-        workspaces.map(async (workspace) =>
-          (await stat(workspace).catch(() => undefined))?.isDirectory() === true
-            ? undefined
-            : workspace,
-        ),
-      )
-    ).filter((workspace) => workspace !== undefined)
-    const deviceId = process.env.COHALL_DEVICE_ID ?? configuration?.deviceId
-    const clientAuthentication =
+    const [relay, mcp, mcpHost, grokBots, workspaceConfiguration] = await Promise.all([
+      checkRelay(relayUrl, clientToken, deviceToken),
       clientToken === undefined
         ? { status: "not configured" as const }
-        : health === undefined
-          ? { status: "not checked" as const }
-          : await Effect.runPromise(
-              RelayClient.make({ baseUrl: relayUrl, token: clientToken })
-                .deviceVersions()
-                .pipe(
-                  Effect.match({
-                    onSuccess: (devices) => ({ status: "ok" as const, devices }),
-                    onFailure: (error) => {
-                      const httpStatus =
-                        error instanceof RelayRequestError ? error.status : undefined
-                      const reason =
-                        httpStatus === 401 || httpStatus === 403
-                          ? "Client credential was rejected by the relay"
-                          : "Client relay check failed"
-                      return {
-                        status: "error" as const,
-                        ...(httpStatus === undefined ? {} : { http_status: httpStatus }),
-                        error: `${reason}: ${error.message}`,
-                      }
-                    },
-                  }),
-                ),
-            )
+        : checkMcp(process.argv[1] ?? "", relayUrl, clientToken),
+      readMcpHostDiagnostics(),
+      grokGateway === undefined
+        ? undefined
+        : discoverGrokBots(grokGateway).catch((cause: unknown) =>
+            cause instanceof Error ? cause : new Error(String(cause)),
+          ),
+      checkWorkspaces(configuration),
+    ])
+    const { relayWarning, clientAuthentication, deviceCredentialWarning } = relay
+    const { workspaces, missingWorkspaces, warning: workspaceWarning } = workspaceConfiguration
+    const deviceId = process.env.COHALL_DEVICE_ID ?? configuration?.deviceId
     const currentDevice =
       clientAuthentication.status === "ok"
         ? clientAuthentication.devices.find((device) => device.id === deviceId)
         : undefined
     const versionWarning = deviceVersionWarning(version, currentDevice?.version)
     const warnings = [
-      ...(relayRedirected
-        ? [
-            "Relay redirected the health check. Use the final relay address in your Cohall configuration.",
-          ]
-        : response?.ok !== true
-          ? ["Relay is unreachable"]
-          : health === undefined
-            ? [
-                "Invalid Cohall health response. Check the relay address and any login page or proxy.",
-              ]
-            : []),
+      ...(relayWarning === undefined ? [] : [relayWarning]),
       ...(versionWarning === undefined ? [] : [versionWarning]),
       ...(mcp.status === "error" ? [`MCP check failed: ${mcp.error}`] : []),
       ...mcpHost.warnings,
@@ -891,7 +821,7 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
       ...(deviceCredentialWarning === undefined ? [] : [deviceCredentialWarning]),
       ...(hasDeviceCredential &&
       deviceCredentialWarning === undefined &&
-      health !== undefined &&
+      relayWarning === undefined &&
       clientAuthentication.status !== "error" &&
       currentDevice?.status !== "online" &&
       currentDevice?.status !== "busy"
@@ -919,18 +849,18 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
       Object.values(providerExecutables).every((path) => path === "not found")
         ? ["No provider executable is installed or on PATH"]
         : []),
-      ...(workspaceConfiguration.warning === undefined
+      ...(workspaceWarning === undefined
         ? [
             ...(hasDeviceCredential && workspaces.length === 0
               ? ["No device workspace roots are configured"]
               : []),
             ...missingWorkspaces.map((workspace) => `Workspace root ${workspace} does not exist`),
           ]
-        : [workspaceConfiguration.warning]),
+        : [workspaceWarning]),
     ]
     print({
       version,
-      relay: health === undefined ? "unreachable" : "reachable",
+      relay: relayWarning === undefined ? "reachable" : "unreachable",
       relay_url: relayUrl,
       config_path: configurationPath(),
       client_credential: clientToken !== undefined,
