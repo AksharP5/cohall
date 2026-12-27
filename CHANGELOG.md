@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.14.2](https://github.com/AksharP5/cohall/compare/v0.14.1...v0.14.2) (2026-12-27)
+
+
+### Bug Fixes
+
+* **relay:** accept retried answers after a new question arrives ([#534](https://github.com/AksharP5/cohall/issues/534)) ([54f8406](https://github.com/AksharP5/cohall/commit/54f8406c7887fe33515db32e98c70b5f13388d12))
+
+
+### Performance Improvements
+
+* **relay:** avoid scanning retained history on every completion ([#533](https://github.com/AksharP5/cohall/issues/533)) ([9a1afb0](https://github.com/AksharP5/cohall/commit/9a1afb058ee3b76887e000d3fc1ea4dc3f83ef2b))
+* **trace:** keep unrelated bot lists out of CLI and MCP results ([#537](https://github.com/AksharP5/cohall/issues/537)) ([0360d4f](https://github.com/AksharP5/cohall/commit/0360d4fab9ec8cc19c9346cff24b768bcc08ea6f))
+
 ## [0.14.1](https://github.com/AksharP5/cohall/compare/v0.14.0...v0.14.1) (2026-12-27)
 
 
