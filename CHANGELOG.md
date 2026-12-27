@@ -2,6 +2,9 @@
 
 ## [0.16.1](https://github.com/AksharP5/cohall/compare/v0.16.0...v0.16.1) (2026-12-27)
 
+### Custom worker supervisors
+
+With `COHALL_EXIT_ON_UPGRADE=1`, a dropped connection during an upgrade could let the old worker start a new task. A worker running 0.16.1 leaves new tasks for its replacement even if it has to reconnect to confirm the upgrade. No settings need to change. Run `cohall versions` to check that the [supervisor restarted the worker](https://github.com/AksharP5/cohall/blob/v0.16.1/docs/upgrade.md#custom-worker-supervisors).
 
 ### Bug Fixes
 
