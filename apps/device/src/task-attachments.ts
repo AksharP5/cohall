@@ -105,20 +105,25 @@ export const prepareTaskFiles = Effect.fn("TaskFiles.prepare")(function* (
   yield* Effect.tryPromise({ try: () => mkdir(output), catch: (cause) => cause }).pipe(
     Effect.uninterruptible,
   )
-  for (const name of inputNames) {
-    // A relay restarting during dispatch re-sends this run; failing here would end it for good.
-    const data = yield* client.readAttachment(taskId, name).pipe(
-      Effect.retry({
-        while: isRelayOutage,
-        schedule: Schedule.min([Schedule.exponential("1 second"), Schedule.spaced("5 seconds")]),
-        times: 24,
-      }),
-    )
-    yield* Effect.tryPromise({
-      try: () => writeFile(join(input, name), data, { flag: "wx", mode: 0o600 }),
-      catch: (cause) => cause,
-    }).pipe(Effect.uninterruptible)
-  }
+  yield* Effect.forEach(
+    inputNames,
+    (name) =>
+      client.readAttachment(taskId, name).pipe(
+        // Retry only the interrupted download. A failed task won't be dispatched again.
+        Effect.retry({
+          while: isRelayOutage,
+          schedule: Schedule.min([Schedule.exponential("1 second"), Schedule.spaced("5 seconds")]),
+          times: 24,
+        }),
+        Effect.flatMap((data) =>
+          Effect.tryPromise({
+            try: () => writeFile(join(input, name), data, { flag: "wx", mode: 0o600 }),
+            catch: (cause) => cause,
+          }).pipe(Effect.uninterruptible),
+        ),
+      ),
+    { concurrency: maxTaskAttachments, discard: true },
+  )
   return {
     directory: root,
     input,
