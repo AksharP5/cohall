@@ -2223,43 +2223,31 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
 
   const transitionInTransaction = (
     taskId: TaskId,
-    expected: ReadonlyArray<TaskStatus>,
-    update: Pick<Task, "status" | "error" | "startedAt" | "completedAt">,
+    expected: TaskStatus,
+    update: Pick<Task, "status" | "error" | "completedAt">,
     event: { readonly kind: TaskTraceEventKind; readonly detail: string },
     prune = true,
   ) => {
-    const placeholders = expected.map(() => "?").join(", ")
     const timestamp = now()
     const row = db
       .query<TaskRow>(
         `UPDATE tasks SET status = ?, error = COALESCE(?, error),
-         started_at = COALESCE(?, started_at), completed_at = COALESCE(?, completed_at), updated_at = ?
-         WHERE id = ? AND status IN (${placeholders}) RETURNING *`,
+         completed_at = COALESCE(?, completed_at), updated_at = ?
+         WHERE id = ? AND status = ? RETURNING *`,
       )
       .get(
         update.status,
         update.error ?? null,
-        update.startedAt ?? null,
         update.completedAt ?? null,
         timestamp,
         taskId,
-        ...expected,
+        expected,
       )
     if (row === null) return undefined
     recordTaskTraceEvent(taskId, event.kind, event.detail, timestamp)
     if (prune && terminalTaskStatuses.has(update.status)) pruneTerminalHistory(taskId)
     return taskFromRowSync(row)
   }
-
-  const transition = Effect.fn("RelayStore.transition")(function* (
-    ...args: Parameters<typeof transitionInTransaction>
-  ) {
-    const updated = yield* persist(
-      "RelayStore.transition",
-      db.transaction(() => transitionInTransaction(...args)),
-    )
-    return updated ?? (yield* getTask(args[0]))
-  })
 
   const hasDispatchEvidence = Effect.fn("RelayStore.hasDispatchEvidence")((taskId: TaskId) =>
     persist(
@@ -2282,7 +2270,7 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
     const status = stopped ? "failed" : "cancelling"
     return transitionInTransaction(
       task.id,
-      [task.status],
+      task.status,
       { status, error: taskDeadlineError, ...(stopped ? { completedAt: now() } : {}) },
       { kind: status, detail: taskDeadlineError },
       prune,
@@ -2453,11 +2441,27 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
     return { work, claimed: false as const }
   })
 
+  // Worker events only need the current turn and its ownership. Read the prompt, context,
+  // result and attachment names when a caller actually requests the full task.
+  const taskState = Effect.fn("RelayStore.taskState")(function* (taskId: TaskId) {
+    const state = yield* persist("RelayStore.taskState", () => {
+      const row = db
+        .query<ThreadTaskRow & Pick<TaskRow, "requester_id">, [string]>(
+          `SELECT ${threadTaskColumns}, requester_id FROM tasks WHERE id = ?`,
+        )
+        .get(taskId)
+      if (row === null) return null
+      return { task: decodeThreadTask(threadTaskFields(row, [])), requester: row.requester_id }
+    })
+    if (state === null) return yield* unknownTask(taskId)
+    return state
+  })
+
   const requireTarget = Effect.fn("RelayStore.requireTarget")(function* (
     taskId: TaskId,
     deviceId: DeviceId,
   ) {
-    const task = yield* getTask(taskId)
+    const { task } = yield* taskState(taskId)
     if (task.targetDeviceId !== deviceId) {
       return yield* Effect.fail(
         new PersistenceError({
@@ -2505,20 +2509,6 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
       status: 409,
       message: "Task must be running to report progress",
     })
-  })
-
-  const clarificationState = Effect.fn("RelayStore.clarificationState")(function* (taskId: TaskId) {
-    const state = yield* persist("RelayStore.clarificationState", () => {
-      const row = db
-        .query<ThreadTaskRow & Pick<TaskRow, "requester_id">, [string]>(
-          `SELECT ${threadTaskColumns}, requester_id FROM tasks WHERE id = ?`,
-        )
-        .get(taskId)
-      if (row === null) return null
-      return { task: decodeThreadTask(threadTaskFields(row, [])), requester: row.requester_id }
-    })
-    if (state === null) return yield* unknownTask(taskId)
-    return state
   })
 
   const recordQuestion = Effect.fn("RelayStore.requestTaskInput")(function* (
@@ -2612,7 +2602,7 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
     principal: AuthSession | "owner",
     input: AnswerTaskInput,
   ) {
-    const { task, requester } = yield* clarificationState(taskId)
+    const { task, requester } = yield* taskState(taskId)
     if (principal !== "owner" && (principal.role !== "client" || requester !== principal.id)) {
       return yield* new TaskInputError({
         status: 403,
@@ -2673,10 +2663,42 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
     return yield* getTask(taskId)
   })
 
-  const matchesTaskRun = (task: Task, runId: TaskRunId | undefined): boolean =>
+  const matchesTaskRun = (task: typeof ThreadTask.Type, runId: TaskRunId | undefined): boolean =>
     task.runId === undefined ||
     task.runId === runId ||
     (runId === undefined && (task.clarifications?.length ?? 0) === 0)
+
+  const acceptTask = Effect.fn("RelayStore.acceptTask")(function* (
+    taskId: TaskId,
+    deviceId: DeviceId,
+    runId?: TaskRunId,
+  ) {
+    const current = yield* requireTarget(taskId, deviceId)
+    if (current.status !== "assigned" || !matchesTaskRun(current, runId)) return current
+    const timestamp = now()
+    const updated = yield* persist(
+      "RelayStore.acceptTask",
+      db.transaction(() => {
+        const row = db
+          .query<ThreadTaskRow, [string, string, string, string | null]>(
+            `UPDATE tasks SET status = 'running', started_at = COALESCE(started_at, ?), updated_at = ?
+             WHERE id = ? AND status = 'assigned' AND run_id IS ? RETURNING ${threadTaskColumns}`,
+          )
+          .get(timestamp, timestamp, taskId, current.runId ?? null)
+        if (row === null) return undefined
+        recordTaskTraceEvent(
+          taskId,
+          "running",
+          current.startedAt === undefined
+            ? "Target device accepted the task and started the provider"
+            : "Target device accepted the task again",
+          timestamp,
+        )
+        return decodeThreadTask(threadTaskFields(row, []))
+      }),
+    )
+    return updated ?? (yield* taskState(taskId)).task
+  })
 
   const terminal = Effect.fn("RelayStore.terminal")(function* (
     taskId: TaskId,
@@ -2696,7 +2718,8 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
     ) {
       return current
     }
-    if (taskDeadlinePassed(current) && status !== "cancelled") return yield* expireTask(current)
+    if (taskDeadlinePassed(current) && status !== "cancelled")
+      return yield* getTask(taskId).pipe(Effect.flatMap(expireTask))
     // A worker stops a task unasked only at its deadline; its clock may run ahead of the relay's.
     const stoppedAtDeadline =
       status === "cancelled" &&
@@ -2842,14 +2865,14 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
         pruneTerminalHistory(taskId)
       })(),
     )
-    return yield* getTask(taskId)
+    return (yield* taskState(taskId)).task
   })
 
   const pauseTaskForInput = Effect.fn("RelayStore.pauseTaskForInput")(function* (
     taskId: TaskId,
     deviceId: DeviceId,
     input: RequestTaskInput,
-  ): Effect.fn.Return<Task, PersistenceError | TaskInputError> {
+  ): Effect.fn.Return<typeof ThreadTask.Type, PersistenceError | TaskInputError> {
     const task = yield* requireTarget(taskId, deviceId)
     if (
       task.runId !== input.runId ||
@@ -2909,7 +2932,7 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
       ? expireInTransaction({ id, status }, dispatched, false)
       : transitionInTransaction(
           id,
-          [status],
+          status,
           stopped ? { status: "cancelled", completedAt: now() } : { status: "cancelling" },
           {
             kind: stopped ? "cancelled" : "cancelling",
@@ -3246,9 +3269,7 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
     awaitTaskChange,
     reportTaskProgress,
     requestTaskInput: (taskId: TaskId, deviceId: DeviceId, input: RequestTaskInput) =>
-      clarificationState(taskId).pipe(
-        Effect.flatMap(({ task }) => recordQuestion(task, deviceId, input)),
-      ),
+      taskState(taskId).pipe(Effect.flatMap(({ task }) => recordQuestion(task, deviceId, input))),
     pauseTaskForInput,
     answerTaskInput,
     listAttachments,
@@ -3294,25 +3315,7 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
         )
         return yield* getTask(taskId)
       }),
-    acceptTask: (taskId: TaskId, deviceId: DeviceId, runId?: TaskRunId) =>
-      requireTarget(taskId, deviceId).pipe(
-        Effect.flatMap((task) =>
-          matchesTaskRun(task, runId)
-            ? transition(
-                taskId,
-                ["assigned"],
-                { status: "running", startedAt: task.startedAt ?? now() },
-                {
-                  kind: "running",
-                  detail:
-                    task.startedAt === undefined
-                      ? "Target device accepted the task and started the provider"
-                      : "Target device accepted the task again",
-                },
-              )
-            : Effect.succeed(task),
-        ),
-      ),
+    acceptTask,
     finishTask: (
       taskId: TaskId,
       deviceId: DeviceId,

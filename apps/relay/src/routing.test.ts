@@ -333,7 +333,7 @@ it("keeps completed ancestors for routing and cancellation until the last descen
   try {
     const store = runtime.runSync(RelayStore.Service)
     const run = Effect.runSync
-    const start = (name: string, parent?: Task) => {
+    const start = (name: string, parent?: Pick<Task, "id" | "threadId">) => {
       const target = device(name)
       run(store.upsertDevice(target))
       const task = run(
@@ -411,7 +411,7 @@ const openRoutingHistory = (limit: number) => {
     const { work } = run(store.assignTask(task.id, { markDispatched: true }))
     return run(store.acceptTask(task.id, target.id, work.runId))
   }
-  const finish = (task: Task) => {
+  const finish = (task: ReturnType<typeof start>) => {
     vi.setSystemTime(Date.now() + 1_000)
     run(store.finishTask(task.id, task.targetDeviceId, "Done", undefined, undefined, task.runId))
   }

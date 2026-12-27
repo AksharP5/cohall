@@ -149,7 +149,7 @@ it.each(["queued", "assigned"] as const)(
       startedAt: running.startedAt,
       clarifications: [{ question: input.question }],
     })
-    expect(paused.result).toBeUndefined()
+    expect((await Effect.runPromise(store.getTask(task.id))).result).toBeUndefined()
     expect(await Effect.runPromise(store.pauseTaskForInput(task.id, target.id, input))).toEqual(
       paused,
     )
@@ -167,15 +167,13 @@ it.each(["queued", "assigned"] as const)(
     )
     expect(answered.runId).not.toBe(input.runId)
     if (answered.runId === undefined) throw new Error("Missing resumed turn")
-    expect(await Effect.runPromise(store.pauseTaskForInput(task.id, target.id, input))).toEqual(
-      answered,
-    )
+    await Effect.runPromise(store.pauseTaskForInput(task.id, target.id, input))
+    expect(await Effect.runPromise(store.getTask(task.id))).toEqual(answered)
     const cancelled = await Effect.runPromise(store.requestCancellation(task.id))
-    expect(
-      await Effect.runPromise(
-        store.pauseTaskForInput(task.id, target.id, { ...input, runId: answered.runId }),
-      ),
-    ).toEqual(cancelled)
+    await Effect.runPromise(
+      store.pauseTaskForInput(task.id, target.id, { ...input, runId: answered.runId }),
+    )
+    expect(await Effect.runPromise(store.getTask(task.id))).toEqual(cancelled)
   },
 )
 
@@ -328,7 +326,7 @@ it.each([
         store.finishTask(task.id, target.id, "Asked", "late-session", undefined, runId),
       )
       expect(paused).toMatchObject({ status: "needs_input", providerSessionId: "late-session" })
-      expect(paused.result).toBeUndefined()
+      expect((await Effect.runPromise(store.getTask(task.id))).result).toBeUndefined()
       await runtime.dispose()
       runtime = ManagedRuntime.make(RelayStore.layer(database))
       const restored = await runtime.runPromise(RelayStore.Service)
@@ -402,7 +400,7 @@ it("pauses, frees the worker, and resumes only the current question for its requ
     providerSessionId: "provider-session",
     clarifications: [question],
   })
-  expect(paused.result).toBeUndefined()
+  expect((await Effect.runPromise(store.getTask(task.id))).result).toBeUndefined()
   expect(await Effect.runPromise(store.inboxFor(sender))).toMatchObject({
     items: [{ id: task.id, status: "needs_input", inputRequest: question }],
   })
@@ -461,9 +459,10 @@ it("pauses, frees the worker, and resumes only the current question for its requ
   ).toBe("queued")
   const next = (await Effect.runPromise(store.assignTask(task.id))).work
   await Effect.runPromise(store.acceptTask(task.id, target.id, next.runId))
-  const finished = await Effect.runPromise(
+  await Effect.runPromise(
     store.finishTask(task.id, target.id, "Shipped", "provider-session", undefined, next.runId),
   )
+  const finished = await Effect.runPromise(store.getTask(task.id))
   expect(finished).toMatchObject({ status: "completed", result: "Shipped" })
   expect((await Effect.runPromise(store.inboxFor(sender))).items[0]?.status).toBe("completed")
   expect(

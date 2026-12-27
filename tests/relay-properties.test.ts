@@ -381,8 +381,9 @@ it("cancels only unfinished descendants and lets Bot turns on older workers fini
           if (state !== "queued") {
             const { work } = run(store.assignTask(task.id))
             run(store.markTaskDispatched(task.id))
-            task = run(store.acceptTask(task.id, target.id, work.runId))
-            if (state === "completed") task = run(store.finishTask(task.id, target.id, "Done"))
+            run(store.acceptTask(task.id, target.id, work.runId))
+            if (state === "completed") run(store.finishTask(task.id, target.id, "Done"))
+            task = run(store.getTask(task.id))
           }
           const expected =
             entry.affected && state === "queued"
@@ -744,7 +745,8 @@ it("keeps all recent task IDs in thread history when handoff context fills the f
   const { work } = run(store.assignTask(root.id))
   run(store.acceptTask(root.id, target.id, work.runId))
   const result = "Review complete. ".repeat(7000)
-  const tasks = [run(store.finishTask(root.id, target.id, result))]
+  run(store.finishTask(root.id, target.id, result))
+  const tasks = [run(store.getTask(root.id))]
   for (let i = 1; i < 19; i++) {
     tasks.push(
       run(

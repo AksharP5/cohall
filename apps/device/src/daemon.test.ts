@@ -373,7 +373,7 @@ describe("device relay connection", () => {
       vi.spyOn(Grok, "discoverGrokBots").mockResolvedValue(target.bots ?? [])
       const sockets: Array<WebSocket> = []
       const accepted: Array<SocketEvent> = []
-      const terminal = Promise.withResolvers<Task>()
+      const terminal = Promise.withResolvers<Pick<Task, "status" | "clarifications">>()
       let processing = Promise.resolve()
       try {
         await Effect.runPromise(store.upsertDevice(target))
@@ -514,7 +514,7 @@ describe("device relay connection", () => {
     const { work: assigned } = await Effect.runPromise(store.assignTask(task.id))
     if (assigned.runId === undefined) throw new Error("Missing original turn")
     const sockets: Array<WebSocket> = []
-    const cancelled = Promise.withResolvers<Task>()
+    const cancelled = Promise.withResolvers<Pick<Task, "status">>()
     let processing = Promise.resolve()
     server.on("connection", (socket) => {
       sockets.push(socket)
