@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.14.7](https://github.com/AksharP5/cohall/compare/v0.14.6...v0.14.7) (2026-12-27)
+
+
+### Performance Improvements
+
+* **relay:** deliver queued tasks faster when busy workers reconnect ([#561](https://github.com/AksharP5/cohall/issues/561)) ([3d3ad10](https://github.com/AksharP5/cohall/commit/3d3ad10e5aa8789af43e7db76bb820b4c5b6d14c))
+* **relay:** skip finished tasks when recovering after a restart ([#558](https://github.com/AksharP5/cohall/issues/558)) ([79dc541](https://github.com/AksharP5/cohall/commit/79dc541a44200f08ef62f7419cb1b4bf32c9ce70))
+
 ## [0.14.6](https://github.com/AksharP5/cohall/compare/v0.14.5...v0.14.6) (2026-12-27)
 
 
