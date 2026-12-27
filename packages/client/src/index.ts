@@ -398,7 +398,10 @@ const makeClient = <Reply extends typeof Task | typeof TaskSnapshot>(
       request(
         "RelayClient.verifyDeviceCredential",
         "/api/device/credential",
-        Schema.Struct({ ok: Schema.Literal(true), device: Schema.optionalKey(DeviceVersion) }),
+        Schema.Struct({
+          ok: Schema.Literal(true),
+          device: Schema.optionalKey(Schema.NullOr(DeviceVersion)),
+        }),
       ),
     devices: listDevices("full", Device),
     devicesWithoutBots: listDevices("full", DeviceWithoutBots, { omitBots: true }),

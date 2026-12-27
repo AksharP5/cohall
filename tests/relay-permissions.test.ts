@@ -187,6 +187,7 @@ it("keeps a client's task history, files, mutations and routing scoped across a 
     expect(JSON.stringify(view)).not.toContain(hidden.id)
   }
   await restart()
+  expect((await run(allowed.device.relay.verifyDeviceCredential())).device?.status).toBe("offline")
   expect((await run(owner.authSessions())).find((s) => s.id === limited.session.id)?.scope).toEqual(
     scope,
   )

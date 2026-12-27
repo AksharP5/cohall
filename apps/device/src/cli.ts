@@ -832,9 +832,11 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
       currentDevice?.status !== "online" &&
       currentDevice?.status !== "busy"
         ? [
-            clientToken === undefined
-              ? "Device status cannot be checked without a client credential"
-              : "Device daemon is not connected or is not registered with the relay",
+            relay.device === null
+              ? "Worker has not registered yet. Start it with cohall device or cohall service install."
+              : clientToken === undefined && relay.device === undefined
+                ? "Device status cannot be checked without a client credential"
+                : "Device daemon is not connected or is not registered with the relay",
           ]
         : []),
       ...(selectedProviders ?? (grokGateway === undefined ? [] : ["grok-bot"])).flatMap(

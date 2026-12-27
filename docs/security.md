@@ -34,14 +34,20 @@ a worker credential. Choose the smallest set of permissions the machine needs.
 For example, `cohall pair --client-only --allow-device <id> --label CI` lets a
 CI job use one machine. The relay filters device lists and automatic routing.
 Clients can still see the listed workers' capabilities, workspace names and queue
-counts. A paired worker can delegate children of work running on it if it also
-has a client credential. The restriction applies to that credential, not to
-the commands a worker runs or the worker's own credentials.
+counts.
+
+**Workers can use their own access.** A restricted client can ask a worker
+with full credentials to read other tasks or delegate elsewhere. For stronger
+isolation, allow only `--worker-only` machines. Run them under separate OS
+accounts without access to the relay files, other clients' credentials or
+their provider sessions.
 
 Use `cohall sessions` to check access. To reduce access, **revoke the old client
 session** with `cohall revoke <session-id>` and pair again. A new credential has a
 new inbox and can't read the old client's history if restricted. A client-only
-join keeps the existing worker. Replacing a worker changes its device ID, so
+join keeps the existing worker, but its restricted client can't delegate on
+behalf of incoming tasks. If a worker needs to delegate, pair both roles together
+with `cohall pair --restricted`. Replacing a worker changes its device ID, so
 replace any pairings that name the old ID. Upgrade the relay before issuing
 restricted credentials.
 

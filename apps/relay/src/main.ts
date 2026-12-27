@@ -1083,7 +1083,7 @@ export const runRelay = async (): Promise<void> => {
       return run(
         Effect.gen(function* () {
           const store = yield* RelayStore.Service
-          return json({ ok: true, device: yield* store.deviceVersion(id) })
+          return json({ ok: true, device: (yield* store.deviceVersion(id)) ?? null })
         }),
       ).catch(unavailable)
     }
@@ -1237,9 +1237,14 @@ export const runRelay = async (): Promise<void> => {
           restricted,
         )
         const providerSessionId =
-          input.threadId === undefined || input.provider === "grok-bot" || restricted !== undefined
+          input.threadId === undefined || input.provider === "grok-bot"
             ? undefined
-            : yield* store.sessionFor(input.threadId, target, input.provider ?? "codex")
+            : yield* store.sessionFor(
+                input.threadId,
+                target,
+                input.provider ?? "codex",
+                restricted?.id,
+              )
         const task = yield* store.createDelegation(
           input,
           target,

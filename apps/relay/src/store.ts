@@ -712,6 +712,14 @@ const terminalOperationsSql = "('completed', 'failed')"
 const slotColumn =
   "CASE WHEN provider = 'grok-bot' THEN 'grok-bot:' || COALESCE(bot_id, '') ELSE 'cli' END"
 
+// A limited client can resume only its own turns, even on a thread shared with a full client.
+const scopedSessionSql = (source: "task" | "input") => `
+  SELECT prior.provider_session_id AS session_id FROM tasks prior
+  WHERE (prior.thread_id, prior.target_device_id, prior.provider, prior.requester_id) =
+    (${source === "task" ? "tasks.thread_id, tasks.target_device_id, tasks.provider, tasks.requester_id" : "?, ?, ?, ?"})
+    AND prior.started_at IS NOT NULL AND prior.provider_session_id IS NOT NULL
+  ORDER BY prior.updated_at DESC, prior.rowid DESC LIMIT 1`
+
 const deviceFilter = (targets: ClientScope["targets"]) =>
   targets === undefined
     ? { sql: "", parameters: [] }
@@ -2529,13 +2537,7 @@ const makeService = (
                    WHEN provider = 'grok-bot' THEN NULL
                    WHEN started_at IS NULL AND EXISTS (
                      SELECT 1 FROM auth_sessions WHERE id = tasks.requester_id AND scope_json IS NOT NULL
-                   ) THEN (
-                     SELECT prior.provider_session_id FROM tasks prior
-                     WHERE prior.thread_id = tasks.thread_id AND prior.requester_id = tasks.requester_id
-                       AND prior.target_device_id = tasks.target_device_id AND prior.provider = tasks.provider
-                       AND prior.started_at IS NOT NULL AND prior.provider_session_id IS NOT NULL
-                     ORDER BY prior.updated_at DESC, prior.rowid DESC LIMIT 1
-                   )
+                   ) THEN COALESCE((${scopedSessionSql("task")}), provider_session_id)
                    WHEN started_at IS NULL THEN COALESCE((
                      SELECT session_id FROM provider_sessions
                      WHERE thread_id = tasks.thread_id AND device_id = tasks.target_device_id
@@ -3203,14 +3205,17 @@ const makeService = (
     threadId: ThreadId,
     deviceId: DeviceId,
     provider: Provider,
+    requester?: AuthSessionId,
   ) {
     const row = yield* persist("RelayStore.sessionFor", () =>
       db
-        .query<{ readonly session_id: string }, [string, string, string]>(
-          `SELECT session_id FROM provider_sessions
-           WHERE thread_id = ? AND device_id = ? AND provider = ?`,
+        .query<{ readonly session_id: string }>(
+          requester === undefined
+            ? `SELECT session_id FROM provider_sessions
+           WHERE thread_id = ? AND device_id = ? AND provider = ?`
+            : scopedSessionSql("input"),
         )
-        .get(threadId, deviceId, provider),
+        .get(threadId, deviceId, provider, ...(requester === undefined ? [] : [requester])),
     )
     return row?.session_id
   })
