@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.15.0](https://github.com/AksharP5/cohall/compare/v0.14.9...v0.15.0) (2026-12-27)
+
+### Before you upgrade
+
+* **New relays encrypt history and backups.** Run `cohall relay status` on the host. Save the key file separately from your backups. Anyone who loses both the key and its copy loses access to that history.
+* **Existing relays stay plaintext until you convert them.** Back up on private encrypted storage, test the restore, then stop the relay and run `cohall relay encrypt` as the relay user. [Follow the conversion guide](https://github.com/AksharP5/cohall/blob/v0.15.0/docs/security.md#encrypt-an-existing-relay). Existing pairings and retention settings keep working.
+* **Platform support.** Encrypted relays and restores need x64 or ARM64 Linux (glibc 2.34+ or musl), macOS or Windows. Stop a Windows relay before upgrading. Bundled native drivers bring the package to about 11 MB downloaded and 23 MB installed.
+
+### Features
+
+* **auth:** let owners limit a paired client to its own tasks and selected workers ([#583](https://github.com/AksharP5/cohall/issues/583)) ([bb554de](https://github.com/AksharP5/cohall/commit/bb554deb9453dfded4c7b78f1a8a9f79d846ed6d))
+* **relay:** encrypt task history and backups on new relays ([#584](https://github.com/AksharP5/cohall/issues/584)) ([2f36fa6](https://github.com/AksharP5/cohall/commit/2f36fa6750de1a22174fdf93cc1c65c1f63493e5))
+* **relay:** expire finished tasks after a configurable number of days ([#582](https://github.com/AksharP5/cohall/issues/582)) ([f1946aa](https://github.com/AksharP5/cohall/commit/f1946aaacce4f375433fb5847d1a475b86eaafde))
+
+
+### Bug Fixes
+
+* **relay:** omit unused SQLite pages from backups ([#579](https://github.com/AksharP5/cohall/issues/579)) ([0473720](https://github.com/AksharP5/cohall/commit/0473720441fee6dfb3fe0b068222d0360f64523a))
+
 ## [0.14.9](https://github.com/AksharP5/cohall/compare/v0.14.8...v0.14.9) (2026-12-27)
 
 
