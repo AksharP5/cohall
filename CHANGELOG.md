@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.14.8](https://github.com/AksharP5/cohall/compare/v0.14.7...v0.14.8) (2026-12-27)
+
+
+### Bug Fixes
+
+* **mcp:** resume host diagnostics after a Windows file lock clears ([#567](https://github.com/AksharP5/cohall/issues/567)) ([b83a0a9](https://github.com/AksharP5/cohall/commit/b83a0a97a8f025021eb44761e9db36b542f204b8))
+* **providers:** keep cancellation grace periods steady across clock changes ([#563](https://github.com/AksharP5/cohall/issues/563)) ([3d9938c](https://github.com/AksharP5/cohall/commit/3d9938c56d36c7d9fdbfaf81245c95117a53a1d7))
+* **worker:** keep Unicode replies and file warnings within 128 KiB ([#570](https://github.com/AksharP5/cohall/issues/570)) ([beb3063](https://github.com/AksharP5/cohall/commit/beb3063b61b342cf7ea5c6b1e67baf0e265a8d07))
+* **worker:** respect the relay's session after a restore ([#569](https://github.com/AksharP5/cohall/issues/569)) ([408336e](https://github.com/AksharP5/cohall/commit/408336e45bf3febf611bd4fb9ee85a5bd610ea4d))
+
+
+### Performance Improvements
+
+* **providers:** keep cancellation scans linear on busy hosts ([#575](https://github.com/AksharP5/cohall/issues/575)) ([ed55caa](https://github.com/AksharP5/cohall/commit/ed55caaa6ed8012088fe13967c030497df36c437))
+* **providers:** read complete JSON events without copying each line ([#571](https://github.com/AksharP5/cohall/issues/571)) ([6e1916b](https://github.com/AksharP5/cohall/commit/6e1916b860e2c0996490c0e72d52deaa7728bcba))
+* **relay:** keep upgrade history bounded and fast to list ([#565](https://github.com/AksharP5/cohall/issues/565)) ([72238ae](https://github.com/AksharP5/cohall/commit/72238ae995d356edfc12be95fcfc4dab2e681fee))
+* **relay:** stop rereading task payloads on worker updates ([#572](https://github.com/AksharP5/cohall/issues/572)) ([04945d1](https://github.com/AksharP5/cohall/commit/04945d19063d6e7d7a97413045e9384ab4a310aa))
+* **worker:** avoid exceptions for missing executables on PATH ([#574](https://github.com/AksharP5/cohall/issues/574)) ([d6b4116](https://github.com/AksharP5/cohall/commit/d6b4116805934def9d4293b377471258f949fbc0))
+* **worker:** encode completed task replies once before sending ([#566](https://github.com/AksharP5/cohall/issues/566)) ([5469b9f](https://github.com/AksharP5/cohall/commit/5469b9fea1dbe45f562e5587ad88cbd2b2ed6764))
+
 ## [0.14.7](https://github.com/AksharP5/cohall/compare/v0.14.6...v0.14.7) (2026-12-27)
 
 
