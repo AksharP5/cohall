@@ -112,11 +112,12 @@ export const findExecutable = (command: string): string | undefined => {
     isAbsolute(command) || command.includes("/") || command.includes("\\")
       ? [""]
       : executableDirectories()
+  const candidates = executableCandidates(command)
   for (const directory of paths) {
-    for (const candidate of executableCandidates(command)) {
+    for (const candidate of candidates) {
       const path = resolve(directory, candidate)
       try {
-        if (!statSync(path).isFile()) continue
+        if (!statSync(path, { throwIfNoEntry: false })?.isFile()) continue
         accessSync(path, platform() === "win32" ? constants.F_OK : constants.X_OK)
         return path
       } catch {
