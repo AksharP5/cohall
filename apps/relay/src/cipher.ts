@@ -12,8 +12,7 @@ export const databaseKind = (path: string): "new" | "plaintext" | "encrypted" =>
   try {
     descriptor = openSync(
       path,
-      constants.O_RDONLY |
-        (process.platform === "win32" ? 0 : constants.O_NOFOLLOW | constants.O_NONBLOCK),
+      constants.O_RDONLY | (process.platform === "win32" ? 0 : constants.O_NONBLOCK),
     )
   } catch (cause) {
     if (cause instanceof Error && "code" in cause && cause.code === "ENOENT") return "new"
@@ -40,12 +39,26 @@ export const openCipher = (
   key: RelayKey | undefined,
   options: Sqlite.Options = {},
 ): Sqlite.Database => {
-  const Driver: typeof Sqlite = load(
-    typeof __COHALL_PACKAGED__ !== "undefined" && __COHALL_PACKAGED__
-      ? "./sqlite/lib/index.js"
-      : "better-sqlite3-multiple-ciphers",
-  )
-  const database = new Driver(path, options)
+  let database: Sqlite.Database
+  try {
+    const Driver: typeof Sqlite = load(
+      typeof __COHALL_PACKAGED__ !== "undefined" && __COHALL_PACKAGED__
+        ? "./sqlite/lib/index.js"
+        : "better-sqlite3-multiple-ciphers",
+    )
+    database = new Driver(path, options)
+  } catch (cause) {
+    if (
+      cause instanceof Error &&
+      "code" in cause &&
+      (cause.code === "ERR_DLOPEN_FAILED" || cause.code === "MODULE_NOT_FOUND")
+    )
+      throw new Error(
+        `Could not load relay encryption on ${process.platform}/${process.arch}. Use x64 or ARM64 Linux (glibc 2.34+ or musl), macOS or Windows. ${cause.message}`,
+        { cause },
+      )
+    throw cause
+  }
   try {
     database.pragma("cipher='sqlcipher'")
     database.pragma("legacy=4")

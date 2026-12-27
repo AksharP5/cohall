@@ -25,7 +25,7 @@ import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { expect, it, onTestFinished, vi } from "vitest"
-import { Database } from "./database.ts"
+import { Database, lockRelay } from "./database.ts"
 import { canDispatchTaskToDevice, resolveDelegation } from "./main.ts"
 import { RelayStore } from "./store.ts"
 
@@ -68,7 +68,8 @@ it("releases the database and its lock on every failed migration", async () => {
       } finally {
         await runtime.dispose()
       }
-      expect(close).toHaveBeenCalledTimes(2 * attempt)
+      expect(close).toHaveBeenCalledTimes(attempt)
+      lockRelay(file).close()
     }
   } finally {
     close.mockRestore()

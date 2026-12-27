@@ -54,8 +54,9 @@ restricted credentials.
 ## What stays on disk?
 
 The relay saves queued work for sleeping computers and results for clients that
-reconnect later. Offline delivery would work with encrypted data, but Cohall
-currently writes plaintext to `cohall.db`.
+reconnect later. **New relays encrypt the database automatically.** Existing
+plaintext databases stay readable across an upgrade. Run `cohall relay status`
+as the relay user to [check or convert yours](#encrypt-an-existing-relay).
 
 Besides prompts and results, the database holds context, questions, replies, errors,
 session IDs and attachments. Thread messages can repeat prompts and results. A thread
@@ -86,65 +87,91 @@ backups, provider history or all traces on disk.
 
 ## What does encryption protect?
 
-### What you can do today
+- **Copied database.** Cohall uses [SQLite3 Multiple Ciphers](https://utelle.github.io/SQLite3MultipleCiphers/docs/ciphers/cipher_sqlcipher/)
+  in SQLCipher 4 mode. Database pages and the write-ahead log are encrypted. Temporary
+  tables and sorts stay in memory. The relay reads the key at startup, so workers
+  reconnect without a password.
+- **Copied backup.** Backups follow the relay's encryption setting. On an encrypted
+  relay the database stays encrypted and AES-256-GCM protects the owner token and
+  database checksum. Restore verifies them before publishing the new directory.
+  A valid older backup can still roll back history.
+- **Lost machine.** Use disk encryption too. The default key lives outside the
+  data directory on the same machine. Anyone with access to both can read the
+  database. The live `owner-token` file and client configuration contain credentials
+  in plaintext. Keep them private and use a separate OS account for the relay.
+- **Running relay or worker.** They see the work they handle. Use a different relay
+  or keep the work local if you can't trust them. Provider history, old backups
+  and shell logs have their own retention and access settings.
 
-- **Lost or stolen disk.** Keep the [data directory](install.md#environment-variables),
-  including SQLite's journal files, on an encrypted volume. Once the volume is
-  unlocked, processes with file access can read the data. Use a separate relay
-  account when other users or agents share the host.
-- **Copied backup.** [Encrypt the whole backup](#encrypt-a-backup) before moving it.
-  A file copied off an unlocked volume loses that protection. Keep the passphrase
-  separate from the archive.
+## Back up and restore
 
-If the relay or a full client must never see the content, keep the work
-local or use a separate relay you trust.
-
-### What would require changes to Cohall
-
-- **Database encryption** would protect a copy of `cohall.db` and its journal data
-  if the [key stayed separate](https://cheatsheetseries.owasp.org/cheatsheets/Cryptographic_Storage_Cheat_Sheet.html#separation-of-keys-and-data).
-  The relay would need the key at startup and could still read history. You'd
-  need the key to restore the database and separate protection for the owner token.
-- **End-to-end encryption** would let the relay queue work without reading it. Only
-  authorized devices would hold the keys. The relay could still see routing details
-  such as the target and timing. To read old tasks on a replacement device,
-  you'd need a trusted device or a recovery key.
-
-## Encrypt a backup
-
-`cohall relay backup` includes the owner token even if you supplied it through
-`COHALL_TOKEN`. Encrypt the whole directory. In a private directory on encrypted
-storage, run `cohall relay backup ./cohall-relay-backup` as the relay user. For the
-[packaged service](services.md#move-a-relay), use the backup command in step 2
-and work in `/root` as root. The following example uses Bash, tar and
-[GnuPG](https://www.gnupg.org/documentation/manuals/gnupg/Operational-GPG-Commands.html).
+Use the same account and [environment](install.md#environment-variables) as the
+relay. A running relay can keep taking work during backup.
 
 ```bash
-(
-  set -o pipefail
-  tar -cf - cohall-relay-backup | gpg --symmetric --no-symkey-cache --output snapshot.tar.gpg
-)
+cohall relay backup ./cohall-relay-backup
 ```
 
-Enter a unique passphrase at the prompt and save it separately. Copy only
-`snapshot.tar.gpg` after the command succeeds. The original `cohall-relay-backup`
-is still readable.
+Check `encrypted` in the output. **If it's false, the backup contains readable
+history and credentials.** Keep it on private encrypted storage. Existing backup
+jobs keep working without a new key until you [encrypt the relay](#encrypt-an-existing-relay).
 
-To recover a trusted backup, put `snapshot.tar.gpg` in an empty private directory
-on encrypted storage. From that directory, run the following commands.
+**If it's true, save the file named by `key_file` separately** in a password manager or
+another private location. One key covers this relay and its backups. Cohall
+prints the path only. Anyone with the backup and key can recover the owner
+token. Never paste the key into a chat, log or command argument.
+
+To test recovery, choose a directory that doesn't exist. On the same machine
+Cohall can usually find the key automatically.
 
 ```bash
-(
-  umask 077
-  gpg --no-symkey-cache --output snapshot.tar --decrypt snapshot.tar.gpg &&
-    tar -xf snapshot.tar
-)
+COHALL_DATA_DIR="$PWD/restored" cohall relay restore ./cohall-relay-backup
+COHALL_DATA_DIR="$PWD/restored" cohall relay status
 ```
 
-`snapshot.tar` and the extracted files contain plaintext. For a move, continue at
-step 4 of [Move a relay](services.md#move-a-relay). To test the backup instead, run
-`COHALL_DATA_DIR="$PWD/restored" cohall relay restore ./cohall-relay-backup`.
-Leave the test copy stopped. Starting it can replay work or restore revoked credentials.
+On another machine, add `--key-file /private/path/to/recovery.key` to
+`restore`. Cohall installs a private copy in its key directory. On Unix use
+`chmod 600` on the file first. Leave a test copy stopped. Starting it can replay
+work and restore old credentials. To switch hosts, follow [Move a relay](services.md#move-a-relay).
+
+A trusted plaintext backup restores into an encrypted database. Save the new
+key shown by `restore`. The original files stay plaintext and their checksums
+only detect accidental damage. Use
+`backup --plaintext` only for [downgrades](upgrade.md#go-back-to-an-older-version).
+
+## Encrypt an existing relay
+
+1. Run `cohall relay status` on the host. If the directory is wrong, set
+   `COHALL_DATA_DIR` to the one used by the relay service.
+2. If it says `plaintext`, [make and test a backup](#back-up-and-restore)
+   on private encrypted storage. Allow space for a second database on the relay.
+3. Let work finish, stop the relay and run `cohall relay encrypt`. For systemd
+   use the [service instructions](services.md#encrypt-an-existing-linux-relay).
+   The command checks the copy before replacing the database. It's safe to rerun.
+4. **Save the key shown by `encrypt` separately.** A test restore of a plaintext
+   backup uses a different key. Restart the relay, check `cohall relay status`
+   for `encrypted` and run `cohall doctor`. Clients keep their credentials.
+
+Conversion can't erase old disk blocks or earlier copies. If `cohall.db` is a
+link, [restore a backup into a new directory](services.md#move-a-relay) instead.
+
+### Manage the key
+
+Cohall generates a random 32-byte key under `relay-keys` in the OS
+[configuration directory](install.md#configuration). The data directory only
+holds its identifier in `cohall.key-id`. Set `COHALL_RELAY_KEY_DIR` to use
+another private directory. Keep it outside the data and backup directories.
+In a container, mount persistent storage for both the data and the key.
+
+For a service with a secret manager, set `COHALL_RELAY_KEY_FILE` to an absolute
+path to a private file containing 64 lowercase hex digits from a secure random
+generator. For example, provision a new file with `openssl rand -hex 32`.
+The file can be a symlink to a mounted secret. On Unix, use mode `600` or a
+read-only mount with mode `440` and a group private to the relay. The file must
+belong to the relay user or root. Supply the same key to offline commands, even
+if the service's mount goes away when it stops. Cohall reads this file directly.
+**Replacing it doesn't rotate the database key.** If it goes missing, recover
+the original. Cohall can't reset it.
 
 ## Lost a device?
 

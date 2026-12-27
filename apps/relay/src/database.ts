@@ -39,6 +39,7 @@ class Statement<Row, Parameters extends Array<SQLInputValue>> {
 export class Database {
   readonly #database: DatabaseSync | Sqlite.Database
   readonly encrypted: boolean
+  readonly keyFile?: string
   // Compiling SQL costs more than running most of the relay's statements, and the store uses a fixed set.
   readonly #statements = new Map<string, Prepared>()
 
@@ -46,7 +47,9 @@ export class Database {
     const kind = path === ":memory:" ? "plaintext" : databaseKind(path)
     this.encrypted = kind === "encrypted" || (kind === "new" && options.initializeRelay === true)
     if (this.encrypted) {
-      this.#database = openCipher(path, relayKey(dirname(path), kind === "new"), {
+      const key = relayKey(dirname(path), kind === "new")
+      this.keyFile = key.path
+      this.#database = openCipher(path, key, {
         fileMustExist: kind !== "new",
       })
     } else {
@@ -109,7 +112,7 @@ export class Database {
 
 // A separate SQLite lock lets online backups read the database and releases on process exit.
 export const lockRelay = (path: string) => {
-  const lock = new Database(`${path}.lock`)
+  const lock = new DatabaseSync(`${path}.lock`)
   try {
     lock.exec("BEGIN EXCLUSIVE")
     return lock

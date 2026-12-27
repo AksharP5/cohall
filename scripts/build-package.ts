@@ -81,6 +81,7 @@ const writeThirdPartyLicenses = async (
     )
     sections.push(`${header}\n\n${texts.join("\n\n---\n\n")}`)
   }
+  sections.push((await readFile("scripts/sqlite-notices.txt", "utf8")).trim())
   await writeFile(outputPath, `${sections.join("\n\n")}\n`, "utf8")
 }
 
@@ -159,7 +160,11 @@ await Promise.all(
 )
 await writeFile(join(native, "package.json"), '{"type":"commonjs"}\n')
 await writeThirdPartyLicenses(
-  { ...result.metafile.inputs, [join(sqlite, "package.json")]: {} },
+  {
+    ...result.metafile.inputs,
+    [join(sqlite, "package.json")]: {},
+    [Bun.resolveSync("node-addon-api/package.json", sqlite)]: {},
+  },
   resolve(directory, "THIRD_PARTY_LICENSES.txt"),
 )
 console.log(resolve(directory, "cohall.js"))

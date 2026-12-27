@@ -1,6 +1,8 @@
 # Install and configure Cohall
 
-Cohall needs Node.js 24 or newer. To have an agent do the setup, give it the
+Cohall needs Node.js 24 or newer. The relay includes native encryption support
+for x64 and ARM64 Linux (glibc 2.34+ or musl), macOS and Windows.
+To have an agent do the setup, give it the
 [onboarding guide](onboarding.md), or run `npx -y @akshar5/cohall onboard` to print it.
 
 ## Install
@@ -172,6 +174,8 @@ These configure the relay:
 | `COHALL_RELAY_HOST`, `COHALL_RELAY_PORT` | Listening address, `127.0.0.1` and `8787` by default                                                   |
 | `COHALL_RELAY_ALLOW_REMOTE`              | Set to `true` to listen on another address                                                             |
 | `COHALL_DATA_DIR`                        | Database and owner token                                                                               |
+| `COHALL_RELAY_KEY_DIR`                   | Absolute path to a private directory for managed [relay keys](security.md#manage-the-key)              |
+| `COHALL_RELAY_KEY_FILE`                  | Absolute path to an existing private relay key supplied by the operator                                |
 | `COHALL_TOKEN`                           | Owner token, at least 32 characters. The relay creates one if unset                                    |
 | `COHALL_HISTORY_TASK_LIMIT`              | 100 to 100,000 finished tasks and upgrades each. Default 1,000. Use `unlimited` for tasks only         |
 | `COHALL_HISTORY_DAYS`                    | [Expire finished tasks](security.md#how-long-does-history-last) after 1 to 36,500 days. Off by default |

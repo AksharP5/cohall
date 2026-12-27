@@ -60,7 +60,7 @@ jobs:
       matrix:
         include:
           - name: services
-            command: bunx vitest run apps/device/src/daemon-connection.test.ts apps/device/src/relay-migration.test.ts packages/client/src/index.test.ts tests/mcp-cancellation.test.ts tests/package.test.ts
+            command: bunx vitest run apps/device/src/daemon-connection.test.ts apps/device/src/relay-migration.test.ts packages/client/src/index.test.ts tests/mcp-cancellation.test.ts tests/package.test.ts tests/relay-encryption.test.ts
           - name: commands
             command: bun run --parallel --no-exit-on-error test:windows:commands test:windows:platform
     runs-on: windows-latest

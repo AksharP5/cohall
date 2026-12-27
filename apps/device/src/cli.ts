@@ -560,7 +560,7 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
       return
     }
     throw new Error(
-      "Usage: cohall relay [backup <directory>|restore <directory>|use <url> [--no-restart] [--allow-http]]",
+      "Usage: cohall relay [status|encrypt|backup <directory> [--plaintext]|restore <directory> [--key-file <path>]|use <url> [--no-restart] [--allow-http]]",
     )
   }
 

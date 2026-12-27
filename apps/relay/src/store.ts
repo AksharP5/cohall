@@ -3446,7 +3446,7 @@ const makeService = (
   })
 
   return {
-    encrypted: db.encrypted,
+    keyFile: db.keyFile,
     recover,
     requireOwnTask,
     checkDelegation,
@@ -3768,7 +3768,7 @@ const migrate = (db: Database): Effect.Effect<void, PersistenceError> =>
           ))`)
   })
 
-const acquireDatabase = (operation: string, open: () => Database) =>
+const acquireDatabase = <A extends { close(): void }>(operation: string, open: () => A) =>
   Effect.acquireRelease(persist(operation, open), (db) => Effect.sync(() => db.close()))
 
 export const layer = (

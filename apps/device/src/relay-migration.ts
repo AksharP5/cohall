@@ -10,7 +10,6 @@ import { Effect, Schema } from "effect"
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto"
 import { createReadStream } from "node:fs"
 import {
-  access,
   chmod,
   copyFile,
   lstat,
@@ -25,6 +24,7 @@ import {
 } from "node:fs/promises"
 import { basename, dirname, join, resolve } from "node:path"
 import {
+  assertKeyOutside,
   backupDatabase,
   deriveKey,
   findKey,
@@ -104,9 +104,12 @@ const openManifest = (key: RelayKey, manifest: typeof EncryptedManifest.Type) =>
 }
 
 const exists = (path: string): Promise<boolean> =>
-  access(path)
+  lstat(path)
     .then(() => true)
-    .catch(() => false)
+    .catch((cause: unknown) => {
+      if (cause instanceof Error && "code" in cause && cause.code === "ENOENT") return false
+      throw cause
+    })
 
 const digest = async (path: string): Promise<string> => {
   const hash = createHash("sha256")
@@ -280,6 +283,8 @@ export const restoreRelay = async (
   const parent = dirname(target)
   await mkdir(parent, { recursive: true, mode: 0o700 })
   await verifyBackupDestinationParent(parent)
+  assertKeyOutside(target)
+  assertKeyOutside(source)
   const staging = await mkdtemp(join(parent, `.${basename(target)}.restore-`))
   let backupVersion: string
   let installedKey: string
@@ -336,7 +341,7 @@ export const restoreRelay = async (
     data_directory: target,
     backup_version: backupVersion,
     key_file: installedKey,
-    next: "Start the relay at its new address, then run `cohall relay use <new-url>` on each client and device.",
+    next: "Save a private copy of the key file separately. For a move, start the relay at its new address and run `cohall relay use <new-url>` on each client and device. Leave test restores stopped.",
   }
 }
 

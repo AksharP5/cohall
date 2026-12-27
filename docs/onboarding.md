@@ -31,9 +31,12 @@ shell history and logs. Use a hidden terminal prompt, stdin or a private token f
    [Linux relay](https://github.com/AksharP5/cohall/blob/main/docs/services.md#linux-relay).
    On macOS or Windows, run `cohall relay` under a supervisor the owner approves.
    `cohall service install` installs a **device worker**, not a relay. The relay listens
-   on `127.0.0.1:8787` and creates an owner token in its data directory. Task content
-   and backups are unencrypted. Use private storage and
-   [encrypt backups](https://github.com/AksharP5/cohall/blob/main/docs/security.md#encrypt-a-backup).
+   on `127.0.0.1:8787` and creates an owner token. Run `cohall relay status` with
+   the service's settings. New relays should report `encrypted`. Have the owner
+   save the key file separately from [backups](https://github.com/AksharP5/cohall/blob/main/docs/security.md#back-up-and-restore).
+   Never display the key. For an existing plaintext relay, follow the
+   [conversion steps](https://github.com/AksharP5/cohall/blob/main/docs/security.md#encrypt-an-existing-relay)
+   before changing its database.
 3. Make the relay reachable through the owner's private Tailscale network, for example
    with `tailscale serve --bg 8787`, or an HTTPS reverse proxy. Plain HTTP is suitable
    only inside a private network that already encrypts traffic, never on a public
@@ -47,7 +50,7 @@ shell history and logs. Use a hidden terminal prompt, stdin or a private token f
 
    Use `--worker-only` for a machine that only receives work. For a client,
    `--restricted` limits access to its own tasks and `--allow-device <id>` also
-   limits where it can send them. [Check the pairing options](security.md#choose-access-when-pairing)
+   limits where it can send them. [Check the pairing options](https://github.com/AksharP5/cohall/blob/main/docs/security.md#choose-access-when-pairing)
    before granting full access. Revoke any superseded credentials.
 
    For the packaged Linux relay, use the `sudo` form in the service instructions. The

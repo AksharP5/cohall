@@ -15,6 +15,9 @@ The [packaged Linux relay](services.md#linux-relay) belongs to root, so use
 
 Upgrade the relay's machine first. [Back up the relay](services.md#move-a-relay) before a
 production upgrade, because the new version can change its database.
+After upgrading, check `cohall relay status` on the host. Existing plaintext
+databases and their backups stay plaintext until a
+[one-time conversion](security.md#encrypt-an-existing-relay).
 
 Installing the package directly with npm, Bun, or pnpm also works, but services keep
 running the old version until you restart them. Workers under your own supervisor always
@@ -53,10 +56,17 @@ as failed. It cannot stop an installer already running on that machine.
 
 ## Go back to an older version
 
-Name the exact version:
+Older versions can't open an encrypted database. Before downgrading a relay,
+finish pending work and stop it. Use the current CLI to run
+`cohall relay backup ./downgrade --plaintext` on private encrypted storage.
+This exports readable task history and the owner credential. Leave the encrypted
+original and its key intact. Restore the export with the older CLI into a new
+`COHALL_DATA_DIR` before starting that relay.
+
+Name the exact version and keep the relay stopped until the restore is ready.
 
 ```bash
-cohall upgrade --to 1.2.3
+cohall upgrade --to 0.14.9 --no-restart
 ```
 
 Without `--to`, Cohall never replaces a newer version with an older one.

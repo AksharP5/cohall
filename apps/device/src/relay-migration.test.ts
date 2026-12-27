@@ -77,7 +77,8 @@ describe("relay migration", () => {
       const backup = join(root, "backup")
       const target = join(root, "target")
       await mkdir(source)
-      const database = new DatabaseSync(join(source, "cohall.db"))
+      const encrypted = journal === "wal"
+      const database = new Database(join(source, "cohall.db"), { initializeRelay: encrypted })
       database.exec(`PRAGMA journal_mode = ${journal}`)
       database.exec("CREATE TABLE sample (value TEXT NOT NULL); INSERT INTO sample VALUES ('kept')")
       database.close()
@@ -91,8 +92,7 @@ describe("relay migration", () => {
       vi.stubEnv("COHALL_TOKEN", credentialSource === "environment" ? token : undefined)
 
       vi.stubEnv("COHALL_DATA_DIR", source)
-      const encrypted = journal === "wal"
-      const backedUp = await backupRelay(backup, { plaintext: !encrypted })
+      const backedUp = await backupRelay(backup)
       expect(backedUp.warning).toContain("credentials")
       expect(backedUp.encrypted).toBe(encrypted)
       expect((await readdir(backup)).sort()).toEqual([

@@ -160,15 +160,25 @@ it("rejects incorrect keys, modified credentials and swapped or truncated snapsh
 })
 
 it("preserves a legacy relay until offline conversion and can export for older versions", async () => {
-  const { database, backup, source } = await fixture()
+  const { database, backup, source, keys } = await fixture()
   const db = new DatabaseSync(database)
   db.exec(
-    "PRAGMA journal_mode=WAL; CREATE TABLE tasks(id INTEGER PRIMARY KEY,prompt);INSERT INTO tasks VALUES(1,'still queued')",
+    `PRAGMA journal_mode=WAL;
+     CREATE TABLE tasks(id INTEGER PRIMARY KEY,prompt);
+     CREATE TABLE devices(id); CREATE TABLE messages(id); CREATE TABLE threads(id);
+     INSERT INTO tasks VALUES(1,'still queued')`,
   )
   const lock = lockRelay(database)
   try {
     expect(() => encryptRelay()).toThrow("already using")
     expect(storageStatus().storage).toBe("plaintext")
+    const scheduled = await backupRelay(backup + "-scheduled")
+    expect(scheduled).toMatchObject({
+      encrypted: false,
+      warning: expect.stringContaining("plaintext"),
+    })
+    expect(await readdir(source)).not.toContain("cohall.key-id")
+    await expect(stat(keys)).rejects.toMatchObject({ code: "ENOENT" })
   } finally {
     lock.close()
     db.close()
@@ -193,7 +203,7 @@ it("preserves a legacy relay until offline conversion and can export for older v
 })
 
 it.skipIf(process.platform === "win32")(
-  "refuses exposed keys, symlinks and a key directory inside the data",
+  "accepts a private mounted key and refuses publicly readable keys or keys inside the data",
   async () => {
     const { root, source, database } = await fixture()
     const file = join(root, "service-key")
@@ -202,14 +212,57 @@ it.skipIf(process.platform === "win32")(
     vi.stubEnv("COHALL_RELAY_KEY_FILE", file)
     const create = () => new Database(database, { initializeRelay: true })
     expect(create).toThrow("private")
-    await chmod(file, 0o600)
+    await chmod(file, 0o440)
     const link = join(root, "symlink")
     await symlink(file, link)
-    vi.stubEnv("COHALL_RELAY_KEY_FILE", link)
-    expect(create).toThrow()
     vi.stubEnv("COHALL_RELAY_KEY_FILE", undefined)
     vi.stubEnv("COHALL_RELAY_KEY_DIR", join(source, "keys"))
     expect(create).toThrow("outside")
     await expect(stat(database)).rejects.toMatchObject({ code: "ENOENT" })
+    expect(await readdir(source)).toEqual([])
+    vi.stubEnv("COHALL_RELAY_KEY_FILE", link)
+    const db = create()
+    db.exec("CREATE TABLE data(id)")
+    db.close()
+    expect(storageStatus()).toMatchObject({ storage: "encrypted", key_file: link })
+  },
+)
+
+it("checks recovery key locations before creating a restore directory", async () => {
+  const { database, backup, target } = await fixture()
+  const source = new DatabaseSync(database)
+  source.exec("CREATE TABLE data(id)")
+  source.close()
+  await backupRelay(backup)
+  vi.stubEnv("COHALL_DATA_DIR", target)
+  for (const parent of [target, backup]) {
+    vi.stubEnv("COHALL_RELAY_KEY_DIR", join(parent, "private", "keys"))
+    await expect(restoreRelay(backup)).rejects.toThrow("outside")
+    await expect(stat(join(parent, "private"))).rejects.toMatchObject({ code: "ENOENT" })
+    await expect(stat(target)).rejects.toMatchObject({ code: "ENOENT" })
+  }
+})
+
+it.skipIf(process.platform === "win32")(
+  "can still read a linked legacy relay without replacing the link or encrypting unrelated data",
+  async () => {
+    const { database, root, source } = await fixture()
+    const original = join(root, "original")
+    const db = new DatabaseSync(original)
+    db.exec("CREATE TABLE sample(value);INSERT INTO sample VALUES (123)")
+    db.close()
+    await symlink(original, database)
+    const linked = new Database(database, { initializeRelay: true })
+    try {
+      expect(linked.query("SELECT value FROM sample").get()).toEqual({ value: 123 })
+    } finally {
+      linked.close()
+    }
+    expect(() => encryptRelay()).toThrow("linked relay database")
+    await rm(database)
+    await rename(original, database)
+    expect(() => encryptRelay()).toThrow("Expected a Cohall relay database")
+    expect(await readdir(source)).not.toContain("cohall.key-id")
+    expect(storageStatus().storage).toBe("plaintext")
   },
 )

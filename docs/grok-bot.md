@@ -49,13 +49,14 @@ curl -fsS http://100.101.102.103:8787/api/health
 ## 2. Pair the computer
 
 The network rule limits which host the computer can reach. Its
-[client credential](security.md#who-can-read-a-task) still lets it run work on your
-other machines through the relay.
+[client credential](security.md#choose-access-when-pairing) still lets it run work
+through the relay. Add `--allow-device <id>` for each worker it should reach
+if it doesn't need all of them.
 
 On the relay machine:
 
 ```bash
-cohall pair --client-only --label "Grok Bot computer"
+cohall pair --client-only --restricted --label "Grok Bot computer"
 ```
 
 On the Bot's computer, put the token in a file only its user can read, then:

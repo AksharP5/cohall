@@ -26,6 +26,7 @@ const thirdPartyLicenses = await Bun.file("bin/THIRD_PARTY_LICENSES.txt").text()
 for (const bundled of [
   "@modelcontextprotocol/sdk",
   "better-sqlite3-multiple-ciphers",
+  "node-addon-api",
   "effect",
   "execa",
   "human-signals",
