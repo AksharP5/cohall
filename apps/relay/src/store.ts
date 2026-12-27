@@ -669,6 +669,8 @@ const interruptedTaskStatus = `CASE
     AND json_extract(clarifications_json, '$[#-1].answer') IS NULL THEN 'needs_input'
   ELSE 'queued' END`
 
+const terminalStatusesSql = "('completed', 'failed', 'cancelled')"
+
 const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
   const traceChanges = new EventEmitter().setMaxListeners(0)
   const taskSettlements = new EventEmitter().setMaxListeners(0)
@@ -768,20 +770,22 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
 
   const pruneTerminalHistory = (preserveTaskId?: TaskId): void => {
     const exclusion = preserveTaskId === undefined ? "" : "AND id <> ?"
-    const offset = preserveTaskId === undefined ? retainedTerminalTasks : retainedTerminalTasks - 1
-    const parameters = preserveTaskId === undefined ? [offset] : [preserveTaskId, offset]
+    const parameters =
+      preserveTaskId === undefined
+        ? [retainedTerminalTasks]
+        : [preserveTaskId, retainedTerminalTasks]
     const pruned = db
       .query<{ readonly id: string; readonly thread_id: string }>(
         `DELETE FROM tasks WHERE id IN (
            WITH RECURSIVE stale AS MATERIALIZED (
              SELECT id, thread_id, parent_task_id, provider, rowid AS sequence FROM tasks
-             WHERE status IN ('completed', 'failed', 'cancelled')
+             WHERE status IN ${terminalStatusesSql}
                ${exclusion}
-             ORDER BY completed_at DESC, updated_at DESC, id DESC
-             LIMIT -1 OFFSET ?
+             ORDER BY completed_at, updated_at, id
+             LIMIT (SELECT MAX(0, total - ?) FROM terminal_task_count)
            ), ancestors(id) AS (
              SELECT parent_task_id FROM tasks
-             WHERE parent_task_id IS NOT NULL AND status NOT IN ('completed', 'failed', 'cancelled')
+             WHERE parent_task_id IS NOT NULL AND status NOT IN ${terminalStatusesSql}
              UNION
              SELECT tasks.parent_task_id FROM tasks JOIN ancestors ON tasks.id = ancestors.id
              WHERE tasks.parent_task_id IS NOT NULL
@@ -1633,7 +1637,7 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
           >(
             `SELECT id, status, error, provider, started_at IS NOT NULL AS started,
                  dispatched_at IS NOT NULL AS dispatched FROM tasks
-               WHERE target_device_id = ? AND status NOT IN ('completed', 'failed', 'cancelled')`,
+               WHERE target_device_id = ? AND status NOT IN ${terminalStatusesSql}`,
           )
           .all(deviceId)
         // Only the forgotten worker could have confirmed these cancellations or answered these Bot requests.
@@ -2714,7 +2718,7 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
           .query(
             `UPDATE tasks SET status = ?, result = ?, error = ?, provider_session_id = ?,
              completed_at = ?, updated_at = ?, progress_note = NULL, progress_at = NULL WHERE id = ?
-             AND status NOT IN ('completed', 'failed', 'cancelled')
+             AND status NOT IN ${terminalStatusesSql}
              AND (status <> 'needs_input' OR ? = 'cancelled')
              AND (status <> 'cancelling' OR ? = 'cancelled') AND run_id IS ?`,
           )
@@ -3356,10 +3360,27 @@ const migrate = (db: Database): Effect.Effect<void, PersistenceError> =>
         CREATE INDEX IF NOT EXISTS tasks_parent ON tasks(parent_task_id)
           WHERE parent_task_id IS NOT NULL;
         CREATE INDEX IF NOT EXISTS tasks_active_parent ON tasks(parent_task_id)
-          WHERE parent_task_id IS NOT NULL AND status NOT IN ('completed', 'failed', 'cancelled');
+          WHERE parent_task_id IS NOT NULL AND status NOT IN ${terminalStatusesSql};
         CREATE INDEX IF NOT EXISTS tasks_terminal_history
           ON tasks(completed_at DESC, updated_at DESC, id DESC)
-          WHERE status IN ('completed', 'failed', 'cancelled');
+          WHERE status IN ${terminalStatusesSql};
+        -- The relay is the sole writer. Count once per connection, then read only the oldest
+        -- excess entries at each completion. The count rolls back with the tasks.
+        CREATE TEMP TABLE IF NOT EXISTS terminal_task_count AS
+          SELECT COUNT(*) AS total FROM tasks
+          WHERE status IN ${terminalStatusesSql};
+        CREATE TEMP TRIGGER IF NOT EXISTS count_terminal_insert AFTER INSERT ON main.tasks
+          WHEN NEW.status IN ${terminalStatusesSql}
+          BEGIN UPDATE terminal_task_count SET total = total + 1; END;
+        CREATE TEMP TRIGGER IF NOT EXISTS count_terminal_update AFTER UPDATE OF status ON main.tasks
+          WHEN (NEW.status IN ${terminalStatusesSql}) <> (OLD.status IN ${terminalStatusesSql})
+          BEGIN
+            UPDATE terminal_task_count SET total = total
+              + CASE WHEN NEW.status IN ${terminalStatusesSql} THEN 1 ELSE -1 END;
+          END;
+        CREATE TEMP TRIGGER IF NOT EXISTS count_terminal_delete AFTER DELETE ON main.tasks
+          WHEN OLD.status IN ${terminalStatusesSql}
+          BEGIN UPDATE terminal_task_count SET total = total - 1; END;
         CREATE TABLE IF NOT EXISTS task_requests (
           requester_id TEXT NOT NULL, request_id TEXT NOT NULL, input_hash TEXT NOT NULL,
           task_id TEXT REFERENCES tasks(id) ON DELETE SET NULL,
@@ -3456,13 +3477,13 @@ const migrate = (db: Database): Effect.Effect<void, PersistenceError> =>
         db.exec("ALTER TABLE tasks ADD COLUMN dispatched_at TEXT")
         // Older queued Bot tasks may already be running with a lost acceptance event.
         db.exec(`UPDATE tasks SET dispatched_at = COALESCE(started_at, updated_at)
-            WHERE provider = 'grok-bot' AND status NOT IN ('completed', 'failed', 'cancelled')`)
+            WHERE provider = 'grok-bot' AND status NOT IN ${terminalStatusesSql}`)
       })()
     }
     // Legacy coding assignments may be running even when their acceptance event was lost.
     db.exec(`UPDATE tasks SET dispatched_at = COALESCE(started_at, updated_at)
         WHERE provider <> 'grok-bot' AND dispatched_at IS NULL AND run_id IS NULL
-          AND status NOT IN ('completed', 'failed', 'cancelled')
+          AND status NOT IN ${terminalStatusesSql}
           AND (status IN ('assigned', 'running') OR started_at IS NOT NULL OR EXISTS (
             SELECT 1 FROM task_trace_events
             WHERE task_id = tasks.id AND kind IN ('assigned', 'running')
