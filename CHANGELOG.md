@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.14.1](https://github.com/AksharP5/cohall/compare/v0.14.0...v0.14.1) (2026-12-27)
+
+
+### Bug Fixes
+
+* **cli:** keep answers, questions, and status checks working through a relay restart ([#530](https://github.com/AksharP5/cohall/issues/530)) ([5dc53a5](https://github.com/AksharP5/cohall/commit/5dc53a5b2e5d6a03452f943c1093ab52e08c7899))
+
 ## [0.14.0](https://github.com/AksharP5/cohall/compare/v0.13.0...v0.14.0) (2026-12-26)
 
 
