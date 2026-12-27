@@ -19,9 +19,10 @@ import {
   version,
 } from "@cohall/protocol"
 import { Effect, Schema } from "effect"
-import { mkdir, open, stat, writeFile } from "node:fs/promises"
+import { lstatSync } from "node:fs"
+import { mkdir, open, readFile, stat, writeFile } from "node:fs/promises"
 import { homedir, hostname } from "node:os"
-import { dirname, join, resolve } from "node:path"
+import { join, resolve } from "node:path"
 import skill from "../../../skills/cohall/SKILL.md" with { type: "text" }
 import { isGuideCommand } from "./help.ts"
 import { printGuide } from "./guides.ts"
@@ -41,6 +42,7 @@ import {
   parseProviders,
   parseWorkspaces,
   readStoredConfiguration,
+  writePrivateFile,
 } from "./config.ts"
 import {
   acknowledgedTaskResult,
@@ -118,6 +120,7 @@ const flagOptions = new Set([
   "no-restart",
   "no-wait",
   "plaintext",
+  "replace",
   "restricted",
   "worker-only",
   "service",
@@ -340,26 +343,65 @@ const checkWorkspaces = async (configuration: StoredConfiguration | undefined) =
   }
 }
 
-const installSkill = async (target: string): Promise<ReadonlyArray<string>> => {
-  const roots = {
-    agents: join(homedir(), ".agents", "skills", "cohall", "SKILL.md"),
-    claude: join(homedir(), ".claude", "skills", "cohall", "SKILL.md"),
-    opencode: join(homedir(), ".config", "opencode", "skills", "cohall", "SKILL.md"),
-  } as const
-  const selected =
-    target === "all"
-      ? Object.values(roots)
-      : target in roots
-        ? [roots[target as keyof typeof roots]]
-        : undefined
-  if (selected === undefined) {
+const skillRoots = {
+  agents: [".agents"],
+  claude: [".claude"],
+  opencode: [".config", "opencode"],
+}
+
+const installSkill = async (target: string, mode: "init" | "install" | "replace") => {
+  const selected = Object.entries(skillRoots).filter(
+    ([name]) => target === "all" || name === target,
+  )
+  if (selected.length === 0) {
     throw new Error("Skill target must be agents, claude, opencode, or all")
   }
-  for (const path of selected) {
-    await mkdir(dirname(path), { recursive: true })
-    await writeFile(path, skill)
+  const installed: string[] = []
+  const skipped: Array<{ path: string; reason: string }> = []
+  const home = homedir()
+  for (const [name, root] of selected) {
+    const parts = [...root, "skills", "cohall"]
+    const directory = join(home, ...parts)
+    const path = join(directory, "SKILL.md")
+    try {
+      // A whole skill directory can be a link into a shared dotfiles repository.
+      const linked = parts.some((_, index) =>
+        lstatSync(join(home, ...parts.slice(0, index + 1)), {
+          throwIfNoEntry: false,
+        })?.isSymbolicLink(),
+      )
+      const file = linked ? undefined : lstatSync(path, { throwIfNoEntry: false })
+      if (linked || (file !== undefined && (!file.isFile() || file.nlink !== 1))) {
+        skipped.push({
+          path,
+          reason: "Linked or non-regular skill. Merge changes from `cohall skill` manually.",
+        })
+        continue
+      }
+      if (file === undefined) {
+        await mkdir(directory, { recursive: true })
+        await writeFile(path, skill, { flag: "wx", mode: 0o600 })
+      } else if (
+        file.size !== Buffer.byteLength(skill) ||
+        (await readFile(path, "utf8")) !== skill
+      ) {
+        if (mode !== "replace") {
+          skipped.push({
+            path,
+            reason: `Existing skill differs. Compare with \`cohall skill\` before running \`cohall skill install ${name} --replace\`.`,
+          })
+          continue
+        }
+        await writePrivateFile(path, skill)
+      }
+      installed.push(path)
+    } catch (cause) {
+      // Pairing already succeeded. A read-only agent directory must not prevent service setup.
+      if (mode !== "init" || !(cause instanceof Error)) throw cause
+      skipped.push({ path, reason: cause.message })
+    }
   }
-  return selected
+  return { installed, ...(skipped.length > 0 ? { skipped_skills: skipped } : {}) }
 }
 
 // Commands that act through the stored client credential, which loads before they run.
@@ -383,14 +425,20 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
   const arguments_ = parseArguments(raw)
 
   if (isGuideCommand(command)) {
-    allowOptions(arguments_, [])
     if (command === "skill" && arguments_.positionals.length > 0) {
+      allowOptions(arguments_, ["replace"])
       if (arguments_.positionals[0] !== "install" || arguments_.positionals.length > 2) {
-        throw new Error("Usage: cohall skill [install [agents|claude|opencode|all]]")
+        throw new Error("Usage: cohall skill install [agents|claude|opencode|all] [--replace]")
       }
-      print({ installed: await installSkill(arguments_.positionals[1] ?? "all") })
+      print(
+        await installSkill(
+          arguments_.positionals[1] ?? "all",
+          arguments_.options.has("replace") ? "replace" : "install",
+        ),
+      )
       return
     }
+    allowOptions(arguments_, [])
     noPositionals(arguments_, command)
     printGuide(command)
     return
@@ -487,7 +535,7 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
             ],
           }))
         : await joinRelay({ ...setup, readToken: async () => input.token, clientOnly }, profile)
-      const installedSkills = await installSkill("all")
+      const { installed, ...skillWarnings } = await installSkill("all", "init")
       const service = arguments_.options.has("service")
         ? await import("./service.ts").then(({ installDeviceService }) => installDeviceService())
         : undefined
@@ -499,7 +547,8 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
         device_id: result.configuration.deviceId,
         roles: result.roles,
         workspaces: result.configuration.workspaces,
-        skills: installedSkills,
+        skills: installed,
+        ...skillWarnings,
         ...(service === undefined ? {} : { service }),
         next:
           service === undefined && !clientOnly

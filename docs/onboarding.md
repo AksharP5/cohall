@@ -73,9 +73,7 @@ shell history and logs. Use a hidden terminal prompt, stdin or a private token f
    `claude-code`, or `opencode`; `auto` enables every detected provider. Grok Bot
    computers normally only send work, so pair them as clients with the [Grok Bot guide](https://github.com/AksharP5/cohall/blob/main/docs/grok-bot.md).
    Hosted Muse sandboxes have [their own guide](https://github.com/AksharP5/cohall/blob/main/docs/muse.md).
-3. Check for [custom or symlinked skills](https://github.com/AksharP5/cohall/blob/main/docs/integrations.md#skill)
-   before running `init`. To preserve them, pair with `cohall join` and merge changes from
-   `cohall skill` by hand. For a standard install, use the confirmed address:
+3. Run `cohall init` with the confirmed address.
 
    ```bash
    cohall init --relay https://your-relay.example \
@@ -89,8 +87,9 @@ shell history and logs. Use a hidden terminal prompt, stdin or a private token f
    Without a terminal, `--workspace` is required, the device name defaults to the
    hostname, and providers to `auto`.
    Client-only setup adds `--client-only` and uses a client-only pairing.
-   `init` writes configuration and installs the Cohall skill for Codex,
-   Claude Code, and OpenCode. It preserves existing settings during repair.
+   `init` writes configuration and installs missing skills for Codex, Claude Code
+   and OpenCode. Check `skipped_skills` for [local edits or links](https://github.com/AksharP5/cohall/blob/main/docs/integrations.md#skill).
+   Keep customizations and merge changes from `cohall skill` at their source.
 
 4. For a worker, install Cohall globally and run `cohall service install`, or add
    `--service` to `init`. A client-only installation needs no service.
