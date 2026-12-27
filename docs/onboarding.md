@@ -20,8 +20,9 @@ existing workspace roots. Cohall requires Node.js 24 or newer. Follow
 installation and autostart; obtain it when missing. Provider login requires the
 owner's account and should stay on the machine that runs that provider.
 
-Keep tokens out of command arguments, shell history, logs, and setup briefs.
-Read them through a hidden terminal prompt, stdin, or a private token file.
+Pair only trusted machines. Even a client-only pairing can send work to any worker
+and read other clients' tasks by ID. Keep tokens out of chat, command arguments,
+shell history and logs. Use a hidden terminal prompt, stdin or a private token file.
 
 ## Host a relay
 
@@ -30,8 +31,9 @@ Read them through a hidden terminal prompt, stdin, or a private token file.
    [Linux relay](https://github.com/AksharP5/cohall/blob/main/docs/services.md#linux-relay).
    On macOS or Windows, run `cohall relay` under a supervisor the owner approves.
    `cohall service install` installs a **device worker**, not a relay. The relay listens
-   on `127.0.0.1:8787` and creates an owner token in its data directory. Preserve that
-   directory and include it in backups.
+   on `127.0.0.1:8787` and creates an owner token in its data directory. Task content
+   and backups are unencrypted. Use private storage and
+   [encrypt backups](https://github.com/AksharP5/cohall/blob/main/docs/security.md#encrypt-a-backup).
 3. Make the relay reachable through the owner's private Tailscale network, for example
    with `tailscale serve --bg 8787`, or an HTTPS reverse proxy. Plain HTTP is suitable
    only inside a private network that already encrypts traffic, never on a public
@@ -63,7 +65,9 @@ Read them through a hidden terminal prompt, stdin, or a private token file.
    `claude-code`, or `opencode`; `auto` enables every detected provider. Grok Bot
    computers normally only send work, so pair them as clients with the [Grok Bot guide](https://github.com/AksharP5/cohall/blob/main/docs/grok-bot.md).
    Hosted Muse sandboxes have [their own guide](https://github.com/AksharP5/cohall/blob/main/docs/muse.md).
-3. Run guided setup with the confirmed address:
+3. Check for [custom or symlinked skills](https://github.com/AksharP5/cohall/blob/main/docs/integrations.md#skill)
+   before running `init`. To preserve them, pair with `cohall join` and merge changes from
+   `cohall skill` by hand. For a standard install, use the confirmed address:
 
    ```bash
    cohall init --relay https://your-relay.example \

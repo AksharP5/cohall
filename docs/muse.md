@@ -23,6 +23,9 @@ A relay listed in `NO_PROXY` skips the proxy, which fails when there is no direc
 
 ## Pair the sandbox
 
+Only pair a sandbox you trust with [client access](security.md#who-can-read-a-task)
+to all your workers. Revoke its session if you lose access to the sandbox.
+
 On the relay machine:
 
 ```bash

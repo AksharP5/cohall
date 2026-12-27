@@ -6,6 +6,12 @@ dist-types/
 *.db
 *.db-shm
 *.db-wal
+cohall.db-journal
+cohall.db.lock*
+cohall-relay-backup/
+snapshot.tar
+owner-token
+owner-token.*.tmp
 .env
 .env.local
 coverage/

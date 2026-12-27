@@ -20,6 +20,9 @@ Installing the package directly with npm, Bun, or pnpm also works, but services 
 running the old version until you restart them. Workers under your own supervisor always
 need a restart from you.
 
+After an upgrade, [refresh installed skills](integrations.md#skill) on machines where
+agents use them. Reconnect any running MCP servers.
+
 ## All machines
 
 Each worker needs a global Cohall installation. Run the upgrade from a machine with

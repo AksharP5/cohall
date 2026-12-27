@@ -48,6 +48,10 @@ curl -fsS http://100.101.102.103:8787/api/health
 
 ## 2. Pair the computer
 
+The network rule limits which host the computer can reach. Its
+[client credential](security.md#who-can-read-a-task) still lets it run work on your
+other machines through the relay.
+
 On the relay machine:
 
 ```bash

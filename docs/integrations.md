@@ -15,11 +15,18 @@ Pair the machine [first](install.md#pair-a-machine). Both use its saved configur
 cohall skill install all
 ```
 
-This writes the skill for Codex (`~/.agents/skills/cohall`), Claude Code
+This replaces `SKILL.md` for Codex (`~/.agents/skills/cohall`), Claude Code
 (`~/.claude/skills/cohall`), and OpenCode (`~/.config/opencode/skills/cohall`). Any other
 agent with shell access can follow the output of `cohall skill`.
 
+Upgrading the CLI leaves installed skills alone. Run the command above to refresh
+standard copies. If you customize or symlink the skill, compare it with `cohall skill`
+and merge changes by hand. Both `init` and `skill install` write through symlinks.
+
 ## MCP
+
+Enable these tools only in a trusted agent host. They use the paired client's
+[access to your workers, task history and files](security.md#who-can-read-a-task).
 
 ### Codex
 

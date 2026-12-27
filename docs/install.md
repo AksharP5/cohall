@@ -51,11 +51,13 @@ cohall init --relay https://your-relay.example \
 ```
 
 `--workspace` names a folder that delegated work may start in. Repeat it for up to 64
-folders. `--service` also installs the background worker. Without it, run
+folders. Use the [provider's sandbox](#providers) to limit file access.
+`--service` also installs the background worker. Without it, run
 `cohall service install` later, or `cohall device` to run the worker in the foreground.
 
-Running `init` again keeps your credentials and settings, and repairs the skill. Pairing
-a worker with a new token registers it as a new device, so remove the old entry with
+Running `init` again keeps your credentials and settings and
+[rewrites the skill](integrations.md#skill). Use `cohall join` to pair without touching a
+custom skill. Pairing a worker with a new token registers a new device. Remove the old entry with
 `cohall forget <device-id>` once it is offline.
 
 ### Without a terminal
@@ -78,7 +80,8 @@ cohall pair --client-only --label "Automation"                        # on the r
 cohall init --relay https://your-relay.example --client-only          # on the new machine
 ```
 
-It needs no workspace, provider, or service.
+It needs no workspace, provider, or service. A client can still send work to your
+workers and read [other clients' tasks by ID](security.md#who-can-read-a-task).
 
 ### Pair from another machine
 
@@ -170,7 +173,9 @@ These configure the relay:
 | `COHALL_TOKEN`                           | Owner token, at least 32 characters. The relay creates one if unset |
 | `COHALL_HISTORY_TASK_LIMIT`              | Finished tasks and upgrades, 100 to 100,000 each. Default 1,000     |
 
-The relay's data directory defaults to:
+Leave `COHALL_TOKEN` unset for a new relay. It generates a random owner credential
+and saves it in `owner-token`. Keep that file and the database on
+[encrypted storage](security.md#what-stays-on-disk). The default directory depends on the OS.
 
 - Linux: `${XDG_DATA_HOME:-~/.local/share}/cohall`
 - macOS: `~/Library/Application Support/Cohall/relay`

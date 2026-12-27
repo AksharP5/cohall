@@ -23,8 +23,9 @@ cohall send @macbook \
 - `--workspace` takes an absolute path on the worker. Use a folder listed in
   `cohall devices` or a directory inside it. Your shell expands `$HOME` on the sending
   computer. Omit `--workspace` to use the worker's first folder.
-- `--context` carries what the other agent needs to know. It cannot see your
-  conversation.
+- `--context` carries what the other agent needs to know. Cohall doesn't send your
+  chat transcript. The relay [stores the context](security.md#what-stays-on-disk)
+  even though `cohall thread` omits that field.
 
 For long text, use `--prompt-file` and `--context-file`, or `-` to read one of them from
 stdin.
@@ -44,8 +45,8 @@ cohall inbox ack <task-id>
 ```
 
 The inbox lists finished work you have not handled and questions waiting for an answer.
-`status` shows the full result, and `ack` clears the entry. `cohall wait <task-id>` goes
-back to waiting.
+`status` shows the full result. `ack` clears the entry but leaves the task and files
+on the relay. `cohall wait <task-id>` goes back to waiting.
 
 If the target is offline, the task waits on the relay until it reconnects.
 
@@ -130,10 +131,10 @@ cohall delegate --target @<device-id> \
   --prompt 'Inspect deployment 184.' --no-wait
 ```
 
-Use a new UUID v4 for each piece of work. Repeating the same command returns the original
-task. Changing the input under a used ID fails. If the original task is no longer in the
-relay's history, the retry fails too, so check whether the work finished before you send
-it under a new ID.
+Use a new UUID v4 for each piece of work. Repeating the command with the same client
+credential returns the original task. Changing the input under a used ID fails.
+If the relay has pruned the task, the retry fails too. Check whether the work
+finished before you send it under a new ID.
 
 ## Delegate from a delegated task
 
@@ -197,3 +198,4 @@ computer along with its credentials. Cancel its unfinished tasks first.
 | Attached files                        | 2 in and 2 out, 256 KiB each              |
 
 When the relay removes an old task, its files and any unread inbox entry go with it.
+See [retention and exceptions](security.md#what-stays-on-disk) before lowering the limit.
