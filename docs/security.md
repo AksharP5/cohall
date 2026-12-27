@@ -36,6 +36,10 @@ CI job use one machine. The relay filters device lists and automatic routing.
 Clients can still see the listed workers' capabilities, workspace names and queue
 counts.
 
+Using `init --client-only` or `join --client-only` with a combined token issues
+only a client session. Anyone holding that token can still choose worker setup
+before it's used. To grant client access only, issue `cohall pair --client-only`.
+
 **Workers can use their own access.** A restricted client can ask a worker
 with full credentials to read other tasks or delegate elsewhere. For stronger
 isolation, allow only `--worker-only` machines. Run them under separate OS

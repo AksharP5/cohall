@@ -17,6 +17,25 @@ const pair = (store: ReturnType<typeof openTestRelay>["store"]) => {
   return { client, device }
 }
 
+it.each(["client", "device"] as const)(
+  "allows a mismatched %s token to be retried in the right mode exactly once",
+  async (role) => {
+    const { store } = openTestRelay()
+    const { token } = Effect.runSync(store.createPairing({ label: "Laptop", roles: [role] }))
+    const wrong = role === "client" ? "worker" : "client-only"
+    const correct = role === "client" ? "client-only" : "worker"
+    await expect(Effect.runPromise(store.exchangePairing(token, wrong))).rejects.toThrow(
+      role === "client" ? "with --client-only" : "without --client-only",
+    )
+    expect(Effect.runSync(store.listAuthSessions())).toEqual([])
+    const joined = Effect.runSync(store.exchangePairing(token, correct))
+    expect(joined.credentials.map(({ session }) => session.role)).toEqual([role])
+    await expect(Effect.runPromise(store.exchangePairing(token, correct))).rejects.toThrow(
+      "already used",
+    )
+  },
+)
+
 it.each(["2030-01-01T00:00:00.000Z", "2032-02-29T23:59:59.999Z"])(
   "renews only the active credential at each expiry boundary for sessions issued on %s",
   (issuedAt) => {

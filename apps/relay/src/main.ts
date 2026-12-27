@@ -1061,7 +1061,7 @@ export const runRelay = async (): Promise<void> => {
         Effect.gen(function* () {
           const store = yield* RelayStore.Service
           const input = yield* body(request, decodeExchangePairingInput)
-          return yield* store.exchangePairing(input.token)
+          return yield* store.exchangePairing(input.token, input.mode)
         }).pipe(
           Effect.map((value) => json(value, 201)),
           Effect.catchTags({

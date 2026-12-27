@@ -42,7 +42,12 @@ export const joinRelay = async (
   return profile.update(async () => {
     const token = await options.readToken()
     await profile.check()
-    const paired = await Effect.runPromise(exchangePairing(draft.relayUrl, { token }))
+    const paired = await Effect.runPromise(
+      exchangePairing(draft.relayUrl, {
+        token,
+        mode: options.clientOnly ? "client-only" : "worker",
+      }),
+    )
     const clientToken = paired.credentials.find(
       (credential) => credential.session.role === "client",
     )?.token

@@ -89,6 +89,11 @@ to limit it to its own tasks. For a machine that only receives work, use
 `cohall pair --worker-only` and follow the normal worker setup.
 [See all pairing options](security.md#choose-access-when-pairing).
 
+If `init` or `join` says to retry with or without `--client-only`, correct the flag
+and reuse the same token before it expires. Older CLIs or relays can spend the
+token on the first attempt. If it was already used, check `cohall sessions` on
+the relay, revoke any unused session and create a new pairing.
+
 ### Pair from another machine
 
 `cohall pair` reads the owner token from the relay's data directory when it talks to a

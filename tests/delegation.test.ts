@@ -364,7 +364,11 @@ printf '%s\n' '{"type":"text","sessionID":"44444444-4444-4444-8444-444444444444"
     })
 
     const joinPairing = await Effect.runPromise(
-      owner.createPairing({ label: "CLI join", roles: ["client", "device"] }),
+      owner.createPairing({
+        label: "CLI join",
+        roles: ["client", "device"],
+        scope: { tasks: "own" },
+      }),
     )
     const pairingTokenPath = join(directory, "pairing-token")
     await writeFile(pairingTokenPath, joinPairing.token, { mode: 0o600 })
@@ -379,6 +383,11 @@ printf '%s\n' '{"type":"text","sessionID":"44444444-4444-4444-8444-444444444444"
     const saved = JSON.parse(await readFile(configPath, "utf8")) as Record<string, unknown>
     expect(saved.clientToken).toBeTypeOf("string")
     expect(saved).not.toHaveProperty("deviceToken")
+    const issued = (await Effect.runPromise(owner.authSessions())).filter(
+      (session) => session.label === "CLI join",
+    )
+    expect(issued).toMatchObject([{ role: "client", scope: { tasks: "own" } }])
+    expect(issued[0]).not.toHaveProperty("deviceId")
     await expect(
       runCohall(["devices"], {
         ...process.env,

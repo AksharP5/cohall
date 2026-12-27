@@ -70,6 +70,7 @@ import {
   type AttachmentName as AttachmentNameType,
   type ConnectionRole as ConnectionRoleName,
   type CreatePairingInput,
+  type ExchangePairingInput,
   type CreateTaskInput,
   type InputAttachment,
   type CreateUpgradeOperationsInput,
@@ -3278,6 +3279,7 @@ const makeService = (
 
   const exchangePairing = Effect.fn("RelayStore.exchangePairing")(function* (
     token: string,
+    mode?: ExchangePairingInput["mode"],
   ): Effect.fn.Return<PairingResult, PersistenceError | InvalidPairingError> {
     const timestamp = now()
     const expiresAt = new Date(Date.parse(timestamp) + sessionLifetimeMs).toISOString()
@@ -3295,17 +3297,33 @@ const makeService = (
         ) {
           return undefined
         }
-        const roles = Schema.decodeUnknownSync(Schema.Array(ConnectionRole))(
-          JSON.parse(pairing.roles_json),
+        const roles = new Set(
+          Schema.decodeUnknownSync(Schema.Array(ConnectionRole))(JSON.parse(pairing.roles_json)),
         )
-        const deviceId = roles.includes("device") ? makeDeviceId() : undefined
+        // Older clients omit the mode and receive all the roles on the invitation.
+        if (mode === "worker" && !roles.has("device")) {
+          return new InvalidPairingError({
+            message:
+              "This token is for a client. Retry with --client-only before the token expires.",
+          })
+        }
+        if (mode === "client-only") {
+          if (!roles.has("client")) {
+            return new InvalidPairingError({
+              message:
+                "This token is for a worker. Retry without --client-only before the token expires.",
+            })
+          }
+          roles.delete("device")
+        }
+        const deviceId = roles.has("device") ? makeDeviceId() : undefined
         const consumed = db
           .query("UPDATE auth_pairings SET used_at = ? WHERE token_hash = ? AND used_at IS NULL")
           .run(timestamp, pairing.token_hash)
         if (consumed.changes !== 1) {
           return undefined
         }
-        return [...new Set(roles)].map((role) => {
+        return [...roles].map((role) => {
           const scope = role === "client" ? pairing.scope_json : null
           const sessionToken = secret("session", scope !== null)
           const row = {
@@ -3340,6 +3358,7 @@ const makeService = (
         })
       })(),
     )
+    if (created instanceof InvalidPairingError) return yield* created
     if (created === undefined) {
       return yield* new InvalidPairingError({
         message: "Pairing credential is invalid, expired, or already used",
