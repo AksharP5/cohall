@@ -302,11 +302,6 @@ const failureDetail = (cause: unknown, action: "Task" | "Upgrade"): string => {
   return message.slice(0, 16_384).trim() || `${action} failed without an error message`
 }
 
-const withOmittedFilesNote = (result: string, note: string): string => {
-  const message = `\n\n[Output files omitted: ${note}]`
-  return `${result.slice(0, 131_072 - message.length)}${message}`
-}
-
 const sendTerminal = (state: State, event: TaskTerminalEvent): void => {
   let pending = event
   let payload = JSON.stringify(event)
@@ -317,7 +312,7 @@ const sendTerminal = (state: State, event: TaskTerminalEvent): void => {
         ? "the combined result exceeded the 1 MiB transfer limit. Shorten the result or files and retry."
         : "the relay does not support attachments. Upgrade the relay and retry."
       const { attachments: _attachments, ...completion } = event
-      pending = { ...completion, result: withOmittedFilesNote(event.result, note) }
+      pending = { ...completion, result: Providers.withOmittedFilesNote(event.result, note) }
       payload = JSON.stringify(pending)
     }
   }
@@ -486,7 +481,7 @@ const execute = (configuration: DeviceConfiguration, state: State, task: Task): 
                   (attachments) => ({ ...result, attachments }),
                   (cause: unknown) => ({
                     ...result,
-                    result: withOmittedFilesNote(
+                    result: Providers.withOmittedFilesNote(
                       result.result,
                       cause instanceof Error ? cause.message : String(cause),
                     ),

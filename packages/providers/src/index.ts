@@ -506,6 +506,30 @@ const openCodeSessionIn = (
     return completeRun("opencode", running, resume)
   })
 
+const sessionNotice = (command: string): string =>
+  `\n\n[Started a new ${command} session: this thread's previous session is not available for this workspace on this device, so this turn did not see earlier turns.]`
+
+const withNotice = (result: string, notice: string): string => {
+  const budget = maxResultBytes - Buffer.byteLength(notice)
+  if (Buffer.byteLength(result) <= budget) return result + notice
+  // Buffer.write stops before the first character that would not fit.
+  const prefix = Buffer.allocUnsafe(budget)
+  const written = prefix.write(result)
+  return prefix.toString("utf8", 0, written) + notice
+}
+
+export const withOmittedFilesNote = (result: string, reason: string): string => {
+  // The worker can discover a file problem after the provider has already reported a restart.
+  const restart =
+    Object.values(executables)
+      .map(sessionNotice)
+      .find((note) => result.endsWith(note)) ?? ""
+  return withNotice(
+    result.slice(0, result.length - restart.length),
+    `${restart}\n\n[Output files omitted: ${reason}]`,
+  )
+}
+
 /**
  * Runs one provider turn, resuming `sessionId` when given. Providers prune old sessions, a worker
  * can move to another machine or account, and an OpenCode session belongs to one directory, so a
@@ -519,19 +543,10 @@ export const run = (options: RunOptions): Effect.Effect<RunResult, ProviderError
     ...fresh,
     prompt: `Earlier turns of this thread are no longer available on this device. If this task depends on them, say so or request input instead of guessing.\n\n${options.prompt}`,
   }).pipe(
-    Effect.map((turn) => {
-      const notice = `\n\n[Started a new ${executables[options.provider]} session: this thread's previous session is not available for this workspace on this device, so this turn did not see earlier turns.]`
-      const budget = maxResultBytes - Buffer.byteLength(notice)
-      const bytes = Buffer.from(turn.result)
-      // Streaming decode holds back an incomplete UTF-8 character at the cutoff.
-      const prefix =
-        bytes.length <= budget
-          ? turn.result
-          : new TextDecoder("utf-8", { ignoreBOM: true }).decode(bytes.subarray(0, budget), {
-              stream: true,
-            })
-      return { ...turn, result: prefix + notice }
-    }),
+    Effect.map((turn) => ({
+      ...turn,
+      result: withNotice(turn.result, sessionNotice(executables[options.provider])),
+    })),
   )
   const resumable =
     options.provider === "opencode" ? openCodeSessionIn(options, sessionId) : Effect.succeed(true)

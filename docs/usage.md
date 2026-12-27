@@ -91,7 +91,8 @@ cohall download <task-id> report.txt --output ./report.txt
 
 The worker can return up to two files the same way. Claude Code can return files only if
 its permission settings allow edits. If the files are too large or too many, you still
-get the text result, with a note that they were left out. Named bots do not take files.
+get the text result. The worker may shorten the end of a long answer so the reason
+fits within 128 KiB. Named bots do not take files.
 
 ## Stop work
 

@@ -4,7 +4,13 @@ import { chmod, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:f
 import { tmpdir } from "node:os"
 import { delimiter, dirname, join, relative } from "node:path"
 import { afterEach, expect, it, vi } from "vitest"
-import { findExecutable, run, type CliProvider, type RunOptions } from "./index.ts"
+import {
+  findExecutable,
+  run,
+  withOmittedFilesNote,
+  type CliProvider,
+  type RunOptions,
+} from "./index.ts"
 
 const directories: Array<string> = []
 const originalPath = process.env.PATH
@@ -386,6 +392,13 @@ it("preserves maximal whole-character prefixes for every UTF-8 width when announ
       expect(answer.startsWith(received)).toBe(true)
       expect(Buffer.byteLength(result)).toBeLessThanOrEqual(131_072)
       expect(Buffer.byteLength(result + character)).toBeGreaterThan(131_072)
+      const withFiles = withOmittedFilesNote(result, "too many files")
+      const notices = result.slice(boundary) + "\n\n[Output files omitted: too many files]"
+      expect(withFiles.endsWith(notices)).toBe(true)
+      expect(answer.startsWith(withFiles.slice(0, -notices.length))).toBe(true)
+      expect(withFiles.isWellFormed()).toBe(true)
+      expect(Buffer.byteLength(withFiles)).toBeLessThanOrEqual(131_072)
+      expect(Buffer.byteLength(withFiles + character)).toBeGreaterThan(131_072)
     }
   }
 })
