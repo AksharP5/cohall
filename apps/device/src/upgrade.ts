@@ -424,6 +424,7 @@ const packageDownloadCommand = (
         arguments: [
           "cache",
           "add",
+          "--prefer-online",
           "--global",
           ...(installation.prefix === undefined ? [] : ["--prefix", installation.prefix]),
           specification,
@@ -1459,9 +1460,20 @@ export const upgrade = async (options: UpgradeOptions): Promise<UpgradeResult> =
       }
       await checked(runner, { ...install, command: installExecutable })
     } catch (cause) {
-      if (!missingTarball(cause, resolvedTarget)) throw cause
+      const missingVersion =
+        installation.manager === "npm" &&
+        cause instanceof Error &&
+        cause.message.includes("code ETARGET") &&
+        cause.message.includes(`No matching version found for ${packageName}@${resolvedTarget}.`)
+      if (!missingVersion && !missingTarball(cause, resolvedTarget)) throw cause
       const installed = await installedVersion(installation.entrypoint).catch(() => undefined)
       if (installed === undefined || installed !== nextVersion) throw cause
+      if (missingVersion) {
+        throw new Error(
+          `npm could not find Cohall ${resolvedTarget}. Cohall ${installed} is still installed. Check the version or try again in a few minutes if it was just published.`,
+          { cause },
+        )
+      }
       throw new Error(
         `Cohall ${resolvedTarget} is not downloadable yet. Cohall ${installed} is still installed. Try again in a few minutes.`,
         { cause },
