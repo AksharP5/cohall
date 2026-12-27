@@ -1,0 +1,94 @@
+import { RelayClient, RelayRequestError } from "@cohall/client"
+import { compareVersions } from "@cohall/protocol"
+import { Effect, Option, Schema } from "effect"
+
+const checkDeviceCredential = (relayUrl: string, deviceToken: string) =>
+  Effect.runPromise(
+    RelayClient.make({ baseUrl: relayUrl, token: deviceToken })
+      .verifyDeviceCredential()
+      .pipe(
+        Effect.match({
+          onSuccess: () => undefined,
+          onFailure: (error) => {
+            const status = error instanceof RelayRequestError ? error.status : undefined
+            if (status === 401 || status === 403)
+              return "Device credential was rejected by the relay; pair this device again with a new pairing token"
+            const detail = status === undefined ? "" : ` (HTTP ${status})`
+            return `Could not verify the device credential${detail}. Check the relay and try again.`
+          },
+        }),
+      ),
+  )
+
+const checkClientCredential = (relayUrl: string, clientToken: string) =>
+  Effect.runPromise(
+    RelayClient.make({ baseUrl: relayUrl, token: clientToken })
+      .deviceVersions()
+      .pipe(
+        Effect.match({
+          onSuccess: (devices) => ({ status: "ok" as const, devices }),
+          onFailure: (error) => {
+            const httpStatus = error instanceof RelayRequestError ? error.status : undefined
+            const reason =
+              httpStatus === 401 || httpStatus === 403
+                ? "Client credential was rejected by the relay"
+                : "Client relay check failed"
+            return {
+              status: "error" as const,
+              ...(httpStatus === undefined ? {} : { http_status: httpStatus }),
+              error: `${reason}: ${error.message}`,
+            }
+          },
+        }),
+      ),
+  )
+
+// Older relays reject device tokens on HTTP routes they do not have.
+const supportsDeviceCheck = (version: string | undefined) => {
+  try {
+    return version !== undefined && compareVersions(version, "0.10.2") >= 0
+  } catch {
+    return false
+  }
+}
+
+export const checkRelay = async (
+  relayUrl: string,
+  clientToken: string | undefined,
+  deviceToken: string | undefined,
+) => {
+  const response = await fetch(`${relayUrl}/api/health`, {
+    redirect: "manual",
+    signal: AbortSignal.timeout(10_000),
+  }).catch(() => undefined)
+  const relayRedirected =
+    response !== undefined &&
+    response.status >= 300 &&
+    response.status < 400 &&
+    response.headers.has("location")
+  const health = Option.getOrUndefined(
+    Schema.decodeUnknownOption(
+      Schema.Struct({ ok: Schema.Literal(true), version: Schema.optionalKey(Schema.String) }),
+    )(response?.ok === true ? await response.json().catch(() => undefined) : undefined),
+  )
+
+  const relayWarning = relayRedirected
+    ? "Relay redirected the health check. Use the final relay address in your Cohall configuration."
+    : response?.ok !== true
+      ? "Relay is unreachable"
+      : health === undefined
+        ? "Invalid Cohall health response. Check the relay address and any login page or proxy."
+        : undefined
+
+  const [clientAuthentication, deviceCredentialWarning] = await Promise.all([
+    clientToken === undefined
+      ? { status: "not configured" as const }
+      : health === undefined
+        ? { status: "not checked" as const }
+        : checkClientCredential(relayUrl, clientToken),
+    deviceToken !== undefined && supportsDeviceCheck(health?.version)
+      ? checkDeviceCredential(relayUrl, deviceToken)
+      : undefined,
+  ])
+  return { relayWarning, clientAuthentication, deviceCredentialWarning }
+}
