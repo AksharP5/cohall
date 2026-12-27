@@ -169,6 +169,18 @@ it("only a provider diagnostic for the requested session authorizes replay", () 
     { seed: 292 },
   ))
 
+it("rejects an oversized event even when the entire line arrives in a single read", async () => {
+  const stream = events(
+    [
+      { type: "text", part: { text: "Earlier answer" } },
+      { type: "tool_use", output: "x".repeat(1_048_576) },
+      { type: "step_finish" },
+    ],
+    2 * 1_048_576,
+  )
+  await expect(readOutput("opencode", stream)).rejects.toThrow(/exceeded 1 MiB/)
+})
+
 it("requires a complete response after the last lost event in every two-event suffix", async () => {
   const alphabet = ["answer", "empty", "discarded", "tool"] as const
   for (const provider of ["codex", "opencode"] as const) {
