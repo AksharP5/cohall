@@ -821,7 +821,8 @@ it("keeps task inputs and past answers out of status replies, including retried 
     return request
   }
   const first = ask("Which branch?")
-  expect(await post(`/${task.id}/answer`, { requestId: first.id, answer: "main" })).toEqual(queued)
+  const answer = { requestId: first.id, answer: "main" }
+  expect(await post(`/${task.id}/answer`, answer)).toEqual(queued)
   const pending = ask("Which tests?")
   const response = await fetch(`${url}/api/tasks/${task.id}?view=status`, {
     headers: { authorization: "Bearer " + token },
@@ -829,6 +830,7 @@ it("keeps task inputs and past answers out of status replies, including retried 
   const paused = { ...queued, status: "needs_input", clarifications: [pending] }
   expect(await response.json()).toEqual(paused)
   expect(await post("", input)).toEqual(paused)
+  expect(await post(`/${task.id}/answer`, answer)).toEqual(paused)
   await expect(Effect.runPromise(client.getTask(task.id))).resolves.toMatchObject({
     prompt: "Build",
     context: "Project notes",
