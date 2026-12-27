@@ -45,9 +45,9 @@ Trimmed and mixed for this video.
 Workers connect out to the relay, so they need no open ports. Provider logins stay on
 the computer they belong to.
 
-**Pair only computers you trust.** A paired client can run work on your machines and
-read other clients' tasks by ID. The relay stores task text and files unencrypted.
-See [who can read your data and how to protect it](docs/security.md).
+**Pair only computers you trust.** By default, clients can run work on any worker
+and read other clients' tasks by ID. The relay stores text and files unencrypted.
+See [how to limit access and protect your data](docs/security.md).
 
 With the skill installed, you can say "Queue the full test suite on `@server` and keep
 working here." Your agent sends a short brief. Cohall does not copy your conversation.
@@ -102,6 +102,9 @@ once and expires after ten minutes:
 ```bash
 cohall pair --label "MacBook"
 ```
+
+Use `--worker-only` for a machine that just takes work. Use `--restricted` to
+limit a client to its own tasks or [choose specific workers](docs/security.md#choose-access-when-pairing).
 
 On the computer you are adding, run this with your relay's address and the folder that
 holds your projects. It asks which providers may take work, then for the token:

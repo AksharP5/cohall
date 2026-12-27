@@ -31,7 +31,8 @@ Usage:
   cohall cancel <task-id>
   cohall reply <task-id> [--run-id uuid] --message-file path | --message text | --message - | --error text | --question text
   cohall thread <thread-id>
-  cohall pair [--label name] [--client-only]
+  cohall pair [--label name] [--client-only | --worker-only]
+              [--restricted] [--allow-device <device-id> ...]
   cohall sessions
   cohall revoke <session-id>
   cohall forget <device-id>

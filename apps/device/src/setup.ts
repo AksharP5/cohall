@@ -59,6 +59,7 @@ export const joinRelay = async (
     const {
       clientToken: _retainedClientToken,
       deviceToken: retainedDeviceToken,
+      workerOnly: _workerOnly,
       ...configurationDraft
     } = draft
     // A client-only pairing repairs client access; it must not disconnect this machine's worker.
@@ -68,7 +69,7 @@ export const joinRelay = async (
       deviceId: options.clientOnly
         ? configurationDraft.deviceId
         : (deviceCredential?.session.deviceId ?? configurationDraft.deviceId),
-      ...(clientToken === undefined ? {} : { clientToken }),
+      ...(clientToken === undefined ? { workerOnly: true } : { clientToken }),
       ...(deviceToken === undefined ? {} : { deviceToken }),
     })
     return {
@@ -172,9 +173,10 @@ export const guidedSetupInput = async (
     options.relayUrl ?? (await prompter.answer("Relay URL", existing?.relayUrl ?? "")),
   )
   const credentials = credentialsForRelay(existing, relayUrl)
-  const hasRequiredCredentials =
-    credentials.clientToken !== undefined &&
-    (options.clientOnly || credentials.deviceToken !== undefined)
+  const hasRequiredCredentials = options.clientOnly
+    ? credentials.clientToken !== undefined
+    : credentials.deviceToken !== undefined &&
+      (credentials.clientToken !== undefined || existing?.workerOnly === true)
   let workspaces = options.clientOnly ? (existing?.workspaces ?? []) : options.workspaces
   if (!options.clientOnly && workspaces.length === 0) {
     const fallback = existing?.workspaces[0] ?? options.cwd

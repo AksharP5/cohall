@@ -1,6 +1,7 @@
 import {
   AuthSession,
   AuthSessionId,
+  ClientScope,
   BotId,
   ConnectionRole,
   Device,
@@ -244,6 +245,7 @@ interface PairingRow {
   readonly token_hash: string
   readonly label: string
   readonly roles_json: string
+  readonly scope_json: string | null
   readonly expires_at: string
   readonly used_at: string | null
 }
@@ -253,6 +255,7 @@ interface AuthSessionRow {
   readonly token_hash: string
   readonly label: string
   readonly roles_json: string
+  readonly scope_json: string | null
   readonly created_at: string
   readonly expires_at: string
   readonly last_seen_at: string
@@ -572,7 +575,22 @@ const taskTraceEventFromRow = (
 const rolesFromRow = (row: AuthSessionRow): ReadonlyArray<ConnectionRoleName> =>
   Schema.decodeUnknownSync(Schema.Array(ConnectionRole))(JSON.parse(row.roles_json))
 
+const decodeStoredSession = Schema.decodeUnknownEffect(
+  Schema.Struct({
+    ...AuthSession.fields,
+    scope: Schema.optionalKey(Schema.fromJsonString(ClientScope)),
+  }),
+  { onExcessProperty: "error" },
+)
+
 const authSessionFromRow = (row: AuthSessionRow): Effect.Effect<AuthSession, PersistenceError> => {
+  if (row.token_hash.startsWith("restricted:") !== (row.scope_json !== null))
+    return Effect.fail(
+      new PersistenceError({
+        operation: "RelayStore.decodeAuthSession",
+        message: "Invalid client scope",
+      }),
+    )
   const roles = rolesFromRow(row)
   const role = roles[0]
   return role === undefined
@@ -582,22 +600,27 @@ const authSessionFromRow = (row: AuthSessionRow): Effect.Effect<AuthSession, Per
           message: `Session ${row.id} has no role`,
         }),
       )
-    : decode("RelayStore.decodeAuthSession", AuthSession, {
+    : decodeStoredSession({
         id: row.id,
         label: row.label,
         role,
+        ...(row.scope_json === null ? {} : { scope: row.scope_json }),
         createdAt: row.created_at,
         expiresAt: row.expires_at,
         lastSeenAt: row.last_seen_at,
         ...(row.bound_device_id === null ? {} : { deviceId: row.bound_device_id }),
         ...(row.revoked_at === null ? {} : { revokedAt: row.revoked_at }),
-      })
+      }).pipe(Effect.mapError(operationError("RelayStore.decodeAuthSession")))
 }
 
-const secret = (prefix: "pair" | "session"): string => {
-  return `cohall_${prefix}_${randomBytes(32).toString("hex")}`
+const secret = (prefix: "pair" | "session", scoped: boolean): string => {
+  return `cohall_${scoped ? "restricted_" : ""}${prefix}_${randomBytes(32).toString("hex")}`
 }
-const tokenHash = (token: string): string => createHash("sha256").update(token).digest("hex")
+// Older relays only look up plain hex hashes. They must never honor a limited credential as full.
+const tokenHash = (token: string): string => {
+  const hash = createHash("sha256").update(token).digest("hex")
+  return token.startsWith("cohall_restricted_") ? `restricted:${hash}` : hash
+}
 
 const providerName = (provider: Provider): string => {
   switch (provider) {
@@ -688,6 +711,22 @@ const terminalOperationsSql = "('completed', 'failed')"
 // Keep the same slot keys as taskSlot. All coding providers share a single worker slot.
 const slotColumn =
   "CASE WHEN provider = 'grok-bot' THEN 'grok-bot:' || COALESCE(bot_id, '') ELSE 'cli' END"
+
+// A limited client can resume only its own turns, even on a thread shared with a full client.
+const scopedSessionSql = (source: "task" | "input") => `
+  SELECT prior.provider_session_id AS session_id FROM tasks prior
+  WHERE (prior.thread_id, prior.target_device_id, prior.provider, prior.requester_id) =
+    (${source === "task" ? "tasks.thread_id, tasks.target_device_id, tasks.provider, tasks.requester_id" : "?, ?, ?, ?"})
+    AND prior.started_at IS NOT NULL AND prior.provider_session_id IS NOT NULL
+  ORDER BY prior.updated_at DESC, prior.rowid DESC LIMIT 1`
+
+const deviceFilter = (targets: ClientScope["targets"]) =>
+  targets === undefined
+    ? { sql: "", parameters: [] }
+    : {
+        sql: "AND devices.id IN (SELECT value FROM json_each(?))",
+        parameters: [JSON.stringify(targets)],
+      }
 
 const makeService = (
   db: Database,
@@ -936,6 +975,46 @@ const makeService = (
       message: `Unknown task ${taskId}`,
       missingRecord: "task",
     })
+
+  const requireOwnTask = Effect.fn("RelayStore.requireOwnTask")(function* (
+    taskId: TaskId,
+    requester: AuthSessionId,
+  ) {
+    const owned = yield* persist("RelayStore.requireOwnTask", () =>
+      db.query("SELECT 1 FROM tasks WHERE id = ? AND requester_id = ?").get(taskId, requester),
+    )
+    if (owned === null) return yield* unknownTask(taskId)
+  })
+
+  const checkDelegation = Effect.fn("RelayStore.checkDelegation")(function* (
+    input: CreateTaskInput,
+    client: AuthSession,
+  ) {
+    const { parentTaskId, threadId } = input
+    if (parentTaskId !== undefined) {
+      const parent = yield* persist("RelayStore.checkDelegation.parent", () =>
+        db
+          .query(
+            "SELECT 1 FROM tasks WHERE id = ? AND (requester_id = ? OR (target_device_id = ? AND status = 'running'))",
+          )
+          .get(parentTaskId, client.id, client.deviceId ?? null),
+      )
+      if (parent === null) return yield* unknownTask(parentTaskId)
+    } else if (threadId !== undefined) {
+      const root = yield* persist("RelayStore.checkDelegation.root", () =>
+        db
+          .query(
+            "SELECT 1 FROM tasks WHERE thread_id = ? AND requester_id = ? AND parent_task_id IS NULL LIMIT 1",
+          )
+          .get(threadId, client.id),
+      )
+      if (root === null)
+        return yield* new PersistenceError({
+          operation: "RelayStore.checkDelegation.root",
+          message: `Unknown thread ${threadId}`,
+        })
+    }
+  })
 
   const getTask = Effect.fn("RelayStore.getTask")(function* (taskId: TaskId) {
     const row = yield* persist("RelayStore.getTask", () => queryTask(taskId))
@@ -1280,32 +1359,42 @@ const makeService = (
         .map((row) => decodeRoutingDevice(routingFields(row))),
     )
 
-  const listDevices = Effect.fn("RelayStore.listDevices")(function* (): Effect.fn.Return<
-    ReadonlyArray<Device>,
-    PersistenceError
-  > {
+  const deviceVersion = (id: DeviceId) =>
+    persist("RelayStore.deviceVersion", () => {
+      const row = db
+        .query(
+          "SELECT id, name, status, version FROM devices WHERE id = ? AND forgotten_at IS NULL",
+        )
+        .get(id)
+      return row === null ? undefined : decodeDeviceVersion(row)
+    })
+
+  const listDevices = Effect.fn("RelayStore.listDevices")(function* (
+    targets?: ClientScope["targets"],
+  ): Effect.fn.Return<ReadonlyArray<Device>, PersistenceError> {
+    const filter = deviceFilter(targets)
     const rows = yield* persist("RelayStore.listDevices", () =>
       db
-        .query<DeviceRow, []>(
+        .query<DeviceRow>(
           `SELECT devices.*, COUNT(tasks.id) AS queued_tasks,
                     MIN(tasks.created_at) AS oldest_queued_at
              FROM devices LEFT JOIN tasks
                ON tasks.target_device_id = devices.id AND tasks.status = 'queued'
-             WHERE devices.forgotten_at IS NULL
+             WHERE devices.forgotten_at IS NULL ${filter.sql}
              GROUP BY devices.id ORDER BY devices.name COLLATE NOCASE, devices.id`,
         )
-        .all(),
+        .all(...filter.parameters),
     )
     return yield* Effect.forEach(rows, deviceFromRow)
   })
 
-  const deviceOverview = Effect.fn("RelayStore.deviceOverview")(function* (): Effect.fn.Return<
-    ReadonlyArray<DeviceOverview>,
-    PersistenceError
-  > {
+  const deviceOverview = Effect.fn("RelayStore.deviceOverview")(function* (
+    targets?: ClientScope["targets"],
+  ): Effect.fn.Return<ReadonlyArray<DeviceOverview>, PersistenceError> {
+    const filter = deviceFilter(targets)
     const rows = yield* persist("RelayStore.deviceOverview", () =>
       db
-        .query<Record<string, unknown>, []>(
+        .query(
           `SELECT devices.id, devices.name, devices.description, devices.status, devices.version,
                   devices.last_seen_at AS lastSeenAt,
                   COUNT(CASE WHEN tasks.status = 'queued' THEN 1 END) AS queued,
@@ -1315,10 +1404,10 @@ const makeService = (
                   MIN(CASE WHEN tasks.status = 'queued' THEN tasks.created_at END) AS oldestQueuedAt
            FROM devices LEFT JOIN tasks ON tasks.target_device_id = devices.id
              AND tasks.status IN ${outstandingStatusesSql}
-           WHERE devices.forgotten_at IS NULL
+           WHERE devices.forgotten_at IS NULL ${filter.sql}
            GROUP BY devices.id ORDER BY devices.name COLLATE NOCASE, devices.id`,
         )
-        .all(),
+        .all(...filter.parameters),
     )
     return yield* Effect.forEach(rows, ({ description, oldestQueuedAt, ...row }) =>
       decode("RelayStore.decodeDeviceOverview", DeviceOverview, {
@@ -1357,29 +1446,35 @@ const makeService = (
   const listDevicePage = (
     after?: DeviceId,
     view: DeviceView = "full",
-    { target, omitBots }: { readonly target?: string; readonly omitBots?: boolean } = {},
+    {
+      target,
+      omitBots,
+      targets,
+    }: {
+      readonly target?: string
+      readonly omitBots?: boolean
+      readonly targets?: ClientScope["targets"]
+    } = {},
   ) =>
     persist("RelayStore.listDevicePage", () => {
       const limit = devicePageSize(view)
-      const range = "FROM devices WHERE forgotten_at IS NULL AND id > ? ORDER BY id LIMIT ?"
+      const filter = deviceFilter(targets)
+      const range = `FROM devices WHERE forgotten_at IS NULL AND id > ? ${filter.sql} ORDER BY id LIMIT ?`
+      const parameters = [after ?? "", ...filter.parameters, limit + 1]
       if (view === "versions") {
-        const rows = db
-          .query(`SELECT id, name, status, version ${range}`)
-          .iterate(after ?? "", limit + 1)
+        const rows = db.query(`SELECT id, name, status, version ${range}`).iterate(...parameters)
         return readDevicePage(rows, limit, decodeDeviceVersion)
       }
       if (view === "bots") {
         const rows = db
-          .query<BotHostRow, [string, number]>(
+          .query<BotHostRow>(
             `SELECT id, name, hostname, status, bots_json, bots_unavailable ${range}`,
           )
-          .iterate(after ?? "", limit + 1)
+          .iterate(...parameters)
         return readDevicePage(rows, limit, (row) => decodeBotHost({ ...row, ...rosterFields(row) }))
       }
       if (view === "targets") {
-        const rows = db
-          .query(`SELECT id, name, hostname, status ${range}`)
-          .iterate(after ?? "", limit + 1)
+        const rows = db.query(`SELECT id, name, hostname, status ${range}`).iterate(...parameters)
         // A slash may be part of either name. Keep every possible suffix and
         // let the client apply host matching, exact ID priority and ambiguity checks.
         const candidates = new Set<string>()
@@ -1406,7 +1501,7 @@ const makeService = (
           ? `${deviceColumnsWithoutBots}, NULL AS connected_at, '[]' AS capabilities_json`
           : deviceColumns(omitBots)
       const rows = db
-        .query<DeviceRow, [string, number]>(
+        .query<DeviceRow>(
           `SELECT ${columns},
                   (SELECT COUNT(*) FROM tasks
                    WHERE target_device_id = devices.id AND status = 'queued') AS queued_tasks,
@@ -1414,28 +1509,28 @@ const makeService = (
                    WHERE target_device_id = devices.id AND status = 'queued') AS oldest_queued_at
            ${range}`,
         )
-        .iterate(after ?? "", limit + 1)
+        .iterate(...parameters)
       const decodeDevice = view === "health" ? decodeDeviceHealth : decodeFullDevice
       return readDevicePage(rows, limit, (row) => decodeDevice(deviceFields(row)))
     })
 
-  const usage = Effect.fn("RelayStore.usage")(function* (): Effect.fn.Return<
-    UsageSummary,
-    PersistenceError
-  > {
+  const usage = Effect.fn("RelayStore.usage")(function* (
+    requester?: AuthSessionId,
+  ): Effect.fn.Return<UsageSummary, PersistenceError> {
     const rows = yield* persist("RelayStore.usage", () =>
       db
-        .query<UsageRow, []>(
+        .query<UsageRow>(
           `WITH counts AS (
              SELECT target_device_id, status, provider, COUNT(*) AS tasks
-             FROM tasks GROUP BY target_device_id, status, provider
+             FROM tasks ${requester === undefined ? "" : "WHERE requester_id = ?"}
+             GROUP BY target_device_id, status, provider
            )
            SELECT counts.target_device_id AS device_id, devices.name AS device_name,
                   counts.status, counts.provider, counts.tasks
            FROM counts JOIN devices ON devices.id = counts.target_device_id
            ORDER BY devices.name COLLATE NOCASE, counts.target_device_id, counts.provider`,
         )
-        .all(),
+        .all(...(requester === undefined ? [] : [requester])),
     )
     const totalStatus = emptyStatusCounts()
     const totalProviders = new Map<Provider, number>()
@@ -2146,10 +2241,23 @@ const makeService = (
       : submission.created
   })
 
-  const readThread = Effect.fn("RelayStore.readThread")(function* (threadId: ThreadId) {
-    const threadRow = yield* persist("RelayStore.readThread", () =>
-      db.query<ThreadRow, [string]>("SELECT * FROM threads WHERE id = ?").get(threadId),
-    )
+  const readThread = Effect.fn("RelayStore.readThread")(function* (
+    threadId: ThreadId,
+    requester?: AuthSessionId,
+  ) {
+    const threadRow = yield* persist("RelayStore.readThread", () => {
+      if (requester === undefined)
+        return db.query<ThreadRow, [string]>("SELECT * FROM threads WHERE id = ?").get(threadId)
+      // A shared thread's title and timestamps can come from another client's prompt.
+      return db
+        .query<ThreadRow>(
+          `SELECT thread_id AS id, COALESCE(NULLIF(substr(prompt, 1, 72), ''), 'Task') AS title,
+                created_at, MAX(updated_at) OVER () AS updated_at, NULL AS default_device_id
+           FROM tasks WHERE thread_id = ? AND requester_id = ?
+           ORDER BY created_at, rowid LIMIT 1`,
+        )
+        .get(threadId, requester)
+    })
     if (threadRow === null) {
       return yield* Effect.fail(
         new PersistenceError({
@@ -2166,14 +2274,17 @@ const makeService = (
     threadId: ThreadId,
     taskRows: Iterable<Row>,
     decodeRow: (row: Row) => A,
+    requester?: AuthSessionId,
   ) => {
     const tasks = recentWithin(taskRows, 768 * 1024, decodeRow)
     const messages = recentWithin(
       db
-        .query<MessageRow, [string]>(
-          "SELECT * FROM messages WHERE thread_id = ? ORDER BY created_at DESC, rowid DESC",
+        .query<MessageRow>(
+          `SELECT * FROM messages WHERE thread_id = ?
+           ${requester === undefined ? "" : "AND EXISTS (SELECT 1 FROM tasks WHERE id = messages.task_id AND requester_id = ? AND thread_id = messages.thread_id)"}
+           ORDER BY created_at DESC, rowid DESC`,
         )
-        .iterate(threadId),
+        .iterate(threadId, ...(requester === undefined ? [] : [requester])),
       256 * 1024,
       messageFromRow,
     )
@@ -2184,17 +2295,21 @@ const makeService = (
     }
   }
 
-  const threadHistory = Effect.fn("RelayStore.threadHistory")(function* (threadId: ThreadId) {
-    const thread = yield* readThread(threadId)
+  const threadHistory = Effect.fn("RelayStore.threadHistory")(function* (
+    threadId: ThreadId,
+    requester?: AuthSessionId,
+  ) {
+    const thread = yield* readThread(threadId, requester)
     const items = yield* persist("RelayStore.threadHistory.items", () =>
       recentThreadItems(
         threadId,
         db
-          .query<ThreadTaskRow, [string]>(
-            `SELECT ${threadTaskColumns} FROM tasks WHERE thread_id = ? ORDER BY created_at DESC, rowid DESC`,
+          .query<ThreadTaskRow>(
+            `SELECT ${threadTaskColumns} FROM tasks WHERE thread_id = ? ${requester === undefined ? "" : "AND requester_id = ?"} ORDER BY created_at DESC, rowid DESC`,
           )
-          .iterate(threadId),
+          .iterate(threadId, ...(requester === undefined ? [] : [requester])),
         (row) => decodeThreadTask(threadTaskFields(row, taskAttachmentNames(db, row.id))),
+        requester,
       ),
     )
     return ThreadHistory.make({ thread, ...items })
@@ -2203,27 +2318,31 @@ const makeService = (
   const threadContext = Effect.fn("RelayStore.threadContext")(function* (
     threadId: ThreadId,
     view: "full" | "target" = "full",
+    requester?: AuthSessionId,
   ): Effect.fn.Return<ThreadContext, PersistenceError> {
-    const thread = yield* readThread(threadId)
+    const thread = yield* readThread(threadId, requester)
+    const filter = requester === undefined ? "" : "AND requester_id = ?"
+    const parameters = requester === undefined ? [threadId] : [threadId, requester]
     const { latestRoot, ...items } = yield* persist("RelayStore.threadContext.items", () => {
       const latestRoot = db
-        .query<Pick<TaskRow, "target_device_id" | "provider" | "bot_id">, [string]>(
+        .query<Pick<TaskRow, "target_device_id" | "provider" | "bot_id">>(
           `SELECT target_device_id, provider, bot_id FROM tasks
-             WHERE thread_id = ? AND parent_task_id IS NULL
+             WHERE thread_id = ? AND parent_task_id IS NULL ${filter}
              ORDER BY created_at DESC, rowid DESC LIMIT 1`,
         )
-        .get(threadId)
+        .get(...parameters)
       if (view === "target") return { latestRoot, messages: [], tasks: [], truncated: true }
       return {
         latestRoot,
         ...recentThreadItems(
           threadId,
           db
-            .query<TaskRow, [string]>(
-              "SELECT * FROM tasks WHERE thread_id = ? ORDER BY created_at DESC, rowid DESC",
+            .query<TaskRow>(
+              `SELECT * FROM tasks WHERE thread_id = ? ${filter} ORDER BY created_at DESC, rowid DESC`,
             )
-            .iterate(threadId),
+            .iterate(...parameters),
           taskFromRowSync,
+          requester,
         ),
       }
     })
@@ -2416,6 +2535,9 @@ const makeService = (
                    THEN run_id ELSE COALESCE(run_id, ?) END,
                  provider_session_id = CASE
                    WHEN provider = 'grok-bot' THEN NULL
+                   WHEN started_at IS NULL AND EXISTS (
+                     SELECT 1 FROM auth_sessions WHERE id = tasks.requester_id AND scope_json IS NOT NULL
+                   ) THEN COALESCE((${scopedSessionSql("task")}), provider_session_id)
                    WHEN started_at IS NULL THEN COALESCE((
                      SELECT session_id FROM provider_sessions
                      WHERE thread_id = tasks.thread_id AND device_id = tasks.target_device_id
@@ -2794,10 +2916,14 @@ const makeService = (
           if (current.provider === "grok-bot" || providerSessionId === undefined) return
           db.query(
             `INSERT INTO provider_sessions (thread_id, device_id, provider, session_id, updated_at)
-               VALUES (?, ?, ?, ?, ?)
+               SELECT ?, ?, ?, ?, ?
+               WHERE NOT EXISTS (
+                 SELECT 1 FROM tasks JOIN auth_sessions ON auth_sessions.id = tasks.requester_id
+                 WHERE tasks.id = ? AND auth_sessions.scope_json IS NOT NULL
+               )
                ON CONFLICT(thread_id, device_id, provider) DO UPDATE SET
                session_id = excluded.session_id, updated_at = excluded.updated_at`,
-          ).run(current.threadId, deviceId, current.provider, providerSessionId, timestamp)
+          ).run(current.threadId, deviceId, current.provider, providerSessionId, timestamp, taskId)
         }
         if (current.status === "needs_input" && status !== "cancelled") {
           if (current.provider === "grok-bot" || providerSessionId === undefined) return
@@ -3079,14 +3205,17 @@ const makeService = (
     threadId: ThreadId,
     deviceId: DeviceId,
     provider: Provider,
+    requester?: AuthSessionId,
   ) {
     const row = yield* persist("RelayStore.sessionFor", () =>
       db
-        .query<{ readonly session_id: string }, [string, string, string]>(
-          `SELECT session_id FROM provider_sessions
-           WHERE thread_id = ? AND device_id = ? AND provider = ?`,
+        .query<{ readonly session_id: string }>(
+          requester === undefined
+            ? `SELECT session_id FROM provider_sessions
+           WHERE thread_id = ? AND device_id = ? AND provider = ?`
+            : scopedSessionSql("input"),
         )
-        .get(threadId, deviceId, provider),
+        .get(threadId, deviceId, provider, ...(requester === undefined ? [] : [requester])),
     )
     return row?.session_id
   })
@@ -3095,19 +3224,22 @@ const makeService = (
   const threadTurn = Effect.fn("RelayStore.threadTurn")(function* (
     threadId: ThreadId,
     provider?: Provider,
+    requester?: AuthSessionId,
   ) {
     return yield* persist("RelayStore.threadTurn", () => {
       const row = db
-        .query<
-          { readonly target_device_id: DeviceId; readonly provider: string },
-          [string, string | null]
-        >(
+        .query<{ readonly target_device_id: DeviceId; readonly provider: string }>(
           `SELECT target_device_id, provider FROM tasks
-             WHERE thread_id = ?1 AND parent_task_id IS NULL AND provider <> 'grok-bot'
-               AND (?2 IS NULL OR provider = ?2)
+             WHERE thread_id = ? AND parent_task_id IS NULL AND provider <> 'grok-bot'
+               ${provider === undefined ? "" : "AND provider = ?"}
+               ${requester === undefined ? "" : "AND requester_id = ?"}
              ORDER BY created_at DESC, rowid DESC LIMIT 1`,
         )
-        .get(threadId, provider ?? null)
+        .get(
+          threadId,
+          ...(provider === undefined ? [] : [provider]),
+          ...(requester === undefined ? [] : [requester]),
+        )
       return row === null
         ? undefined
         : {
@@ -3121,15 +3253,22 @@ const makeService = (
     input: CreatePairingInput,
   ): Effect.fn.Return<PairingCredential, PersistenceError> {
     const roles = [...new Set(input.roles)]
-    const token = secret("pair")
+    const token = secret("pair", input.scope !== undefined)
     const expiresAt = new Date(Date.now() + 10 * 60 * 1_000).toISOString()
     yield* persist("RelayStore.createPairing", () =>
       db
         .query(
-          `INSERT INTO auth_pairings (token_hash, label, roles_json, expires_at, created_at)
-           VALUES (?, ?, ?, ?, ?)`,
+          `INSERT INTO auth_pairings (token_hash, label, roles_json, expires_at, created_at, scope_json)
+           VALUES (?, ?, ?, ?, ?, ?)`,
         )
-        .run(tokenHash(token), input.label, JSON.stringify(roles), expiresAt, now()),
+        .run(
+          tokenHash(token),
+          input.label,
+          JSON.stringify(roles),
+          expiresAt,
+          now(),
+          input.scope === undefined ? null : JSON.stringify(input.scope),
+        ),
     )
     return PairingCredential.make({ token, expiresAt: Timestamp.make(expiresAt) })
   })
@@ -3150,7 +3289,10 @@ const makeService = (
              WHERE token_hash = ? AND used_at IS NULL AND expires_at > ?`,
           )
           .get(tokenHash(token), timestamp)
-        if (pairing === null) {
+        if (
+          pairing === null ||
+          pairing.token_hash.startsWith("restricted:") !== (pairing.scope_json !== null)
+        ) {
           return undefined
         }
         const roles = Schema.decodeUnknownSync(Schema.Array(ConnectionRole))(
@@ -3164,12 +3306,14 @@ const makeService = (
           return undefined
         }
         return [...new Set(roles)].map((role) => {
-          const sessionToken = secret("session")
+          const scope = role === "client" ? pairing.scope_json : null
+          const sessionToken = secret("session", scope !== null)
           const row = {
             id: makeAuthSessionId(),
             token_hash: tokenHash(sessionToken),
             label: pairing.label,
             roles_json: JSON.stringify([role]),
+            scope_json: scope,
             created_at: timestamp,
             expires_at: expiresAt,
             last_seen_at: timestamp,
@@ -3179,8 +3323,8 @@ const makeService = (
           db.query(
             `INSERT INTO auth_sessions (
                 id, token_hash, label, roles_json, created_at, expires_at, last_seen_at,
-                bound_device_id
-              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+                bound_device_id, scope_json
+              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           ).run(
             row.id,
             row.token_hash,
@@ -3190,6 +3334,7 @@ const makeService = (
             row.expires_at,
             row.last_seen_at,
             row.bound_device_id,
+            row.scope_json,
           )
           return { token: sessionToken, row }
         })
@@ -3302,6 +3447,9 @@ const makeService = (
 
   return {
     recover,
+    requireOwnTask,
+    checkDelegation,
+    deviceVersion,
     pruneExpiredHistory,
     findRoutingDevice,
     routingDevices,
@@ -3549,6 +3697,11 @@ const migrate = (db: Database): Effect.Effect<void, PersistenceError> =>
         );
         CREATE INDEX IF NOT EXISTS auth_sessions_token ON auth_sessions(token_hash);
       `)
+    for (const table of ["auth_pairings", "auth_sessions"]) {
+      const columns = db.query<{ name: string }>(`PRAGMA table_info(${table})`).all()
+      if (!columns.some((column) => column.name === "scope_json"))
+        db.exec(`ALTER TABLE ${table} ADD COLUMN scope_json TEXT`)
+    }
     const deviceColumns = db
       .query<{ readonly name: string }, []>("PRAGMA table_info(devices)")
       .all()

@@ -118,10 +118,17 @@ export type MessageRole = typeof MessageRole.Type
 export const ConnectionRole = Schema.Literals(["client", "device"])
 export type ConnectionRole = typeof ConnectionRole.Type
 
+export const ClientScope = Schema.Struct({
+  tasks: Schema.Literal("own"),
+  targets: Schema.optionalKey(Schema.NonEmptyArray(DeviceId).check(Schema.isMaxLength(256))),
+})
+export interface ClientScope extends Schema.Schema.Type<typeof ClientScope> {}
+
 export const AuthSession = Schema.Struct({
   id: AuthSessionId,
   label: bounded(128),
   role: ConnectionRole,
+  scope: Schema.optionalKey(ClientScope),
   createdAt: Timestamp,
   expiresAt: Timestamp,
   lastSeenAt: Timestamp,
@@ -133,7 +140,15 @@ export interface AuthSession extends Schema.Schema.Type<typeof AuthSession> {}
 export const CreatePairingInput = Schema.Struct({
   label: bounded(128),
   roles: Schema.NonEmptyArray(ConnectionRole).check(Schema.isMaxLength(2)),
-})
+  scope: Schema.optionalKey(ClientScope),
+}).check(
+  Schema.makeFilter(
+    (input) =>
+      input.scope === undefined ||
+      input.roles.includes("client") ||
+      "Only client credentials can have a task scope",
+  ),
+)
 export interface CreatePairingInput extends Schema.Schema.Type<typeof CreatePairingInput> {}
 
 export const PairingCredential = Schema.Struct({
@@ -754,7 +769,9 @@ export const makeTaskRequestId = (): TaskRequestId => TaskRequestId.make(crypto.
 export const makeAuthSessionId = (): AuthSessionId => AuthSessionId.make(crypto.randomUUID())
 export const makeOperationId = (): OperationId => OperationId.make(crypto.randomUUID())
 
-export const decodeCreatePairingInput = Schema.decodeUnknownEffect(CreatePairingInput)
+export const decodeCreatePairingInput = Schema.decodeUnknownEffect(CreatePairingInput, {
+  onExcessProperty: "error",
+})
 export const decodeTaskProgressInput = Schema.decodeUnknownEffect(TaskProgressInput)
 export const decodeRequestTaskInput = Schema.decodeUnknownEffect(RequestTaskInput)
 export const decodeAnswerTaskInput = Schema.decodeUnknownEffect(AnswerTaskInput)

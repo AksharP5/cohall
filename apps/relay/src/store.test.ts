@@ -1323,6 +1323,39 @@ it("expires finished tasks by completion time, retaining active work and used re
   expect(run(store.getTask(child.id)).status).toBe("completed")
 })
 
+it("keeps the restricted client's provider session when a queued follow-up outlives its history", () => {
+  const { store } = openTestRelay()
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date("2030-01-01T00:00:00Z") })
+  onTestFinished(() => {
+    vi.useRealTimers()
+  })
+  const run = Effect.runSync
+  const worker = testDevice()
+  run(store.upsertDevice(worker))
+  const invite = run(
+    store.createPairing({ label: "CI", roles: ["client"], scope: { tasks: "own" } }),
+  )
+  const client = run(store.exchangePairing(invite.token)).credentials[0]?.session
+  if (!client) throw new Error("Missing client session")
+  const root = run(store.createDelegation({ prompt: "First" }, worker.id, client))
+  run(store.assignTask(root.id))
+  run(store.acceptTask(root.id, worker.id))
+  run(store.finishTask(root.id, worker.id, "Done", "client-session"))
+  const session = run(store.sessionFor(root.threadId, worker.id, "codex", client.id))
+  const reply = run(
+    store.createDelegation(
+      { prompt: "Follow up", threadId: root.threadId },
+      worker.id,
+      client,
+      session,
+    ),
+  )
+  vi.setSystemTime("2030-01-04T00:00:00Z")
+  run(store.pruneExpiredHistory(1))
+  expect(run(Effect.flip(store.getTask(root.id))).missingRecord).toBe("task")
+  expect(run(store.assignTask(reply.id)).work.providerSessionId).toBe("client-session")
+})
+
 it("keeps a finished child's answer while the parent waits, then forgets child-only sessions", () => {
   const { store } = openTestRelay()
   vi.useFakeTimers({ toFake: ["Date"], now: new Date("2030-01-01T00:00:00Z") })

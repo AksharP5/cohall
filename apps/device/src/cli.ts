@@ -1,6 +1,7 @@
 import { RelayClient, outageRetry } from "@cohall/client"
 import {
   AuthSessionId,
+  ClientScope,
   AttachmentName,
   AttachmentDirection,
   DeviceId,
@@ -73,6 +74,7 @@ interface Arguments {
 }
 
 const valueOptions = new Set([
+  "allow-device",
   "attach",
   "context",
   "context-file",
@@ -114,6 +116,8 @@ const flagOptions = new Set([
   "follow",
   "no-restart",
   "no-wait",
+  "restricted",
+  "worker-only",
   "service",
   "watch",
 ])
@@ -805,9 +809,11 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
     const { workspaces, missingWorkspaces, warning: workspaceWarning } = workspaceConfiguration
     const deviceId = process.env.COHALL_DEVICE_ID ?? configuration?.deviceId
     const currentDevice =
-      clientAuthentication.status === "ok"
-        ? clientAuthentication.devices.find((device) => device.id === deviceId)
-        : undefined
+      relay.device?.id === deviceId
+        ? relay.device
+        : clientAuthentication.status === "ok"
+          ? clientAuthentication.devices.find((device) => device.id === deviceId)
+          : undefined
     const versionWarning = deviceVersionWarning(version, currentDevice?.version)
     const warnings = [
       ...(relayWarning === undefined ? [] : [relayWarning]),
@@ -826,9 +832,11 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
       currentDevice?.status !== "online" &&
       currentDevice?.status !== "busy"
         ? [
-            clientToken === undefined
-              ? "Device status cannot be checked without a client credential"
-              : "Device daemon is not connected or is not registered with the relay",
+            relay.device === null
+              ? "Worker has not registered yet. Start it with cohall device or cohall service install."
+              : clientToken === undefined && relay.device === undefined
+                ? "Device status cannot be checked without a client credential"
+                : "Device daemon is not connected or is not registered with the relay",
           ]
         : []),
       ...(selectedProviders ?? (grokGateway === undefined ? [] : ["grok-bot"])).flatMap(
@@ -920,20 +928,47 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
   ) {
     const { configuration, relay } = await client(loadOwnerConfiguration)
     if (command === "pair") {
-      allowOptions(arguments_, ["client-only", "label"])
+      allowOptions(arguments_, [
+        "client-only",
+        "worker-only",
+        "restricted",
+        "allow-device",
+        "label",
+      ])
       noPositionals(arguments_, command)
-      const roles = arguments_.options.has("client-only")
+      const clientOnly = arguments_.options.has("client-only")
+      const workerOnly = arguments_.options.has("worker-only")
+      const targets = [...new Set(values(arguments_, "allow-device").map((id) => id.toLowerCase()))]
+      const restricted = arguments_.options.has("restricted") || targets.length > 0
+      if (workerOnly && (clientOnly || restricted))
+        throw new Error("--worker-only cannot be combined with client access options")
+      if (targets.some((id) => !Schema.is(DeviceId)(id)))
+        throw new Error("Use a device ID from cohall devices for --allow-device")
+      const scope = restricted
+        ? Schema.decodeUnknownSync(ClientScope)({
+            tasks: "own",
+            ...(targets.length > 0 ? { targets } : {}),
+          })
+        : undefined
+      const roles = clientOnly
         ? (["client"] as const)
-        : (["client", "device"] as const)
+        : workerOnly
+          ? (["device"] as const)
+          : (["client", "device"] as const)
       const credential = await Effect.runPromise(
-        relay.createPairing({ label: option(arguments_, "label") ?? "Cohall device", roles }),
+        relay.createPairing({
+          label: option(arguments_, "label") ?? "Cohall device",
+          roles,
+          ...(scope === undefined ? {} : { scope }),
+        }),
       )
       print({
         relay_url: configuration.relayUrl,
         pairing_token: credential.token,
         expires_at: credential.expiresAt,
         roles,
-        join_instructions: `Join my existing Cohall relay at ${configuration.relayUrl} as ${arguments_.options.has("client-only") ? "a client that submits work only" : "a worker and client"}. Follow https://github.com/AksharP5/cohall/blob/main/docs/onboarding.md, "Join an existing relay". I will provide the one-time pairing token separately; read it through a hidden terminal prompt, stdin, or a token file. ${arguments_.options.has("client-only") ? "Use cohall init --client-only; no device service is needed." : "Choose existing workspace roots and installed providers before running cohall init."} Finish the verification steps and report what passed.`,
+        scope,
+        join_instructions: `Join my existing Cohall relay at ${configuration.relayUrl} as ${clientOnly ? "a client that submits work only" : workerOnly ? "a worker only" : "a worker and client"}. Follow https://github.com/AksharP5/cohall/blob/main/docs/onboarding.md, "Join an existing relay". I will provide the one-time pairing token separately. Read it through a hidden terminal prompt, stdin, or a token file. ${clientOnly ? "Use cohall init --client-only. No device service is needed." : "Choose existing workspace roots and installed providers before running cohall init."} Finish the verification steps and report what passed.`,
       })
       return
     }

@@ -313,15 +313,15 @@ const verifyLegacyDeviceCredential = (relayUrl: string, token: string): Promise<
   })
 
 const verifyDeviceCredential = (relayUrl: string, token: string): Promise<void> =>
-  Effect.runPromise(RelayClient.make({ baseUrl: relayUrl, token }).verifyDeviceCredential()).catch(
-    (cause: unknown) => {
-      // Older relays can reject device HTTP authentication before checking for a missing route.
-      if (cause instanceof RelayRequestError && (cause.status === 401 || cause.status === 404)) {
-        return verifyLegacyDeviceCredential(relayUrl, token)
-      }
-      throw cause
-    },
-  )
+  Effect.runPromise(
+    RelayClient.make({ baseUrl: relayUrl, token }).verifyDeviceCredential().pipe(Effect.asVoid),
+  ).catch((cause: unknown) => {
+    // Older relays can reject device HTTP authentication before checking for a missing route.
+    if (cause instanceof RelayRequestError && (cause.status === 401 || cause.status === 404)) {
+      return verifyLegacyDeviceCredential(relayUrl, token)
+    }
+    throw cause
+  })
 
 export interface RelaySwitchResult {
   readonly updated: boolean

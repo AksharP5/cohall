@@ -533,12 +533,12 @@ describe("device workspace configuration", () => {
     const relayUrl = "http://127.0.0.1:8787"
     const ownerToken = "o".repeat(32)
     vi.stubEnv("COHALL_CONFIG", join(directory, "config.json"))
-    vi.stubEnv("COHALL_DATA_DIR", join(directory, "empty-data"))
+    vi.stubEnv("COHALL_DATA_DIR", directory)
     vi.stubEnv("COHALL_RELAY_URL", undefined)
     vi.stubEnv("COHALL_CLIENT_TOKEN", undefined)
     vi.stubEnv("COHALL_DEVICE_TOKEN", undefined)
     vi.stubEnv("COHALL_TOKEN", undefined)
-
+    await writeFile(join(directory, "owner-token"), ownerToken)
     await writeStoredConfiguration(
       StoredConfiguration.make({
         version: 1,

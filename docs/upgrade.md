@@ -61,6 +61,10 @@ cohall upgrade --to 1.2.3
 
 Without `--to`, Cohall never replaces a newer version with an older one.
 
+Finish queued work before downgrading the relay. Versions without restricted
+pairing support reject restricted client tokens. Keep the relay current if
+those clients need access.
+
 ## If an upgrade fails
 
 - **npm can't find or download a release.** If you used `--to`, check the version.

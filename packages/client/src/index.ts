@@ -394,12 +394,15 @@ const makeClient = <Reply extends typeof Task | typeof TaskSnapshot>(
             : cause,
         ),
       ),
-    verifyDeviceCredential: (): Result<void> =>
+    verifyDeviceCredential: () =>
       request(
         "RelayClient.verifyDeviceCredential",
         "/api/device/credential",
-        Schema.Struct({ ok: Schema.Literal(true) }),
-      ).pipe(Effect.asVoid),
+        Schema.Struct({
+          ok: Schema.Literal(true),
+          device: Schema.optionalKey(Schema.NullOr(DeviceVersion)),
+        }),
+      ),
     devices: listDevices("full", Device),
     devicesWithoutBots: listDevices("full", DeviceWithoutBots, { omitBots: true }),
     deviceHealth: () =>
@@ -627,11 +630,25 @@ const makeClient = <Reply extends typeof Task | typeof TaskSnapshot>(
         `/api/threads/${encodeURIComponent(threadId)}${view === "target" ? "?view=target" : ""}`,
         ThreadContext,
       ),
-    createPairing: (input: CreatePairingInput): Result<PairingCredential> =>
-      request("RelayClient.createPairing", "/api/auth/pairings", PairingCredential, {
+    createPairing: (input: CreatePairingInput): Result<PairingCredential> => {
+      // Old relays discard unknown fields. A separate route makes them refuse restricted tokens.
+      const path =
+        input.scope === undefined ? "/api/auth/pairings" : "/api/auth/pairings/restricted"
+      return request("RelayClient.createPairing", path, PairingCredential, {
         method: "POST",
         body: JSON.stringify(input),
-      }),
+      }).pipe(
+        Effect.mapError((cause) =>
+          input.scope !== undefined && cause instanceof RelayRequestError && cause.status === 404
+            ? new RelayRequestError({
+                operation: cause.operation,
+                status: 404,
+                message: "Upgrade the relay before creating a restricted pairing",
+              })
+            : cause,
+        ),
+      )
+    },
     authSessions: (): Result<ReadonlyArray<AuthSession>> =>
       request("RelayClient.authSessions", "/api/auth/sessions", Schema.Array(AuthSession)),
     revokeAuthSession: (sessionId: AuthSessionId): Result<AuthSession> =>

@@ -833,6 +833,21 @@ it("rejects a client-only device service before changing configuration", async (
   await expect(Filesystem.access(join(directory, "config.json"))).rejects.toThrow()
 })
 
+it("refuses to issue a broader pairing when a relay does not support restrictions", async () => {
+  await temporary()
+  vi.stubEnv("COHALL_TOKEN", "test-owner-token".padEnd(64, "0"))
+  const fetch = vi
+    .fn<typeof globalThis.fetch>()
+    .mockResolvedValue(new Response("{}", { status: 404 }))
+  vi.stubGlobal("fetch", fetch)
+  await expect(runCli("pair", ["--worker-only", "--restricted"])).rejects.toThrow("--worker-only")
+  await expect(runCli("pair", ["--allow-device", "worker-name"])).rejects.toThrow("device ID")
+  const id = "11111111-1111-4111-8111-111111111111"
+  await expect(runCli("pair", ["--allow-device", id])).rejects.toThrow("Upgrade the relay")
+  expect(fetch).toHaveBeenCalledTimes(1)
+  expect(String(fetch.mock.calls[0]?.[0])).toContain("/api/auth/pairings/restricted")
+})
+
 it.each([false, true])(
   "returns a secret-free pairing brief for client-only=%s",
   async (clientOnly) => {
