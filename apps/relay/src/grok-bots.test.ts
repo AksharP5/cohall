@@ -258,6 +258,7 @@ it("adds bot discovery and task columns without changing CLI sessions or history
     await original.dispose()
     database.exec(`
       DROP INDEX tasks_unseen_inbox;
+      DROP INDEX tasks_requester_thread_updated;
       DROP INDEX tasks_occupied_slots;
       ALTER TABLE devices DROP COLUMN bots_json;
       ALTER TABLE devices DROP COLUMN bots_unavailable;
