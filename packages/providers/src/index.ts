@@ -230,7 +230,9 @@ const processGroups = (pid: number): Promise<ReadonlyArray<number>> =>
       for (const line of error === null ? stdout.split("\n") : []) {
         const [child, parent, pgid] = line.trim().split(/\s+/).map(Number)
         if (child === undefined || parent === undefined || pgid === undefined) continue
-        children.set(parent, [...(children.get(parent) ?? []), { pid: child, pgid }])
+        const siblings = children.get(parent)
+        if (siblings === undefined) children.set(parent, [{ pid: child, pgid }])
+        else siblings.push({ pid: child, pgid })
       }
       const groups = new Set([pid])
       const pending = [pid]
