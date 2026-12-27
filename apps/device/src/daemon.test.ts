@@ -1480,6 +1480,10 @@ describe("device relay connection", () => {
     })
     const provider = vi.spyOn(Providers, "run").mockReturnValue(Effect.succeed({ result: "Done" }))
     const task = assignedTask("Outstanding work")
+    const retry = DeviceOperation.make({
+      ...upgradeOperation,
+      id: OperationId.make(crypto.randomUUID()),
+    })
     const reports: Array<string> = []
     const replies: Array<string> = []
     const closed = Promise.withResolvers<number>()
@@ -1496,6 +1500,8 @@ describe("device relay connection", () => {
           if (reports.length === 1) return socket.close()
           send({ _tag: "TaskAssigned", task })
           send({ _tag: "OperationSettled", operationId: upgradeOperation.id })
+          send({ _tag: "OperationAssigned", operation: retry })
+          send({ _tag: "TaskAssigned", task: assignedTask("For the replacement") })
         }
         if (event._tag === "TaskFinished") {
           replies.push(event.result)

@@ -362,7 +362,9 @@ const drain = (configuration: DeviceConfiguration, state: State): void => {
     return
   }
   if (state.tasks.size === 0) {
-    const operation = state.operationQueue.shift()
+    // Leave later upgrades unaccepted. The relay reassigns them to the replacement on reconnect.
+    const operation =
+      state.exitAfterUpgrade === undefined ? state.operationQueue.shift() : undefined
     if (operation !== undefined) {
       executeOperation(configuration, state, operation)
       return
@@ -581,7 +583,6 @@ const executeOperation = (
     return
   }
   state.operation = operation
-  state.exitAfterUpgrade = undefined
   send(state, SocketEvent.make({ _tag: "OperationAccepted", operationId: operation.id }))
   void performDeviceOperation(operation, version, {
     exitOnUpgrade: configuration.exitOnUpgrade === true,
@@ -626,7 +627,7 @@ const scheduleOperation = (
   state: State,
   operation: DeviceOperation,
 ): void => {
-  if (state.stopping) return
+  if (state.stopping || state.exitAfterUpgrade !== undefined) return
   if (state.operation?.id === operation.id) {
     send(state, SocketEvent.make({ _tag: "OperationAccepted", operationId: operation.id }))
     return
@@ -680,7 +681,7 @@ export const performDeviceOperation = async (
 }
 
 const schedule = (configuration: DeviceConfiguration, state: State, task: Task): void => {
-  if (state.stopping) return
+  if (state.stopping || state.exitAfterUpgrade === "ready") return
   if (
     hasCompletedRun(state, task) ||
     state.queue.some((queued) => queued.id === task.id && queued.runId === task.runId)
