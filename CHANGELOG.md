@@ -2,6 +2,11 @@
 
 ## [0.15.0](https://github.com/AksharP5/cohall/compare/v0.14.9...v0.15.0) (2026-12-27)
 
+### Before you upgrade
+
+* **New relays encrypt history and backups.** Run `cohall relay status` on the host. Save the key file separately from your backups. Anyone who loses both the key and its copy loses access to that history.
+* **Existing relays stay plaintext until you convert them.** Back up on private encrypted storage, test the restore, then stop the relay and run `cohall relay encrypt` as the relay user. [Follow the conversion guide](https://github.com/AksharP5/cohall/blob/v0.15.0/docs/security.md#encrypt-an-existing-relay). Existing pairings and retention settings keep working.
+* **Platform support.** Encrypted relays and restores need x64 or ARM64 Linux (glibc 2.34+ or musl), macOS or Windows. Stop a Windows relay before upgrading. Bundled native drivers bring the package to about 11 MB downloaded and 23 MB installed.
 
 ### Features
 
