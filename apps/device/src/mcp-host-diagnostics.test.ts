@@ -265,34 +265,47 @@ it("keeps concurrent host launches and selected configurations separate", async 
 
 it("bounds retained launches, client identity size and stale storage", async () => {
   await withHost(async ({ configPath, connect }) => {
-    for (let index = 0; index < 9; index += 1) {
-      const { client } = await connect(configPath, {
-        name: "h".repeat(10_000),
-        version: "v".repeat(10_000),
-      })
-      await client.listTools()
-      await client.close()
-    }
     const directory = `${configPath}.mcp-hosts`
-    const records = await readdir(directory)
-    expect(records).toHaveLength(8)
-    const report = await readMcpHostDiagnostics(configPath)
-    expect(report.sessions).toHaveLength(8)
-    for (const session of report.sessions) {
-      expect(session.client?.name).toHaveLength(128)
-      expect(session.client?.version).toHaveLength(128)
+    await mkdir(directory)
+    const history = Array.from({ length: 8 }, () => randomUUID())
+    for (const [index, launchId] of history.entries()) {
+      const path = join(directory, `${launchId}.json`)
+      const launched = new Date(Date.now() - (index + 1) * 60_000)
+      await writeFile(
+        path,
+        JSON.stringify({
+          schema_version: 1,
+          launch_id: launchId,
+          launched_at: launched,
+          server_version: "1.0.0",
+          tools_call_count: 0,
+        }),
+      )
+      await utimes(path, launched, launched)
     }
-    for (const record of records)
-      expect((await stat(join(directory, record))).size).toBeLessThanOrEqual(4_096)
-    const stale = records[0]
-    if (stale === undefined) throw new Error("Missing stale record fixture")
-    const old = new Date(Date.now() - 8 * 24 * 60 * 60 * 1_000)
-    await utimes(join(directory, stale), old, old)
-    expect((await readMcpHostDiagnostics(configPath)).sessions).toHaveLength(7)
-    const { client } = await connect()
+    const { client } = await connect(configPath, {
+      name: "h".repeat(10_000),
+      version: "v".repeat(10_000),
+    })
+    await client.listTools()
     await client.close()
-    expect(await readdir(directory)).not.toContain(stale)
-    expect((await readMcpHostDiagnostics(configPath)).sessions).toHaveLength(8)
+    expect(await readdir(directory)).toHaveLength(8)
+    const [latest, ...retained] = (await readMcpHostDiagnostics(configPath)).sessions
+    if (!latest) throw new Error("Missing launch record")
+    expect(retained.map((session) => session.launch_id)).toEqual(history.slice(0, 7))
+    expect(latest.client?.name).toHaveLength(128)
+    expect(latest.client?.version).toHaveLength(128)
+    expect((await stat(join(directory, `${latest.launch_id}.json`))).size).toBeLessThanOrEqual(
+      4_096,
+    )
+    // Expire two records so enforcing the count limit alone can't pass.
+    const old = new Date(Date.now() - 8 * 24 * 60 * 60 * 1_000)
+    for (const id of history.slice(0, 2)) await utimes(join(directory, `${id}.json`), old, old)
+    expect((await readMcpHostDiagnostics(configPath)).sessions).toHaveLength(6)
+    const next = await connect()
+    await next.client.close()
+    expect(await readdir(directory)).toHaveLength(7)
+    expect((await readMcpHostDiagnostics(configPath)).sessions).toHaveLength(7)
   })
 })
 
