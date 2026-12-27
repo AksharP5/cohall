@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.14.6](https://github.com/AksharP5/cohall/compare/v0.14.5...v0.14.6) (2026-12-27)
+
+
+### Bug Fixes
+
+* **relay:** keep unfinished upgrades visible on fleets over 50 devices ([#557](https://github.com/AksharP5/cohall/issues/557)) ([60f470e](https://github.com/AksharP5/cohall/commit/60f470e5531ac3490d7fa885a6aca4c30a26c0f0))
+
+
+### Performance Improvements
+
+* **relay:** speed up repeated bot lookups on large fleets ([#553](https://github.com/AksharP5/cohall/issues/553)) ([beb3960](https://github.com/AksharP5/cohall/commit/beb396035fe1b40dca3daa39b9f7cbd02fc8e359))
+* **worker:** download both task attachments at once ([#556](https://github.com/AksharP5/cohall/issues/556)) ([3f05360](https://github.com/AksharP5/cohall/commit/3f053609c5ebf7f47425c879932db0c058342b2d))
+
 ## [0.14.5](https://github.com/AksharP5/cohall/compare/v0.14.4...v0.14.5) (2026-12-27)
 
 
