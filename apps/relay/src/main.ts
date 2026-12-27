@@ -278,6 +278,16 @@ const pathId = <S extends Schema.Top & { readonly DecodingServices: never }>(
 const deadlineCapability = (provider: Task["provider"]) =>
   provider === "grok-bot" ? "bot-cancellation" : "task-deadlines"
 
+const providerHint = (devices: ReadonlyArray<RoutingDevice>): string => {
+  const providers = new Set(devices.flatMap((device) => device.providers))
+  const choices = [...providers].filter((name) => name !== "grok-bot")
+  if (choices.length > 0)
+    return `To choose another provider, pass ${choices.map((name) => `--provider ${name}`).join(" or ")}.`
+  return providers.has("grok-bot")
+    ? "Run cohall bots to choose a named bot."
+    : "Run cohall doctor on the worker to check installed providers."
+}
+
 const deviceScorer = (
   input: CreateTaskInput,
   sourceDeviceId: DeviceIdType | undefined,
@@ -419,7 +429,7 @@ export const resolveDelegation = (
       if (!target.providers.includes(provider)) {
         return yield* new RequestError({
           status: 409,
-          message: `${target.name} does not advertise the ${provider} provider`,
+          message: `${target.name} does not advertise the ${provider} provider. ${input.botId === undefined ? providerHint([target]) : "Run cohall bots to update the bot list."}`,
         })
       }
       if (
@@ -493,6 +503,14 @@ export const resolveDelegation = (
       }
     }
     if (selected === undefined) {
+      if (
+        input.botId === undefined &&
+        !devices.some((device) => device.providers.includes(provider))
+      )
+        return yield* new RequestError({
+          status: 409,
+          message: `No Cohall device advertises the ${provider} provider. ${providerHint(devices)}`,
+        })
       return yield* new RequestError({
         status: 409,
         message:
@@ -502,9 +520,7 @@ export const resolveDelegation = (
               ? `No Cohall device advertising the ${provider} provider supports file attachments; upgrade a Cohall worker`
               : expiresAt !== undefined
                 ? `No Cohall device advertising the ${provider} provider supports task deadlines${deadlineSource}; upgrade a Cohall worker`
-                : input.botId === undefined
-                  ? `No Cohall device advertises the ${provider} provider`
-                  : `No Cohall device advertises bot ${input.botId}; refresh the bot list`,
+                : `No Cohall device advertises bot ${input.botId}; refresh the bot list`,
       })
     }
     // Another device would start a fresh provider session without the thread's history.

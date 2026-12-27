@@ -128,6 +128,36 @@ it.each([
   ).toMatchObject({ targetDeviceId: test.matches ? matching.id : fallback.id })
 })
 
+it("offers only visible coding providers without switching a new task away from Codex", () => {
+  const { runtime, store } = openTestRelay()
+  const studio = testDevice({ providers: ["claude-code", "grok-bot"] })
+  const other = testDevice({ name: "other", providers: ["opencode"] })
+  const run = Effect.runSync
+  for (const worker of [studio, other]) run(store.upsertDevice(worker))
+  const pairing = run(
+    store.createPairing({
+      label: "CI",
+      roles: ["client"],
+      scope: { tasks: "own", targets: [studio.id] },
+    }),
+  )
+  const client = run(store.exchangePairing(pairing.token)).credentials[0]?.session
+  if (!client) throw new Error("Missing restricted client")
+  const input = { prompt: "Inspect" }
+  for (const request of [
+    resolveDelegation({ ...input, targetDeviceId: studio.id }),
+    resolveDelegation(input, undefined, client),
+  ]) {
+    const error = runtime.runSync(Effect.flip(request))
+    expect(error.status).toBe(409)
+    expect(error.message).toContain("--provider claude-code")
+    expect(error.message).not.toMatch(/opencode|--provider grok-bot/)
+  }
+  expect(
+    runtime.runSync(resolveDelegation({ ...input, provider: "claude-code" })).targetDeviceId,
+  ).toBe(studio.id)
+})
+
 it("explains when matching workers need file attachment support", async () => {
   const { runtime, store } = openTestRelay()
   await Effect.runPromise(store.upsertDevice(device("older-worker")))
