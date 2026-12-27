@@ -675,6 +675,10 @@ const interruptedTaskStatus = `CASE
     AND json_extract(clarifications_json, '$[#-1].answer') IS NULL THEN 'needs_input'
   ELSE 'queued' END`
 
+// Supplying the leading column of tasks_target_status_provider lets recovery seek
+// unfinished work for each device without reading the retained prompts and results.
+const allTaskTargetsSql = "target_device_id IN (SELECT id FROM devices)"
+const outstandingStatusesSql = "('queued', 'assigned', 'running', 'needs_input', 'cancelling')"
 const terminalStatusesSql = "('completed', 'failed', 'cancelled')"
 
 const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
@@ -1243,7 +1247,7 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
                   COUNT(CASE WHEN tasks.status = 'cancelling' THEN 1 END) AS cancelling,
                   MIN(CASE WHEN tasks.status = 'queued' THEN tasks.created_at END) AS oldestQueuedAt
            FROM devices LEFT JOIN tasks ON tasks.target_device_id = devices.id
-             AND tasks.status IN ('queued', 'assigned', 'running', 'needs_input', 'cancelling')
+             AND tasks.status IN ${outstandingStatusesSql}
            WHERE devices.forgotten_at IS NULL
            GROUP BY devices.id ORDER BY devices.name COLLATE NOCASE, devices.id`,
         )
@@ -1750,7 +1754,8 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
         `UPDATE tasks SET status = ${interruptedTaskStatus}, updated_at = ?, progress_note = NULL, progress_at = NULL,
        dispatched_at = CASE WHEN provider = 'grok-bot' THEN dispatched_at
          ELSE COALESCE(dispatched_at, started_at, updated_at) END
-       WHERE status IN ('assigned', 'running') ${deviceId === undefined ? "" : "AND target_device_id = ?"}
+       WHERE ${deviceId === undefined ? allTaskTargetsSql : "target_device_id = ?"}
+         AND status IN ('assigned', 'running')
        RETURNING id, status`,
       )
       .all(timestamp, ...(deviceId === undefined ? [] : [deviceId]))
@@ -1980,7 +1985,7 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
           const outstanding = db
             .query<{ readonly count: number }, [string]>(
               `SELECT COUNT(*) AS count FROM tasks WHERE target_device_id = ?
-               AND status IN ('queued', 'assigned', 'running', 'needs_input', 'cancelling')`,
+               AND status IN ${outstandingStatusesSql}`,
             )
             .get(targetDeviceId)
           if ((outstanding?.count ?? 0) >= 100) {
@@ -2962,7 +2967,7 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
              )
              SELECT tasks.* FROM tasks JOIN descendants USING (id)
              WHERE tasks.id <> ?
-               AND tasks.status IN ('queued', 'assigned', 'running', 'needs_input', 'cancelling')`,
+               AND tasks.status IN ${outstandingStatusesSql}`,
           )
           .all(taskId, taskId)
           .map((child) => cancelInTransaction(child, taskId, time))
@@ -3524,13 +3529,13 @@ const migrate = (db: Database): Effect.Effect<void, PersistenceError> =>
         db.exec("ALTER TABLE tasks ADD COLUMN dispatched_at TEXT")
         // Older queued Bot tasks may already be running with a lost acceptance event.
         db.exec(`UPDATE tasks SET dispatched_at = COALESCE(started_at, updated_at)
-            WHERE provider = 'grok-bot' AND status NOT IN ${terminalStatusesSql}`)
+            WHERE ${allTaskTargetsSql} AND status IN ${outstandingStatusesSql} AND provider = 'grok-bot'`)
       })()
     }
     // Legacy coding assignments may be running even when their acceptance event was lost.
     db.exec(`UPDATE tasks SET dispatched_at = COALESCE(started_at, updated_at)
-        WHERE provider <> 'grok-bot' AND dispatched_at IS NULL AND run_id IS NULL
-          AND status NOT IN ${terminalStatusesSql}
+        WHERE ${allTaskTargetsSql} AND status IN ${outstandingStatusesSql}
+          AND provider <> 'grok-bot' AND dispatched_at IS NULL AND run_id IS NULL
           AND (status IN ('assigned', 'running') OR started_at IS NOT NULL OR EXISTS (
             SELECT 1 FROM task_trace_events
             WHERE task_id = tasks.id AND kind IN ('assigned', 'running')
