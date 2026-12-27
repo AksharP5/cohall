@@ -25,16 +25,16 @@ export interface RelayConfiguration extends Schema.Schema.Type<typeof RelayConfi
 const RelaySettings = RelayConfiguration.mapFields(Struct.omit(["token"]))
 
 const prepareDataDirectory = async (path: string): Promise<void> => {
-  const created = await mkdir(path, { recursive: true, mode: 0o700 })
-  if (created !== undefined || platform() === "win32") return
+  await mkdir(path, { recursive: true, mode: 0o700 })
+  if (platform() === "win32") return
   const directory = await open(path, constants.O_RDONLY | constants.O_DIRECTORY)
   try {
     const original = await directory.stat()
-    if ((original.mode & 0o077) === 0) return
     const unsafe = new Error(
-      "Use a private relay data directory. Set COHALL_DATA_DIR to a new folder, or verify the existing folder belongs only to the relay before setting its permissions to 700.",
+      `Use a private relay data directory owned by the relay user. Set COHALL_DATA_DIR to a new folder, or verify that ${path} is dedicated to Cohall before setting its permissions to 700.`,
     )
     if (original.uid !== process.getuid?.()) throw unsafe
+    if ((original.mode & 0o077) === 0) return
     const entries = await opendir(path, { bufferSize: 1 })
     try {
       const first = await entries.read()
@@ -45,6 +45,10 @@ const prepareDataDirectory = async (path: string): Promise<void> => {
       if ((current.mode & 0o077) === 0) return
       if (first !== null) throw unsafe
       await directory.chmod(0o700)
+      if (((await directory.stat()).mode & 0o077) !== 0)
+        throw new Error(
+          "This filesystem did not apply private permissions. Set COHALL_DATA_DIR to a folder on a filesystem that supports mode 700.",
+        )
     } finally {
       await entries.close()
     }
