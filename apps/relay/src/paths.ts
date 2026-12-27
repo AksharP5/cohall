@@ -29,5 +29,9 @@ export const defaultDataDirectory = (): string => {
   )
 }
 
-export const relayDataDirectory = (): string =>
-  resolve(process.env.COHALL_DATA_DIR ?? defaultDataDirectory())
+export const relayDataDirectory = (): string => {
+  const directory = process.env.COHALL_DATA_DIR
+  if (directory?.trim() === "")
+    throw new Error("COHALL_DATA_DIR is blank. Unset it to use the default relay directory.")
+  return resolve(directory ?? defaultDataDirectory())
+}
