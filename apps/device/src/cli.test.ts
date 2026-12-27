@@ -216,6 +216,36 @@ it("lets Codex wait out a default Cohall MCP wait", async () => {
   }
 })
 
+it.each([
+  { name: "default automatic selection", providers: undefined, gateway: true, warning: true },
+  { name: "explicit automatic selection", providers: "auto", gateway: true, warning: true },
+  { name: "explicit Grok selection", providers: "grok-bot", gateway: true, warning: true },
+  { name: "explicit coding selection", providers: "codex", gateway: true, warning: false },
+  {
+    name: "automatic selection without a gateway",
+    providers: "auto",
+    gateway: false,
+    warning: false,
+  },
+])("checks an unavailable gateway with $name", async ({ providers, gateway, warning }) => {
+  const directory = await temporary()
+  vi.stubEnv("COHALL_CLIENT_TOKEN", undefined)
+  vi.stubEnv("COHALL_DEVICE_TOKEN", undefined)
+  vi.stubEnv("COHALL_TOKEN", undefined)
+  vi.stubEnv("COHALL_DATA_DIR", directory)
+  vi.stubEnv("COHALL_DEVICE_PROVIDERS", providers)
+  vi.stubEnv("COHALL_GROK_GATEWAY", gateway ? join(directory, "missing-gateway.json") : undefined)
+  const output = vi.spyOn(console, "log").mockImplementation(() => undefined)
+  await runCli("doctor", [])
+  const report = z
+    .object({ warnings: z.array(z.string()) })
+    .parse(JSON.parse(String(output.mock.lastCall?.[0])))
+  const gatewayWarning =
+    "Configured Grok Bot gateway is unavailable: Cannot read Grok Bot gateway discovery; check its configured file and running gateway"
+
+  expect(report.warnings.includes(gatewayWarning)).toBe(warning)
+})
+
 it.each(
   [200, 401, 403].flatMap((status) => [false, true].map((installed) => ({ status, installed }))),
 )(
