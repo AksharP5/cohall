@@ -1,0 +1,192 @@
+# Using Cohall
+
+Your agent runs these commands for you once the skill is installed. The MCP tools do the
+same things. You can also run them yourself. Most print JSON.
+
+## Send work
+
+```bash
+cohall delegate --target @macbook \
+  --workspace "$HOME/dev/project" \
+  --prompt 'Find out why deployment 184 failed.' \
+  --context 'It failed after local checks passed. I need the root cause and the evidence.'
+```
+
+- `--target` is a name or ID from `cohall devices`. Without it, Cohall picks an online
+  computer whose workspaces and providers fit, and prefers an idle one.
+- `--provider` is `codex`, `claude-code`, or `opencode`. The default is `codex`, or the
+  provider the thread last used.
+- `--workspace` is a path on the target computer, inside one of its allowed folders. The
+  default is the first folder it allows.
+- `--context` carries what the other agent needs to know. It cannot see your
+  conversation.
+
+For long text, use `--prompt-file` and `--context-file`, or `-` to read one of them from
+stdin.
+
+## Wait, or come back later
+
+`delegate` waits up to 15 minutes. Change that with `--timeout <seconds>`, up to 24
+hours. When the wait ends, the task keeps running.
+
+To send work and move on:
+
+```bash
+cohall delegate --target @server --no-wait --prompt 'Run the full test suite.'
+cohall inbox
+cohall status <task-id>
+cohall inbox ack <task-id>
+```
+
+The inbox lists finished work you have not handled and questions waiting for an answer.
+`status` shows the full result, and `ack` clears the entry. `cohall wait <task-id>` goes
+back to waiting.
+
+If the target is offline, the task waits on the relay until it reconnects.
+
+## Follow up
+
+Every result includes a `thread_id`. Pass it back to continue the same provider session
+on the same computer:
+
+```bash
+cohall delegate --thread <thread-id> --prompt 'Now fix it and run the tests.'
+```
+
+If that computer is offline and another one could take the work, Cohall asks you to
+choose with `--target`. A different computer or provider starts a new session.
+`cohall thread <thread-id>` shows recent messages.
+
+OpenCode resumes a session only in the workspace where it started. When a session is
+gone, the task starts a new one and says so in its result.
+
+## Answer a question
+
+A worker that is missing something essential can stop and ask. The task becomes
+`needs_input`, and the question appears in the command's output and in your inbox:
+
+```bash
+cohall answer <task-id> --request-id <question-id> --message 'Use main.'
+cohall wait <task-id>
+```
+
+The same task then continues where it stopped. Only the client that sent the task, or the
+relay owner, can answer.
+
+A worker asks with `cohall request-input --question '...'` and then ends its turn. It can
+report a milestone with `cohall progress --message 'Running tests'`, which shows up in
+`status` and `trace`. Cohall fills in the task ID for both.
+
+## Send and receive files
+
+Attach up to two files of 256 KiB each:
+
+```bash
+cohall delegate --target @macbook --attach ./screenshot.png \
+  --prompt 'Inspect the screenshot and return a short report file.'
+cohall attachments <task-id>
+cohall download <task-id> report.txt --output ./report.txt
+```
+
+The worker can return up to two files the same way. Claude Code can return files only if
+its permission settings allow edits. If the files are too large or too many, you still
+get the text result, with a note that they were left out. Named bots do not take files.
+
+## Stop work
+
+```bash
+cohall cancel <task-id>
+```
+
+A task that may be running shows `cancelling` until its worker confirms that it stopped.
+An offline worker confirms when it reconnects. Cancelling a task also cancels the work it
+delegated.
+
+To stop work at a fixed time, set a deadline when you send it:
+
+```bash
+cohall delegate --target @server --deadline 2030-01-01T18:00:00Z --prompt '...'
+```
+
+The deadline includes time spent queued or waiting for an answer. Work past it fails with
+`Task deadline exceeded`.
+
+## Retry safely
+
+Cohall already retries through relay and network outages of about 15 seconds without
+creating a second task. For scripts that must survive longer outages, choose the ID
+yourself:
+
+```bash
+cohall delegate --target @<device-id> \
+  --request-id 11111111-1111-4111-8111-111111111111 \
+  --prompt 'Inspect deployment 184.' --no-wait
+```
+
+Use a new UUID v4 for each piece of work. Repeating the same command returns the original
+task. Changing the input under a used ID fails. If the original task is no longer in the
+relay's history, the retry fails too, so check whether the work finished before you send
+it under a new ID.
+
+## Delegate from a delegated task
+
+A worker's agent can delegate again. Cohall links the new task to its parent, so it
+shares the thread, the deadline, and cancellation. Named bots pass `--thread` and
+`--parent` themselves, using the IDs in the message they receive.
+
+## Named bots
+
+`cohall bots` lists the bots that can receive messages. Send to one by name:
+
+```bash
+cohall bots
+cohall send @Research 'Find three useful projects to build this week.'
+cohall send --thread <thread-id> 'Expand the second idea.'
+```
+
+Quote names with spaces. If two computers have a bot with the same name, use the full
+target from `cohall bots`.
+
+A bot answers with its own tools and permissions, in its normal conversation. A Cohall
+thread does not give it a separate one. Each bot handles one request at a time, so
+one stuck request holds up the rest. Give bot requests a deadline, or cancel one that never
+gets an answer. Cancelling frees the queue, but the bot may keep working until you stop it
+in its own app.
+
+This feature is experimental. It works with [Muse](muse.md#send-work-to-muse) through an
+adapter you run. Current [Grok Bot computers](grok-bot.md) can send work but not receive
+it.
+
+## Manage your computers
+
+```bash
+cohall devices --watch     # live view of every computer and its queue
+cohall doctor --all        # health, providers, workspaces, and version differences
+cohall versions            # which version each computer runs
+cohall usage               # task counts by computer, status, and provider
+```
+
+Tell agents what a computer is good for, then restart its worker:
+
+```bash
+cohall configure --description 'iOS builds and simulator testing'
+cohall service install
+```
+
+The relay owner can remove access. `cohall sessions` lists credentials and
+`cohall revoke <session-id>` ends one. `cohall forget <device-id>` removes an offline
+computer along with its credentials. Cancel its unfinished tasks first.
+
+## Limits
+
+| What                                  | Limit                                     |
+| ------------------------------------- | ----------------------------------------- |
+| Unfinished tasks per computer         | 100                                       |
+| Finished tasks the relay keeps        | 1,000, set by `COHALL_HISTORY_TASK_LIMIT` |
+| Prompt file, context file             | 128 KiB each                              |
+| Prompt, context, and answers together | 1 MiB                                     |
+| Text result                           | 128 KiB                                   |
+| Questions per task                    | 10, up to 4 KiB each                      |
+| Attached files                        | 2 in and 2 out, 256 KiB each              |
+
+When the relay removes an old task, its files and any unread inbox entry go with it.

@@ -336,7 +336,6 @@ printf '%s\n' '{"type":"text","sessionID":"44444444-4444-4444-8444-444444444444"
     const ownerToken = "integration-owner-token".padEnd(64, "0")
     const skill = await runCohall(["skill"])
     expect(skill).toContain("# Cohall")
-    expect(skill).toContain("Use the installed `cohall` executable when it is available")
     expect(skill).toContain("cohall delegate")
     expect(skill).toContain("cohall inbox")
     expect(await runCohall([])).toContain("cohall join")

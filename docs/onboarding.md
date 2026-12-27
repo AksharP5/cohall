@@ -25,37 +25,32 @@ Read them through a hidden terminal prompt, stdin, or a private token file.
 
 ## Host a relay
 
-1. Choose a machine that stays awake and a persistent relay data directory.
-   Install Cohall globally so its service has a stable executable path.
-2. Start `cohall relay` once in the foreground. The default listener is
-   `127.0.0.1:8787`; the relay creates a private owner token in its data directory
-   when none is supplied. Preserve that directory and include it in backups.
-3. Make the relay reachable through the owner's private Tailscale network or
-   HTTPS reverse proxy. Confirm the address from a joining machine with
-   `GET /api/health`. Plain HTTP is suitable only inside an independently
-   encrypted private network, never as a public listener.
-4. Configure relay autostart. The packaged relay service instructions cover
-   Linux; macOS and Windows relay hosts need an owner-approved supervisor.
-   `cohall service install` installs a **device worker**, not a relay.
-   Prepare the managed relay with the same data and owner configuration. Stop
-   the foreground relay to release its address, start the managed service, and
-   verify relay health before pairing devices.
-5. On the relay host, create a ten-minute, single-use pairing token for each
+1. Choose a machine that stays awake, and install Cohall globally on it.
+2. Set up the relay so it starts by itself. On Linux, follow
+   [Linux relay](https://github.com/AksharP5/cohall/blob/main/docs/services.md#linux-relay).
+   On macOS or Windows, run `cohall relay` under a supervisor the owner approves.
+   `cohall service install` installs a **device worker**, not a relay. The relay listens
+   on `127.0.0.1:8787` and creates an owner token in its data directory. Preserve that
+   directory and include it in backups.
+3. Make the relay reachable through the owner's private Tailscale network, for example
+   with `tailscale serve --bg 8787`, or an HTTPS reverse proxy. Plain HTTP is suitable
+   only inside a private network that already encrypts traffic, never on a public
+   address. Confirm the address from a joining machine with `GET /api/health`.
+4. On the relay host, create a ten-minute, single-use pairing token for each
    joining machine:
 
    ```bash
    cohall pair --label "Workstation"
    ```
 
-   The local `owner-token` file is read automatically only with a loopback relay
-   URL. When setting `COHALL_RELAY_URL` to a non-loopback reachable address so
-   `join_instructions` use that address, or when the relay service uses a
-   different user or data directory, also set `COHALL_TOKEN`. Transfer the
-   pairing token privately and send the returned join instructions separately.
+   For the packaged Linux relay, use the `sudo` form in the service instructions. The
+   printed `join_instructions` contain the address that `pair` used, so replace a loopback
+   address with the one joining machines can reach. Send the pairing token privately and
+   the instructions separately.
 
-6. If this host should also run agent work, pair it as another device and
-   complete the joining path below. Hosting a relay alone does not register a
-   worker or install its agent integration.
+5. If this host should also run agent work, pair it as another device through
+   `http://127.0.0.1:8787` and complete the joining path below. The loopback address lets
+   `cohall pair` keep finding the owner token.
 
 ## Join an existing relay
 
@@ -63,10 +58,10 @@ Read them through a hidden terminal prompt, stdin, or a private token file.
    own allowed workspaces; a client-only installation submits work elsewhere.
    Request a fresh token if the supplied one has expired or was already used.
 2. Choose existing workspace roots and installed providers for a worker.
-   Confirm provider login on this machine. Use `--providers codex`,
-   `--providers claude-code`, or `--providers opencode` to limit selection;
-   `auto` enables every detected provider. Grok Bot computers normally only send
-   work, so pair them as clients with the [Grok Bot guide](https://github.com/AksharP5/cohall/blob/main/docs/grok-bot.md).
+   Confirm provider login on this machine, and check that the provider's own permission
+   settings suit unattended work. Limit the selection with `--providers codex`,
+   `claude-code`, or `opencode`; `auto` enables every detected provider. Grok Bot
+   computers normally only send work, so pair them as clients with the [Grok Bot guide](https://github.com/AksharP5/cohall/blob/main/docs/grok-bot.md).
    Hosted Muse sandboxes have [their own guide](https://github.com/AksharP5/cohall/blob/main/docs/muse.md).
 3. Run guided setup with the confirmed address:
 
@@ -79,17 +74,14 @@ Read them through a hidden terminal prompt, stdin, or a private token file.
    for omitted values and for the pairing token without echoing it. Scripts and
    agents without an interactive terminal supply the token on stdin or with
    `--token-file`; see the [pairing examples](https://github.com/AksharP5/cohall/blob/main/docs/install.md#pair-a-machine).
-   Without a terminal, nothing else is prompted: a new device setup requires
-   `--workspace`, the device name defaults to the hostname, and providers to
-   `auto`.
+   Without a terminal, `--workspace` is required, the device name defaults to the
+   hostname, and providers to `auto`.
    Client-only setup adds `--client-only` and uses a client-only pairing.
    `init` writes configuration and installs the Cohall skill for Codex,
    Claude Code, and OpenCode. It preserves existing settings during repair.
 
-4. For a worker, run `cohall device` in the foreground or install its service
-   after a global package installation. `cohall init --service` can install the
-   worker service during setup. A client-only installation needs no device
-   service.
+4. For a worker, install Cohall globally and run `cohall service install`, or add
+   `--service` to `init`. A client-only installation needs no service.
 5. Use the CLI and installed skill in a harness that can run commands. If the
    owner prefers MCP, run `cohall integrations` and follow the entry for the
    actual harness in [agent integrations](https://github.com/AksharP5/cohall/blob/main/docs/integrations.md). Configure exactly
