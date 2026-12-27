@@ -80,7 +80,7 @@ import {
 import { Context, Effect, Layer, Schema, Struct } from "effect"
 import { createHash, randomBytes } from "node:crypto"
 import { EventEmitter } from "node:events"
-import { Database } from "./database.ts"
+import { Database, lockRelay } from "./database.ts"
 import type { RelayConfiguration } from "./config.ts"
 
 export class PersistenceError extends Schema.TaggedError<PersistenceError>()(
@@ -1194,7 +1194,7 @@ const makeService = (
         message: `Unknown attachment ${name}`,
       })
     }
-    return row.data
+    return new Uint8Array(row.data.buffer, row.data.byteOffset, row.data.byteLength)
   })
 
   const inboxFor = Effect.fn("RelayStore.inboxFor")(function* (
@@ -3446,6 +3446,7 @@ const makeService = (
   })
 
   return {
+    keyFile: db.keyFile,
     recover,
     requireOwnTask,
     checkDelegation,
@@ -3767,11 +3768,8 @@ const migrate = (db: Database): Effect.Effect<void, PersistenceError> =>
           ))`)
   })
 
-const openDatabase = (path: string) =>
-  Effect.acquireRelease(
-    persist("RelayStore.open", () => new Database(path)),
-    (db) => Effect.sync(() => db.close()),
-  )
+const acquireDatabase = <A extends { close(): void }>(operation: string, open: () => A) =>
+  Effect.acquireRelease(persist(operation, open), (db) => Effect.sync(() => db.close()))
 
 export const layer = (
   path: string,
@@ -3780,21 +3778,11 @@ export const layer = (
   Layer.effect(
     Service,
     Effect.gen(function* () {
-      if (path !== ":memory:") {
-        // Lock a separate file so online backups can still read the database.
-        // SQLite releases the lock even if the process dies without shutting down.
-        const lock = yield* openDatabase(`${path}.lock`)
-        yield* persist("RelayStore.lock", () => {
-          try {
-            lock.exec("BEGIN EXCLUSIVE")
-          } catch (cause) {
-            if (cause instanceof Error && "errcode" in cause && cause.errcode === 5)
-              throw new Error(`Another Cohall relay is already using ${path}`, { cause })
-            throw cause
-          }
-        })
-      }
-      const db = yield* openDatabase(path)
+      if (path !== ":memory:") yield* acquireDatabase("RelayStore.lock", () => lockRelay(path))
+      const db = yield* acquireDatabase(
+        "RelayStore.open",
+        () => new Database(path, { initializeRelay: true }),
+      )
       yield* migrate(db)
       return makeService(db, retainedTerminalTasks)
     }),

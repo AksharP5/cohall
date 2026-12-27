@@ -1,3 +1,4 @@
+import { Database } from "../../relay/src/database.ts"
 import { RelayClient, exchangePairing } from "@cohall/client"
 import { Device, DeviceId, SocketEvent, now, version } from "@cohall/protocol"
 import { Effect } from "effect"
@@ -47,7 +48,7 @@ describe("relay migration", () => {
       `)
       database.prepare("INSERT INTO tasks VALUES ('old', ?)").run(marker.repeat(4096))
       database.exec("DELETE FROM tasks; INSERT INTO tasks VALUES ('new', 'still queued')")
-      await backupRelay(backup)
+      await backupRelay(backup, { plaintext: true })
     } finally {
       database.close()
     }
@@ -76,7 +77,8 @@ describe("relay migration", () => {
       const backup = join(root, "backup")
       const target = join(root, "target")
       await mkdir(source)
-      const database = new DatabaseSync(join(source, "cohall.db"))
+      const encrypted = journal === "wal"
+      const database = new Database(join(source, "cohall.db"), { initializeRelay: encrypted })
       database.exec(`PRAGMA journal_mode = ${journal}`)
       database.exec("CREATE TABLE sample (value TEXT NOT NULL); INSERT INTO sample VALUES ('kept')")
       database.close()
@@ -92,17 +94,23 @@ describe("relay migration", () => {
       vi.stubEnv("COHALL_DATA_DIR", source)
       const backedUp = await backupRelay(backup)
       expect(backedUp.warning).toContain("credentials")
-      expect((await readdir(backup)).sort()).toEqual(["cohall.db", "manifest.json", "owner-token"])
+      expect(backedUp.encrypted).toBe(encrypted)
+      expect((await readdir(backup)).sort()).toEqual([
+        "cohall.db",
+        "manifest.json",
+        ...(encrypted ? [] : ["owner-token"]),
+      ])
 
       vi.stubEnv("COHALL_DATA_DIR", target)
       const restored = await restoreRelay(backup)
       expect(restored.data_directory).toBe(target)
       expect(await readFile(join(target, "owner-token"), "utf8")).toBe(`${token}\n`)
       await expect(readFile(join(target, "migration-manifest.json"), "utf8")).resolves.toContain(
-        '"formatVersion": 1',
+        `"formatVersion": ${encrypted ? 2 : 1}`,
       )
-      const restoredDatabase = new DatabaseSync(join(target, "cohall.db"), { readOnly: true })
-      expect(restoredDatabase.prepare("SELECT value FROM sample").get()).toEqual({ value: "kept" })
+      const restoredDatabase = new Database(join(target, "cohall.db"))
+      expect(restoredDatabase.encrypted).toBe(true)
+      expect(restoredDatabase.query("SELECT value FROM sample").get()).toEqual({ value: "kept" })
       restoredDatabase.close()
     },
   )
@@ -167,7 +175,7 @@ describe("relay migration", () => {
     await writeFile(join(source, "owner-token"), `${"x".repeat(64)}\n`)
 
     vi.stubEnv("COHALL_DATA_DIR", source)
-    await backupRelay(backup)
+    await backupRelay(backup, { plaintext: true })
     await rm(join(backup, "owner-token"))
     await symlink(join(source, "owner-token"), join(backup, "owner-token"))
     vi.stubEnv("COHALL_DATA_DIR", target)

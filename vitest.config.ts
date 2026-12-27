@@ -16,6 +16,7 @@ class RelayFirst extends BaseSequencer {
 
 export default defineConfig({
   test: {
+    globalSetup: ["./tests/test-keys.ts"],
     sequence: { sequencer: RelayFirst },
     hookTimeout: 15_000,
     testTimeout: 30_000,

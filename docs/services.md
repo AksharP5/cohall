@@ -56,11 +56,13 @@ Node.js in a system location.
    sudo useradd --system --user-group --no-create-home --shell /usr/sbin/nologin cohall
    ```
 
-2. Tell it where to keep its data. It creates an owner token there when it first starts:
+2. Keep the database and key in separate private directories. For a fresh install, run
 
    ```bash
    sudo mkdir -p /etc/cohall
-   echo COHALL_DATA_DIR=/var/lib/cohall | sudo tee /etc/cohall/relay.env
+   sudo install -o root -g cohall -m 640 /dev/null /etc/cohall/relay.env
+   printf '%s\n' COHALL_DATA_DIR=/var/lib/cohall COHALL_RELAY_KEY_DIR=/var/lib/cohall-keys |
+     sudo tee /etc/cohall/relay.env
    ```
 
 3. Install and start the units:
@@ -73,11 +75,12 @@ Node.js in a system location.
    curl -fsS http://127.0.0.1:8787/api/health
    ```
 
-4. Pair your machines. Only root and the relay can read the owner token, so load the
-   relay's settings for the command:
+4. Save a private copy of the key file listed by `status`, then pair your machines.
+   Run these commands with the service's settings.
 
    ```bash
-   sudo sh -c 'set -a; . /etc/cohall/relay.env; exec cohall pair --label "MacBook"'
+   sudo -u cohall sh -c 'set -a; . /etc/cohall/relay.env; exec cohall relay status'
+   sudo -u cohall sh -c 'set -a; . /etc/cohall/relay.env; exec cohall pair --label "MacBook"'
    ```
 
 Follow the logs with `journalctl -u cohall-relay -f`.
@@ -85,6 +88,34 @@ Follow the logs with `journalctl -u cohall-relay -f`.
 The service keeps its own data. If you already paired machines with `cohall relay` in a
 terminal, stop that relay and bring its data over with a
 [backup and restore](#move-a-relay) between steps 2 and 3.
+
+### Encrypt an existing Linux relay
+
+If you copied an older service file, update it from the package in step 3.
+Preserve your local changes. The new unit makes `/var/lib/cohall-keys` writable
+under `ProtectSystem=strict`. Add `COHALL_RELAY_KEY_DIR=/var/lib/cohall-keys`
+to the existing `/etc/cohall/relay.env`. Set its owner to `root:cohall` and mode
+to `640`. Keep this file under root's control because the commands source it.
+
+```bash
+sudo systemctl daemon-reload
+sudo install -d -m 700 -o cohall -g cohall /var/lib/cohall-keys /var/lib/cohall-backups
+sudo -u cohall sh -c 'set -a; . /etc/cohall/relay.env; exec cohall relay backup /var/lib/cohall-backups/before-encryption'
+```
+
+This backup is plaintext. Keep it on encrypted storage and [test recovery](security.md#back-up-and-restore).
+Run the restore as `cohall` into a fresh directory under `/var/lib/cohall-backups`.
+Once active tasks finish, stop both units so a client can't restart the relay.
+
+```bash
+sudo systemctl stop cohall-relay.socket cohall-relay.service
+sudo -u cohall sh -c 'set -a; . /etc/cohall/relay.env; exec cohall relay encrypt'
+sudo systemctl start cohall-relay.socket cohall-relay.service
+sudo -u cohall sh -c 'set -a; . /etc/cohall/relay.env; exec cohall relay status'
+```
+
+Save a private copy of the key named by `status`, separate from your backups.
+The key from a test restore won't unlock this database.
 
 ### Make it reachable
 
@@ -120,30 +151,34 @@ backup. If the backup has no session for a first turn, the worker starts a fresh
    cohall relay backup ./cohall-relay-backup
    ```
 
-   For the packaged service, run it as root with the relay's settings:
+   For the packaged service, use a private directory outside the relay data.
 
    ```bash
-   sudo sh -c 'set -a; . /etc/cohall/relay.env; exec cohall relay backup /root/cohall-relay-backup'
+   sudo install -d -m 700 -o cohall -g cohall /var/lib/cohall-backups
+   sudo -u cohall sh -c 'set -a; . /etc/cohall/relay.env; exec cohall relay backup /var/lib/cohall-backups/move'
    ```
 
-3. [Encrypt the backup](security.md#encrypt-a-backup), transfer the encrypted file and
-   unpack it on private storage on the new machine. The directory holds the owner
-   token and task history in plaintext. It excludes device configurations, service files
-   and proxy settings. For the packaged service, unpack it in `/root`.
+3. Transfer the backup directory to the new host over a private channel. If
+   `encrypted` is true, transfer the file named by `key_file` separately. The backup
+   includes the owner token and task history. It excludes device configurations,
+   service files and proxy settings.
 
-4. Restore it before you start the new relay. The data directory must not exist yet:
+4. Restore before starting the new relay. The data directory must not exist yet.
+   Use the recovery file from step 3 with mode `600` on Unix. For a plaintext backup,
+   omit `--key-file` and save the new key named by `restore`.
 
    ```bash
-   cohall relay restore ./cohall-relay-backup
+   cohall relay restore ./cohall-relay-backup --key-file /private/path/to/recovery.key
    ```
 
-   For the packaged service, do steps 1 and 2 of [Linux relay](#linux-relay) first. If the
-   old `relay.env` sets `COHALL_TOKEN`, copy that line too. Then restore, and continue with
-   step 3 there:
+   For a fresh packaged service, do steps 1 and 2 of [Linux relay](#linux-relay).
+   Put the backup and recovery file in separate private locations. The example
+   uses `/root/move` and `/root/recovery.key`. Restore as root, give the new
+   directories to the service user, then continue with step 3.
 
    ```bash
-   sudo sh -c 'set -a; . /etc/cohall/relay.env; exec cohall relay restore /root/cohall-relay-backup'
-   sudo chown -R cohall:cohall /var/lib/cohall
+   sudo sh -c 'set -a; . /etc/cohall/relay.env; exec cohall relay restore /root/move --key-file /root/recovery.key'
+   sudo chown -R cohall:cohall /var/lib/cohall /var/lib/cohall-keys
    ```
 
 5. Start the new relay. If its address changed, run this on every machine:
@@ -160,8 +195,8 @@ backup. If the backup has no session for a first turn, the worker starts a fresh
 6. Check `cohall devices`.
 
 You can also back up a running relay before an upgrade. New backups omit unused
-SQLite pages that can hold deleted task data. This leaves the live database and
-older backups unchanged. Anyone with the backup can still read retained tasks.
+SQLite pages that can hold deleted task data. [Older backups](security.md#back-up-and-restore)
+keep their original format.
 
 ## Startup behavior
 

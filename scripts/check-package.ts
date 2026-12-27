@@ -25,6 +25,8 @@ assert(
 const thirdPartyLicenses = await Bun.file("bin/THIRD_PARTY_LICENSES.txt").text()
 for (const bundled of [
   "@modelcontextprotocol/sdk",
+  "better-sqlite3-multiple-ciphers",
+  "node-addon-api",
   "effect",
   "execa",
   "human-signals",
@@ -35,6 +37,12 @@ for (const bundled of [
     thirdPartyLicenses.includes(`=== ${bundled}@`),
     `bin/THIRD_PARTY_LICENSES.txt is missing the license notice for bundled dependency ${bundled}`,
   )
+}
+for (const platform of ["linux", "linuxmusl", "darwin", "win32"]) {
+  for (const arch of ["x64", "arm64"]) {
+    const path = `bin/sqlite/prebuilds/${platform}-${arch}.node`
+    assert(files.has(path), `Missing packaged SQLite driver: ${path}`)
+  }
 }
 const readme = await Bun.file("README.md").text()
 for (const [, path] of readme.matchAll(/\]\(([^):#]+)(?:#[^)]*)?\)/g)) {

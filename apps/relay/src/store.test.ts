@@ -21,11 +21,11 @@ import {
 } from "@cohall/protocol"
 import { Effect, ManagedRuntime, Schema } from "effect"
 import { getEventListeners } from "node:events"
-import { mkdtemp, rm, writeFile } from "node:fs/promises"
+import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { expect, it, onTestFinished, vi } from "vitest"
-import { Database } from "./database.ts"
+import { Database, lockRelay } from "./database.ts"
 import { canDispatchTaskToDevice, resolveDelegation } from "./main.ts"
 import { RelayStore } from "./store.ts"
 
@@ -54,9 +54,11 @@ const temporaryStore = async (retainedTerminalTasks?: number) => {
 it("releases the database and its lock on every failed migration", async () => {
   const directory = await mkdtemp(join(tmpdir(), "cohall-failed-migration-"))
   const file = join(directory, "relay.db")
+  const legacy = new Database(file)
+  legacy.exec("CREATE TABLE tasks (id TEXT PRIMARY KEY)")
+  legacy.close()
   const close = vi.spyOn(Database.prototype, "close")
   try {
-    await writeFile(file, "This fixture is not a SQLite database")
     for (let attempt = 1; attempt <= 3; attempt++) {
       const runtime = ManagedRuntime.make(RelayStore.layer(file))
       try {
@@ -66,7 +68,8 @@ it("releases the database and its lock on every failed migration", async () => {
       } finally {
         await runtime.dispose()
       }
-      expect(close).toHaveBeenCalledTimes(2 * attempt)
+      expect(close).toHaveBeenCalledTimes(attempt)
+      lockRelay(file).close()
     }
   } finally {
     close.mockRestore()

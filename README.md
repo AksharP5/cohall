@@ -46,8 +46,8 @@ Workers connect out to the relay, so they need no open ports. Provider logins st
 the computer they belong to.
 
 **Pair only computers you trust.** By default, clients can run work on any worker
-and read other clients' tasks by ID. The relay stores text and files unencrypted.
-See [how to limit access and protect your data](docs/security.md).
+and read other clients' tasks by ID. New relays encrypt task history on disk.
+The relay can still read it. [Limit access or encrypt an existing relay](docs/security.md).
 
 With the skill installed, you can say "Queue the full test suite on `@server` and keep
 working here." Your agent sends a short brief. Cohall does not copy your conversation.
@@ -155,8 +155,9 @@ is Codex. For another provider, add `--provider claude-code` or `--provider open
   [providers](docs/install.md#providers).
 - **Interrupted work can run twice.** If a worker restarts in the middle of a task, the task
   may start again. Make consequential work safe to repeat.
-- **Backups include the owner token.** [Encrypt the whole backup](docs/security.md#encrypt-a-backup)
-  before you move it off the relay.
+- **Save the recovery key once.** Run `cohall relay status` on the host. Keep a
+  private copy of the key file separate from your [backups](docs/security.md#back-up-and-restore).
+  Existing plaintext relays also back up in plaintext until you [convert them](docs/security.md#encrypt-an-existing-relay).
 
 ## Documentation
 

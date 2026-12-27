@@ -1,13 +1,19 @@
 import { DatabaseSync, type SQLInputValue, type StatementSync } from "node:sqlite"
+import type Sqlite from "better-sqlite3-multiple-ciphers"
+import { dirname } from "node:path"
+import { databaseKind, openCipher } from "./cipher.ts"
+import { relayKey } from "./keys.ts"
+
+type Prepared = StatementSync | Sqlite.Statement
 
 interface RunResult {
   readonly changes: number
 }
 
 class Statement<Row, Parameters extends Array<SQLInputValue>> {
-  readonly #statement: StatementSync
+  readonly #statement: Prepared
 
-  constructor(statement: StatementSync) {
+  constructor(statement: Prepared) {
     this.#statement = statement
   }
 
@@ -31,12 +37,25 @@ class Statement<Row, Parameters extends Array<SQLInputValue>> {
 }
 
 export class Database {
-  readonly #database: DatabaseSync
+  readonly #database: DatabaseSync | Sqlite.Database
+  readonly encrypted: boolean
+  readonly keyFile?: string
   // Compiling SQL costs more than running most of the relay's statements, and the store uses a fixed set.
-  readonly #statements = new Map<string, StatementSync>()
+  readonly #statements = new Map<string, Prepared>()
 
-  constructor(path: string) {
-    this.#database = new DatabaseSync(path)
+  constructor(path: string, options: { readonly initializeRelay?: boolean } = {}) {
+    const kind = path === ":memory:" ? "plaintext" : databaseKind(path)
+    this.encrypted = kind === "encrypted" || (kind === "new" && options.initializeRelay === true)
+    if (this.encrypted) {
+      const key = relayKey(dirname(path), kind === "new")
+      this.keyFile = key.path
+      this.#database = openCipher(path, key, {
+        fileMustExist: kind !== "new",
+      })
+    } else {
+      this.#database = new DatabaseSync(path)
+      this.#database.exec("PRAGMA temp_store=MEMORY")
+    }
   }
 
   query<
@@ -63,7 +82,12 @@ export class Database {
         return result
       } catch (cause) {
         // SQLite rolls back by itself after errors such as a full disk.
-        if (this.#database.isTransaction) this.#database.exec("ROLLBACK")
+        if (
+          "isTransaction" in this.#database
+            ? this.#database.isTransaction
+            : this.#database.inTransaction
+        )
+          this.#database.exec("ROLLBACK")
         throw cause
       }
     }
@@ -83,5 +107,19 @@ export class Database {
 
   close(): void {
     this.#database.close()
+  }
+}
+
+// A separate SQLite lock lets online backups read the database and releases on process exit.
+export const lockRelay = (path: string) => {
+  const lock = new DatabaseSync(`${path}.lock`)
+  try {
+    lock.exec("BEGIN EXCLUSIVE")
+    return lock
+  } catch (cause) {
+    lock.close()
+    if (cause instanceof Error && "errcode" in cause && cause.errcode === 5)
+      throw new Error(`Another Cohall relay is already using ${path}`, { cause })
+    throw cause
   }
 }

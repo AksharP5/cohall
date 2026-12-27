@@ -2,8 +2,10 @@ import { assertOwnerToken, maxAuthTokenBytes } from "@cohall/protocol"
 import { Effect, Schema } from "effect"
 import { randomUUID } from "node:crypto"
 import { chmod, link, mkdir, open, readFile, unlink } from "node:fs/promises"
-import { homedir, platform } from "node:os"
-import { isAbsolute, join, resolve } from "node:path"
+import { platform } from "node:os"
+import { join } from "node:path"
+import { relayDataDirectory } from "./paths.ts"
+export { defaultDataDirectory } from "./paths.ts"
 
 export const RelayConfiguration = Schema.Struct({
   host: Schema.NonEmptyString,
@@ -19,20 +21,6 @@ export const RelayConfiguration = Schema.Struct({
   historyDays: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0))),
 })
 export interface RelayConfiguration extends Schema.Schema.Type<typeof RelayConfiguration> {}
-
-export const defaultDataDirectory = (): string => {
-  if (platform() === "win32") {
-    return join(process.env.LOCALAPPDATA ?? join(homedir(), "AppData", "Local"), "Cohall")
-  }
-  if (platform() === "darwin") {
-    return join(homedir(), "Library", "Application Support", "Cohall", "relay")
-  }
-  const dataHome = process.env.XDG_DATA_HOME
-  return join(
-    dataHome !== undefined && isAbsolute(dataHome) ? dataHome : join(homedir(), ".local", "share"),
-    "cohall",
-  )
-}
 
 const generatedToken = (): string =>
   Array.from(crypto.getRandomValues(new Uint8Array(32)), (value) =>
@@ -90,7 +78,7 @@ export const loadEnvironmentConfiguration = Effect.tryPromise({
         "Remote relay binding is disabled. Use a private network or TLS reverse proxy, then set COHALL_RELAY_ALLOW_REMOTE=true.",
       )
     }
-    const dataDirectory = resolve(process.env.COHALL_DATA_DIR ?? defaultDataDirectory())
+    const dataDirectory = relayDataDirectory()
     await mkdir(dataDirectory, { recursive: true, mode: 0o700 })
     if (platform() !== "win32") {
       await chmod(dataDirectory, 0o700)

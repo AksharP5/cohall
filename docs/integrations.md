@@ -27,6 +27,8 @@ and merge changes by hand. Both `init` and `skill install` write through symlink
 
 Enable these tools only in a trusted agent host. They use the paired client's
 [access to your workers, task history and files](security.md#who-can-read-a-task).
+Give an agent its own [restricted client](security.md#choose-access-when-pairing)
+if it only needs its own tasks or a few workers.
 
 ### Codex
 

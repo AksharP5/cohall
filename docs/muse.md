@@ -23,13 +23,14 @@ A relay listed in `NO_PROXY` skips the proxy, which fails when there is no direc
 
 ## Pair the sandbox
 
-Only pair a sandbox you trust with [client access](security.md#who-can-read-a-task)
-to all your workers. Revoke its session if you lose access to the sandbox.
+This [restricted client](security.md#choose-access-when-pairing) sees its own
+tasks and can use all workers. Add `--allow-device <id>` for each worker it
+should reach to narrow that list. Revoke its session if you lose access to the sandbox.
 
 On the relay machine:
 
 ```bash
-cohall pair --client-only --label "Muse"
+cohall pair --client-only --restricted --label "Muse"
 ```
 
 In the sandbox, choose a private location for the configuration that survives restarts,

@@ -562,6 +562,14 @@ export const runRelay = async (): Promise<void> => {
   const run = <A, E>(effect: Effect.Effect<A, E, RelayStore.Service>): Promise<A> =>
     runtime.runPromise(effect)
   const store = await run(RelayStore.Service)
+  if (store.keyFile)
+    console.warn(
+      `Encrypted relay. Save a private copy of ${store.keyFile} separately from the data and backups. Without it, you can't restore them.`,
+    )
+  else
+    console.warn(
+      "This relay and its backups are plaintext. Back it up, stop the relay and run cohall relay encrypt to protect both.",
+    )
   if (
     platform() !== "win32" &&
     (await access(configuration.databasePath)

@@ -83,6 +83,7 @@ const valueOptions = new Set([
   "device",
   "direction",
   "grok-gateway",
+  "key-file",
   "interval",
   "error",
   "label",
@@ -116,6 +117,7 @@ const flagOptions = new Set([
   "follow",
   "no-restart",
   "no-wait",
+  "plaintext",
   "restricted",
   "worker-only",
   "service",
@@ -521,15 +523,26 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
   }
 
   if (command === "relay") {
-    const { backupRelay, restoreRelay, switchRelay } = await import("./relay-migration.ts")
     const action = arguments_.positionals[0]
-    if (action === "backup" || action === "restore") {
+    if (action === "status" || action === "encrypt") {
       allowOptions(arguments_, [])
+      if (arguments_.positionals.length !== 1) throw new Error(`Usage: cohall relay ${action}`)
+      const { storageStatus, encryptRelay } = await import("@cohall/relay/storage")
+      print(action === "encrypt" ? encryptRelay() : storageStatus())
+      return
+    }
+    const { backupRelay, restoreRelay, switchRelay } = await import("./relay-migration.ts")
+    if (action === "backup" || action === "restore") {
+      allowOptions(arguments_, action === "backup" ? ["plaintext"] : ["key-file"])
       const directory = arguments_.positionals[1]
       if (directory === undefined || arguments_.positionals.length !== 2) {
         throw new Error(`Usage: cohall relay ${action} <directory>`)
       }
-      print(await (action === "backup" ? backupRelay(directory) : restoreRelay(directory)))
+      print(
+        await (action === "backup"
+          ? backupRelay(directory, { plaintext: arguments_.options.has("plaintext") })
+          : restoreRelay(directory, option(arguments_, "key-file"))),
+      )
       return
     }
     if (action === "use") {
@@ -547,7 +560,7 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
       return
     }
     throw new Error(
-      "Usage: cohall relay [backup <directory>|restore <directory>|use <url> [--no-restart] [--allow-http]]",
+      "Usage: cohall relay [status|encrypt|backup <directory> [--plaintext]|restore <directory> [--key-file <path>]|use <url> [--no-restart] [--allow-http]]",
     )
   }
 

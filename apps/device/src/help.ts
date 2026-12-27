@@ -46,8 +46,10 @@ Usage:
   cohall service install
   cohall device
   cohall relay
-  cohall relay backup <directory>
-  cohall relay restore <directory>
+  cohall relay status
+  cohall relay encrypt
+  cohall relay backup <directory> [--plaintext]
+  cohall relay restore <directory> [--key-file <path>]
   cohall relay use <url> [--no-restart] [--allow-http]
   cohall mcp
   cohall skill [install [agents|claude|opencode|all]]

@@ -1,6 +1,6 @@
 import type { BunPlugin } from "bun"
 import { existsSync, readFileSync } from "node:fs"
-import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises"
+import { cp, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises"
 import { dirname, join, resolve } from "node:path"
 
 interface PackageMetadata {
@@ -81,6 +81,7 @@ const writeThirdPartyLicenses = async (
     )
     sections.push(`${header}\n\n${texts.join("\n\n---\n\n")}`)
   }
+  sections.push((await readFile("scripts/sqlite-notices.txt", "utf8")).trim())
   await writeFile(outputPath, `${sections.join("\n\n")}\n`, "utf8")
 }
 
@@ -125,6 +126,7 @@ const result = await Bun.build({
   minify: false,
   metafile: true,
   define: {
+    __COHALL_PACKAGED__: "true",
     __COHALL_VERSION__: JSON.stringify(metadata.version),
     // Reading these globals makes Node load its whole fetch implementation. Only Effect's unused
     // File and FormData schemas read them, and a constant lets the bundler drop both.
@@ -145,8 +147,24 @@ if (result.metafile === undefined) {
   throw new Error("Bun.build did not emit a metafile for license notice generation")
 }
 
+// Keep the driver's platform selection and prebuilt addons together. No install scripts or network fetches.
+const sqlite = dirname(
+  Bun.resolveSync("better-sqlite3-multiple-ciphers/package.json", resolve("apps/relay")),
+)
+const native = join(directory, "sqlite")
+await mkdir(native)
+await Promise.all(
+  ["lib", "prebuilds"].map((folder) =>
+    cp(join(sqlite, folder), join(native, folder), { recursive: true }),
+  ),
+)
+await writeFile(join(native, "package.json"), '{"type":"commonjs"}\n')
 await writeThirdPartyLicenses(
-  result.metafile.inputs,
+  {
+    ...result.metafile.inputs,
+    [join(sqlite, "package.json")]: {},
+    [Bun.resolveSync("node-addon-api/package.json", sqlite)]: {},
+  },
   resolve(directory, "THIRD_PARTY_LICENSES.txt"),
 )
 console.log(resolve(directory, "cohall.js"))

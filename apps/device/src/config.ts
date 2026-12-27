@@ -21,9 +21,10 @@ import {
   rm,
   stat,
 } from "node:fs/promises"
-import { homedir, hostname, platform } from "node:os"
+import { hostname, platform } from "node:os"
 import { isDeepStrictEqual } from "node:util"
-import { basename, dirname, isAbsolute, join, resolve } from "node:path"
+import { defaultConfigDirectory, relayDataDirectory } from "@cohall/relay/paths"
+import { basename, dirname, join, resolve } from "node:path"
 
 const WorkspaceList = Schema.Array(Schema.NonEmptyString).check(Schema.isMaxLength(64))
 const ProviderList = Schema.Array(Provider)
@@ -91,36 +92,7 @@ export const DeviceConfiguration = Schema.Struct({
 })
 export interface DeviceConfiguration extends Schema.Schema.Type<typeof DeviceConfiguration> {}
 
-const defaultConfigDirectory = (): string => {
-  if (platform() === "win32") {
-    return join(process.env.APPDATA ?? join(homedir(), "AppData", "Roaming"), "Cohall")
-  }
-  if (platform() === "darwin") {
-    return join(homedir(), "Library", "Application Support", "Cohall")
-  }
-  const configHome = process.env.XDG_CONFIG_HOME
-  return join(
-    configHome !== undefined && isAbsolute(configHome) ? configHome : join(homedir(), ".config"),
-    "cohall",
-  )
-}
-
-const defaultRelayDataDirectory = (): string => {
-  if (platform() === "win32") {
-    return join(process.env.LOCALAPPDATA ?? join(homedir(), "AppData", "Local"), "Cohall")
-  }
-  if (platform() === "darwin") {
-    return join(homedir(), "Library", "Application Support", "Cohall", "relay")
-  }
-  const dataHome = process.env.XDG_DATA_HOME
-  return join(
-    dataHome !== undefined && isAbsolute(dataHome) ? dataHome : join(homedir(), ".local", "share"),
-    "cohall",
-  )
-}
-
-export const relayDataDirectory = (): string =>
-  resolve(process.env.COHALL_DATA_DIR ?? defaultRelayDataDirectory())
+export { relayDataDirectory }
 
 export const configurationPath = (): string =>
   resolve(process.env.COHALL_CONFIG ?? join(defaultConfigDirectory(), "config.json"))
