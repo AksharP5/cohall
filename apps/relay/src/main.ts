@@ -562,6 +562,10 @@ export const runRelay = async (): Promise<void> => {
   const run = <A, E>(effect: Effect.Effect<A, E, RelayStore.Service>): Promise<A> =>
     runtime.runPromise(effect)
   const store = await run(RelayStore.Service)
+  if (!store.encrypted)
+    console.warn(
+      "This relay uses an existing plaintext database. Back it up, stop the relay and run cohall relay encrypt to protect it.",
+    )
   if (
     platform() !== "win32" &&
     (await access(configuration.databasePath)

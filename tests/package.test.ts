@@ -127,6 +127,7 @@ it("runs a provider fixture from the packed tarball without installing dependenc
     await writeFile(
       hookPath,
       `import { isBuiltin, registerHooks } from "node:module";
+import { isAbsolute } from "node:path";
 const packageRootUrl = ${JSON.stringify(packageRootUrl)};
 registerHooks({
   resolve(specifier, context, nextResolve) {
@@ -134,7 +135,7 @@ registerHooks({
       context.parentURL?.startsWith(packageRootUrl) &&
       !isBuiltin(specifier) &&
       !specifier.startsWith(".") &&
-      !specifier.startsWith("/") &&
+      !isAbsolute(specifier) &&
       !specifier.startsWith("file:")
     ) {
       throw new Error("Packed package imported an unbundled dependency: " + specifier);
@@ -184,6 +185,7 @@ process.stdin.on("end", () => console.log(JSON.stringify({
       COHALL_RELAY_HOST: "127.0.0.1",
       COHALL_RELAY_PORT: String(port),
       COHALL_DATA_DIR: relayData,
+      COHALL_RELAY_KEY_DIR: join(root, "keys"),
       COHALL_TOKEN: ownerToken,
     })
     await vi.waitFor(async () => expect((await fetch(`${relayUrl}/api/health`)).ok).toBe(true), {

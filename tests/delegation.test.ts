@@ -58,6 +58,7 @@ const startRelay = async (directory: string, ownerToken: string, env = process.e
   startPackaged("relay", {
     ...env,
     COHALL_DATA_DIR: join(directory, "relay"),
+    COHALL_RELAY_KEY_DIR: join(directory, "keys"),
     COHALL_RELAY_PORT: String(port),
     COHALL_TOKEN: ownerToken,
   })

@@ -199,6 +199,7 @@ console.log(JSON.stringify({ type: 'item.completed', item: { type: 'agent_messag
           ...baseEnvironment,
           COHALL_CONFIG: join(directory, "relay-config.json"),
           COHALL_DATA_DIR: join(directory, "relay"),
+          COHALL_RELAY_KEY_DIR: join(directory, "keys"),
           COHALL_RELAY_PORT: String(relayPort),
           COHALL_TOKEN: ownerToken,
         },

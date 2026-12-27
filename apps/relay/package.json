@@ -7,10 +7,19 @@
     ".": {
       "types": "./dist/main.d.ts",
       "default": "./src/main.ts"
+    },
+    "./paths": {
+      "types": "./dist/paths.d.ts",
+      "default": "./src/paths.ts"
+    },
+    "./storage": {
+      "types": "./dist/storage.d.ts",
+      "default": "./src/storage.ts"
     }
   },
   "dependencies": {
     "@cohall/protocol": "workspace:*",
+    "better-sqlite3-multiple-ciphers": "13.2.0",
     "effect": "^4.2.2",
     "ws": "^8.21.2"
   }
