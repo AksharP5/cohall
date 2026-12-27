@@ -919,6 +919,7 @@ describe("package installation", () => {
         "npm",
         "cache",
         "add",
+        "--prefer-online",
         "--global",
         "--prefix",
         (await realpath(prefix)).replaceAll("\\", "/"),

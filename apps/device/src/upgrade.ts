@@ -424,6 +424,7 @@ const packageDownloadCommand = (
         arguments: [
           "cache",
           "add",
+          "--prefer-online",
           "--global",
           ...(installation.prefix === undefined ? [] : ["--prefix", installation.prefix]),
           specification,
