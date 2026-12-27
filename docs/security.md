@@ -41,12 +41,14 @@ limit. Set these variables on the relay and restart it to change retention.
 
 The first limit reached applies. **Startup can remove unread results and files**,
 including after a restore. The relay checks for expired tasks every minute and
-works through large backlogs in batches. It keeps unfinished tasks and any
-parents they still need. The count limit can also keep extra tasks for thread
-routing. Expired turns no longer guide follow-ups.
+works through large backlogs in batches. It keeps unfinished tasks and their
+ancestors. Age expiry also waits for a parent to finish before removing a child's
+answer. The count limit can keep extra tasks for thread routing. After a turn
+expires, you may need to name the target again.
 
-Pruning removes task messages and replaces titles derived from pruned prompts.
-It leaves used request IDs in place to prevent duplicate work. It doesn't erase
+Pruning removes task messages and replaces titles derived from the prompts it
+removes. A title left behind by an older relay can stay until the thread is empty.
+Used request IDs stay in place to prevent duplicate work. Pruning doesn't erase
 backups, provider history or all traces on disk.
 
 ## What does encryption protect?

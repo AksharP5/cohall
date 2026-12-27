@@ -1269,7 +1269,7 @@ it("expires finished tasks by completion time, retaining active work and used re
   const device = testDevice()
   run(store.upsertDevice(device))
   const input = {
-    prompt: "Private first turn",
+    prompt: "Private\0first turn",
     requestId: TaskRequestId.make(crypto.randomUUID()),
     attachments: [{ name: "private.txt", data: "YQ==" }],
   }
@@ -1321,6 +1321,54 @@ it("expires finished tasks by completion time, retaining active work and used re
   run(store.pruneExpiredHistory(1))
   expect(run(Effect.flip(store.getTask(parent.id))).missingRecord).toBe("task")
   expect(run(store.getTask(child.id)).status).toBe("completed")
+})
+
+it("keeps a finished child's answer while the parent waits, then forgets child-only sessions", () => {
+  const { store } = openTestRelay()
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date("2030-01-01T00:00:00Z") })
+  onTestFinished(() => {
+    vi.useRealTimers()
+  })
+  const run = Effect.runSync
+  const sender = testDevice()
+  const worker = testDevice({ name: "second" })
+  run(store.upsertDevice(sender))
+  run(store.upsertDevice(worker))
+  const root = run(
+    store.createDelegation({ prompt: "Parent", title: "My thread" }, sender.id, "owner"),
+  )
+  run(store.assignTask(root.id))
+  run(store.acceptTask(root.id, sender.id))
+  const delegate = (prompt: string) =>
+    run(
+      store.createDelegation(
+        {
+          prompt,
+          parentTaskId: root.id,
+          threadId: root.threadId,
+        },
+        worker.id,
+        "owner",
+      ),
+    )
+  const finish = (child: Task) => {
+    run(store.assignTask(child.id))
+    run(store.acceptTask(child.id, worker.id))
+    run(store.finishTask(child.id, worker.id, child.prompt, "child-session"))
+  }
+  const first = delegate("Friday answer")
+  finish(first)
+  vi.setSystemTime("2030-01-04T00:00:00Z")
+  run(store.pruneExpiredHistory(1))
+  expect(run(store.getTask(first.id)).result).toBe("Friday answer")
+  const second = delegate("Monday answer")
+  finish(second)
+  run(store.finishTask(root.id, sender.id, "Done", "parent-session"))
+  run(store.pruneExpiredHistory(1))
+  expect(run(Effect.flip(store.getTask(first.id))).missingRecord).toBe("task")
+  expect(run(store.sessionFor(root.threadId, sender.id, "codex"))).toBe("parent-session")
+  expect(run(store.sessionFor(root.threadId, worker.id, "codex"))).toBeUndefined()
+  expect(run(store.threadContext(root.threadId)).thread.title).toBe("My thread")
 })
 
 it("stores task files with completion, rejects invalid results atomically, and prunes files with tasks", async () => {

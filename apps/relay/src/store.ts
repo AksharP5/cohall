@@ -797,11 +797,13 @@ const makeService = (
     WHERE tasks.parent_task_id IS NOT NULL
   )`
 
+  // SQLite text substr stops at NUL. Read enough UTF-8 bytes for the 72-character title.
+  const promptPrefix = "CAST(substr(CAST(prompt AS BLOB), 1, 288) AS TEXT)"
   const removeHistory = (selection: string, ...parameters: Array<string | number>) => {
     const pruned = db
       .query<{ readonly id: string; readonly thread_id: string; readonly prefix: string }>(
         `DELETE FROM tasks WHERE id IN (${selection})
-         RETURNING id, thread_id, substr(prompt, 1, 72) AS prefix`,
+         RETURNING id, thread_id, ${promptPrefix} AS prefix`,
       )
       .all(...parameters)
     // Only threads that just lost a task can have become empty; scanning every thread grows with history.
@@ -815,15 +817,20 @@ const makeService = (
         )
         .run(task.thread_id)
       if (removed.changes === 0) {
-        db.query(
-          `UPDATE threads SET title = COALESCE((
-             SELECT NULLIF(substr(prompt, 1, 72), '') FROM tasks WHERE thread_id = threads.id
-             ORDER BY created_at, rowid LIMIT 1
-           ), 'Earlier task removed') WHERE id = ? AND title IN (?, ?)`,
-        ).run(task.thread_id, task.prefix, task.prefix.slice(0, 72))
+        const next = db
+          .query<{ readonly prefix: string }>(
+            `SELECT ${promptPrefix} AS prefix FROM tasks WHERE thread_id = ?
+           ORDER BY created_at, rowid LIMIT 1`,
+          )
+          .get(task.thread_id)
+        db.query("UPDATE threads SET title = ? WHERE id = ? AND title = ?").run(
+          next?.prefix.slice(0, 72) ?? "Earlier task removed",
+          task.thread_id,
+          task.prefix.slice(0, 72),
+        )
       }
     }
-    return pruned.length
+    return pruned
   }
 
   const pruneTerminalHistory = (preserveTaskId?: TaskId): void => {
@@ -865,18 +872,31 @@ const makeService = (
   const pruneExpiredHistory = Effect.fn("RelayStore.pruneExpiredHistory")((days: number) =>
     persist("RelayStore.pruneExpiredHistory", () => {
       const cutoff = new Date(Date.now() - days * 86_400_000).toISOString()
-      const batchSize = 128
-      const removed = db.transaction(() =>
-        removeHistory(
+      const batchSize = 32
+      return db.transaction(() => {
+        const removed = removeHistory(
           `WITH RECURSIVE ${activeAncestors}
            SELECT id FROM tasks WHERE status IN ${terminalStatusesSql}
            AND completed_at <= ? AND id NOT IN (SELECT id FROM ancestors)
+           AND NOT EXISTS (
+             SELECT 1 FROM tasks parent WHERE parent.id = tasks.parent_task_id
+             AND parent.status NOT IN ${terminalStatusesSql}
+           )
            ORDER BY completed_at, updated_at, id LIMIT ?`,
           cutoff,
           batchSize,
-        ),
-      )()
-      return removed === batchSize
+        )
+        for (const threadId of new Set(removed.map((task) => task.thread_id))) {
+          db.query(
+            `DELETE FROM provider_sessions WHERE thread_id = ? AND NOT EXISTS (
+               SELECT 1 FROM tasks WHERE thread_id = provider_sessions.thread_id
+               AND target_device_id = provider_sessions.device_id AND provider = provider_sessions.provider
+               AND parent_task_id IS NULL
+             )`,
+          ).run(threadId)
+        }
+        return removed.length === batchSize
+      })()
     }),
   )
 

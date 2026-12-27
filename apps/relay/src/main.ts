@@ -1564,8 +1564,8 @@ export const runRelay = async (): Promise<void> => {
         Effect.catch(() => Effect.void),
       )
     }
-    if (configuration.historyDays !== undefined && Date.now() >= nextHistorySweep) {
-      nextHistorySweep = Date.now() + 60_000
+    if (configuration.historyDays !== undefined && performance.now() >= nextHistorySweep) {
+      nextHistorySweep = performance.now() + 60_000
       const more = yield* store.pruneExpiredHistory(configuration.historyDays)
       if (more) nextHistorySweep = 0
     }
