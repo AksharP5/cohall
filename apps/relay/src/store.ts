@@ -1095,9 +1095,12 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
     return yield* inboxItemFromRow(row)
   })
 
+  const deviceColumnsWithoutBots = `id, name, description, hostname, platform, architecture, status,
+    version, last_seen_at, providers_json, workspaces_json, bots_unavailable, NULL AS bots_json`
+
   const traceTask = Effect.fn("RelayStore.traceTask")(function* (
     taskId: TaskId,
-    includeRevision = false,
+    options?: { readonly includeRevision: boolean; readonly omitBots: boolean },
   ): Effect.fn.Return<TaskTrace, PersistenceError> {
     // Read without yielding so a transition cannot pair an old status with a new revision.
     const snapshot = yield* persist("RelayStore.traceTask", () => {
@@ -1105,8 +1108,11 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
         .query<ThreadTaskRow, [string]>(`SELECT ${threadTaskColumns} FROM tasks WHERE id = ?`)
         .get(taskId)
       if (row === null) return null
+      const columns = options?.omitBots
+        ? `${deviceColumnsWithoutBots}, connected_at, capabilities_json`
+        : "devices.*"
       const deviceRow = db
-        .query<DeviceRow, [string]>("SELECT * FROM devices WHERE id = ?")
+        .query<DeviceRow, [string]>(`SELECT ${columns} FROM devices WHERE id = ?`)
         .get(row.target_device_id)
       const eventRows = db
         .query<TaskTraceEventRow, [string]>(
@@ -1135,7 +1141,7 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
     const events = recordedEvents.length === 0 ? derivedTraceEvents(task) : recordedEvents
     return TaskTrace.make({
       taskId: task.id,
-      ...(includeRevision
+      ...(options?.includeRevision
         ? { revision: traceRevision(eventRows.at(-1)?.id, task.progress?.at, task.progress?.note) }
         : {}),
       threadId: task.threadId,
@@ -1286,9 +1292,7 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
       }
       const columns =
         view === "health"
-          ? `id, name, description, hostname, platform, architecture, status, version,
-           last_seen_at, providers_json, workspaces_json, bots_unavailable,
-           NULL AS connected_at, NULL AS bots_json, '[]' AS capabilities_json`
+          ? `${deviceColumnsWithoutBots}, NULL AS connected_at, '[]' AS capabilities_json`
           : "devices.*"
       const rows = db
         .query<DeviceRow, [string, number]>(

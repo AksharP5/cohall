@@ -1272,6 +1272,10 @@ export const runRelay = async (): Promise<void> => {
         const id = yield* pathId(TaskId, task[1])
         const trace = task[2] !== undefined
         const wait = url.searchParams.get("wait")
+        const traceOptions = {
+          includeRevision: wait !== null,
+          omitBots: url.searchParams.get("bots") === "omit",
+        }
         if (wait !== null) {
           const seconds = yield* Schema.decodeUnknownEffect(TaskWaitSeconds)(wait).pipe(
             Effect.mapError(
@@ -1279,7 +1283,7 @@ export const runRelay = async (): Promise<void> => {
             ),
           )
           const after = trace ? url.searchParams.get("after") : undefined
-          if (after === null) return json(yield* store.traceTask(id, true))
+          if (after === null) return json(yield* store.traceTask(id, traceOptions))
           const change = yield* store.awaitTaskChange(
             id,
             seconds,
@@ -1300,7 +1304,7 @@ export const runRelay = async (): Promise<void> => {
           )
             return json(null)
         }
-        if (trace) return json(yield* store.traceTask(id, wait !== null))
+        if (trace) return json(yield* store.traceTask(id, traceOptions))
         const view = url.searchParams.get("view")
         if (view === "turn") return json(yield* store.getTaskTurn(id))
         if (view === "status") return json(yield* store.getTaskStatus(id))

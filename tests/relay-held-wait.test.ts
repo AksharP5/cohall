@@ -1,7 +1,7 @@
 import { testDevice } from "../apps/relay/src/test-fixtures.ts"
 import { availablePort, startRelay, stop } from "./relay-fixture.ts"
 import { RelayClient, exchangePairing } from "../packages/client/src/index.ts"
-import { TaskProgressInput } from "../packages/protocol/src/index.ts"
+import { BotId, TaskProgressInput } from "../packages/protocol/src/index.ts"
 import { Effect } from "effect"
 import { once } from "node:events"
 import { mkdtemp, rm } from "node:fs/promises"
@@ -24,7 +24,12 @@ it("holds a task request until the worker finishes, the session is revoked, or t
     timeout: 10_000,
   })
   const owner = RelayClient.make({ baseUrl, token })
-  const device = testDevice({ name: "held-worker" })
+  const commands = RelayClient.makeForCommands({ baseUrl, token })
+  const device = testDevice({
+    name: "held-worker",
+    providers: ["codex", "grok-bot"],
+    bots: [{ id: BotId.make("research"), name: "Research" }],
+  })
   const socket = new WebSocket(`${baseUrl.replace("http", "ws")}/ws/device`)
   onTestFinished(() => socket.terminate())
   await once(socket, "open")
@@ -50,6 +55,10 @@ it("holds a task request until the worker finishes, the session is revoked, or t
   )
   const trace = await Effect.runPromise(owner.traceTask(task.id, { waitSeconds: 20 }))
   if (!trace.revision) throw new Error("Missing trace revision")
+  expect(trace.targetDevice.bots).toEqual(device.bots)
+  const commandTrace = await Effect.runPromise(commands.traceTask(task.id, { waitSeconds: 20 }))
+  expect(commandTrace.targetDevice).not.toHaveProperty("bots")
+  expect(commandTrace.revision).toBe(trace.revision)
   expect(await Effect.runPromise(owner.traceTask(task.id))).not.toHaveProperty("revision")
   const [idle, snapshot] = await Promise.all([
     Effect.runPromise(owner.waitForTraceChange(task.id, trace.revision, 1)),
@@ -57,12 +66,13 @@ it("holds a task request until the worker finishes, the session is revoked, or t
   ])
   expect(idle).toBeNull()
   expect(snapshot).toEqual(trace)
-  const update = Effect.runPromise(owner.waitForTraceChange(task.id, trace.revision, 20))
+  const update = Effect.runPromise(commands.waitForTraceChange(task.id, trace.revision, 20))
   const note = TaskProgressInput.fields.note.make("Building")
   const progress = await Effect.runPromise(owner.reportTaskProgress(task.id, { note }))
   const received = await update
   if (received === null) throw new Error("Missed trace update")
   expect(received.progress).toEqual(progress)
+  expect(received.targetDevice).toEqual(commandTrace.targetDevice)
   expect(received.revision).not.toBe(trace.revision)
   await expect(Effect.runPromise(owner.getTaskStatus(task.id))).resolves.toMatchObject({
     status: "running",

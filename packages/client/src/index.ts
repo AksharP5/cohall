@@ -272,6 +272,7 @@ const makeClient = <Reply extends typeof Task | typeof TaskSnapshot>(
   const baseUrl = normalizeBaseUrl(options.baseUrl)
   const authorization = `Bearer ${options.token}`
   const taskView = taskResponse === TaskSnapshot ? "?view=status" : ""
+  const traceOptions = taskResponse === TaskSnapshot ? { bots: "omit" } : undefined
   const request = <S extends Schema.Top & { readonly DecodingServices: never }>(
     operation: string,
     path: string,
@@ -566,7 +567,7 @@ const makeClient = <Reply extends typeof Task | typeof TaskSnapshot>(
       taskId: TaskId,
       follow?: { readonly waitSeconds: number; readonly after?: string },
     ): Result<TaskTrace> => {
-      const params = new URLSearchParams()
+      const params = new URLSearchParams(traceOptions)
       if (follow !== undefined) {
         params.set("wait", String(follow.waitSeconds))
         if (follow.after !== undefined) params.set("after", follow.after)
@@ -586,7 +587,12 @@ const makeClient = <Reply extends typeof Task | typeof TaskSnapshot>(
       after: string,
       waitSeconds: number,
     ): Result<TaskTrace | null> => {
-      const params = new URLSearchParams({ wait: String(waitSeconds), after, view: "changes" })
+      const params = new URLSearchParams({
+        ...traceOptions,
+        wait: String(waitSeconds),
+        after,
+        view: "changes",
+      })
       return request(
         "RelayClient.waitForTraceChange",
         `/api/tasks/${encodeURIComponent(taskId)}/trace?${params}`,
