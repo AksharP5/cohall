@@ -398,7 +398,13 @@ const deviceFromRow = (row: DeviceRow) =>
 const decodeFullDevice = Schema.decodeUnknownSync(Device)
 const decodeDeviceHealth = Schema.decodeUnknownSync(DeviceHealth)
 const decodeBotHost = Schema.decodeUnknownSync(BotHost)
-const decodeDeviceTarget = Schema.decodeUnknownSync(DeviceTarget)
+const rosterFields = (row: Pick<BotHostRow, "bots_json" | "bots_unavailable">) => ({
+  ...(row.bots_json === null ? {} : { bots: JSON.parse(row.bots_json) as unknown }),
+  ...(row.bots_unavailable === 1 ? { botsUnavailable: true } : {}),
+})
+const decodeTargetRoster = Schema.decodeUnknownSync(
+  DeviceTarget.mapFields(Struct.pick(["bots", "botsUnavailable"])),
+)
 
 const readDevicePage = <Row, D extends Pick<Device, "id">>(
   rows: Iterable<Row>,
@@ -1252,6 +1258,31 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
     )
   })
 
+  // Only the relay writes rosters. Keep at most a page of IDs and names across lookups.
+  const targetRosters = new Map<
+    DeviceId,
+    { roster: ReturnType<typeof decodeTargetRoster>; aliases: Set<string> }
+  >()
+  const targetRoster = (id: DeviceId) => {
+    const cached = targetRosters.get(id)
+    if (cached) return cached
+    const row = db
+      .query<Pick<DeviceRow, "bots_json" | "bots_unavailable">, [string]>(
+        "SELECT bots_json, bots_unavailable FROM devices WHERE id = ?",
+      )
+      .get(id)
+    if (!row) throw new Error(`Unknown device ${id}`)
+    const roster = decodeTargetRoster(rosterFields(row))
+    const aliases = new Set<string>()
+    for (const bot of roster.bots ?? []) {
+      aliases.add(bot.id.toLowerCase())
+      aliases.add(bot.name.toLowerCase())
+    }
+    const entry = { roster, aliases }
+    if (targetRosters.size < devicePageSize("targets")) targetRosters.set(id, entry)
+    return entry
+  }
+
   const listDevicePage = (
     after?: DeviceId,
     view: DeviceView = "full",
@@ -1266,33 +1297,37 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
           .iterate(after ?? "", limit + 1)
         return readDevicePage(rows, limit, decodeDeviceVersion)
       }
-      if (view === "bots" || view === "targets") {
+      if (view === "bots") {
         const rows = db
           .query<BotHostRow, [string, number]>(
             `SELECT id, name, hostname, status, bots_json, bots_unavailable ${range}`,
           )
           .iterate(after ?? "", limit + 1)
-        const decodeHost = view === "bots" ? decodeBotHost : decodeDeviceTarget
+        return readDevicePage(rows, limit, (row) => decodeBotHost({ ...row, ...rosterFields(row) }))
+      }
+      if (view === "targets") {
+        const rows = db
+          .query(`SELECT id, name, hostname, status ${range}`)
+          .iterate(after ?? "", limit + 1)
         // A slash may be part of either name. Keep every possible suffix and
         // let the client apply host matching, exact ID priority and ambiguity checks.
         const candidates = new Set<string>()
-        if (view === "targets" && target !== undefined) {
+        if (target !== undefined) {
           for (let start = 0; start < target.length; start++) {
             if (start === 0 || target[start - 1] === "/")
               candidates.add(target.slice(start).toLowerCase())
           }
         }
-        return readDevicePage(rows, limit, ({ bots_json, bots_unavailable, ...row }) => {
-          const host = decodeHost({
-            ...row,
-            ...(bots_json === null ? {} : { bots: JSON.parse(bots_json) as unknown }),
-            ...(bots_unavailable === 1 ? { botsUnavailable: true } : {}),
-          })
-          if (candidates.size === 0 || !host.bots) return host
-          const bots = host.bots.filter(
+        const hints = [...candidates]
+        return readDevicePage(rows, limit, (row) => {
+          const host = decodeBotHost(row)
+          const { roster, aliases } = targetRoster(host.id)
+          if (!roster.bots || candidates.size === 0) return { ...host, ...roster }
+          if (!hints.some((hint) => aliases.has(hint))) return { ...host, ...roster, bots: [] }
+          const bots = roster.bots.filter(
             (bot) => candidates.has(bot.id.toLowerCase()) || candidates.has(bot.name.toLowerCase()),
           )
-          return { ...host, bots }
+          return { ...host, ...roster, bots }
         })
       }
       const columns =
@@ -1693,6 +1728,7 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
         ).run("Target device was forgotten by the relay owner", timestamp, timestamp, deviceId)
         pruneTerminalOperations()
         db.query("UPDATE devices SET forgotten_at = ? WHERE id = ?").run(timestamp, deviceId)
+        targetRosters.delete(deviceId)
         db.query(
           "UPDATE auth_sessions SET revoked_at = ? WHERE bound_device_id = ? AND revoked_at IS NULL",
         ).run(timestamp, deviceId)
@@ -1788,6 +1824,7 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
           skipOlderUpgrades(device)
         }
         const known = device.providers.includes("grok-bot") ? previous : null
+        targetRosters.delete(device.id)
         db.query(
           `INSERT INTO devices (
             id, name, hostname, platform, architecture, status, providers_json,
@@ -1838,8 +1875,9 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
   ) {
     const timestamp = now()
     const result = yield* persist("RelayStore.updateDeviceStatus", () =>
-      db.withoutSync(() =>
-        db
+      db.withoutSync(() => {
+        if (bots !== undefined) targetRosters.delete(deviceId)
+        return db
           .query(
             `UPDATE devices SET status = ?, last_seen_at = ?, bots_json = COALESCE(?, bots_json),
              bots_unavailable = COALESCE(?, bots_unavailable) WHERE id = ?`,
@@ -1851,8 +1889,8 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
             // A heartbeat without a roster says nothing about the gateway.
             bots === undefined ? null : botsUnavailable === true ? 1 : 0,
             deviceId,
-          ),
-      ),
+          )
+      }),
     )
     if (result.changes !== 1) {
       return yield* Effect.fail(
