@@ -1,0 +1,61 @@
+# Upgrade Cohall
+
+## One machine
+
+```bash
+cohall upgrade
+```
+
+This installs the latest release with the package manager you used, then restarts the
+Cohall services that run from that installation. Add `--dry-run` to see the plan, or
+`--no-restart` to restart them yourself.
+
+The [packaged Linux relay](services.md#linux-relay) belongs to root, so use
+`sudo cohall upgrade` there.
+
+Upgrade the relay's machine first. [Back up the relay](services.md#move-a-relay) before a
+production upgrade, because the new version can change its database.
+
+Installing the package directly with npm, Bun, or pnpm also works, but services keep
+running the old version until you restart them. Workers under your own supervisor always
+need a restart from you.
+
+## All machines
+
+From a machine with the relay owner's credential:
+
+```bash
+cohall versions
+cohall upgrade --all --dry-run
+cohall upgrade --all
+cohall upgrades
+```
+
+Use `--device <device-id>` instead of `--all` for one machine. Offline machines upgrade
+when they reconnect, and busy ones finish their work first. `cohall upgrades` shows the
+progress and any errors.
+
+Each machine needs a global installation. If one is gone for good, clear its entry with
+`cohall upgrades abandon <operation-id>`.
+
+## Go back to an older version
+
+Name the exact version:
+
+```bash
+cohall upgrade --to 1.2.3
+```
+
+Without `--to`, Cohall never replaces a newer version with an older one.
+
+## If an upgrade fails
+
+- **The package is not available yet.** npm can list a release a few minutes before you
+  can download it. Try again shortly. Your installed version keeps working.
+- **A service did not restart.** Fix or start the service, then run the same upgrade
+  command again. It finishes the restarts it still owes.
+- **The error names a different Cohall executable.** You have two copies, and the service
+  uses the other one. Run that executable's `upgrade`, or run `cohall service install`
+  from the copy you want to keep.
+- **Cohall no longer starts.** Reinstall it with the package manager you used, for example
+  `npm install --global @akshar5/cohall`, then restart the services.
