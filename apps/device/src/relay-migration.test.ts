@@ -12,7 +12,8 @@ import { DatabaseSync } from "node:sqlite"
 import { WebSocket, WebSocketServer } from "ws"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { StoredConfiguration, readStoredConfiguration, writeStoredConfiguration } from "./config.ts"
-import { backupRelay, restoreRelay, switchRelay } from "./relay-migration.ts"
+import { backupRelay, restoreRelay } from "./relay-migration.ts"
+import { switchRelay } from "./relay-switch.ts"
 
 const directories: Array<string> = []
 
