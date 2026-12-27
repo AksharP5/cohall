@@ -217,7 +217,7 @@ and workspaces, and never prints tokens. `cohall doctor --all` covers every mach
 | The relay is unreachable                     | `curl <relay-address>/api/health`. A login page or a redirect means a proxy is in the way |
 | Could not verify the device credential       | Retry when the relay responds. Pair again only if the relay rejects the credential        |
 | A worker is offline                          | Check the service with the commands [above](#check-it)                                    |
-| "does not advertise the codex provider"      | Pass `--provider`, or install Codex on that machine                                       |
+| "does not advertise the codex provider"      | Choose a provider listed in the error or check `cohall devices`                           |
 | A provider reports an authentication error   | Sign in to it on that machine                                                             |
 | A task seems stuck                           | `cohall trace <task-id> --follow`                                                         |
 | Two devices share a name after pairing again | `cohall forget <device-id>` for the offline one                                           |

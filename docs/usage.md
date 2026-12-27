@@ -18,8 +18,9 @@ cohall send @macbook \
 
 - `--target` is a name or ID from `cohall devices`. Without it, Cohall picks an online
   computer whose workspaces and providers fit, and prefers an idle one.
-- `--provider` is `codex`, `claude-code`, or `opencode`. The default is `codex`, or the
-  provider the thread last used.
+- New coding tasks use `codex`. Follow-ups use the thread's last provider. If that
+  provider is missing, Cohall lists the available choices. Pass `--provider claude-code`
+  or `--provider opencode` to switch.
 - `--workspace` takes an absolute path on the worker. Use a folder listed in
   `cohall devices` or a directory inside it. Your shell expands `$HOME` on the sending
   computer. Omit `--workspace` to use the worker's first folder.

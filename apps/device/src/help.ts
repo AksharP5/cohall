@@ -7,7 +7,7 @@ Usage:
   cohall join --relay <url> (--workspace <path> | --client-only) [--name name]
               [--providers list] [--token-file <path>]
   cohall configure [--relay url] [--name name] [--description text] [--workspace path]
-                   [--providers codex,opencode|auto] [--model id]
+                   [--providers list|auto] [--model id]
                    [--sandbox read-only|workspace-write|danger-full-access]
                    [--grok-gateway path]
   cohall config
@@ -55,7 +55,8 @@ Usage:
   cohall skill [install [agents|claude|opencode|all] [--replace]]
   cohall integrations
 
-Providers: codex, claude-code, opencode, grok-bot.
+Coding providers: codex (default), claude-code, opencode.
+Follow-ups reuse the thread's provider. For grok-bot, select a target from cohall bots.
 Configuration is stored per user; environment variables override it.`
 
 export const printHelp = (): void => console.log(help)
