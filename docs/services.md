@@ -103,8 +103,9 @@ already use.
 
 ## Move a relay
 
-Your machines stay paired when you move a relay. Stop it first. A backup misses anything
-that happens after it, and restoring an older one can bring back credentials you revoked.
+Your machines stay paired when you move a relay. Stop it first. Restoring an older
+backup can bring back revoked credentials and rerun tasks that finished after the
+backup. If the backup has no session for a first turn, the worker starts a fresh one.
 
 1. Let running tasks finish, then stop the relay and keep it stopped. With the packaged
    service:

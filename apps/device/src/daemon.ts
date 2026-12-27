@@ -57,7 +57,7 @@ interface State {
   processing: Promise<void>
   readonly terminal: Map<string, TaskTerminalEvent>
   readonly queue: Array<Task>
-  readonly sessions: Map<string, string>
+  readonly legacySessions: Map<string, string>
   readonly tasks: Map<
     TaskId,
     { readonly task: Task; readonly controller: AbortController; readonly done: Promise<void> }
@@ -356,7 +356,6 @@ const remember = <K>(completed: Set<K>, terminal: Map<K, unknown>, key: K, limit
 const deviceStatus = (state: State) =>
   state.tasks.size > 0 || state.operation !== undefined ? "busy" : "online"
 
-const sessionKey = (task: Task): string => `${task.threadId}:${task.provider}`
 const hasCompletedRun = (state: State, task: Task): boolean =>
   state.completed.has(taskRunKey(task.id, task.runId))
 
@@ -388,6 +387,10 @@ const execute = (configuration: DeviceConfiguration, state: State, task: Task): 
   if (state.tasks.has(task.id) || hasCompletedRun(state, task)) {
     return
   }
+  // Relays with run IDs choose the session at assignment. A missing ID can mean
+  // a restored first turn, even when this worker remembers a later session.
+  const legacySessionKey =
+    task.runId === undefined ? `${task.threadId}:${task.provider}` : undefined
   const controller = new AbortController()
   let deadlineTimer: ReturnType<typeof setTimeout> | undefined
   const enforceDeadline = (): void => {
@@ -458,7 +461,9 @@ const execute = (configuration: DeviceConfiguration, state: State, task: Task): 
             Effect.mapError(runError),
           )
         : undefined
-      const sessionId = task.providerSessionId ?? state.sessions.get(sessionKey(task))
+      const sessionId =
+        task.providerSessionId ??
+        (legacySessionKey === undefined ? undefined : state.legacySessions.get(legacySessionKey))
       return yield* Providers.run({
         provider,
         threadId: task.threadId,
@@ -524,8 +529,13 @@ const execute = (configuration: DeviceConfiguration, state: State, task: Task): 
             : { attachments: result.attachments }),
         })
       }
-      if (result.sessionId !== undefined) {
-        state.sessions.set(sessionKey(task), result.sessionId)
+      if (legacySessionKey !== undefined && result.sessionId !== undefined) {
+        state.legacySessions.delete(legacySessionKey)
+        state.legacySessions.set(legacySessionKey, result.sessionId)
+        if (state.legacySessions.size > 1_000) {
+          const oldest = state.legacySessions.keys().next()
+          if (!oldest.done) state.legacySessions.delete(oldest.value)
+        }
       }
       sendTerminal(state, finished)
     })
@@ -669,9 +679,6 @@ const schedule = (configuration: DeviceConfiguration, state: State, task: Task):
       }),
     )
     return
-  }
-  if (task.providerSessionId !== undefined) {
-    state.sessions.set(sessionKey(task), task.providerSessionId)
   }
   if (
     [...state.tasks.values()].some(({ task: active }) => taskSlot(active) === taskSlot(task)) ||
@@ -938,7 +945,7 @@ export const runDaemon = (
     processing: Promise.resolve(),
     terminal: new Map(),
     queue: [],
-    sessions: new Map(),
+    legacySessions: new Map(),
     tasks: new Map(),
     completed: new Set(),
     operation: undefined,

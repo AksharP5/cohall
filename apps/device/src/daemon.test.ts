@@ -900,19 +900,19 @@ describe("device relay connection", () => {
     },
   )
 
-  it("runs a settled turn again when a relay restored from a backup assigns it", async () => {
+  it("reruns a restored first turn without resuming a session created after the backup", async () => {
     const { server, relayUrl } = await startServer()
     const task = assignedTask("Unfinished in the backup", {
       runId: TaskRunId.make(crypto.randomUUID()),
     })
     const provider = vi
       .spyOn(Providers, "run")
-      .mockImplementation(() => Effect.succeed({ result: "Done" }))
+      .mockReturnValue(Effect.succeed({ result: "Done", sessionId: "after-backup" }))
     const finished: Array<number> = []
     let connections = 0
     server.on("connection", (socket) => {
       const connection = ++connections
-      socket.once("message", () => sendConnected(socket))
+      socket.once("message", () => sendConnected(socket, { taskClarification: true }))
       socket.on("message", (message) => {
         const event = Schema.decodeUnknownSync(SocketEvent)(JSON.parse(message.toString()))
         if (event._tag === "DeviceHello")
@@ -926,6 +926,29 @@ describe("device relay connection", () => {
     void run(relayUrl)
     await vi.waitFor(() => expect(finished).toEqual([1, 2]), { timeout: 8_000 })
     expect(provider).toHaveBeenCalledTimes(2)
+    expect(provider.mock.calls[1]?.[0].sessionId).toBeUndefined()
+  })
+
+  it("resumes queued follow-ups from relays that predate run IDs", async () => {
+    const { server, relayUrl } = await startServer()
+    const first = assignedTask("Start")
+    const followUp = Task.make({ ...first, id: makeTaskId(), prompt: "Continue" })
+    const provider = vi
+      .spyOn(Providers, "run")
+      .mockReturnValue(Effect.succeed({ result: "Done", sessionId: "first-session" }))
+    server.once("connection", (socket) => {
+      socket.once("message", () => sendConnected(socket))
+      socket.on("message", (message) => {
+        const event = Schema.decodeUnknownSync(SocketEvent)(JSON.parse(message.toString()))
+        if (event._tag === "DeviceHello")
+          socket.send(JSON.stringify({ _tag: "TaskAssigned", task: first }))
+        if (event._tag === "TaskFinished" && event.taskId === first.id)
+          socket.send(JSON.stringify({ _tag: "TaskAssigned", task: followUp }))
+      })
+    })
+    void run(relayUrl)
+    await vi.waitFor(() => expect(provider).toHaveBeenCalledTimes(2))
+    expect(provider.mock.calls[1]?.[0].sessionId).toBe("first-session")
   })
 
   it("replays files only while the reconnected relay supports them", async () => {
