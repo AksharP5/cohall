@@ -999,13 +999,27 @@ setInterval(() => {}, 1000)
       if (pid === -pids.child) throw Object.assign(new Error("kill EPERM"), { code: "EPERM" })
       return kill(pid, sig)
     })
+    const grace = new AbortController()
+    const timeout = AbortSignal.timeout
+    const timer = vi
+      .spyOn(AbortSignal, "timeout")
+      .mockImplementation((ms) => (ms === 5_000 ? grace.signal : timeout(ms)))
     try {
       controller.abort()
-      await running
-      expect(isRunning(pids.parent)).toBe(false)
+      await vi.waitFor(() => expect(signal).toHaveBeenCalledWith(-pids.child, "SIGTERM"), {
+        timeout: 5_000,
+      })
+      expect(isRunning(pids.parent)).toBe(true)
+      vi.useFakeTimers({ toFake: ["Date"], now: Date.now() - 60_000 })
+      grace.abort()
+      await vi.waitFor(() => expect(isRunning(pids.parent)).toBe(false), { timeout: 2_000 })
     } finally {
+      vi.useRealTimers()
+      grace.abort()
+      timer.mockRestore()
       signal.mockRestore()
       process.kill(-pids.child, "SIGKILL")
+      await running
     }
   },
   15_000,
