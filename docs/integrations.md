@@ -99,6 +99,11 @@ Sending already waits out a relay or network outage of about 15 seconds. It repe
 submission with one ID, so a lost response does not create a second task. Use your own
 ID to retry across longer outages or separate commands.
 
+Reading, answering, or cancelling a task waits out the same outage, as do its inbox,
+thread, and trace. So do a worker's progress notes and questions, which also wait for
+the worker to reconnect. Repeating an answer returns the resumed task. A different
+answer to the same question returns HTTP 409.
+
 IDs belong to the original requester credential. Another pairing or the relay
 owner has a separate ID namespace. Keep all task input unchanged, including
 context, thread and parent IDs, workspace, target, provider, deadline, and attachment

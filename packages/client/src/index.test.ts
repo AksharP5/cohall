@@ -832,3 +832,59 @@ it("returns the same attachment bytes for every chunking and rejects empty or ov
     await new Promise<void>((resolve) => server.close(() => resolve()))
   }
 })
+
+const relayAnswering = async (replies: ReadonlyArray<readonly [number, unknown]>, health = {}) => {
+  const requests: Array<string> = []
+  const server = createServer((request, response) => {
+    request.resume()
+    response.setHeader("content-type", "application/json")
+    if (request.url === "/api/health") {
+      response.end(JSON.stringify(health))
+      return
+    }
+    const [status, reply] = replies[requests.length] ?? [500, { error: "Unexpected request" }]
+    requests.push(`${request.method} ${request.url}`)
+    response.writeHead(status).end(JSON.stringify(reply))
+  })
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve))
+  onTestFinished(() => new Promise<void>((resolve) => server.close(() => resolve())))
+  const { port } = server.address() as AddressInfo
+  return { client: make({ baseUrl: `http://127.0.0.1:${port}`, token: "test" }), requests }
+}
+const restarting = [503, { error: "Restarting" }] as const
+const notRunning = [409, { error: "Task must be running to report progress" }] as const
+
+it("delivers a worker's update through a relay restart", async () => {
+  const progress = { note: "Halfway", at: now() }
+  const { client, requests } = await relayAnswering([restarting, [200, progress]], {
+    taskProgress: true,
+  })
+  const update = client.reportTaskProgress(
+    makeTaskId(),
+    Schema.decodeUnknownSync(TaskProgressInput)({ note: progress.note }),
+  )
+  expect(await Effect.runPromise(update)).toEqual(progress)
+  expect(requests).toHaveLength(2)
+})
+
+it.each([
+  ["a task that is not running", { taskProgress: true }, "Task must be running", 1],
+  ["a relay without progress support", {}, "Upgrade the Cohall relay", 0],
+])("reports %s without waiting", async (_case, health, message, sent) => {
+  const { client, requests } = await relayAnswering([notRunning], health)
+  const update = client.reportTaskProgress(
+    makeTaskId(),
+    Schema.decodeUnknownSync(TaskProgressInput)({ note: "Halfway" }),
+  )
+  await expect(Effect.runPromise(update)).rejects.toThrow(message)
+  expect(requests).toHaveLength(sent)
+})
+
+it("reads the inbox through a relay restart", async () => {
+  const { client, requests } = await relayAnswering([
+    restarting,
+    [200, { items: [], hasMore: false }],
+  ])
+  await Effect.runPromise(client.inbox())
+  expect(requests).toHaveLength(2)
+})

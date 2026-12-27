@@ -92,12 +92,12 @@ export class PersistenceError extends Schema.TaggedError<PersistenceError>()(
 
 export class TaskProgressError extends Schema.TaggedError<TaskProgressError>()(
   "RelayStore.TaskProgressError",
-  { status: Schema.Literals([403, 409]), message: Schema.String },
+  { status: Schema.Literals([403, 409, 503]), message: Schema.String },
 ) {}
 
 export class TaskInputError extends Schema.TaggedError<TaskInputError>()(
   "RelayStore.TaskInputError",
-  { status: Schema.Literals([403, 409]), message: Schema.String },
+  { status: Schema.Literals([403, 409, 503]), message: Schema.String },
 ) {}
 
 export class BotCancellationError extends Schema.TaggedError<BotCancellationError>()(
@@ -655,6 +655,14 @@ const botRequestInFlight = (
   status !== "needs_input" &&
   (status !== "queued" || started || dispatched)
 
+// Clients retry a 503, so a run the worker still has can deliver its update after reconnecting.
+const awaitingWorker = {
+  status: 503,
+  message: "The worker running this task has not reconnected yet; try again shortly",
+} as const
+const isInterruptedRun = (status: string, startedAt: string | null | undefined): boolean =>
+  (status === "queued" || status === "assigned") && startedAt != null
+
 // A coding provider may still be running after its connection drops.
 const interruptedTaskStatus = `CASE
   WHEN provider = 'grok-bot' AND json_array_length(clarifications_json) > 0
@@ -913,14 +921,15 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
   const getTaskTarget = Effect.fn("RelayStore.getTaskTarget")(function* (taskId: TaskId) {
     const row = yield* persist("RelayStore.getTaskTarget", () =>
       db
-        .query<Pick<TaskRow, "target_device_id">, [string]>(
-          "SELECT target_device_id FROM tasks WHERE id = ?",
+        .query<Pick<TaskRow, "target_device_id" | "status" | "started_at">, [string]>(
+          "SELECT target_device_id, status, started_at FROM tasks WHERE id = ?",
         )
         .get(taskId),
     )
     if (row === null) return yield* unknownTask(taskId)
     return {
       targetDeviceId: yield* decode("RelayStore.decodeTaskTarget", DeviceId, row.target_device_id),
+      interrupted: isInterruptedRun(row.status, row.started_at),
     }
   })
 
@@ -2437,6 +2446,7 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
         message: "Only the target device can report progress",
       })
     }
+    if (task.interrupted) return yield* new TaskProgressError(awaitingWorker)
     return yield* new TaskProgressError({
       status: 409,
       message: "Task must be running to report progress",
@@ -2474,6 +2484,8 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
     const active =
       task.status === "running" ||
       (turnFinished && (task.status === "queued" || task.status === "assigned"))
+    if (task.runId === input.runId && !active && isInterruptedRun(task.status, task.startedAt))
+      return yield* new TaskInputError(awaitingWorker)
     if (!active || task.runId !== input.runId) {
       return yield* new TaskInputError({
         status: 409,
@@ -2557,6 +2569,9 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
       return yield* new TaskInputError({ status: 409, message: taskDeadlineError })
     const history = task.clarifications ?? []
     const question = history.at(-1)
+    // A retry after a lost response must not report the saved answer as a failure.
+    if (question?.id === input.requestId && question.answer?.text === input.answer)
+      return yield* getTask(taskId)
     if (
       task.status !== "needs_input" ||
       question?.id !== input.requestId ||

@@ -1,4 +1,4 @@
-import { RelayClient } from "@cohall/client"
+import { RelayClient, outageRetry } from "@cohall/client"
 import {
   AttachmentDirection,
   AttachmentName,
@@ -343,9 +343,14 @@ export const runMcp = async (configuration: TaskUpdateConfiguration): Promise<vo
     async ({ task_id }, { signal }) =>
       output(
         taskResult(
-          await Effect.runPromise(client.getTaskStatus(Schema.decodeUnknownSync(TaskId)(task_id)), {
-            signal,
-          }),
+          await Effect.runPromise(
+            client
+              .getTaskStatus(Schema.decodeUnknownSync(TaskId)(task_id))
+              .pipe(Effect.retry(outageRetry)),
+            {
+              signal,
+            },
+          ),
         ),
       ),
   )
