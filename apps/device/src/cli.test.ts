@@ -271,6 +271,39 @@ it.each(
   },
 )
 
+it("warns when the relay cannot verify the credential of an online device", async () => {
+  const directory = await temporary()
+  vi.stubEnv("COHALL_DEVICE_TOKEN", "test-device-token")
+  vi.stubEnv("COHALL_DEVICE_ID", taskId)
+  vi.stubEnv("COHALL_DEVICE_WORKSPACES_JSON", JSON.stringify([directory]))
+  const diagnostics = await import("./mcp-diagnostics.ts")
+  vi.spyOn(diagnostics, "checkMcp").mockResolvedValue({ status: "ok", tool_count: 1 })
+  vi.stubGlobal(
+    "fetch",
+    vi.fn<typeof globalThis.fetch>(async (input) => {
+      const url = String(input)
+      if (url.endsWith("/api/health")) return Response.json({ ok: true, version: "0.14.4" })
+      if (url.endsWith("/api/device/credential"))
+        return Response.json({ error: "private upstream detail" }, { status: 503 })
+      return Response.json({
+        devices: [{ id: taskId, name: "worker", version: "0.14.4", status: "online" }],
+      })
+    }),
+  )
+  const output = vi.spyOn(console, "log").mockImplementation(() => undefined)
+  await runCli("doctor", [])
+  const report = String(output.mock.lastCall?.[0])
+  expect(JSON.parse(report)).toMatchObject({
+    client_authentication: { status: "ok" },
+    device_status: "online",
+    warnings: expect.arrayContaining([
+      expect.stringContaining("verify the device credential (HTTP 503)"),
+    ]),
+  })
+  expect(report).not.toContain("private upstream detail")
+  expect(report).not.toContain("pair this device again")
+})
+
 it.each(["<html>Sign in</html>", '{"ok":false,"version":"0.13.0"}', '{"version":"0.13.0"}'])(
   "skips authenticated checks when HTTP 200 contains %s",
   async (body) => {
