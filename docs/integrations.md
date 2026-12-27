@@ -108,6 +108,9 @@ shows whether an agent has connected to it:
   `COHALL_CONFIG`.
 - `unavailable`: Cohall could not read its local record. The report says how to fix it.
 
+If another process has the record open on Windows, the report can lag behind. Close
+the file and call `list_devices` to refresh it. MCP tools keep working while the file is busy.
+
 After an upgrade, tool results tell you when the MCP server needs a restart.
 
 ## Isolated environments

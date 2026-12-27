@@ -178,7 +178,7 @@ it("records real initialization, discovery, received calls and shutdown without 
   })
 })
 
-it.each([1, 5, 6])(
+it.concurrent.each([1, 5, 6])(
   "continues serving tools across %i consecutive record replacement failures",
   async (failures) => {
     const directory = await mkdtemp(join(tmpdir(), "cohall-mcp-storage-fault-"))
@@ -214,21 +214,19 @@ syncBuiltinESMExports();`,
           { timeout: 5_000 },
         )
         await client.callTool({ name: "list_devices", arguments: {} })
+        // Polling the open file can keep blocking its replacement on Windows.
+        await vi.waitFor(() => expect(stderr()).toContain("record replaced"), { timeout: 5_000 })
+        expect((await readMcpHostDiagnostics(configPath)).sessions[0]?.tools_call_count).toBe(1)
         if (failures < 6) {
-          // Polling the file can block the last replacement attempt on Windows.
-          await vi.waitFor(() => expect(stderr()).toContain("record replaced"), { timeout: 5_000 })
-          expect((await readMcpHostDiagnostics(configPath)).sessions[0]?.tools_call_count).toBe(1)
           expect(stderr()).not.toContain("Cohall MCP host diagnostics are unavailable")
         } else {
-          await vi.waitFor(
-            () => expect(stderr()).toContain("Cohall MCP host diagnostics are unavailable (EBUSY)"),
-            { timeout: 5_000 },
-          )
+          expect(stderr()).toContain("Cohall MCP host diagnostics are unavailable (EBUSY)")
           await client.callTool({ name: "list_devices", arguments: {} })
-          expect((await readMcpHostDiagnostics(configPath)).sessions[0]?.tools_call_count).toBe(0)
-          expect(
-            (stderr().match(/Cohall MCP host diagnostics are unavailable/g) ?? []).length,
-          ).toBe(1)
+          await vi.waitFor(() => expect(stderr().match(/record replaced/g)).toHaveLength(2), {
+            timeout: 5_000,
+          })
+          expect((await readMcpHostDiagnostics(configPath)).sessions[0]?.tools_call_count).toBe(2)
+          expect(stderr().match(/Cohall MCP host diagnostics are unavailable/g)).toHaveLength(1)
         }
         await client.close()
       }, preload)

@@ -42,7 +42,7 @@ export type McpHostDiagnostics = {
 
 const storagePath = (configPath: string): string => `${configPath}.mcp-hosts`
 
-const replaceRecord = async (source: string, target: string): Promise<void> => {
+const replaceRecord = async (source: string, target: string): Promise<string | undefined> => {
   // Windows readers can block replacement. Vary the delay to avoid repeatedly
   // colliding with a periodic reader while keeping the total wait at 250 ms.
   const delays = [10, 25, 45, 70, 100]
@@ -53,15 +53,13 @@ const replaceRecord = async (source: string, target: string): Promise<void> => {
     } catch (cause) {
       const delay = delays[attempt]
       if (
-        delay === undefined ||
-        !(
-          cause instanceof Error &&
-          "code" in cause &&
-          (cause.code === "EPERM" || cause.code === "EACCES" || cause.code === "EBUSY")
-        )
+        !(cause instanceof Error) ||
+        !("code" in cause) ||
+        (cause.code !== "EPERM" && cause.code !== "EACCES" && cause.code !== "EBUSY")
       ) {
         throw cause
       }
+      if (delay === undefined) return cause.code
       await new Promise<void>((resolve) => setTimeout(resolve, delay))
     }
   }
@@ -116,15 +114,16 @@ export const readMcpHostDiagnostics = async (
         constants.O_RDONLY |
           (process.platform === "win32" ? 0 : constants.O_NOFOLLOW | constants.O_NONBLOCK),
       )
+      let data: Buffer
       try {
         const metadata = await handle.stat()
         if (!metadata.isFile() || metadata.size > maxRecordBytes) throw new Error("Invalid record")
-        const data = await readBoundedFile(handle, maxRecordBytes)
-        if (data.length > maxRecordBytes) throw new Error("Invalid record")
-        sessions.push(Schema.decodeUnknownSync(McpHostSession)(JSON.parse(data.toString("utf8"))))
+        data = await readBoundedFile(handle, maxRecordBytes)
       } finally {
         await handle.close()
       }
+      if (data.length > maxRecordBytes) throw new Error("Invalid record")
+      sessions.push(Schema.decodeUnknownSync(McpHostSession)(JSON.parse(data.toString("utf8"))))
     } catch (cause) {
       if (!(cause instanceof Error && "code" in cause && cause.code === "ENOENT")) invalid += 1
     }
@@ -183,16 +182,20 @@ export const createMcpHostDiagnostics = (server: Server): StdioServerTransport =
   const path = join(directory, `${session.launch_id}.json`)
   let dirty = true
   let disabled = false
+  let contended = false
   let stopped = false
   let writing: Promise<void> | undefined
   let timer: ReturnType<typeof setTimeout> | undefined
 
   const schedule = () => {
-    if (disabled || stopped || timer !== undefined) return
-    timer = setTimeout(() => {
-      timer = undefined
-      void flush()
-    }, 250)
+    if (disabled || stopped || timer !== undefined || writing !== undefined) return
+    timer = setTimeout(
+      () => {
+        timer = undefined
+        void flush()
+      },
+      contended ? 1_000 : 250,
+    )
     timer.unref()
   }
   const flush = (): Promise<void> => {
@@ -208,7 +211,19 @@ export const createMcpHostDiagnostics = (server: Server): StdioServerTransport =
         const json = `${JSON.stringify(snapshot)}\n`
         if (Buffer.byteLength(json) > maxRecordBytes) throw new Error("Record exceeded its limit")
         await writeFile(temporary, json, { flag: "wx", mode: 0o600 })
-        await replaceRecord(temporary, path)
+        const conflict = await replaceRecord(temporary, path)
+        if (conflict !== undefined) {
+          // Retry once while idle. If the file stays busy, wait for fresh activity.
+          if (!contended) {
+            contended = true
+            dirty = true
+            console.error(
+              `Cohall MCP host diagnostics are unavailable (${conflict}). MCP tools remain available.`,
+            )
+          }
+          return
+        }
+        contended = false
       } finally {
         await rm(temporary, { force: true })
       }
