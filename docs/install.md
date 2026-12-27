@@ -59,9 +59,12 @@ folders. Use the [provider's sandbox](#providers) to limit file access.
 `--service` also installs the background worker. Without it, run
 `cohall service install` later, or `cohall device` to run the worker in the foreground.
 
-Running `init` again keeps your credentials and settings and installs missing
-[skills](integrations.md#skill). It leaves existing skills alone. Use `cohall join`
-to pair without installing skills. Pairing a worker with a new token registers a new device. Remove the old entry with
+Running `init` again on the same relay reuses saved settings and credentials
+for that role and installs missing [skills](integrations.md#skill). When
+`reused_configuration` is true, `init` didn't read a new token from stdin.
+
+To pair again, use `cohall join` or `cohall init --token-file <path>`.
+Pairing a worker again registers a new device. Remove the old entry with
 `cohall forget <device-id>` once it is offline.
 
 ### Without a terminal

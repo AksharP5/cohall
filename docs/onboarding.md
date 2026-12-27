@@ -27,7 +27,9 @@ shell history and logs. Use a hidden terminal prompt, stdin or a private token f
 ## Host a relay
 
 1. Choose a machine that stays awake, and install Cohall globally on it.
-2. Set up the relay so it starts by itself. On Linux, follow
+2. Use the relay's default data folder or a dedicated folder owned by the relay
+   user. Never change a shared folder's permissions to make setup pass.
+   Set up the relay so it starts by itself. On Linux, follow
    [Linux relay](https://github.com/AksharP5/cohall/blob/main/docs/services.md#linux-relay).
    On macOS or Windows, run `cohall relay` under a supervisor the owner approves.
    `cohall service install` installs a **device worker**, not a relay. The relay listens
@@ -80,15 +82,17 @@ shell history and logs. Use a hidden terminal prompt, stdin or a private token f
      --workspace "$HOME/dev" --providers codex
    ```
 
-   Use the workspace roots and providers chosen in step 2. A terminal prompts
-   for omitted values and for the pairing token without echoing it. Scripts and
-   agents without an interactive terminal supply the token on stdin or with
-   `--token-file`; see the [pairing examples](https://github.com/AksharP5/cohall/blob/main/docs/install.md#pair-a-machine).
-   Without a terminal, `--workspace` is required, the device name defaults to the
-   hostname, and providers to `auto`.
-   Client-only setup adds `--client-only` and uses a client-only pairing.
+   A terminal prompts for missing settings and hides the pairing token.
+   Without a terminal, a new worker needs `--workspace`. The name defaults
+   to the hostname and providers to `auto`. For a client, use `--client-only`
+   with a client-only pairing and omit the workspace. Pass the token on stdin
+   or with [`--token-file`](https://github.com/AksharP5/cohall/blob/main/docs/install.md#without-a-terminal).
+
+   On a paired machine, `init` reuses the saved settings and credentials for
+   that role. Check `reused_configuration` before requesting a new invitation.
    If the relay says the role is wrong, confirm the intended role with the owner
    before retrying. Never start a worker to work around a pairing error.
+
    `init` writes configuration and installs missing skills for Codex, Claude Code
    and OpenCode. Check `skipped_skills` for [local edits or links](https://github.com/AksharP5/cohall/blob/main/docs/integrations.md#skill).
    Keep customizations and merge changes from `cohall skill` at their source.
