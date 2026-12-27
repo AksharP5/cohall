@@ -3765,9 +3765,11 @@ const migrate = (db: Database): Effect.Effect<void, PersistenceError> =>
     if (!taskColumns.some((column) => column.name === "requester_id")) {
       db.exec("ALTER TABLE tasks ADD COLUMN requester_id TEXT")
     }
-    // Find the latest visible change without reading the prompt and result of every turn.
-    db.exec(`CREATE INDEX IF NOT EXISTS tasks_requester_thread_updated
-        ON tasks(requester_id, thread_id, updated_at) WHERE requester_id IS NOT NULL`)
+    // Restricted history and usage can both skip the prompt and result of every turn.
+    db.exec(`CREATE INDEX IF NOT EXISTS tasks_requester_activity
+        ON tasks(requester_id, thread_id, updated_at, target_device_id, status, provider)
+        WHERE requester_id IS NOT NULL`)
+    db.exec("DROP INDEX IF EXISTS tasks_requester_thread_updated")
     if (!taskColumns.some((column) => column.name === "completion_seen_at")) {
       db.exec("ALTER TABLE tasks ADD COLUMN completion_seen_at TEXT")
     }
