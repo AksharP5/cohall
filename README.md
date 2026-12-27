@@ -83,6 +83,10 @@ cohall relay
 This runs until you close the terminal, which is enough to try Cohall. For a permanent
 relay on Linux, [install it as a service](docs/services.md#linux-relay) instead.
 
+**Save the recovery key.** In another terminal on the host, run `cohall relay status`.
+For an encrypted relay, keep a private copy of the key file separate from your
+[backups](docs/security.md#back-up-and-restore). Without it, you can't restore them.
+
 The relay listens on `127.0.0.1:8787`. Give your other computers a private way to reach
 it. With [Tailscale](https://tailscale.com/docs/features/tailscale-serve), this gives it
 an HTTPS address inside your tailnet:
@@ -155,9 +159,8 @@ is Codex. For another provider, add `--provider claude-code` or `--provider open
   [providers](docs/install.md#providers).
 - **Interrupted work can run twice.** If a worker restarts in the middle of a task, the task
   may start again. Make consequential work safe to repeat.
-- **Save the recovery key once.** Run `cohall relay status` on the host. Keep a
-  private copy of the key file separate from your [backups](docs/security.md#back-up-and-restore).
-  Existing plaintext relays also back up in plaintext until you [convert them](docs/security.md#encrypt-an-existing-relay).
+- **Existing plaintext relays** also back up in plaintext until you
+  [convert them](docs/security.md#encrypt-an-existing-relay).
 
 ## Documentation
 
