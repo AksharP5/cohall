@@ -511,6 +511,12 @@ it("sends only the requested inventory fields and keeps cached bot targets when 
     devices: [{ ...gateway, bots: [{ id: bot.id, name: bot.name }] }],
   })
   expect(await page("bots")).toEqual({ devices: [{ ...gateway, bots: [bot] }] })
+  expect(await page("full")).toMatchObject({ devices: [{ bots: [bot] }] })
+  const details = await page("full&bots=omit")
+  expect(details).toMatchObject({
+    devices: [{ ...gateway, capabilities: device.capabilities, workspaces: device.workspaces }],
+  })
+  expect(details).not.toHaveProperty("devices.0.bots")
   expect(await page("health")).toEqual({
     devices: [
       {

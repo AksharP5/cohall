@@ -82,7 +82,8 @@ Most accept this format:
 
 | Tool                                                | Use                                      |
 | --------------------------------------------------- | ---------------------------------------- |
-| `list_devices`, `list_bots`                         | Find a target                            |
+| `list_devices`                                      | Find computers and their workspaces      |
+| `list_bots`                                         | Find bots and their exact targets        |
 | `delegate`                                          | Send work. `wait: false` returns at once |
 | `wait_task`, `task_status`, `task_trace`            | Follow a task                            |
 | `completion_inbox`, `acknowledge_completion`        | Collect finished work                    |

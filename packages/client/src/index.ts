@@ -43,7 +43,7 @@ import {
   type TaskId,
   type ThreadId,
 } from "@cohall/protocol"
-import { Context, Effect, Layer, Schedule, Schema } from "effect"
+import { Context, Effect, Layer, Schedule, Schema, Struct } from "effect"
 
 export interface RelayClientOptions {
   readonly baseUrl: string
@@ -83,6 +83,8 @@ export type RelayClientError = RelayRequestError | RelayDecodeError
 type Result<A> = Effect.Effect<A, RelayClientError>
 
 const normalizeBaseUrl = (url: string): string => url.replace(/\/+$/, "")
+
+const DeviceWithoutBots = Device.mapFields(Struct.omit(["bots"]))
 
 type NamedDevice = Pick<Device, "id" | "name">
 
@@ -294,18 +296,21 @@ const makeClient = <Reply extends typeof Task | typeof TaskSnapshot>(
   const listDevices = <D extends NamedDevice>(
     view: DeviceView,
     entry: Schema.Decoder<D>,
-    init?: RequestInit,
+    options?: { readonly omitBots?: boolean; readonly target?: string },
   ) => {
     const schema = devicePageSchema(entry, view)
     const devicePage = (after?: DeviceId) => {
       const params = new URLSearchParams()
       if (view !== "full") params.set("view", view)
+      if (options?.omitBots) params.set("bots", "omit")
       if (after !== undefined) params.set("after", after)
       return request(
         "RelayClient.devices",
         `/api/devices/page${params.size ? `?${params}` : ""}`,
         schema,
-        init,
+        options?.target === undefined
+          ? undefined
+          : { headers: { "Cohall-Target": options.target } },
         maxDevicePageResponseBytes,
       )
     }
@@ -401,6 +406,7 @@ const makeClient = <Reply extends typeof Task | typeof TaskSnapshot>(
         Schema.Struct({ ok: Schema.Literal(true) }),
       ).pipe(Effect.asVoid),
     devices: listDevices("full", Device),
+    devicesWithoutBots: listDevices("full", DeviceWithoutBots, { omitBots: true }),
     deviceHealth: () =>
       healthPages().pipe(
         Effect.catchIf(
@@ -417,7 +423,7 @@ const makeClient = <Reply extends typeof Task | typeof TaskSnapshot>(
       return listDevices(
         "targets",
         DeviceTarget,
-        hint._tag === "Some" ? { headers: { "Cohall-Target": hint.value } } : undefined,
+        hint._tag === "Some" ? { target: hint.value } : undefined,
       )()
     },
     botHosts: listDevices("bots", BotHost),

@@ -1098,6 +1098,9 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
   const deviceColumnsWithoutBots = `id, name, description, hostname, platform, architecture, status,
     version, last_seen_at, providers_json, workspaces_json, bots_unavailable, NULL AS bots_json`
 
+  const deviceColumns = (omitBots = false) =>
+    omitBots ? `${deviceColumnsWithoutBots}, connected_at, capabilities_json` : "devices.*"
+
   const traceTask = Effect.fn("RelayStore.traceTask")(function* (
     taskId: TaskId,
     options?: { readonly includeRevision: boolean; readonly omitBots: boolean },
@@ -1108,9 +1111,7 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
         .query<ThreadTaskRow, [string]>(`SELECT ${threadTaskColumns} FROM tasks WHERE id = ?`)
         .get(taskId)
       if (row === null) return null
-      const columns = options?.omitBots
-        ? `${deviceColumnsWithoutBots}, connected_at, capabilities_json`
-        : "devices.*"
+      const columns = deviceColumns(options?.omitBots)
       const deviceRow = db
         .query<DeviceRow, [string]>(`SELECT ${columns} FROM devices WHERE id = ?`)
         .get(row.target_device_id)
@@ -1251,7 +1252,11 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
     )
   })
 
-  const listDevicePage = (after?: DeviceId, view: DeviceView = "full", target?: string) =>
+  const listDevicePage = (
+    after?: DeviceId,
+    view: DeviceView = "full",
+    { target, omitBots }: { readonly target?: string; readonly omitBots?: boolean } = {},
+  ) =>
     persist("RelayStore.listDevicePage", () => {
       const limit = devicePageSize(view)
       const range = "FROM devices WHERE forgotten_at IS NULL AND id > ? ORDER BY id LIMIT ?"
@@ -1293,7 +1298,7 @@ const makeService = (db: Database, retainedTerminalTasks = 1_000) => {
       const columns =
         view === "health"
           ? `${deviceColumnsWithoutBots}, NULL AS connected_at, '[]' AS capabilities_json`
-          : "devices.*"
+          : deviceColumns(omitBots)
       const rows = db
         .query<DeviceRow, [string, number]>(
           `SELECT ${columns},

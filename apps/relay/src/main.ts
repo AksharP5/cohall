@@ -1126,7 +1126,10 @@ export const runRelay = async (): Promise<void> => {
           yield* store.listDevicePage(
             after === null ? undefined : yield* pathId(DeviceId, after),
             view,
-            hint._tag === "Some" ? hint.value : undefined,
+            {
+              omitBots: url.searchParams.get("bots") === "omit",
+              ...(hint._tag === "Some" ? { target: hint.value } : {}),
+            },
           ),
         )
       }
