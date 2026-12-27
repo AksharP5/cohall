@@ -167,6 +167,10 @@ it("bounds attachment names, count, and decoded bytes at the task boundary", () 
     [{ ...file, name: "bad:name.txt" }],
     [{ ...file, name: "bad\ud800.txt" }],
     [{ ...file, data: "not base64" }],
+    [{ ...file, data: "AB=C" }],
+    [{ ...file, data: "A===" }],
+    [{ ...file, data: "AAA" }],
+    [{ ...file, data: "AA A" }],
     [{ ...file, data: Buffer.alloc(maxAttachmentBytes + 1).toString("base64") }],
   ]) {
     expect(() =>
