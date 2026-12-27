@@ -145,6 +145,10 @@ it("does not quote credential fragments from bad headers or malformed pairing re
   const requests: Array<string | undefined> = []
   const server = createServer((request, response) => {
     requests.push(request.url)
+    if (request.headers.authorization === "Bearer from-file") {
+      response.end("[]")
+      return
+    }
     response.end('{"token":private-value}')
   })
   onTestFinished(() => {
@@ -163,6 +167,8 @@ it("does not quote credential fragments from bad headers or malformed pairing re
     message: "Relay returned invalid JSON",
   })
   expect(requests).toEqual(["/api/auth/pair"])
+  const fromFile = make({ baseUrl, token: "from-file\r\n" })
+  await expect(Effect.runPromise(fromFile.authSessions())).resolves.toEqual([])
 })
 
 it("reports a redirect as a relay configuration error", async () => {

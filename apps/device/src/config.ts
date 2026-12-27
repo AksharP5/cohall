@@ -281,17 +281,24 @@ export const writeStoredConfiguration = async (
   await writePrivateConfigurationFile(target, configuration)
 }
 
+export const savedRelayUrl = (
+  configuration: StoredConfiguration | undefined,
+): string | undefined => {
+  if (configuration === undefined) return undefined
+  try {
+    return normalizeRelayUrl(configuration.relayUrl)
+  } catch {
+    // A hand-edited URL may contain credentials. Allow repair without displaying it.
+    return undefined
+  }
+}
+
 export const credentialsForRelay = (
   configuration: StoredConfiguration | undefined,
   relayUrl: string,
 ): { readonly clientToken?: string; readonly deviceToken?: string } => {
   if (configuration === undefined) return {}
-  const target = normalizeRelayUrl(relayUrl)
-  try {
-    if (normalizeRelayUrl(configuration.relayUrl) !== target) return {}
-  } catch {
-    return {}
-  }
+  if (savedRelayUrl(configuration) !== normalizeRelayUrl(relayUrl)) return {}
   return {
     ...(configuration.clientToken === undefined ? {} : { clientToken: configuration.clientToken }),
     ...(configuration.deviceToken === undefined ? {} : { deviceToken: configuration.deviceToken }),

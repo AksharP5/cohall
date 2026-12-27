@@ -278,7 +278,8 @@ const makeClient = <Reply extends typeof Task | typeof TaskSnapshot>(
   taskResponse: Reply,
 ) => {
   const baseUrl = normalizeBaseUrl(options.baseUrl)
-  const token = options.token
+  // Fetch already trims trailing whitespace, including a final newline from a secret file.
+  const token = options.token.trimEnd()
   const taskView = taskResponse === TaskSnapshot ? "?view=status" : ""
   const traceOptions = taskResponse === TaskSnapshot ? { bots: "omit" } : undefined
   const request = <S extends Schema.Top & { readonly DecodingServices: never }>(

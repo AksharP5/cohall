@@ -105,6 +105,22 @@ describe("guided setup", () => {
     }
   })
 
+  it("can repair an invalid saved relay URL without echoing it or reusing access", async () => {
+    await temporary()
+    const saved = await makeStoredConfiguration({
+      relayUrl: "https://relay.example",
+      clientToken: "old-client",
+    })
+    await writeStoredConfiguration({ ...saved, relayUrl: "https://user:secret@relay.example" })
+    const answer = vi.fn<Prompter["answer"]>().mockResolvedValue("https://relay.example")
+    const setup = await guidedSetupInput(
+      { clientOnly: true, workspaces: [] },
+      { ...prompter({}), answer },
+    )
+    expect(answer).toHaveBeenCalledWith("Relay URL", "")
+    expect(setup.reusedConfiguration).toBe(false)
+  })
+
   it("requires a relay address before collecting first-run credentials", async () => {
     const workspace = await temporary()
     const secret = vi.fn<Prompter["secret"]>().mockResolvedValue("pairing-secret")
