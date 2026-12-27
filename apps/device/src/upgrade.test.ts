@@ -987,13 +987,14 @@ describe("package installation", () => {
     },
   )
 
-  it.each(["recovers", "stays unavailable", "denies access"] as const)(
+  it.each(["recovers after three minutes", "stays unavailable", "denies access"] as const)(
     "only retries the pinned download when the registry %s",
     async (outcome) => {
       const { root, entrypoint, metadata } = await installation("1.2.3", "npm", "linux")
       const commands: string[] = []
-      vi.useFakeTimers({ toFake: ["setTimeout"] })
+      vi.useFakeTimers({ toFake: ["setTimeout", "Date"] })
       try {
+        const startedAt = Date.now()
         const operation = upgrade({
           currentVersion: "1.2.2",
           target: "1.2.4",
@@ -1012,7 +1013,9 @@ describe("package installation", () => {
                 await writeFile(metadata, JSON.stringify({ name: packageName, version: "1.2.4" }))
                 return success()
               }
-              if (commands.length > 1 && outcome === "recovers") return success()
+              if (outcome === "recovers after three minutes" && Date.now() - startedAt >= 180_000) {
+                return success()
+              }
               const status = outcome === "denies access" ? "403 Forbidden" : "404 Not Found"
               return {
                 ...success(),
@@ -1029,16 +1032,18 @@ describe("package installation", () => {
         }
         await vi.waitFor(() => expect(vi.getTimerCount()).toBe(1))
         await vi.runAllTimersAsync()
+        expect(Date.now() - startedAt).toBeLessThanOrEqual(240_000)
         const download = "cache @akshar5/cohall@1.2.4"
-        if (outcome === "recovers") {
+        if (outcome === "recovers after three minutes") {
           await expect(operation).resolves.toMatchObject({ installed_version: "1.2.4" })
-          expect(commands).toEqual([download, download, "install @akshar5/cohall@1.2.4"])
+          expect(commands.at(-1)).toBe("install @akshar5/cohall@1.2.4")
+          expect(new Set(commands.slice(0, -1))).toEqual(new Set([download]))
           return
         }
         await expect(operation).rejects.toThrow(
           "Cohall 1.2.4 is not downloadable yet. Cohall 1.2.3 is still installed. Try again in a few minutes.",
         )
-        expect(commands).toEqual(Array(5).fill(download))
+        expect(new Set(commands)).toEqual(new Set([download]))
       } finally {
         vi.useRealTimers()
       }
