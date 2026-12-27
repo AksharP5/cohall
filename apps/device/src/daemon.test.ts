@@ -1033,7 +1033,8 @@ describe("device relay connection", () => {
           writeFile(join(output, "one.bin"), Buffer.alloc(256 * 1024)),
           writeFile(join(output, "two.bin"), Buffer.alloc(256 * 1024)),
         ])
-        return { result: "界".repeat(131_072) }
+        // 128 KiB before JSON escaping. The NULs expand to six bytes each on the wire.
+        return { result: "\0".repeat(80_000) + "界".repeat(17_024) }
       }),
     )
     const finished: Array<{
@@ -1064,6 +1065,7 @@ describe("device relay connection", () => {
     await vi.waitFor(() => expect(finished).toHaveLength(1))
     expect(finished[0]?.result).toContain("Output files omitted")
     expect(finished[0]?.result).toContain("界")
+    expect(Buffer.byteLength(finished[0]?.result ?? "")).toBeLessThanOrEqual(131_072)
     expect(finished[0]?.attachments).toBeUndefined()
     expect(finished[0]?.bytes).toBeLessThan(maxSocketPayloadBytes)
   })
