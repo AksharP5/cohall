@@ -1983,13 +1983,10 @@ describe("managed service upgrades", () => {
   )
 
   it.each([true, false])(
-    "installs a newer release despite a leftover restart record with delegated=%s",
+    "resolves latest once when replacing a leftover restart record with delegated=%s",
     async (delegated) => {
-      const { run, statePath, seedReceipt, installs, restarts } = await linuxUpgradeFixture(
-        "1.2.3",
-        [workerUnit],
-        "1.2.4",
-      )
+      const { run, statePath, seedReceipt, commands, installs, restarts } =
+        await linuxUpgradeFixture("1.2.3", [workerUnit], "1.2.4")
       await seedReceipt({
         version: "1.2.3",
         fromVersion: "1.2.2",
@@ -1999,7 +1996,8 @@ describe("managed service upgrades", () => {
       })
       const result = await run({ target: "latest", delegated })
       expect(result).toMatchObject({ upgraded: true, installed_version: "1.2.4" })
-      expect(installs).toHaveLength(1)
+      expect(commands.filter((command) => command.startsWith("npm view "))).toHaveLength(1)
+      expect(installs.map((args) => args.at(-1))).toEqual([`${packageName}@1.2.4`])
       expect(restarts).toEqual([workerUnit])
       if (!delegated) {
         await expect(readFile(statePath, "utf8")).rejects.toMatchObject({ code: "ENOENT" })

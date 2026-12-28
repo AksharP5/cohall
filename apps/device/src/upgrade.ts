@@ -1313,6 +1313,10 @@ export const upgrade = async (options: UpgradeOptions): Promise<UpgradeResult> =
 
   const resolvePackageManager = async () =>
     installation.pnpmExecutable ?? resolveExecutable(installation.manager)
+  const resolveLatest = async () => {
+    const executable = await resolvePackageManager()
+    return { executable, version: await lookUpLatest(runner, installation, executable) }
+  }
   const resumable =
     previous?.version === options.currentVersion &&
     (target === previous.version || (target === "latest" && options.restart)) &&
@@ -1326,16 +1330,12 @@ export const upgrade = async (options: UpgradeOptions): Promise<UpgradeResult> =
   })
   // A worker restarted by its own upgrade can leave that record behind, so a newer release replaces it.
   // Without a registry answer, finish the recorded restart.
+  let latest =
+    resumable && target === "latest" && active.length > 0
+      ? await resolveLatest().catch(() => undefined)
+      : undefined
   const superseded =
-    resumable &&
-    target === "latest" &&
-    active.length > 0 &&
-    (await resolvePackageManager()
-      .then((executable) => lookUpLatest(runner, installation, executable))
-      .then(
-        (latest) => compareVersions(latest, previous.version) > 0,
-        () => false,
-      ))
+    latest !== undefined && compareVersions(latest.version, options.currentVersion) > 0
   if (resumable && !superseded && (target === previous.version || active.length > 0)) {
     active = await servicesOfInstallation(runner, active, installation)
     if (options.dryRun || !options.restart) {
@@ -1411,12 +1411,8 @@ export const upgrade = async (options: UpgradeOptions): Promise<UpgradeResult> =
     ...new Set([...(previous?.pendingServices ?? []), ...services.map((service) => service.id)]),
   ]
 
-  let packageManagerExecutable: string | undefined
-  let resolvedTarget = target
-  if (target === "latest") {
-    packageManagerExecutable = await resolvePackageManager()
-    resolvedTarget = await lookUpLatest(runner, installation, packageManagerExecutable)
-  }
+  if (target === "latest") latest ??= await resolveLatest()
+  const resolvedTarget = latest?.version ?? target
   let nextVersion = await installedVersion(installation.entrypoint).catch((cause: unknown) => {
     if (target === "latest") {
       throw new Error(
@@ -1460,7 +1456,7 @@ export const upgrade = async (options: UpgradeOptions): Promise<UpgradeResult> =
 
   if (nextVersion === undefined || resolvedTarget !== nextVersion) {
     const install = packageInstallCommand(installation, resolvedTarget)
-    const installExecutable = packageManagerExecutable ?? (await resolvePackageManager())
+    const installExecutable = latest?.executable ?? (await resolvePackageManager())
     const download = packageDownloadCommand(installation, resolvedTarget)
     try {
       if (download !== undefined) {

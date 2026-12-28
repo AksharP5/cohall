@@ -11,9 +11,13 @@ Worker-only machines can upgrade normally.
 cohall upgrade
 ```
 
-This installs the latest release with the package manager you used, then restarts the
-Cohall services that run from that installation. Add `--dry-run` to see the plan, or
-`--no-restart` to restart them yourself.
+By default, Cohall checks `latest` once and uses that version for the download and
+install. Use `--to <version>` to choose an exact release. Cohall uses your original
+package manager and restarts services that run from that installation. Add
+`--dry-run` to see the plan or `--no-restart` to restart them yourself.
+
+If a restart was interrupted, run `cohall upgrade` again. Cohall can finish a
+pending restart for a running service even when the registry is unreachable.
 
 The [packaged Linux relay](services.md#linux-relay) belongs to root, so use
 `sudo cohall upgrade` there.
