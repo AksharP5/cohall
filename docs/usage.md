@@ -238,7 +238,8 @@ cohall usage               # task counts by computer, status, and provider
 Use `--interval 10` to refresh every ten seconds (range 1 to 300). When the list
 fills an interactive terminal, use `n` or `p`, the left and right arrows, or
 Page Down and Page Up. Home and End jump to the first and last page. Press
-`q` to exit a paged watch. Ctrl-C exits even on a single page.
+`q` to exit a paged watch. Ctrl-C exits even on a single page. In a Linux
+or macOS shell with job control, Ctrl-Z suspends the watch. Run `fg` to resume.
 
 The watch pins offline computers with
 unfinished work, unanswered questions and cancellations at the top. If too many

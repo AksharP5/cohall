@@ -204,6 +204,13 @@ export const runDeviceWatch = async (
 
   const keyPress = (_text: string, key: Key) => {
     if (key.ctrl && (key.name === "c" || key.name === "d")) return stop()
+    if (key.ctrl && key.name === "z" && process.platform !== "win32") {
+      stdin.setRawMode(wasRaw)
+      // Suspend the foreground job, including wrappers such as npx.
+      process.kill(0, "SIGTSTP")
+      stdin.setRawMode(true)
+      return
+    }
     if (key.ctrl || key.meta) return
     if (key.name === "q") return stop()
     if (pages < 2) return
@@ -232,8 +239,15 @@ export const runDeviceWatch = async (
     }
     stdout.write(`\u001b[H\u001b[2J${frame.text}`)
   }
+  const resume = () => {
+    // The shell received any resizes while we were suspended. Refresh Node's cached size.
+    const { columns, rows } = stdout
+    process.emit("SIGWINCH", "SIGWINCH")
+    if (columns === stdout.columns && rows === stdout.rows) draw()
+  }
   process.on("SIGINT", stop)
   process.on("SIGTERM", stop)
+  if (process.platform !== "win32") process.on("SIGCONT", resume)
   stdout.on("resize", draw)
   try {
     await Effect.runPromise(
@@ -249,6 +263,7 @@ export const runDeviceWatch = async (
     stdout.off("resize", draw)
     process.off("SIGINT", stop)
     process.off("SIGTERM", stop)
+    if (process.platform !== "win32") process.off("SIGCONT", resume)
     if (listening) {
       stdin.off("keypress", keyPress)
       stdin.setRawMode(wasRaw)
