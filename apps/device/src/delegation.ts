@@ -220,21 +220,22 @@ export const acknowledgedTaskResult = async (
   signal?.throwIfAborted()
   const result = taskResult(task)
   if (!isTerminalTask(task)) return result
-  const acknowledgementError = await Effect.runPromise(client.acknowledgeCompletion(task.id), {
-    signal,
-  })
-    .then(() => undefined)
+  // Allow a brief retry without holding a finished answer through a full relay outage.
+  const warning = await Effect.runPromise(
+    client.acknowledgeCompletion(task.id).pipe(Effect.timeoutOption("2 seconds")),
+    { signal },
+  )
+    .then((ack) =>
+      ack._tag === "None"
+        ? "Result received. The inbox update timed out. Run cohall inbox to check for this task."
+        : undefined,
+    )
     .catch((cause: unknown) => {
       signal?.throwIfAborted()
       if (cause instanceof RelayRequestError && cause.status === 404) return undefined
-      return cause instanceof Error ? cause.message : String(cause)
+      return `Result received, but the inbox could not be cleared: ${cause instanceof Error ? cause.message : String(cause)}`
     })
-  return acknowledgementError === undefined
-    ? result
-    : TaskResult.make({
-        ...result,
-        inbox_warning: `Result received, but the inbox could not be cleared: ${acknowledgementError}`,
-      })
+  return warning === undefined ? result : TaskResult.make({ ...result, inbox_warning: warning })
 }
 
 // A client-only pairing can replace the client session without changing the worker;
