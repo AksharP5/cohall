@@ -295,8 +295,9 @@ const makeClient = <Reply extends typeof Task | typeof TaskSnapshot>(
   const baseUrl = normalizeBaseUrl(options.baseUrl)
   // Fetch already trims trailing whitespace, including a final newline from a secret file.
   const token = options.token.trimEnd()
-  const taskView = taskResponse === TaskSnapshot ? "?view=status" : ""
-  const traceOptions = taskResponse === TaskSnapshot ? { bots: "omit" } : undefined
+  const forCommands = taskResponse === TaskSnapshot
+  const taskView = forCommands ? "?view=status" : ""
+  const traceOptions = forCommands ? { bots: "omit" } : undefined
   const request = <S extends Schema.Top & { readonly DecodingServices: never }>(
     operation: string,
     path: string,
@@ -319,7 +320,11 @@ const makeClient = <Reply extends typeof Task | typeof TaskSnapshot>(
   const listDevices = <D extends NamedDevice>(
     view: DeviceView,
     entry: Schema.Decoder<D>,
-    options?: { readonly omitBots?: boolean; readonly target?: string; readonly probe?: boolean },
+    options?: {
+      readonly bots?: "omit" | "only"
+      readonly target?: string
+      readonly probe?: boolean
+    },
   ) => {
     const schema = devicePageSchema(entry)
     const devicePage = (after?: DeviceId) => {
@@ -328,7 +333,7 @@ const makeClient = <Reply extends typeof Task | typeof TaskSnapshot>(
       if (options?.probe) params.set("limit", "1")
       else if (defaultDevicePageSize(view) < maxDevicePageDevices)
         params.set("limit", String(maxDevicePageDevices))
-      if (options?.omitBots) params.set("bots", "omit")
+      if (options?.bots) params.set("bots", options.bots)
       if (after !== undefined) params.set("after", after)
       return request(
         "RelayClient.devices",
@@ -441,7 +446,7 @@ const makeClient = <Reply extends typeof Task | typeof TaskSnapshot>(
         Effect.map((result) => ({ ...result, deviceId: result.device?.id ?? result.deviceId })),
       ),
     devices: listDevices("full", Device),
-    devicesWithoutBots: listDevices("full", DeviceWithoutBots, { omitBots: true }),
+    devicesWithoutBots: listDevices("full", DeviceWithoutBots, { bots: "omit" }),
     deviceHealth: () =>
       healthPages().pipe(
         Effect.catchIf(
@@ -461,7 +466,7 @@ const makeClient = <Reply extends typeof Task | typeof TaskSnapshot>(
         hint._tag === "Some" ? { target: hint.value } : undefined,
       )()
     },
-    botHosts: listDevices("bots", BotHost),
+    botHosts: listDevices("bots", BotHost, forCommands ? { bots: "only" } : undefined),
     forgetDevice: (deviceId: DeviceId): Result<Device> =>
       request(
         "RelayClient.forgetDevice",
