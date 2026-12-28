@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.16.3](https://github.com/AksharP5/cohall/compare/v0.16.2...v0.16.3) (2026-12-28)
+
+After an [upgrade](https://github.com/AksharP5/cohall/blob/v0.16.3/docs/upgrade.md), run `cohall doctor`. You can now compare the CLI (`version`), running relay (`relay_version`) and local worker (`device_version`) in one report.
+
+On Linux, `cohall upgrade` also recognizes systemd units that run `node /absolute/path/to/cohall.js relay` or `device` directly. Older CLIs can miss these services while installing 0.16.3. If a process still reports the previous version, let active work finish and restart that unit once.
+
 ## [0.16.2](https://github.com/AksharP5/cohall/compare/v0.16.1...v0.16.2) (2026-12-28)
 
 [Back up the relay](https://github.com/AksharP5/cohall/blob/v0.16.2/docs/security.md#back-up-and-restore) and upgrade its host first. The first restart builds new indexes and can take longer on large databases. No configuration changes are required.
