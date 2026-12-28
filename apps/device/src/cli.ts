@@ -669,6 +669,7 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
     print({
       version,
       relay: relayWarning === undefined ? "reachable" : "unreachable",
+      relay_version: relay.relayVersion,
       relay_url: relayUrl,
       config_path: configurationPath(),
       client_credential: clientToken !== undefined,
