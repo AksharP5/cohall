@@ -572,7 +572,7 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
       print(allDeviceHealth(await Effect.runPromise(relay.deviceHealth()), version))
       return
     }
-    const { checkMcp, readMcpHostDiagnostics } = await import("./mcp-diagnostics.ts")
+    const { readMcpHostDiagnostics } = await import("./mcp-host-diagnostics.ts")
     const { findExecutable } = await import("@cohall/providers")
     const { deviceVersionWarning } = await import("./upgrade.ts")
     const configuration = await readStoredConfiguration()
@@ -597,7 +597,9 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
       checkRelay(relayUrl, clientToken, deviceToken),
       clientToken === undefined
         ? { status: "not configured" as const }
-        : checkMcp(process.argv[1] ?? "", relayUrl, clientToken),
+        : import("./mcp-diagnostics.ts").then(({ checkMcp }) =>
+            checkMcp(process.argv[1] ?? "", relayUrl, clientToken),
+          ),
       readMcpHostDiagnostics(),
       grokGateway === undefined
         ? undefined

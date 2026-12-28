@@ -121,9 +121,10 @@ appear in [your inbox](usage.md#wait-or-come-back-later). After handling it, che
 
 ### Verify the MCP host
 
-Restart or reconnect the MCP server, ask your agent to call `list_devices`, then run
-`cohall doctor`. In the report, `mcp` only shows that Cohall's server starts. `mcp_host`
-shows whether an agent has connected to it:
+Reconnect the MCP server, ask your agent to call `list_devices`, then run
+`cohall doctor`. The `mcp` check starts a separate server and lists its tools.
+Without a client credential, Cohall skips that check and reports `not configured`.
+The `mcp_host` field still shows recent connections from real agents.
 
 - `observed`: an agent connected in the last seven days. The latest session shows whether
   it listed and called tools.

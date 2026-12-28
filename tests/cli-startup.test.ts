@@ -9,7 +9,7 @@ import metadata from "../package.json" with { type: "json" }
 
 const execute = promisify(execFile)
 
-it("reads configuration without loading the MCP SDK or fetch", async () => {
+it("keeps the MCP SDK out of config and doctor without a client credential", async () => {
   const directory = await mkdtemp(join(tmpdir(), "cohall-cli-dependencies-"))
   try {
     const hooks = join(directory, "hooks.mjs")
@@ -20,25 +20,34 @@ registerHooks({
   load(url, context, nextLoad) {
     const loaded = nextLoad(url, context);
     if (String(loaded.source).includes("node_modules/@modelcontextprotocol/sdk/")) {
-      console.error("Loaded the MCP SDK for a configuration read");
+      console.error("Unexpected MCP SDK load");
     }
     return loaded;
   }
 });
 process.on("exit", () => {
-  if (process.moduleLoadList.some((name) => name.includes("undici/undici"))) {
+  if (process.argv[2] === "config" && process.moduleLoadList.some((name) => name.includes("undici/undici"))) {
     console.error("Loaded fetch for a configuration read");
   }
 });`,
     )
     const configPath = join(directory, "absent.json")
-    const result = await execute(
-      process.execPath,
-      ["--import", hooks, fileURLToPath(new URL("../bin/cohall.js", import.meta.url)), "config"],
-      { env: { PATH: process.env.PATH ?? "", COHALL_CONFIG: configPath } },
-    )
+    const args = ["--import", hooks, fileURLToPath(new URL("../bin/cohall.js", import.meta.url))]
+    const env = {
+      PATH: process.env.PATH,
+      COHALL_CONFIG: configPath,
+      COHALL_DATA_DIR: join(directory, "data"),
+      COHALL_RELAY_URL: "http://127.0.0.1:1",
+    }
+    const result = await execute(process.execPath, [...args, "config"], { env })
     expect(JSON.parse(result.stdout)).toEqual({ config_path: configPath, configured: false })
     expect(result.stderr).toBe("")
+    const doctor = await execute(process.execPath, [...args, "doctor"], { env })
+    expect(JSON.parse(doctor.stdout)).toMatchObject({
+      mcp: { status: "not configured" },
+      mcp_host: { status: "not_observed" },
+    })
+    expect(doctor.stderr).toBe("")
   } finally {
     await rm(directory, { recursive: true, force: true })
   }
