@@ -181,6 +181,19 @@ it("offers only visible coding providers without switching a new task away from 
   ).toBe(studio.id)
 })
 
+it("loads bot rosters only for workers the client can use", () => {
+  const { store } = openTestRelay()
+  const studio = device("studio")
+  const backup = device("backup")
+  for (const worker of [studio, device("other"), backup]) Effect.runSync(store.upsertDevice(worker))
+  const input = { prompt: "Inspect", botId }
+  const roster = Effect.runSync(store.routingDevices(input, [studio.id, backup.id]))
+  expect(roster).toMatchObject([
+    { id: backup.id, bots: backup.bots },
+    { id: studio.id, bots: studio.bots },
+  ])
+})
+
 it("explains when matching workers need file attachment support", async () => {
   const { runtime, store } = openTestRelay()
   await Effect.runPromise(store.upsertDevice(device("older-worker")))

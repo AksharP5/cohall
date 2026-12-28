@@ -1346,16 +1346,20 @@ const makeService = (
 
   // Bots run separately but count toward the same device limit. Rank full queues last in a tie.
   // After a restart all workers are offline, so keep the most recently seen first.
-  const routingDevices = (input: CreateTaskInput) =>
-    persist("RelayStore.routingDevices", () =>
-      db
-        .query<RoutingRow, [number, number, number]>(
+  const routingDevices = (input: CreateTaskInput, targets?: ClientScope["targets"]) =>
+    persist("RelayStore.routingDevices", () => {
+      const filter = deviceFilter(targets)
+      const balanceQueues =
+        input.botId === undefined &&
+        (input.threadId === undefined || input.parentTaskId !== undefined)
+      return db
+        .query<RoutingRow, [number, number, ...string[], number]>(
           `SELECT ${routingColumns},
                 CASE WHEN status = 'online' AND EXISTS (
                   SELECT 1 FROM tasks WHERE target_device_id = devices.id
                     AND status IN ${occupiedStatusesSql}
                 ) THEN 'busy' ELSE status END AS status
-           FROM devices WHERE forgotten_at IS NULL
+           FROM devices WHERE forgotten_at IS NULL ${filter.sql}
            ORDER BY CASE WHEN devices.status = 'offline' THEN last_seen_at END DESC,
              CASE WHEN ? AND devices.status <> 'offline' THEN (
                SELECT CASE WHEN COUNT(*) >= ${maxOutstandingTasksPerDevice}
@@ -1369,13 +1373,11 @@ const makeService = (
         .all(
           Number(input.botId !== undefined),
           Number(input.workspace !== undefined),
-          Number(
-            input.botId === undefined &&
-              (input.threadId === undefined || input.parentTaskId !== undefined),
-          ),
+          ...filter.parameters,
+          Number(balanceQueues),
         )
-        .map((row) => decodeRoutingDevice(routingFields(row))),
-    )
+        .map((row) => decodeRoutingDevice(routingFields(row)))
+    })
 
   const deviceVersion = (id: DeviceId) =>
     persist("RelayStore.deviceVersion", () => {
