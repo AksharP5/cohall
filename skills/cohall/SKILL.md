@@ -86,7 +86,9 @@ cohall status <task-id>
   `cohall wait <task-id> --timeout 1800`.
 - `wait` clears a finished task from your inbox unless it returns `inbox_warning`.
   After reading a finished result with `status`, run `cohall inbox ack <task-id>`.
-  If `hasMore` is true, check the inbox again after handling entries.
+- To read past pending questions, run `cohall inbox --after <nextCursor>` or pass
+  `nextCursor` as `after` to MCP `completion_inbox`. Repeat until `hasMore` is false.
+  On older relays without a cursor, handle earlier entries and check again.
 - Answer or cancel a task in `needs_input`. It cannot be acknowledged.
 
 Interrupted work can run twice, so make consequential prompts safe to repeat. Respect the

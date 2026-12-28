@@ -962,15 +962,16 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
     return
   }
   if (command === "inbox") {
-    allowOptions(arguments_, [])
     if (arguments_.positionals[0] === "ack") {
+      allowOptions(arguments_, [])
       if (arguments_.positionals.length !== 2) throw new Error("Usage: cohall inbox ack <task-id>")
       const id = Schema.decodeUnknownSync(TaskId)(arguments_.positionals[1])
       print(await Effect.runPromise(relay.acknowledgeCompletion(id)))
       return
     }
+    allowOptions(arguments_, ["after"])
     noPositionals(arguments_, command)
-    print(await Effect.runPromise(relay.inbox()))
+    print(await Effect.runPromise(relay.inbox(option(arguments_, "after"))))
     return
   }
   if (command === "status") {

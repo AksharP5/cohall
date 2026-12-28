@@ -114,6 +114,7 @@ Most accept this format:
 
 They behave like the [commands](usage.md). If your agent's client ends a `delegate` call
 early, the task keeps running and its result appears in `completion_inbox`.
+To read more entries, pass the page's `nextCursor` as `after` to `completion_inbox`.
 
 ### Verify the MCP host
 

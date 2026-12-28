@@ -4,6 +4,7 @@ export interface Arguments {
 }
 
 const valueOptions = new Set([
+  "after",
   "allow-device",
   "attach",
   "context",

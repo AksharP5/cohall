@@ -30,6 +30,7 @@ import {
   maxAttachmentBytes,
   maxDevicePageResponseBytes,
   TaskInbox,
+  InboxCursor,
   TaskInboxItem,
   TaskTrace,
   makeTaskRequestId,
@@ -580,8 +581,17 @@ const makeClient = <Reply extends typeof Task | typeof TaskSnapshot>(
             "Attachment exceeded 256 KiB",
           ),
       ),
-    inbox: (): Result<TaskInbox> =>
-      rideOutOutage(request("RelayClient.inbox", "/api/inbox", TaskInbox)),
+    inbox: (after?: string): Result<TaskInbox> => {
+      if (after !== undefined && !Schema.is(InboxCursor)(after))
+        return Effect.fail(
+          new RelayRequestError({
+            operation: "RelayClient.inbox",
+            message: "Invalid inbox cursor. Copy nextCursor from the previous inbox page.",
+          }),
+        )
+      const query = after === undefined ? "" : `?after=${encodeURIComponent(after)}`
+      return rideOutOutage(request("RelayClient.inbox", `/api/inbox${query}`, TaskInbox))
+    },
     acknowledgeCompletion: (taskId: TaskId): Result<TaskInboxItem> =>
       rideOutOutage(
         request(

@@ -14,6 +14,8 @@ import {
   DeviceId,
   DeviceOperation,
   DeviceUsage,
+  InboxCursor,
+  inboxPageSize,
   Message,
   OperationId,
   PairingCredential,
@@ -1203,20 +1205,36 @@ const makeService = (
 
   const inboxFor = Effect.fn("RelayStore.inboxFor")(function* (
     principal: AuthSession | "owner",
+    after?: InboxCursor,
   ): Effect.fn.Return<TaskInbox, PersistenceError> {
     const requesterId = principal === "owner" ? "owner" : principal.id
-    const rows = yield* persist("RelayStore.inboxFor", () =>
-      db
-        .query<InboxRow, [string]>(
-          `SELECT ${inboxColumns} FROM tasks WHERE requester_id = ? AND completion_seen_at IS NULL
+    const rows = yield* persist("RelayStore.inboxFor", () => {
+      const time = "COALESCE(completed_at, updated_at)"
+      const parameters = [requesterId]
+      let range = ""
+      if (after !== undefined) {
+        // SQLite needs the explicit time bound to seek into the expression index.
+        const separator = after.indexOf("_")
+        const at = after.slice(0, separator)
+        range = `AND ${time} >= ? AND (${time}, id) > (?, ?)`
+        parameters.push(at, at, after.slice(separator + 1))
+      }
+      return db
+        .query<InboxRow & { readonly inbox_at: string }>(
+          `SELECT ${inboxColumns}, ${time} AS inbox_at FROM tasks
+             WHERE requester_id = ? AND completion_seen_at IS NULL ${range}
              AND status IN ('needs_input', 'completed', 'failed', 'cancelled')
-             ORDER BY COALESCE(completed_at, updated_at) ASC, id ASC LIMIT 21`,
+             ORDER BY ${time}, id LIMIT ${inboxPageSize + 1}`,
         )
-        .all(requesterId),
-    )
+        .all(...parameters)
+    })
+    const last = rows.length > inboxPageSize ? rows[inboxPageSize - 1] : undefined
     return TaskInbox.make({
-      items: yield* Effect.forEach(rows.slice(0, 20), inboxItemFromRow),
-      hasMore: rows.length > 20,
+      items: yield* Effect.forEach(rows.slice(0, inboxPageSize), inboxItemFromRow),
+      hasMore: last !== undefined,
+      ...(last === undefined
+        ? {}
+        : { nextCursor: InboxCursor.make(`${last.inbox_at}_${last.id}`) }),
     })
   })
 

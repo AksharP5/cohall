@@ -541,9 +541,14 @@ export const TaskInboxItem = Schema.Struct({
 )
 export interface TaskInboxItem extends Schema.Schema.Type<typeof TaskInboxItem> {}
 
+export const inboxPageSize = 20
+export const InboxCursor = Schema.TemplateLiteral([Timestamp, "_", TaskId])
+export type InboxCursor = typeof InboxCursor.Type
+
 export const TaskInbox = Schema.Struct({
-  items: boundedArray(TaskInboxItem, 20),
+  items: boundedArray(TaskInboxItem, inboxPageSize),
   hasMore: Schema.Boolean,
+  nextCursor: Schema.optionalKey(InboxCursor),
 })
 export interface TaskInbox extends Schema.Schema.Type<typeof TaskInbox> {}
 

@@ -44,7 +44,7 @@ const withMcp = async (
   }
 }
 
-it("accepts calls without arguments to tools that take none", async () => {
+it("accepts calls without arguments when no input is required", async () => {
   await withMcp(
     { "/api/devices": "[]", "/api/inbox": JSON.stringify({ items: [], hasMore: false }) },
     async (client) => {
@@ -55,6 +55,15 @@ it("accepts calls without arguments to tools that take none", async () => {
       }
     },
   )
+})
+
+it("requests the inbox page after the supplied cursor", async () => {
+  const after = "2026-01-01T00:00:00.000Z_11111111-1111-4111-8111-111111111111"
+  const page = JSON.stringify({ items: [], hasMore: false })
+  await withMcp({ [`/api/inbox?after=${encodeURIComponent(after)}`]: page }, async (client) => {
+    const result = await client.callTool({ name: "completion_inbox", arguments: { after } })
+    expect(result.content).toMatchObject([{ text: page }])
+  })
 })
 
 it("keeps bot listings out of list_devices even if an older relay sends them", async () => {
