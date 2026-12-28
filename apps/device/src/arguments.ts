@@ -140,3 +140,9 @@ export const allowOptions = (arguments_: Arguments, names: ReadonlyArray<string>
     }
   }
 }
+
+export const noPositionals = (arguments_: Arguments, command: string): void => {
+  if (arguments_.positionals.length > 0) {
+    throw new Error(`${command} does not accept positional arguments`)
+  }
+}

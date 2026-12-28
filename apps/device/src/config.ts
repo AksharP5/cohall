@@ -8,23 +8,13 @@ import {
   type Provider as ProviderName,
 } from "@cohall/protocol"
 import { Effect, Schema } from "effect"
-import { randomUUID } from "node:crypto"
 import { constants } from "node:fs"
-import {
-  type FileHandle,
-  lstat,
-  mkdir,
-  open,
-  readFile,
-  realpath,
-  rename,
-  rm,
-  stat,
-} from "node:fs/promises"
+import { lstat, open, readFile, realpath, stat } from "node:fs/promises"
 import { hostname, platform } from "node:os"
 import { isDeepStrictEqual } from "node:util"
 import { defaultConfigDirectory, relayDataDirectory } from "@cohall/relay/paths"
 import { basename, dirname, join, resolve } from "node:path"
+import { replacePrivateFile, writePrivateFile } from "./private-file.ts"
 
 const WorkspaceList = Schema.Array(Schema.NonEmptyString).check(Schema.isMaxLength(64))
 const ProviderList = Schema.Array(Provider)
@@ -199,32 +189,6 @@ export const readStoredConfiguration = async (): Promise<StoredConfiguration | u
   const path = await existingConfigPath(configurationPath())
   return path === undefined ? undefined : readConfigurationFile(path)
 }
-
-const replacePrivateFile = async <T>(
-  path: string,
-  write: (file: FileHandle) => Promise<T>,
-): Promise<T> => {
-  const directory = dirname(path)
-  const temporary = join(directory, `.cohall-${randomUUID()}.tmp`)
-  await mkdir(directory, { recursive: true, mode: 0o700 })
-  const file = await open(temporary, "wx", 0o600)
-  try {
-    let result: T
-    try {
-      if (platform() !== "win32") await file.chmod(0o600)
-      result = await write(file)
-    } finally {
-      await file.close()
-    }
-    await rename(temporary, path)
-    return result
-  } finally {
-    await rm(temporary, { force: true })
-  }
-}
-
-export const writePrivateFile = async (path: string, content: string): Promise<void> =>
-  replacePrivateFile(path, (file) => file.writeFile(content))
 
 export const writePrivateConfigurationFile = async (path: string, value: unknown): Promise<void> =>
   writePrivateFile(path, `${JSON.stringify(value, null, 2)}\n`)

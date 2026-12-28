@@ -24,9 +24,9 @@ const main = async (): Promise<void> => {
     printHelp()
     return
   }
-  if (commandArguments.length === 0 && isGuideCommand(command)) {
-    const { printGuide } = await import("./guides.ts")
-    printGuide(command)
+  if (isGuideCommand(command)) {
+    const { runGuide } = await import("./guides.ts")
+    await runGuide(command, commandArguments)
     return
   }
   if (["device", "mcp"].includes(command) && process.argv.length > 3) {

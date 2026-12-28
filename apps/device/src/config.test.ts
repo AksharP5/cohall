@@ -12,9 +12,9 @@ import {
   readStoredConfiguration,
   relayDataDirectory,
   configurationForUpdate,
-  writePrivateFile,
   writeStoredConfiguration,
 } from "./config.ts"
+import { writePrivateFile } from "./private-file.ts"
 import { allowedWorkspace, openAllowedWorkspace, selectProviders } from "./daemon.ts"
 import { DeviceId, Provider } from "@cohall/protocol"
 import { Effect } from "effect"

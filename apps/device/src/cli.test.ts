@@ -16,6 +16,7 @@ import * as BotReplies from "./bot-replies.ts"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { runCli } from "./cli.ts"
+import { runGuide } from "./guides.ts"
 import {
   StoredConfiguration,
   loadClientConfiguration,
@@ -183,7 +184,7 @@ it("lets a Codex-launched MCP server inherit the delegated task", async () => {
   const directory = await temporary()
   await storeWorkerConfiguration(directory)
   const output = vi.spyOn(console, "log").mockImplementation(() => undefined)
-  await runCli("integrations", [])
+  await runGuide("integrations", [])
   const { codex_mcp } = z
     .object({ codex_mcp: z.string() })
     .parse(JSON.parse(String(output.mock.lastCall?.[0])))
@@ -220,7 +221,7 @@ it("lets a Codex-launched MCP server inherit the delegated task", async () => {
 
 it("lets Codex wait out a default Cohall MCP wait", async () => {
   const output = vi.spyOn(console, "log").mockImplementation(() => undefined)
-  await runCli("integrations", [])
+  await runGuide("integrations", [])
   const { codex_mcp } = z
     .object({ codex_mcp: z.string() })
     .parse(JSON.parse(String(output.mock.lastCall?.[0])))
@@ -788,9 +789,9 @@ it("preserves local skill edits on setup and refresh until a target is explicitl
     skipped_skills: [{ path, reason: expect.stringContaining("agents --replace") }],
   })
   expect(await Filesystem.readFile(path, "utf8")).toBe("local edit")
-  await runCli("skill", ["install", "all"])
+  await runGuide("skill", ["install", "all"])
   expect(await Filesystem.readFile(path, "utf8")).toBe("local edit")
-  await runCli("skill", ["install", "agents", "--replace"])
+  await runGuide("skill", ["install", "agents", "--replace"])
   expect(await Filesystem.readFile(path, "utf8")).toBe("test skill")
   await expect(runCli("init", ["--replace"])).rejects.toThrow("--replace")
 })
@@ -810,7 +811,7 @@ it("leaves shared skill directories and linked files alone even with --replace",
   await Filesystem.mkdir(claude, { recursive: true })
   await Filesystem.symlink(shared, join(agents, "cohall"), "junction")
   await Filesystem.link(other, join(claude, "SKILL.md"))
-  await runCli("skill", ["install", "all", "--replace"])
+  await runGuide("skill", ["install", "all", "--replace"])
   expect(await Filesystem.readFile(original, "utf8")).toBe("shared instructions")
   expect(await Filesystem.readFile(join(claude, "SKILL.md"), "utf8")).toBe("shared file")
   const result = JSON.parse(log.mock.calls.at(-1)?.[0])

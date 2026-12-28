@@ -1,3 +1,4 @@
+import { allowOptions, noPositionals, parseArguments } from "./arguments.ts"
 import onboarding from "../../../docs/onboarding.md" with { type: "text" }
 import skill from "../../../skills/cohall/SKILL.md" with { type: "text" }
 
@@ -33,5 +34,25 @@ const guides = {
   ),
 }
 
-export const printGuide = (command: keyof typeof guides): void =>
+export const runGuide = async (
+  command: keyof typeof guides,
+  raw: ReadonlyArray<string>,
+): Promise<void> => {
+  const arguments_ = parseArguments(raw)
+  if (command === "skill" && arguments_.positionals.length > 0) {
+    allowOptions(arguments_, ["replace"])
+    if (arguments_.positionals[0] !== "install" || arguments_.positionals.length > 2) {
+      throw new Error("Usage: cohall skill install [agents|claude|opencode|all] [--replace]")
+    }
+    const { installSkill } = await import("./install-skill.ts")
+    const result = await installSkill(
+      arguments_.positionals[1] ?? "all",
+      arguments_.options.has("replace") ? "replace" : "install",
+    )
+    console.log(JSON.stringify(result, null, 2))
+    return
+  }
+  allowOptions(arguments_, [])
+  noPositionals(arguments_, command)
   console.log(guides[command].trimEnd())
+}
