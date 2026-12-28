@@ -700,10 +700,10 @@ const interruptedTaskStatus = `CASE
     AND json_extract(clarifications_json, '$[#-1].answer') IS NULL THEN 'needs_input'
   ELSE 'queued' END`
 
-// Supplying the leading column of tasks_target_status_provider lets recovery seek
-// unfinished work for each device without reading the retained prompts and results.
+// Start at each device's entries in the index to skip retained prompts and results during recovery.
 const allTaskTargetsSql = "target_device_id IN (SELECT id FROM devices)"
 const outstandingStatusesSql = "('queued', 'assigned', 'running', 'needs_input', 'cancelling')"
+const pendingStatusesSql = "('queued', 'cancelling')"
 const occupiedStatusesSql = "('assigned', 'running', 'cancelling')"
 const terminalStatusesSql = "('completed', 'failed', 'cancelled')"
 const activeOperationsSql = "('queued', 'assigned', 'running')"
@@ -1379,7 +1379,7 @@ const makeService = (
     const rows = yield* persist("RelayStore.listDevices", () =>
       db
         .query<DeviceRow>(
-          `SELECT devices.*, COUNT(tasks.id) AS queued_tasks,
+          `SELECT devices.*, COUNT(tasks.status) AS queued_tasks,
                     MIN(tasks.created_at) AS oldest_queued_at
              FROM devices LEFT JOIN tasks
                ON tasks.target_device_id = devices.id AND tasks.status = 'queued'
@@ -2375,7 +2375,7 @@ const makeService = (
         .query<PendingTaskRow, [string, string]>(
           `SELECT id, target_device_id, status, provider, bot_id, run_id
            FROM tasks WHERE target_device_id = ?
-           AND status IN ('queued', 'cancelling')
+           AND status IN ${pendingStatusesSql}
            AND (status = 'cancelling' OR ${slotColumn} NOT IN (
              SELECT ${slotColumn} FROM tasks WHERE target_device_id = ?
              AND status IN ${occupiedStatusesSql}
@@ -3658,8 +3658,9 @@ const migrate = (db: Database): Effect.Effect<void, PersistenceError> =>
         CREATE INDEX IF NOT EXISTS tasks_thread_created ON tasks(thread_id, created_at);
         CREATE INDEX IF NOT EXISTS tasks_thread_root_provider
           ON tasks(thread_id, provider, created_at) WHERE parent_task_id IS NULL;
-        CREATE INDEX IF NOT EXISTS tasks_target_status_provider
-          ON tasks(target_device_id, status, provider);
+        CREATE INDEX IF NOT EXISTS tasks_device_activity
+          ON tasks(target_device_id, status, provider, created_at);
+        DROP INDEX IF EXISTS tasks_target_status_provider;
         DROP INDEX IF EXISTS tasks_target_status;
         CREATE INDEX IF NOT EXISTS tasks_parent ON tasks(parent_task_id)
           WHERE parent_task_id IS NOT NULL;
@@ -3761,8 +3762,9 @@ const migrate = (db: Database): Effect.Effect<void, PersistenceError> =>
     if (!taskColumns.some((column) => column.name === "bot_id")) {
       db.exec("ALTER TABLE tasks ADD COLUMN bot_id TEXT")
     }
-    db.exec(`CREATE INDEX IF NOT EXISTS tasks_occupied_slots
-        ON tasks(target_device_id, ${slotColumn}) WHERE status IN ${occupiedStatusesSql}`)
+    db.exec(`CREATE INDEX IF NOT EXISTS tasks_occupied_by_status
+        ON tasks(target_device_id, status, ${slotColumn}) WHERE status IN ${occupiedStatusesSql};
+      DROP INDEX IF EXISTS tasks_occupied_slots`)
     if (!taskColumns.some((column) => column.name === "requester_id")) {
       db.exec("ALTER TABLE tasks ADD COLUMN requester_id TEXT")
     }
@@ -3796,6 +3798,11 @@ const migrate = (db: Database): Effect.Effect<void, PersistenceError> =>
             WHERE ${allTaskTargetsSql} AND status IN ${outstandingStatusesSql} AND provider = 'grok-bot'`)
       })()
     }
+    // Scanning the queue must not read every pending prompt each time a worker frees a slot.
+    db.exec(`CREATE INDEX IF NOT EXISTS tasks_pending_dispatch
+        ON tasks(target_device_id, status, created_at, id, provider, bot_id,
+                 run_id, parent_task_id, dispatched_at)
+        WHERE status IN ${pendingStatusesSql}`)
     // Legacy coding assignments may be running even when their acceptance event was lost.
     db.exec(`UPDATE tasks SET dispatched_at = COALESCE(started_at, updated_at)
         WHERE ${allTaskTargetsSql} AND status IN ${outstandingStatusesSql}
