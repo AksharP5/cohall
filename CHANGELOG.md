@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.16.4](https://github.com/AksharP5/cohall/compare/v0.16.3...v0.16.4) (2026-12-28)
+
+
+### Bug Fixes
+
+* **device:** report busy and idle changes without waiting for the next heartbeat ([#624](https://github.com/AksharP5/cohall/issues/624)) ([ad22120](https://github.com/AksharP5/cohall/commit/ad2212011ae784e48af7d696ba953ccf35d93e72))
+* **inbox:** let clients read past a full page of unanswered questions ([#625](https://github.com/AksharP5/cohall/issues/625)) ([ab81df4](https://github.com/AksharP5/cohall/commit/ab81df4baab5bc9cc666b4e38220cf8a58bfe01c))
+* **relay:** keep a worker busy when it reconnects mid-task ([#626](https://github.com/AksharP5/cohall/issues/626)) ([d60f791](https://github.com/AksharP5/cohall/commit/d60f791e90fd007f60e336507b7e99ba6dfc0c10))
+
+
+### Performance Improvements
+
+* **relay:** load only allowed workers for automatic routing ([#623](https://github.com/AksharP5/cohall/issues/623)) ([3559d2f](https://github.com/AksharP5/cohall/commit/3559d2fbdf7f91ef556f1a119e3fa7746d102a72))
+* **relay:** spread new coding tasks across equally matched workers ([#621](https://github.com/AksharP5/cohall/issues/621)) ([0065c9e](https://github.com/AksharP5/cohall/commit/0065c9ecc7caec298a62df4d5e54cfe9533f7ce0))
+
 ## [0.16.3](https://github.com/AksharP5/cohall/compare/v0.16.2...v0.16.3) (2026-12-28)
 
 After an [upgrade](https://github.com/AksharP5/cohall/blob/v0.16.3/docs/upgrade.md), run `cohall doctor`. You can now compare the CLI (`version`), running relay (`relay_version`) and local worker (`device_version`) in one report.
