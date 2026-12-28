@@ -322,6 +322,27 @@ it("uses the sender's worker when the other queue is full, even if the sender is
   expect(runtime.runSync(resolveDelegation(next, available.id)).targetDeviceId).toBe(available.id)
 })
 
+it("checks queue capacity when switching providers and offering another worker", () => {
+  const { runtime, store } = openTestRelay()
+  const run = Effect.runSync
+  const providers = ["codex", "claude-code"] as const
+  const full = testDevice({ name: "builder", status: "busy", providers })
+  const other = testDevice({ name: "studio", status: "busy", providers })
+  for (const worker of [full, other]) run(store.upsertDevice(worker))
+  const first = run(store.createDelegation({ prompt: "Build" }, full.id, "owner"))
+  for (let i = 0; i < 99; i++) run(store.createDelegation({ prompt: "Test" }, full.id, "owner"))
+
+  const followUp = { prompt: "Review", threadId: first.threadId }
+  expect(runtime.runSync(resolveDelegation(followUp, other.id)).targetDeviceId).toBe(full.id)
+  const switchProvider = { ...followUp, provider: "claude-code" as const }
+  expect(runtime.runSync(resolveDelegation(switchProvider, other.id)).targetDeviceId).toBe(other.id)
+  run(store.upsertDevice({ ...other, status: "offline" }))
+  const route = runtime.runSync(resolveDelegation(switchProvider, other.id))
+  expect(route.targetDeviceId).toBe(other.id)
+  run(store.createDelegation(route.input, route.targetDeviceId, "owner"))
+  expect(runtime.runSync(resolveDelegation(followUp)).targetDeviceId).toBe(other.id)
+})
+
 it.each(["windows", "linux"] as const)(
   "uses %s path components across generated workspace roots",
   (platform) => {

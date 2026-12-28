@@ -1408,7 +1408,8 @@ const makeService = (
             ...filter.parameters,
           )
           .map((row) => routingDevice(row, input.botId))
-      const balanceQueues = input.threadId === undefined || input.parentTaskId !== undefined
+      // A thread can switch providers. Only a single destination needs no ranking.
+      const balanceQueues = targets?.length !== 1
       return db
         .query<RoutingRow & { readonly queue_depth: number | null }, [number, number, ...string[]]>(
           `SELECT ${routingColumns}, ${noRoster},

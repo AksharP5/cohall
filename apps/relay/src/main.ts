@@ -481,8 +481,10 @@ export const resolveDelegation = (
       device.capabilities.some((capability) => capability.id === "task-attachments")
     const eligible = (device: RoutingDevice) =>
       matchesWorkspace(device) && supportsProvider(device) && supportsFiles(device)
+    const canAccept = (device: RoutingDevice) =>
+      !device.atCapacity && !blocked.has(device.id) && eligible(device)
 
-    // Only the previous worker has the provider session. Prompt hints cannot move it.
+    // Only the previous worker can resume its provider session. Prompt hints cannot move it.
     if (
       threadTurn !== undefined &&
       (allowed === undefined || allowed.includes(threadTurn.deviceId))
@@ -491,7 +493,7 @@ export const resolveDelegation = (
       if (previous !== undefined && eligible(previous)) {
         if (previous.status === "offline") {
           const alternatives = yield* lookup(allowed, "connected")
-          if (alternatives.some(eligible))
+          if (alternatives.some(canAccept))
             return yield* new RequestError({
               status: 409,
               message: `This thread ran on ${previous.name}, which is offline. Pass --target @${previous.name} to queue the follow-up for it, or target another device to start a new session without the thread's history`,
@@ -502,8 +504,6 @@ export const resolveDelegation = (
     }
     // Only read sleeping workers' capabilities and workspaces when no connected worker
     // can take the job. Bot IDs must still be unique across all visible hosts.
-    const canAccept = (device: RoutingDevice) =>
-      !device.atCapacity && !blocked.has(device.id) && eligible(device)
     let visible = yield* lookup(allowed, input.botId === undefined ? "connected" : "all")
     let hasRoom = visible.some(canAccept)
     if (!hasRoom && input.botId === undefined) {
