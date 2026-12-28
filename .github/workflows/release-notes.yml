@@ -1,0 +1,35 @@
+name: Release notes
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, reopened, synchronize, edited]
+
+permissions: {}
+
+concurrency:
+  group: release-notes-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  notes:
+    if: startsWith(github.head_ref, 'release-please--')
+    runs-on: ubuntu-22.04
+    timeout-minutes: 2
+    steps:
+      - name: Check the release title and notes
+        run: |
+          node --input-type=module <<'NODE'
+          import { readFileSync } from "node:fs"
+
+          const { pull_request: pr } = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, "utf8"))
+          const lines = (pr.body ?? "").trim().split(/\r?\n/)
+          const start = lines.indexOf("---")
+          const end = lines.lastIndexOf("---")
+          const notes = lines.slice(start + 1, end).join("\n").trim()
+          const version = notes.match(/^## \[(\d+\.\d+\.\d+[^\]]*)\]/)?.[1]
+          if (start < 0 || end <= start || !version || pr.title !== "chore: release " + version) {
+            console.error("::error::Keep the release notes between two --- lines. The ## [version] heading must match the release title. See docs/releasing.md.")
+            process.exit(1)
+          }
+          NODE
