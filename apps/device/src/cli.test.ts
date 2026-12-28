@@ -377,11 +377,15 @@ it.each(["registered", "new", "older relay"] as const)(
   },
 )
 
-it.each(["client", "paired worker"])(
-  "checks a %s without walking every page of workers",
-  async (role) => {
+it.each([
+  { paired: false, version: "0.16.5", needsList: false },
+  { paired: true, version: "0.15.0", needsList: false },
+  { paired: true, version: "0.14.9", needsList: true },
+  { paired: false, version: "0.14.9", needsList: false },
+])(
+  "fetches only the pages needed for doctor on relay $version with paired=$paired",
+  async ({ paired, version, needsList }) => {
     const directory = await temporary()
-    const paired = role === "paired worker"
     vi.stubEnv("COHALL_DEVICE_TOKEN", paired ? "test-device-token" : undefined)
     vi.stubEnv("COHALL_DEVICE_ID", taskId)
     vi.stubEnv("COHALL_DEVICE_WORKSPACES_JSON", JSON.stringify([directory]))
@@ -394,9 +398,9 @@ it.each(["client", "paired worker"])(
       "fetch",
       vi.fn<typeof globalThis.fetch>(async (input) => {
         const url = new URL(String(input))
-        if (url.pathname === "/api/health") return Response.json({ ok: true, version: "0.16.5" })
+        if (url.pathname === "/api/health") return Response.json({ ok: true, version })
         if (url.pathname === "/api/device/credential")
-          return Response.json({ ok: true, device: worker })
+          return Response.json(needsList ? { ok: true } : { ok: true, device: worker })
         pages.push(Object.fromEntries(url.searchParams))
         return url.searchParams.has("after")
           ? Response.json({ devices: [worker] })
@@ -410,7 +414,11 @@ it.each(["client", "paired worker"])(
       client_authentication: { status: "ok" },
       device_status: paired ? "online" : "not configured",
     })
-    expect(pages).toEqual([{ view: "versions", limit: "1" }])
+    expect(pages).toEqual(
+      needsList
+        ? [{ view: "versions" }, { view: "versions", after: first.id }]
+        : [{ view: "versions", limit: "1" }],
+    )
   },
 )
 
@@ -425,7 +433,7 @@ it("warns when the relay cannot verify the credential of an online device", asyn
     "fetch",
     vi.fn<typeof globalThis.fetch>(async (input) => {
       const url = String(input)
-      if (url.endsWith("/api/health")) return Response.json({ ok: true, version: "0.14.4" })
+      if (url.endsWith("/api/health")) return Response.json({ ok: true, version: "0.16.5" })
       if (url.endsWith("/api/device/credential"))
         return Response.json({ error: "private upstream detail" }, { status: 503 })
       if (url.includes("limit=1")) {
@@ -444,7 +452,7 @@ it("warns when the relay cannot verify the credential of an online device", asyn
   await runCli("doctor", [])
   const report = String(output.mock.lastCall?.[0])
   expect(JSON.parse(report)).toMatchObject({
-    relay_version: "0.14.4",
+    relay_version: "0.16.5",
     device_version: "0.14.5",
     client_authentication: { status: "ok" },
     device_status: "online",

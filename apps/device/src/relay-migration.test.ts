@@ -337,7 +337,7 @@ describe("relay migration", () => {
     },
   )
 
-  it("leaves the current relay untouched when verification fails", async () => {
+  it("leaves the current relay untouched on rejection and checks only one page on retry", async () => {
     await temporary()
 
     await writeStoredConfiguration(
@@ -350,16 +350,43 @@ describe("relay migration", () => {
         clientToken: "client-token",
       }),
     )
-    await expect(
-      switchRelay({
-        relayUrl: "https://broken.example",
-        restart: true,
-        verifyClient: () => Promise.reject(new Error("unauthorized")),
-      }),
-    ).rejects.toThrow("unauthorized")
-    await expect(readStoredConfiguration()).resolves.toMatchObject({
-      relayUrl: "https://old.example",
+    const pages: Array<Record<string, string>> = []
+    const server = createServer((request, response) => {
+      const url = new URL(request.url ?? "/", "http://localhost")
+      pages.push(Object.fromEntries(url.searchParams))
+      if (pages.length === 1 || request.headers.authorization !== "Bearer client-token") {
+        response.writeHead(401).end(JSON.stringify({ error: "Unauthorized" }))
+        return
+      }
+      const id = "11111111-1111-4111-8111-111111111111"
+      response.end(
+        JSON.stringify({
+          devices: [{ id, name: "one", status: "online", version }],
+          nextCursor: id,
+        }),
+      )
     })
+    try {
+      await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve))
+      const address = server.address()
+      if (address === null || typeof address === "string")
+        throw new Error("Expected a TCP listener")
+      const options = { relayUrl: `http://127.0.0.1:${address.port}`, restart: false }
+      await expect(switchRelay(options)).rejects.toMatchObject({ status: 401 })
+      await expect(readStoredConfiguration()).resolves.toMatchObject({
+        relayUrl: "https://old.example",
+      })
+      await expect(switchRelay(options)).resolves.toMatchObject({
+        updated: true,
+        verified_roles: ["client"],
+      })
+      expect(pages).toEqual([
+        { view: "versions", limit: "1" },
+        { view: "versions", limit: "1" },
+      ])
+    } finally {
+      server.close()
+    }
   })
 
   it("refuses remote HTTP before forwarding a stored credential", async () => {
