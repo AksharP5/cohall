@@ -3774,6 +3774,9 @@ const migrate = (db: Database): Effect.Effect<void, PersistenceError> =>
     // without loading other clients' prompts or messages from a shared thread.
     db.exec(`CREATE INDEX IF NOT EXISTS tasks_requester_created
         ON tasks(requester_id, thread_id, created_at) WHERE requester_id IS NOT NULL;
+      CREATE INDEX IF NOT EXISTS tasks_requester_root_provider
+        ON tasks(requester_id, thread_id, provider, created_at)
+        WHERE requester_id IS NOT NULL AND parent_task_id IS NULL;
       CREATE INDEX IF NOT EXISTS tasks_requester_membership
         ON tasks(requester_id, thread_id, id) WHERE requester_id IS NOT NULL`)
     db.exec("DROP INDEX IF EXISTS tasks_requester_thread_updated")

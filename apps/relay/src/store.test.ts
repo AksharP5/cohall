@@ -5,7 +5,9 @@ import {
   BotId,
   Device,
   DeviceId,
+  makeAuthSessionId,
   makeDeviceId,
+  makeThreadId,
   version,
   maxAttachmentBytes,
   maxDevicePageResponseBytes,
@@ -199,6 +201,30 @@ it("prunes history without scanning retained task and message bodies", async () 
       expect(plan).not.toContain("SCAN messages")
       expect(plan).not.toContain("SCAN tasks")
       expect(plan).not.toContain("USE TEMP B-TREE FOR ORDER BY")
+    }
+  } finally {
+    await runtime.dispose()
+    database.close()
+  }
+})
+
+it("looks up a restricted follow-up without reading turns from other providers or clients", async () => {
+  const database = new Database(":memory:")
+  const runtime = ManagedRuntime.make(RelayStore.layerFromDatabase(database))
+  try {
+    const store = runtime.runSync(RelayStore.Service)
+    const lookup = [makeThreadId(), "opencode", makeAuthSessionId()] as const
+    const queries = vi.spyOn(database, "query")
+    Effect.runSync(store.threadTurn(...lookup))
+    const sql = queries.mock.calls[0]?.[0]
+    queries.mockRestore()
+    if (!sql) throw new Error("Expected a thread lookup")
+    const plan = database
+      .query<{ readonly detail: string }>(`EXPLAIN QUERY PLAN ${sql}`)
+      .all(...lookup)
+      .map((row) => row.detail)
+    for (const field of ["requester_id", "thread_id", "provider"]) {
+      expect(plan).toContainEqual(expect.stringContaining(`${field}=?`))
     }
   } finally {
     await runtime.dispose()
