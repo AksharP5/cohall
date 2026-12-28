@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.16.2](https://github.com/AksharP5/cohall/compare/v0.16.1...v0.16.2) (2026-12-28)
+
+
+### Bug Fixes
+
+* **client:** keep echoed credentials out of relay errors ([#613](https://github.com/AksharP5/cohall/issues/613)) ([c5889c9](https://github.com/AksharP5/cohall/commit/c5889c9cf2efcac23b37ebfc41b6131f3cad3866))
+* **cli:** validate health replies before doctor sends credentials ([#614](https://github.com/AksharP5/cohall/issues/614)) ([dd67784](https://github.com/AksharP5/cohall/commit/dd67784cc62e42e15d476a52534201796de6722f))
+* **device:** accept unchanged Windows workspaces and attachments on early Node 24 ([#611](https://github.com/AksharP5/cohall/issues/611)) ([94c1fb4](https://github.com/AksharP5/cohall/commit/94c1fb4c6ae1b55c45a4e8d7dbdccfd8f7cabdeb))
+* **mcp:** prune only verified launch records in private folders ([#610](https://github.com/AksharP5/cohall/issues/610)) ([7e7e344](https://github.com/AksharP5/cohall/commit/7e7e3448f4e755f37125450633ba0fbe86ccd4ca))
+
+
+### Performance Improvements
+
+* **cli:** install the skill without loading the relay client ([#612](https://github.com/AksharP5/cohall/issues/612)) ([ff05838](https://github.com/AksharP5/cohall/commit/ff058380af8e9d68fb378f40d5590a3980371d68))
+* **relay:** keep large prompts out of device and queue lookups ([#606](https://github.com/AksharP5/cohall/issues/606)) ([72d71a2](https://github.com/AksharP5/cohall/commit/72d71a239987e7ba28f7d147651549d71f3e11c2))
+* **relay:** skip unrelated prompts when reading shared threads ([#604](https://github.com/AksharP5/cohall/issues/604)) ([1a2091b](https://github.com/AksharP5/cohall/commit/1a2091bb5249d36ac93cc0bb8816f3ced365141a))
+
 ## [0.16.1](https://github.com/AksharP5/cohall/compare/v0.16.0...v0.16.1) (2026-12-27)
 
 ### Custom worker supervisors
