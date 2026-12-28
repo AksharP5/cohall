@@ -469,6 +469,11 @@ describe("relay migration", () => {
         deviceId === undefined
       )
         throw new Error("Expected paired worker credentials")
+      const workerClient = RelayClient.make({ baseUrl: relayUrl, token: deviceCredential.token })
+      expect(await Effect.runPromise(workerClient.verifyDeviceCredential())).toMatchObject({
+        deviceId,
+        device: null,
+      })
       const configuration = StoredConfiguration.make({
         version: 1,
         relayUrl,

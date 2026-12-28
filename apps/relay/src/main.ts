@@ -1124,7 +1124,10 @@ export const runRelay = async (): Promise<void> => {
       return run(
         Effect.gen(function* () {
           const store = yield* RelayStore.Service
-          return json({ ok: true, device: (yield* store.deviceVersion(id)) ?? null })
+          const device = yield* store.deviceVersion(id)
+          return json(
+            device === undefined ? { ok: true, deviceId: id, device: null } : { ok: true, device },
+          )
         }),
       ).catch(unavailable)
     }

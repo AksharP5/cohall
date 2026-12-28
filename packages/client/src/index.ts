@@ -4,6 +4,7 @@ import {
   CreateTaskInput,
   CreateUpgradeOperationsInput,
   Device,
+  DeviceId,
   DeviceHealth,
   defaultDevicePageSize,
   devicePageSchema,
@@ -42,7 +43,6 @@ import {
   type AuthSessionId,
   type AttachmentDirection,
   type AttachmentName as AttachmentNameType,
-  type DeviceId,
   type OperationId,
   type TaskId,
   type ThreadId,
@@ -430,6 +430,7 @@ const makeClient = <Reply extends typeof Task | typeof TaskSnapshot>(
         "/api/device/credential",
         Schema.Struct({
           ok: Schema.Literal(true),
+          deviceId: Schema.optionalKey(DeviceId),
           device: Schema.optionalKey(Schema.NullOr(DeviceVersion)),
         }),
       ),
