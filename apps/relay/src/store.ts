@@ -56,7 +56,7 @@ import {
   makeThreadId,
   maxAttachmentBytes,
   maxSocketPayloadBytes,
-  devicePageSize,
+  defaultDevicePageSize,
   maxDevicePageResponseBytes,
   maxTaskAttachments,
   maxTaskClarifications,
@@ -1477,7 +1477,7 @@ const makeService = (
       aliases.add(bot.name.toLowerCase())
     }
     const entry = { roster, aliases }
-    if (targetRosters.size < devicePageSize("targets")) targetRosters.set(id, entry)
+    if (targetRosters.size < defaultDevicePageSize("targets")) targetRosters.set(id, entry)
     return entry
   }
 
@@ -1485,17 +1485,18 @@ const makeService = (
     after?: DeviceId,
     view: DeviceView = "full",
     {
+      limit = defaultDevicePageSize(view),
       target,
       omitBots,
       targets,
     }: {
+      readonly limit?: number
       readonly target?: string
       readonly omitBots?: boolean
       readonly targets?: ClientScope["targets"]
     } = {},
   ) =>
     persist("RelayStore.listDevicePage", () => {
-      const limit = devicePageSize(view)
       const filter = deviceFilter(targets)
       const range = `FROM devices WHERE forgotten_at IS NULL AND id > ? ${filter.sql} ORDER BY id LIMIT ?`
       const parameters = [after ?? "", ...filter.parameters, limit + 1]

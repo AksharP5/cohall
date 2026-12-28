@@ -529,10 +529,12 @@ it("sends only the requested inventory fields and keeps cached bot targets when 
       },
     ],
   })
-  const invalid = await fetch(url + "/api/devices/page?view=unknown", {
-    headers: { authorization: "Bearer " + token },
-  })
-  expect(invalid.status).toBe(400)
+  for (const query of ["view=unknown", "limit=0", "limit=257", "limit=1.5"]) {
+    const invalid = await fetch(url + "/api/devices/page?" + query, {
+      headers: { authorization: "Bearer " + token },
+    })
+    expect(invalid.status).toBe(400)
+  }
 
   const client = RelayClient.make({ baseUrl: url, token })
   expect(await Effect.runPromise(client.deviceTargets("worker/research"))).toEqual([
@@ -553,7 +555,14 @@ it("sends only the requested inventory fields and keeps cached bot targets when 
   const expected = ids.sort()
   const first = run(store.listDevicePage(undefined, "versions"))
   expect(first.nextCursor).toBe(expected[255])
+  for (const view of ["full", "bots"]) {
+    // Old clients reject more than 16 devices, even if the page is small.
+    expect(await page(view)).toMatchObject({ nextCursor: expected[15] })
+    expect(await page(`${view}&limit=256`)).toMatchObject({ nextCursor: expected[255] })
+  }
+  expect(await page("full&limit=2")).toMatchObject({ nextCursor: expected[1] })
   for (const rows of [
+    await Effect.runPromise(client.devices()),
     await Effect.runPromise(client.deviceVersions()),
     await Effect.runPromise(client.deviceHealth()),
     await Effect.runPromise(client.deviceTargets()),

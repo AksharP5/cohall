@@ -256,18 +256,18 @@ export const DeviceTargetHint = Schema.StringFromUriComponent.check(
 export const DeviceView = Schema.Literals(["full", "versions", "bots", "targets", "health"])
 export type DeviceView = typeof DeviceView.Type
 
-export const maxDevicePageDevices = 16
-export const devicePageSize = (view: DeviceView) =>
-  view === "full" || view === "bots" ? maxDevicePageDevices : 256
+export const maxDevicePageDevices = 256
+// Clients predating the limit parameter reject full and bot pages larger than 16.
+export const defaultDevicePageSize = (view: DeviceView) =>
+  view === "full" || view === "bots" ? 16 : maxDevicePageDevices
 export const maxDevicePageResponseBytes = 3 * 1024 * 1024
 export const devicePageSchema = <
   S extends Schema.Top & { readonly Type: { readonly id: DeviceId } },
 >(
   entry: S,
-  view: DeviceView,
 ) =>
   Schema.Struct({
-    devices: boundedArray(entry, devicePageSize(view)),
+    devices: boundedArray(entry, maxDevicePageDevices),
     nextCursor: Schema.optionalKey(DeviceId),
   }).check(
     Schema.makeFilter((page) => {
@@ -282,7 +282,7 @@ export const devicePageSchema = <
         : "The next cursor must be the last device ID"
     }),
   )
-export const DevicePage = devicePageSchema(Device, "full")
+export const DevicePage = devicePageSchema(Device)
 export interface DevicePage extends Schema.Schema.Type<typeof DevicePage> {}
 
 const minimumDeviceOperationVersion = "0.5.0"
