@@ -437,6 +437,8 @@ const makeClient = <Reply extends typeof Task | typeof TaskSnapshot>(
           deviceId: Schema.optionalKey(DeviceId),
           device: Schema.optionalKey(Schema.NullOr(DeviceVersion)),
         }),
+      ).pipe(
+        Effect.map((result) => ({ ...result, deviceId: result.device?.id ?? result.deviceId })),
       ),
     devices: listDevices("full", Device),
     devicesWithoutBots: listDevices("full", DeviceWithoutBots, { omitBots: true }),

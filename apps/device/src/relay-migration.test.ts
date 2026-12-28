@@ -21,7 +21,12 @@ const temporary = async (): Promise<string> => {
   const directory = await mkdtemp(join(tmpdir(), "cohall-relay-migration-"))
   directories.push(directory)
   vi.stubEnv("COHALL_CONFIG", join(directory, "config.json"))
-  for (const name of ["COHALL_RELAY_URL", "COHALL_CLIENT_TOKEN", "COHALL_DEVICE_TOKEN"])
+  for (const name of [
+    "COHALL_RELAY_URL",
+    "COHALL_CLIENT_TOKEN",
+    "COHALL_DEVICE_TOKEN",
+    "COHALL_DEVICE_ID",
+  ])
     vi.stubEnv(name, undefined)
   return directory
 }
@@ -183,15 +188,19 @@ describe("relay migration", () => {
     await expect(restoreRelay(backup)).rejects.toThrow("must be a regular file")
   })
 
-  it("verifies both credentials before switching and restarting a device", async () => {
+  it("verifies the saved pairing and a separate environment pairing before switching", async () => {
     const root = await temporary()
     const verified: Array<string> = []
+    const savedId = DeviceId.make("11111111-1111-4111-8111-111111111111")
+    const overrideId = DeviceId.make("22222222-2222-4222-8222-222222222222")
+    vi.stubEnv("COHALL_DEVICE_ID", overrideId)
+    vi.stubEnv("COHALL_DEVICE_TOKEN", "override-token")
 
     await writeStoredConfiguration(
       StoredConfiguration.make({
         version: 1,
         relayUrl: "https://old.example",
-        deviceId: DeviceId.make("11111111-1111-4111-8111-111111111111"),
+        deviceId: savedId,
         deviceName: "workstation",
         workspaces: [root],
         clientToken: "client-token",
@@ -207,7 +216,7 @@ describe("relay migration", () => {
       },
       verifyDevice: (relayUrl, token) => {
         verified.push(`device:${relayUrl}:${token}`)
-        return Promise.resolve()
+        return Promise.resolve(token === "override-token" ? overrideId : savedId)
       },
       restartService: () =>
         Promise.resolve({ running: true, restarted: true, service: "cohall-device.service" }),
@@ -222,9 +231,11 @@ describe("relay migration", () => {
     expect(verified).toEqual([
       "client:https://new.example:client-token",
       "device:https://new.example:device-token",
+      "device:https://new.example:override-token",
     ])
     await expect(readStoredConfiguration()).resolves.toMatchObject({
       relayUrl: "https://new.example",
+      deviceId: savedId,
       clientToken: "client-token",
       deviceToken: "device-token",
     })
@@ -483,6 +494,15 @@ describe("relay migration", () => {
         clientToken: clientCredential.token,
         deviceToken: deviceCredential.token,
       })
+      const wrongId = DeviceId.make("22222222-2222-4222-8222-222222222222")
+      const restartService = vi.fn().mockResolvedValue({ running: true, restarted: true })
+      const mismatched = StoredConfiguration.make({ ...configuration, deviceId: wrongId })
+      await writeStoredConfiguration(mismatched)
+      await expect(switchRelay({ relayUrl: alias, restart: true, restartService })).rejects.toThrow(
+        "do not match",
+      )
+      expect(await readStoredConfiguration()).toEqual(mismatched)
+      expect(restartService).not.toHaveBeenCalled()
       await writeStoredConfiguration(configuration)
       worker = new WebSocket(`${relayUrl.replace("http", "ws")}/ws/device`)
       await once(worker, "open")
@@ -511,6 +531,13 @@ describe("relay migration", () => {
       await vi.waitFor(async () => {
         expect((await Effect.runPromise(owner.devices()))[0]?.status).toBe("online")
       })
+      vi.stubEnv("COHALL_DEVICE_ID", wrongId)
+      await expect(switchRelay({ relayUrl: alias, restart: true, restartService })).rejects.toThrow(
+        "do not match",
+      )
+      expect(await readStoredConfiguration()).toEqual(configuration)
+      expect(restartService).not.toHaveBeenCalled()
+      vi.stubEnv("COHALL_DEVICE_ID", undefined)
       await expect(switchRelay({ relayUrl, restart: false })).resolves.toMatchObject({
         updated: false,
         verified_roles: ["client", "device"],
