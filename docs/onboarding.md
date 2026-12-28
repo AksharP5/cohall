@@ -60,9 +60,11 @@ shell history and logs. Use a hidden terminal prompt, stdin or a private token f
    address with the one joining machines can reach. Send the pairing token privately and
    the instructions separately.
 
-5. If this host should also run agent work, pair it as another device through
-   `http://127.0.0.1:8787` and complete the joining path below. The loopback address lets
-   `cohall pair` keep finding the owner token.
+5. To send or receive work from this host, follow the joining steps as the
+   regular user who will run the agent. Use `http://127.0.0.1:8787` for the
+   default listener. Only an account with access to the relay's data directory
+   can read the owner token there. Keep using the service account for owner
+   commands on the packaged Linux relay.
 
 ## Join an existing relay
 

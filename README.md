@@ -80,10 +80,11 @@ On a machine that stays on:
 cohall relay
 ```
 
-This runs until you close the terminal, which is enough to try Cohall. For a permanent
-relay on Linux, [install it as a service](docs/services.md#linux-relay) instead.
+Leave that terminal open. Run the host commands below in another terminal as
+the same user. For a permanent [Linux relay](docs/services.md#linux-relay),
+use the service guide's `sudo` commands for `relay status` and `pair`.
 
-**Save the recovery key.** In another terminal on the host, run `cohall relay status`.
+**Save the recovery key.** Run `cohall relay status`.
 For an encrypted relay, keep a private copy of the key file separate from your
 [backups](docs/security.md#back-up-and-restore). Without it, you can't restore them.
 
@@ -100,8 +101,7 @@ address.
 
 ### 2. Connect each computer
 
-On the relay machine, open a second terminal and create a pairing token. It works
-once and expires after ten minutes:
+On the relay machine, create a single-use pairing token. It expires in ten minutes.
 
 ```bash
 cohall pair --label "MacBook"
@@ -117,14 +117,15 @@ holds your projects. It asks which providers may take work, then for the token:
 cohall init --relay https://your-relay.example --name macbook --workspace "$HOME/dev" --service
 ```
 
-This pairs the computer, installs the Cohall skill, and starts a worker that runs at
+This pairs the computer, installs missing skills, and starts a worker that runs at
 login. On a Linux server, run `loginctl enable-linger "$USER"` for startup at boot.
-To accept work on the relay machine too, pair it with `--relay http://127.0.0.1:8787`
-so `cohall pair` keeps working there.
+To accept work on the relay machine too, pair your regular account with
+`--relay http://127.0.0.1:8787` if the relay listens on that address.
 
 ### 3. Check it
 
-From the relay machine or a paired client, use the name you gave the worker:
+From a paired client or the account that started `cohall relay`, use the name
+you gave the worker. A worker-only account can't send this test.
 
 ```bash
 cohall doctor

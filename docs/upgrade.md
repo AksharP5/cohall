@@ -11,16 +11,13 @@ Worker-only machines can upgrade normally.
 cohall upgrade
 ```
 
-By default, Cohall checks `latest` once and uses that version for the download and
-install. Use `--to <version>` to choose an exact release. Cohall uses your original
-package manager and restarts services that run from that installation. Add
-`--dry-run` to see the plan or `--no-restart` to restart them yourself.
+By default, Cohall checks `latest` once and installs that version using the
+original package manager. Use `--to <version>` to choose an exact release.
+Cohall can restart active services even when the package is already current.
+Add `--dry-run` to see the plan or `--no-restart` to restart them yourself.
 
 If a restart was interrupted, run `cohall upgrade` again. Cohall can finish a
 pending restart for a running service even when the registry is unreachable.
-
-The [packaged Linux relay](services.md#linux-relay) belongs to root, so use
-`sudo cohall upgrade` there.
 
 Upgrade the relay's machine first. [Back up the relay](services.md#move-a-relay) before a
 production upgrade, because the new version can change its database.
@@ -28,6 +25,18 @@ The first restart can take longer on large relays while Cohall indexes tasks and
 After upgrading, check `cohall relay status` on the host. Existing plaintext
 databases and their backups stay plaintext until a
 [one-time conversion](security.md#encrypt-an-existing-relay).
+
+For the [packaged Linux relay](services.md#linux-relay), keep the root-owned
+installation readable by the service account.
+
+```bash
+(umask 022 && sudo /usr/local/bin/cohall upgrade)
+sudo -u cohall /usr/local/bin/cohall --version
+```
+
+Check `relay status` as the service account. If a worker uses the same
+installation, run `systemctl --user restart cohall-device` as the worker's
+user once it is idle. The system upgrade can't restart another user's worker.
 
 Run `cohall doctor` to check the local CLI (`version`), the running relay
 (`relay_version`) and the local worker (`device_version`). If the relay still
@@ -37,7 +46,9 @@ Older relays may omit their version.
 Installing the package directly with npm, Bun, or pnpm also works, but services keep
 running the old version until you restart them.
 
-For a custom systemd unit, point `ExecStart` at the global `cohall` command.
+For automatic restarts on Linux, name the relay unit `cohall-relay.service`
+(system or user) and the worker unit `cohall-device.service` (user only).
+Point `ExecStart` at the global `cohall` command.
 Cohall also recognizes `node /absolute/path/to/cohall.js relay` or
 `node /absolute/path/to/cohall.js device` without extra arguments or spaces
 in the paths. Check `services_pending_restart` in `cohall upgrade --dry-run`
@@ -53,8 +64,8 @@ worker with `--target` for an unlisted symlink that resolves inside a root.
 
 ## All machines
 
-Each worker needs a global Cohall installation. Run the upgrade from a machine with
-the relay owner's credential.
+Each worker must be able to update its own global installation. Upgrade
+root-owned copies on their hosts. Run these commands as the relay owner.
 
 ```bash
 cohall versions
@@ -73,7 +84,8 @@ requests, ordered by request time. The relay keeps 1,000 finished upgrades by de
 tasks and upgrades. With `unlimited`, the relay still keeps 1,000 finished upgrades.
 `COHALL_HISTORY_DAYS` only expires tasks.
 
-Check `cohall versions` after workers reconnect. `current` means the worker's reported
+An upgrade can show `completed` before the replacement worker connects.
+Check `cohall versions` after it reconnects. `current` means the worker's reported
 version matches your local CLI. For an offline worker, that's its last known version.
 
 If a machine is gone for good, `cohall upgrades abandon <operation-id>` marks its request
@@ -128,8 +140,9 @@ those clients need access.
   stays in place. If the error persists, try again later.
 - **A service did not restart.** Fix or start the service, then run the same upgrade
   command again. It finishes the restarts it still owes.
-- **The error names a different Cohall executable.** You have two copies, and the service
-  uses the other one. Run that executable's `upgrade`, or run `cohall service install`
-  from the copy you want to keep.
+- **The error names a different Cohall executable.** Run that executable's
+  `upgrade`. To switch installations, run `cohall service install` from the
+  new copy for a worker. For a system relay, update the unit's command,
+  run `sudo systemctl daemon-reload`, then restart the relay.
 - **Cohall no longer starts.** Reinstall it with the package manager you used, for example
   `npm install --global @akshar5/cohall`, then restart the services.

@@ -50,17 +50,18 @@ These steps run the relay as its own user, start it at boot, and keep its socket
 while it restarts. The packaged unit expects Cohall at `/usr/local/bin/cohall`, with
 Node.js in a system location.
 
-1. Install Cohall and create the user:
+1. On a fresh host, install Cohall and check that the service account can run it.
 
    ```bash
-   sudo npm install --global --prefix /usr/local @akshar5/cohall
+   (umask 022 && sudo npm install --global --prefix /usr/local @akshar5/cohall)
    sudo useradd --system --user-group --no-create-home --shell /usr/sbin/nologin cohall
+   sudo -u cohall /usr/local/bin/cohall --version
    ```
 
 2. Keep the database and key in separate private directories. For a fresh install, run
 
    ```bash
-   sudo mkdir -p /etc/cohall
+   sudo install -d -o root -g cohall -m 750 /etc/cohall
    sudo install -o root -g cohall -m 640 /dev/null /etc/cohall/relay.env
    printf '%s\n' COHALL_DATA_DIR=/var/lib/cohall COHALL_RELAY_KEY_DIR=/var/lib/cohall-keys |
      sudo tee /etc/cohall/relay.env
@@ -80,9 +81,15 @@ Node.js in a system location.
    Run these commands with the service's settings.
 
    ```bash
-   sudo -u cohall sh -c 'set -a; . /etc/cohall/relay.env; exec cohall relay status'
-   sudo -u cohall sh -c 'set -a; . /etc/cohall/relay.env; exec cohall pair --label "MacBook"'
+   sudo -u cohall sh -c 'set -a; . /etc/cohall/relay.env; exec /usr/local/bin/cohall relay status'
+   sudo -u cohall sh -c 'set -a; . /etc/cohall/relay.env; exec /usr/local/bin/cohall pair --label "MacBook"'
    ```
+
+Use the same account and environment for other owner commands. Replace
+`pair --label "MacBook"` inside the quotes with `sessions`, `revoke <session-id>`
+or `upgrade --all --dry-run`. Keep `relay.env` owned by root. The shell executes
+its contents. To send work from this host, [pair your regular
+account](install.md#a-machine-that-only-sends-work) as a client.
 
 Follow the logs with `journalctl -u cohall-relay -f`.
 
@@ -101,7 +108,7 @@ to `640`. Keep this file under root's control because the commands source it.
 ```bash
 sudo systemctl daemon-reload
 sudo install -d -m 700 -o cohall -g cohall /var/lib/cohall-keys /var/lib/cohall-backups
-sudo -u cohall sh -c 'set -a; . /etc/cohall/relay.env; exec cohall relay backup /var/lib/cohall-backups/before-encryption'
+sudo -u cohall sh -c 'set -a; . /etc/cohall/relay.env; exec /usr/local/bin/cohall relay backup /var/lib/cohall-backups/before-encryption'
 ```
 
 This backup is plaintext. Keep it on encrypted storage and [test recovery](security.md#back-up-and-restore).
@@ -110,9 +117,9 @@ Once active tasks finish, stop both units so a client can't restart the relay.
 
 ```bash
 sudo systemctl stop cohall-relay.socket cohall-relay.service
-sudo -u cohall sh -c 'set -a; . /etc/cohall/relay.env; exec cohall relay encrypt'
+sudo -u cohall sh -c 'set -a; . /etc/cohall/relay.env; exec /usr/local/bin/cohall relay encrypt'
 sudo systemctl start cohall-relay.socket cohall-relay.service
-sudo -u cohall sh -c 'set -a; . /etc/cohall/relay.env; exec cohall relay status'
+sudo -u cohall sh -c 'set -a; . /etc/cohall/relay.env; exec /usr/local/bin/cohall relay status'
 ```
 
 Save a private copy of the key named by `status`, separate from your backups.
@@ -156,7 +163,7 @@ backup. If the backup has no session for a first turn, the worker starts a fresh
 
    ```bash
    sudo install -d -m 700 -o cohall -g cohall /var/lib/cohall-backups
-   sudo -u cohall sh -c 'set -a; . /etc/cohall/relay.env; exec cohall relay backup /var/lib/cohall-backups/move'
+   sudo -u cohall sh -c 'set -a; . /etc/cohall/relay.env; exec /usr/local/bin/cohall relay backup /var/lib/cohall-backups/move'
    ```
 
 3. Transfer the backup directory to the new host over a private channel. If
@@ -178,7 +185,7 @@ backup. If the backup has no session for a first turn, the worker starts a fresh
    directories to the service user, then continue with step 3.
 
    ```bash
-   sudo sh -c 'set -a; . /etc/cohall/relay.env; exec cohall relay restore /root/move --key-file /root/recovery.key'
+   sudo sh -c 'set -a; . /etc/cohall/relay.env; exec /usr/local/bin/cohall relay restore /root/move --key-file /root/recovery.key'
    sudo chown -R cohall:cohall /var/lib/cohall /var/lib/cohall-keys
    ```
 

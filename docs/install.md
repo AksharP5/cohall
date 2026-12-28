@@ -33,8 +33,9 @@ To try Cohall, or to use a machine that only sends work, a package runner is eno
 
 ## Pair a machine
 
-Create a pairing token on the relay machine, as the user that runs the relay. It works
-once and expires after ten minutes:
+Create a pairing token as the user that runs the relay. For the packaged
+[Linux service](services.md#linux-relay), use the `sudo` form in step 4.
+The token works once and expires after ten minutes.
 
 ```bash
 cohall pair --label "Workstation"
@@ -101,9 +102,10 @@ relay, revoke the unused session and create a new pairing.
 
 ### Pair from another machine
 
-`cohall pair` reads the owner token from the relay's data directory when it talks to a
-relay on the same machine. Anywhere else, or if the relay runs as another user, give it
-the address and token:
+`cohall pair` looks for the owner token in the local relay data directory
+only for a loopback address. For a [Linux system service](services.md#linux-relay),
+run it as the service account. From another machine, use the relay address and
+owner token. This example uses Bash.
 
 ```bash
 printf 'Owner token: '; read -rs owner_token; printf '\n'
