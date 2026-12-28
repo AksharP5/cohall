@@ -612,7 +612,7 @@ it("prints one compact JSON snapshot when a device watch is redirected", async (
   expect(JSON.parse(String(output.mock.calls[0]?.[0]))).toMatchObject(overview)
   expect(String(output.mock.calls[0]?.[0])).not.toContain("\n")
   expect(fetch).toHaveBeenCalledTimes(1)
-  expect(fetch.mock.calls[0]?.[0]).toBe("http://127.0.0.1:1/api/devices/overview")
+  expect(fetch.mock.calls[0]?.[0]).toBe("http://127.0.0.1:1/api/devices/overview?view=page")
   for (const args of [
     ["--interval", "5"],
     ["--watch", "--interval", "0"],

@@ -109,6 +109,7 @@ it("keeps a client's task history, files, mutations and routing scoped across a 
   for (const route of [
     "devices",
     "devices/overview",
+    "devices/overview?view=page",
     ...["full", "versions", "bots", "targets", "health"].map((view) => "devices/page?view=" + view),
   ]) {
     const response = await http(limited.token, route)

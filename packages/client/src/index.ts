@@ -37,6 +37,7 @@ import {
   TaskTrace,
   makeTaskRequestId,
   maxDevicePageDevices,
+  maxOverviewPageDevices,
   ThreadContext,
   ThreadHistory,
   UsageSummary,
@@ -92,6 +93,9 @@ const normalizeBaseUrl = (url: string): string => url.replace(/\/+$/, "")
 const DeviceWithoutBots = Device.mapFields(Struct.omit(["bots"]))
 
 type NamedDevice = Pick<Device, "id" | "name">
+type Page<D extends NamedDevice> = ReturnType<typeof devicePageSchema<Schema.Decoder<D>>>["Type"]
+const overviewPage = devicePageSchema(DeviceOverview, maxOverviewPageDevices)
+const overviewPath = "/api/devices/overview?view=page"
 
 // Pages arrive in ID order. A stable sort keeps that tie-breaker for equal names.
 const sortDevices = <D extends NamedDevice>(devices: ReadonlyArray<D>) =>
@@ -104,6 +108,30 @@ const sortDevices = <D extends NamedDevice>(devices: ReadonlyArray<D>) =>
     })
     .sort((a, b) => Buffer.compare(a.prefix, b.prefix) || a.length - b.length)
     .map(({ device }) => device)
+
+const collectDevices = <D extends NamedDevice>(
+  firstPage: Result<Page<D> | ReadonlyArray<D>>,
+  nextPage: (after: DeviceId) => Result<Page<D>>,
+): Result<ReadonlyArray<D>> =>
+  Effect.gen(function* () {
+    const first = yield* firstPage
+    if (!("devices" in first)) return first
+    const devices = [...first.devices]
+    let cursor = first.nextCursor
+    while (cursor !== undefined) {
+      const page = yield* nextPage(cursor)
+      const next = page.devices[0]
+      if (next === undefined) break
+      if (next.id <= cursor)
+        return yield* new RelayDecodeError({
+          operation: "RelayClient.devices",
+          message: "Relay device page did not advance",
+        })
+      devices.push(...page.devices)
+      cursor = page.nextCursor
+    }
+    return sortDevices(devices)
+  })
 
 const maxJsonResponseBytes = 2 * 1024 * 1024
 const maxTraceResponseBytes = 4 * 1024 * 1024
@@ -345,33 +373,18 @@ const makeClient = <Reply extends typeof Task | typeof TaskSnapshot>(
         maxDevicePageResponseBytes,
       )
     }
-    return (): Result<ReadonlyArray<D>> =>
-      Effect.gen(function* () {
-        const first = yield* devicePage().pipe(
-          Effect.catch((cause) =>
-            cause instanceof RelayRequestError && cause.status === 404
-              ? request("RelayClient.devices", "/api/devices", Schema.Array(entry))
-              : Effect.fail(cause),
-          ),
-        )
-        if (!("devices" in first)) return first
-        if (options?.probe) return first.devices
-        const devices = [...first.devices]
-        let cursor = first.nextCursor
-        while (cursor !== undefined) {
-          const page = yield* devicePage(cursor)
-          const next = page.devices[0]
-          if (next === undefined) break
-          if (next.id <= cursor)
-            return yield* new RelayDecodeError({
-              operation: "RelayClient.devices",
-              message: "Relay device page did not advance",
-            })
-          devices.push(...page.devices)
-          cursor = page.nextCursor
-        }
-        return sortDevices(devices)
-      })
+    return (): Result<ReadonlyArray<D>> => {
+      const first = devicePage().pipe(
+        Effect.catch((cause) =>
+          cause instanceof RelayRequestError && cause.status === 404
+            ? request("RelayClient.devices", "/api/devices", Schema.Array(entry))
+            : Effect.fail(cause),
+        ),
+      )
+      if (options?.probe)
+        return Effect.map(first, (page) => ("devices" in page ? page.devices : page))
+      return collectDevices(first, devicePage)
+    }
   }
 
   const updateRunningTask = <S extends typeof TaskProgress | typeof TaskClarification>(update: {
@@ -416,10 +429,15 @@ const makeClient = <Reply extends typeof Task | typeof TaskSnapshot>(
 
   return {
     deviceOverview: (): Result<ReadonlyArray<DeviceOverview>> =>
-      request(
-        "RelayClient.deviceOverview",
-        "/api/devices/overview",
-        Schema.Array(DeviceOverview),
+      collectDevices(
+        // Older relays ignore the view and return the complete array.
+        request(
+          "RelayClient.deviceOverview",
+          overviewPath,
+          Schema.Union([overviewPage, Schema.Array(DeviceOverview)]),
+        ),
+        (after) =>
+          request("RelayClient.deviceOverview", `${overviewPath}&after=${after}`, overviewPage),
       ).pipe(
         Effect.mapError((cause) =>
           cause instanceof RelayRequestError && cause.status === 404

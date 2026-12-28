@@ -1198,6 +1198,14 @@ export const runRelay = async (): Promise<void> => {
         return json(session)
       }
       if (url.pathname === "/api/devices/overview" && request.method === "GET") {
+        if (url.searchParams.get("view") === "page") {
+          const after = url.searchParams.get("after")
+          return json(
+            yield* store.deviceOverview(targets, {
+              after: after === null ? undefined : yield* pathId(DeviceId, after),
+            }),
+          )
+        }
         return json(yield* store.deviceOverview(targets))
       }
       if (url.pathname === "/api/devices/page" && request.method === "GET") {

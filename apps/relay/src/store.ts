@@ -58,6 +58,7 @@ import {
   maxSocketPayloadBytes,
   defaultDevicePageSize,
   maxDevicePageResponseBytes,
+  maxOverviewPageDevices,
   maxTaskAttachments,
   maxTaskClarifications,
   taskDeadlinePassed,
@@ -326,6 +327,7 @@ const threadFromRow = (row: ThreadRow): Effect.Effect<Thread, PersistenceError> 
   })
 
 const decodeDeviceVersion = Schema.decodeUnknownSync(DeviceVersion)
+const decodeDeviceOverview = Schema.decodeUnknownSync(DeviceOverview)
 const decodeMessage = Schema.decodeUnknownSync(Message)
 const decodeAncestor = Schema.decodeUnknownSync(
   Schema.Struct(
@@ -1471,12 +1473,13 @@ const makeService = (
     return yield* Effect.forEach(rows, deviceFromRow)
   })
 
-  const deviceOverview = Effect.fn("RelayStore.deviceOverview")(function* (
+  const deviceOverview = (
     targets?: ClientScope["targets"],
-  ): Effect.fn.Return<ReadonlyArray<DeviceOverview>, PersistenceError> {
-    const filter = deviceFilter(targets)
-    const rows = yield* persist("RelayStore.deviceOverview", () =>
-      db
+    page?: { readonly after: DeviceId | undefined },
+  ) =>
+    persist("RelayStore.deviceOverview", () => {
+      const filter = deviceFilter(targets)
+      const rows = db
         .query(
           `SELECT devices.id, devices.name, devices.description, devices.status, devices.version,
                   devices.last_seen_at AS lastSeenAt,
@@ -1487,19 +1490,21 @@ const makeService = (
                   MIN(CASE WHEN tasks.status = 'queued' THEN tasks.created_at END) AS oldestQueuedAt
            FROM devices LEFT JOIN tasks ON tasks.target_device_id = devices.id
              AND tasks.status IN ${outstandingStatusesSql}
-           WHERE devices.forgotten_at IS NULL ${filter.sql}
-           GROUP BY devices.id ORDER BY devices.name COLLATE NOCASE, devices.id`,
+           WHERE devices.forgotten_at IS NULL AND devices.id > ? ${filter.sql}
+           GROUP BY devices.id
+           ORDER BY ${page ? "devices.id" : "devices.name COLLATE NOCASE, devices.id"} LIMIT ?`,
         )
-        .all(...filter.parameters),
-    )
-    return yield* Effect.forEach(rows, ({ description, oldestQueuedAt, ...row }) =>
-      decode("RelayStore.decodeDeviceOverview", DeviceOverview, {
-        ...row,
-        ...(description === null ? {} : { description }),
-        ...(oldestQueuedAt === null ? {} : { oldestQueuedAt }),
-      }),
-    )
-  })
+        .iterate(page?.after ?? "", ...filter.parameters, page ? maxOverviewPageDevices + 1 : -1)
+      const decodeRow = ({ description, oldestQueuedAt, ...row }: Record<string, unknown>) =>
+        decodeDeviceOverview({
+          ...row,
+          ...(description === null ? {} : { description }),
+          ...(oldestQueuedAt === null ? {} : { oldestQueuedAt }),
+        })
+      return page
+        ? readDevicePage(rows, maxOverviewPageDevices, decodeRow)
+        : Array.from(rows, decodeRow)
+    })
 
   // Only the relay writes rosters. Keep at most a page of IDs and names across lookups.
   const targetRosters = new Map<
