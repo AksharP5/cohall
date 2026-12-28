@@ -140,7 +140,7 @@ export const runMcp = async (configuration: TaskUpdateConfiguration): Promise<vo
     "task_progress",
     {
       title: "Report task progress",
-      description: `Replace the latest progress note for a running task on this device. Use brief milestones, up to ${maxProgressNoteBytes} UTF-8 bytes. Inherits the delegated task ID when omitted.`,
+      description: `Report a brief milestone for a running task on this device, up to ${maxProgressNoteBytes} UTF-8 bytes. Omit task_id to use the delegated task and its current turn. Each note replaces the previous one.`,
       inputSchema: {
         task_id: z.string().uuid().optional(),
         note: z.string().min(1).max(maxProgressNoteBytes),

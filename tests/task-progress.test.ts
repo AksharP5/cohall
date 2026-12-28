@@ -1,7 +1,7 @@
 import { testDevice } from "../apps/relay/src/test-fixtures.ts"
 import { startRelay, stop } from "../apps/relay/src/test-process.ts"
 import { RelayClient, exchangePairing } from "../packages/client/src/index.ts"
-import { TaskProgress } from "../packages/protocol/src/index.ts"
+import { AnswerTaskInput, TaskProgress } from "../packages/protocol/src/index.ts"
 import { Effect, Schema } from "effect"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
@@ -196,6 +196,32 @@ it("reports progress through CLI and MCP only for the authenticated target worke
       { timeout: 5_000 },
     )
     expect((await post(deviceCredential.token, "Too late")).status).toBe(409)
+
+    const requestId = (await Effect.runPromise(owner.getTask(task.id))).clarifications?.[0]?.id
+    if (!requestId) throw new Error("Missing question")
+    const resumed = await Effect.runPromise(
+      owner.answerTaskInput(
+        task.id,
+        Schema.decodeUnknownSync(AnswerTaskInput)({ requestId, answer: "The CLI" }),
+      ),
+    )
+    if (!resumed.runId || resumed.runId === runId) throw new Error("Expected a new turn")
+    socket.send(JSON.stringify({ _tag: "TaskAccepted", taskId: task.id, runId: resumed.runId }))
+    await vi.waitFor(async () => {
+      expect((await Effect.runPromise(owner.getTask(task.id))).status).toBe("running")
+    })
+    const progress = (turn: string, note: string) =>
+      execa(process.execPath, ["bin/cohall.js", "progress", "--message", note], {
+        env: { ...workerEnv, COHALL_TASK_RUN_ID: turn },
+        extendEnv: false,
+      })
+    await progress(resumed.runId, "Building the CLI")
+    await expect(progress(runId, "Still deciding")).rejects.toMatchObject({
+      stderr: expect.stringContaining("current"),
+    })
+    expect((await Effect.runPromise(owner.traceTask(task.id))).progress?.note).toBe(
+      "Building the CLI",
+    )
   } finally {
     await mcp.close()
     socket?.terminate()

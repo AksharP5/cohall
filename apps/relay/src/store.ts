@@ -2699,6 +2699,7 @@ const makeService = (
     taskId: TaskId,
     deviceId: DeviceId | undefined,
     note: TaskProgressInput["note"],
+    runId?: TaskRunId,
   ): Effect.fn.Return<TaskProgress, PersistenceError | TaskProgressError> {
     if (deviceId !== undefined) {
       const progress = TaskProgress.make({ note, at: now() })
@@ -2708,9 +2709,11 @@ const makeService = (
             db
               .query(
                 `UPDATE tasks SET progress_note = ?, progress_at = ?, updated_at = ?
-               WHERE id = ? AND target_device_id = ? AND status = 'running'`,
+               WHERE id = ? AND target_device_id = ? AND status = 'running'
+                 AND (? IS NULL OR run_id = ?)`,
               )
-              .run(note, progress.at, progress.at, taskId, deviceId).changes,
+              .run(note, progress.at, progress.at, taskId, deviceId, runId ?? null, runId ?? null)
+              .changes,
         ),
       )
       if (changed === 1) {
@@ -2729,7 +2732,7 @@ const makeService = (
     if (task.interrupted) return yield* new TaskProgressError(awaitingWorker)
     return yield* new TaskProgressError({
       status: 409,
-      message: "Task must be running to report progress",
+      message: "Only the current worker turn can report progress on a running task",
     })
   })
 

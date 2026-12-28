@@ -253,9 +253,13 @@ export const reportProgress = (
   id = configuration.mcpTaskId,
 ) => {
   if (id === undefined) throw new Error("Task id is required outside delegated work")
+  const runId = id === configuration.mcpTaskId ? configuration.mcpTaskRunId : undefined
   return workerClient(configuration).reportTaskProgress(
     Schema.decodeUnknownSync(TaskId)(id),
-    Schema.decodeUnknownSync(TaskProgressInput)({ note }),
+    Schema.decodeUnknownSync(TaskProgressInput)({
+      note,
+      ...(runId === undefined ? {} : { runId }),
+    }),
   )
 }
 

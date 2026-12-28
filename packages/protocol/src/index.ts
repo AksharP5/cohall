@@ -419,13 +419,14 @@ const nonblankText = (maxBytes: number, description: string) =>
   )
 
 export const TaskProgressInput = Schema.Struct({
+  runId: Schema.optionalKey(TaskRunId),
   note: nonblankText(maxProgressNoteBytes, "a nonblank progress note").pipe(
     Schema.brand("TaskProgressNote"),
   ),
 })
 export interface TaskProgressInput extends Schema.Schema.Type<typeof TaskProgressInput> {}
 
-export const TaskProgress = Schema.Struct({ ...TaskProgressInput.fields, at: Timestamp })
+export const TaskProgress = Schema.Struct({ note: TaskProgressInput.fields.note, at: Timestamp })
 export interface TaskProgress extends Schema.Schema.Type<typeof TaskProgress> {}
 
 export const maxClarificationBytes = 4096
