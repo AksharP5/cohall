@@ -189,9 +189,14 @@ it("records real initialization, discovery, received calls and shutdown without 
   })
 })
 
-it.concurrent.each([1, 5, 6, 12])(
-  "continues serving tools across %i consecutive record replacement failures",
-  async (failures) => {
+it.concurrent.each([
+  { failures: 1, retries: [] },
+  { failures: 5, retries: [] },
+  { failures: 6, retries: [1000] },
+  { failures: 12, retries: [1000, 2000] },
+])(
+  "continues serving tools across $failures consecutive record replacement failures",
+  async ({ failures, retries }) => {
     const directory = await mkdtemp(join(tmpdir(), "cohall-mcp-storage-fault-"))
     const preload = join(directory, "storage-fault.mjs")
     await writeFile(
@@ -199,17 +204,30 @@ it.concurrent.each([1, 5, 6, 12])(
       `import filesystem from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 const rename = filesystem.rename;
+const schedule = globalThis.setTimeout;
 let rejected = 0;
+// Fast-forward only idle backoff during this child process's simulated lock.
+globalThis.setTimeout = (callback, delay, ...args) => {
+  if (rejected && (delay === 1000 || delay === 2000)) {
+    process.stderr.write("idle retry " + delay + "\\n");
+    return schedule(callback, 1, ...args);
+  }
+  return schedule(callback, delay, ...args);
+};
 filesystem.rename = async (source, target) => {
-  if (String(source).includes(".mcp-hosts")) {
-    const snapshot = JSON.parse(await filesystem.readFile(source, "utf8"));
-    if (snapshot.tools_call_count > 0 && rejected < ${failures}) {
-      const code = ["EPERM", "EACCES", "EBUSY"][rejected++ % 3];
-      throw Object.assign(new Error("Synthetic file contention"), { code });
-    }
+  if (!String(source).includes(".mcp-hosts")) return rename(source, target);
+  const snapshot = JSON.parse(await filesystem.readFile(source, "utf8"));
+  if (snapshot.tools_call_count > 0 && rejected < ${failures}) {
+    const code = ["EPERM", "EACCES", "EBUSY"][rejected++ % 3];
+    throw Object.assign(new Error("Synthetic file contention"), { code });
   }
   await rename(source, target);
-  if (rejected > 0) process.stderr.write("record replaced\\n");
+  if (snapshot.tools_call_count > 0) {
+    globalThis.setTimeout = schedule;
+    process.stderr.write("record replaced\\n");
+  } else if (snapshot.tools_list) {
+    process.stderr.write("discovery recorded\\n");
+  }
 };
 syncBuiltinESMExports();`,
     )
@@ -217,22 +235,24 @@ syncBuiltinESMExports();`,
       await withHost(async ({ configPath, connect }) => {
         const { client, stderr } = await connect()
         await client.listTools()
-        await vi.waitFor(
-          async () =>
-            expect((await readMcpHostDiagnostics(configPath)).sessions[0]?.initialized_at).toEqual(
-              expect.any(String),
-            ),
-          { timeout: 5_000 },
-        )
-        await client.callTool({ name: "list_devices", arguments: {} })
         // Polling the open file can keep blocking its replacement on Windows.
+        await vi.waitFor(() => expect(stderr()).toContain("discovery recorded"), { timeout: 5_000 })
+        const result = await client.callTool({ name: "list_devices", arguments: {} })
+        expect(result.isError).not.toBe(true)
         await vi.waitFor(() => expect(stderr()).toContain("record replaced"), { timeout: 8_000 })
-        expect((await readMcpHostDiagnostics(configPath)).sessions[0]?.tools_call_count).toBe(1)
-        if (failures < 6) {
+        expect((await readMcpHostDiagnostics(configPath)).sessions[0]).toMatchObject({
+          initialized_at: expect.any(String),
+          tools_call_count: 1,
+        })
+        expect(stderr().match(/idle retry \d+/g) ?? []).toEqual(
+          retries.map((delay) => `idle retry ${delay}`),
+        )
+        if (retries.length === 0) {
           expect(stderr()).not.toContain("Cohall MCP host diagnostics are unavailable")
         } else {
           expect(stderr()).toContain("Cohall MCP host diagnostics are unavailable (EBUSY)")
-          await client.callTool({ name: "list_devices", arguments: {} })
+          const retry = await client.callTool({ name: "list_devices", arguments: {} })
+          expect(retry.isError).not.toBe(true)
           await vi.waitFor(() => expect(stderr().match(/record replaced/g)).toHaveLength(2), {
             timeout: 5_000,
           })
