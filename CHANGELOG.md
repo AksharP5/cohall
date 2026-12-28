@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.16.2](https://github.com/AksharP5/cohall/compare/v0.16.1...v0.16.2) (2026-12-28)
+
+[Back up the relay](https://github.com/AksharP5/cohall/blob/v0.16.2/docs/security.md#back-up-and-restore) and upgrade its host first. The first restart builds new indexes and can take longer on large databases. No configuration changes are required.
+
+- **Relay performance.** Restricted clients can read their part of a long thread without scanning other clients' prompts. Checking queues and assigning work on busy devices also reads less data. In local tests with encrypted storage, a restricted history request fell from 329 ms to 2 ms (one visible turn in 500). Listing devices fell from 83 ms to 2 ms with 100 large tasks queued.
+- **Diagnostics.** `cohall doctor` checks the size and encoding of the health reply before checking credentials. It reports failed credential checks without quoting server errors. Other commands hide HTTP errors containing the exact credential they sent. Check output for private details before sharing it.
+- **MCP.** Cohall cleans up only verified launch records in a private folder. Tools can still work if [host diagnostics](https://github.com/AksharP5/cohall/blob/v0.16.2/docs/integrations.md#verify-the-mcp-host) are unavailable.
+- **Windows.** Early Node.js 24 versions could reject unchanged workspaces and attachments. Cohall now checks the open file when Windows omits the drive identifier.
+- **Agent setup.** Skill installation starts faster. The [updated skill](https://github.com/AksharP5/cohall/blob/v0.16.2/docs/integrations.md#skill) explains how to resume paused tasks and verify returned files. Compare local edits with `cohall skill` before replacing a copy.
+
 ## [0.16.1](https://github.com/AksharP5/cohall/compare/v0.16.0...v0.16.1) (2026-12-27)
 
 ### Custom worker supervisors
