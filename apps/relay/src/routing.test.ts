@@ -275,16 +275,24 @@ it("spreads new work across tied busy workers without counting separate bot queu
   expect(targets).toEqual([first.id, second.id, first.id, second.id])
 })
 
-it("keeps a worker at its device-wide limit from winning a coding queue tie", () => {
+it("uses the sender's worker when the other worker has hit its device-wide limit", () => {
   const { runtime, store } = openTestRelay()
   const run = Effect.runSync
   const available = device("a")
   const full = device("b")
   for (const worker of [available, full]) run(store.upsertDevice({ ...worker, status: "busy" }))
   run(store.createDelegation({ prompt: "Next build" }, available.id, "owner"))
-  for (let i = 0; i < 100; i++)
+  for (let i = 0; i < 99; i++)
     run(store.createDelegation({ prompt: "Research", botId }, full.id, "owner"))
-  expect(runtime.runSync(resolveDelegation({ prompt: "Test" })).targetDeviceId).toBe(available.id)
+  const next = { prompt: "Test" }
+  expect(runtime.runSync(resolveDelegation(next, available.id)).targetDeviceId).toBe(full.id)
+  const last = run(store.createDelegation({ prompt: "Last build" }, full.id, "owner"))
+  expect(runtime.runSync(resolveDelegation(next, available.id)).targetDeviceId).toBe(available.id)
+  expect(
+    runtime.runSync(resolveDelegation({ ...next, threadId: last.threadId }, available.id))
+      .targetDeviceId,
+  ).toBe(full.id)
+  expect(runtime.runSync(resolveDelegation(next)).targetDeviceId).toBe(available.id)
 })
 
 it.each(["windows", "linux"] as const)(
