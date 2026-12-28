@@ -40,7 +40,8 @@ cohall send @macbook \
   even though `cohall thread` omits that field.
 
 For long text, use `--prompt-file` and `--context-file`, or `-` to read one of them from
-stdin.
+stdin. Save text as UTF-8. Cohall rejects invalid text before sending the task.
+Use [attachments](#send-and-receive-files) for binary data.
 
 ## Wait, or come back later
 
@@ -238,9 +239,10 @@ computer along with its credentials. Cancel its unfinished tasks first.
 | Unfinished tasks per computer         | 100                                          |
 | Finished tasks the relay keeps        | 1,000, set by `COHALL_HISTORY_TASK_LIMIT`    |
 | Age of finished tasks                 | No limit unless `COHALL_HISTORY_DAYS` is set |
-| Prompt file, context file             | 128 KiB each                                 |
+| Prompt or context from file or stdin  | 128 KiB each, UTF-8                          |
 | Prompt, context, and answers together | 1 MiB                                        |
-| Text result                           | 128 KiB                                      |
+| Coding agent result                   | 128 KiB                                      |
+| Named bot result                      | 131,072 UTF-16 code units                    |
 | Questions per task                    | 10, up to 4 KiB each                         |
 | Attached files                        | 2 in and 2 out, 256 KiB each                 |
 
