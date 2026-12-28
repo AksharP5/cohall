@@ -379,6 +379,7 @@ it.each([undefined, "private proxy detail", "1.2.3+" + "x".repeat(200)])(
     const directory = await temporary()
     vi.stubEnv("COHALL_DATA_DIR", directory)
     vi.stubEnv("COHALL_CLIENT_TOKEN", undefined)
+    vi.stubEnv("COHALL_TOKEN", undefined)
     vi.stubEnv("COHALL_DEVICE_TOKEN", "test-device-token")
     const fetch = vi
       .fn<typeof globalThis.fetch>()
