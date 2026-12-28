@@ -1,5 +1,5 @@
 import { testDevice } from "../apps/relay/src/test-fixtures.ts"
-import { availablePort, startRelay, stop } from "./relay-fixture.ts"
+import { startRelay, stop } from "../apps/relay/src/test-process.ts"
 import { RelayClient, exchangePairing } from "../packages/client/src/index.ts"
 import { BotId, TaskProgressInput } from "../packages/protocol/src/index.ts"
 import { Effect } from "effect"
@@ -12,16 +12,11 @@ import { WebSocket } from "ws"
 
 it("holds a task request until the worker finishes, the session is revoked, or the relay stops", async () => {
   const directory = await mkdtemp(join(tmpdir(), "cohall-held-wait-"))
-  const port = await availablePort()
   const token = "held-wait-owner-token".padEnd(64, "0")
-  const baseUrl = `http://127.0.0.1:${port}`
-  const relay = startRelay(directory, port, token)
+  const { relay, baseUrl } = await startRelay(directory, token)
   onTestFinished(async () => {
     await stop(relay)
     await rm(directory, { recursive: true, force: true })
-  })
-  await vi.waitFor(async () => expect((await fetch(`${baseUrl}/api/health`)).ok).toBe(true), {
-    timeout: 10_000,
   })
   const owner = RelayClient.make({ baseUrl, token })
   const commands = RelayClient.makeForCommands({ baseUrl, token })

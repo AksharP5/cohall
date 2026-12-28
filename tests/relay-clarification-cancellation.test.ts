@@ -1,5 +1,5 @@
 import { testDevice } from "../apps/relay/src/test-fixtures.ts"
-import { availablePort, startRelay, stop } from "./relay-fixture.ts"
+import { startRelay, stop } from "../apps/relay/src/test-process.ts"
 import { RelayClient } from "../packages/client/src/index.ts"
 import {
   AnswerTaskInput,
@@ -17,11 +17,9 @@ import { expect, it, vi } from "vitest"
 import { WebSocket } from "ws"
 
 it("settles cancellation and deadlines for paused and queued clarification turns offline", async () => {
-  const relayPort = await availablePort()
   const directory = await mkdtemp(join(tmpdir(), "cohall-clarification-cancellation-"))
   const token = "clarification-cancellation-owner-token".padEnd(64, "0")
-  const baseUrl = `http://127.0.0.1:${relayPort}`
-  const relay = startRelay(directory, relayPort, token)
+  const { relay, baseUrl } = await startRelay(directory, token)
   const client = RelayClient.make({ baseUrl, token })
   const device = testDevice({
     name: "clarification-worker",
@@ -32,9 +30,6 @@ it("settles cancellation and deadlines for paused and queued clarification turns
   })
   let worker: WebSocket | undefined
   try {
-    await vi.waitFor(async () => expect((await fetch(`${baseUrl}/api/health`)).ok).toBe(true), {
-      timeout: 10_000,
-    })
     const socket = new WebSocket(`${baseUrl.replace("http", "ws")}/ws/device`)
     worker = socket
     const send = (event: SocketEvent) => socket.send(JSON.stringify(event))

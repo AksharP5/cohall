@@ -1,5 +1,5 @@
 import { testDevice } from "../apps/relay/src/test-fixtures.ts"
-import { availablePort } from "./relay-fixture.ts"
+import { startRelay, stop } from "../apps/relay/src/test-process.ts"
 import { RelayClient, exchangePairing } from "../packages/client/src/index.ts"
 import {
   AnswerTaskInput,
@@ -12,7 +12,6 @@ import {
   taskDeadlineError,
 } from "../packages/protocol/src/index.ts"
 import { Effect, Schema } from "effect"
-import { spawn } from "node:child_process"
 import { once } from "node:events"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
@@ -21,21 +20,9 @@ import { expect, it, vi } from "vitest"
 import { WebSocket } from "ws"
 
 it("expires undispatched offline work and delivers interrupted-task cancellation on reconnect", async () => {
-  const relayPort = await availablePort()
   const directory = await mkdtemp(join(tmpdir(), "cohall-reconnect-"))
   const token = "reconnect-test-owner-token".padEnd(64, "0")
-  const baseUrl = `http://127.0.0.1:${relayPort}`
-  const relay = spawn(process.execPath, ["bin/cohall.js", "relay"], {
-    cwd: process.cwd(),
-    env: {
-      ...process.env,
-      COHALL_RELAY_HOST: "127.0.0.1",
-      COHALL_RELAY_PORT: String(relayPort),
-      COHALL_DATA_DIR: directory,
-      COHALL_TOKEN: token,
-    },
-    stdio: "ignore",
-  })
+  const { relay, baseUrl } = await startRelay(directory, token)
   const sockets: Array<WebSocket> = []
   const botId = BotId.make("reconnecting-bot")
   let device = testDevice({
@@ -73,12 +60,6 @@ it("expires undispatched offline work and delivers interrupted-task cancellation
     return { socket, events, send, waitForEvent }
   }
   try {
-    await vi.waitFor(
-      async () => {
-        expect((await fetch(`${baseUrl}/api/health`)).ok).toBe(true)
-      },
-      { timeout: 10_000 },
-    )
     const pairing = await Effect.runPromise(
       client.createPairing({ label: "Worker", roles: ["device"] }),
     )
@@ -343,29 +324,15 @@ it("expires undispatched offline work and delivers interrupted-task cancellation
     )
   } finally {
     for (const socket of sockets) socket.terminate()
-    const exited = once(relay, "exit", { signal: AbortSignal.timeout(2_000) })
-    relay.kill("SIGTERM")
-    await exited.catch(() => relay.kill("SIGKILL"))
+    await stop(relay)
     await rm(directory, { recursive: true, force: true })
   }
 })
 
 it("replays the active coding turn before an older answered task on reconnect", async () => {
-  const relayPort = await availablePort()
   const directory = await mkdtemp(join(tmpdir(), "cohall-replay-order-"))
   const token = "replay-order-test-owner-token".padEnd(64, "0")
-  const baseUrl = `http://127.0.0.1:${relayPort}`
-  const relay = spawn(process.execPath, ["bin/cohall.js", "relay"], {
-    cwd: process.cwd(),
-    env: {
-      ...process.env,
-      COHALL_RELAY_HOST: "127.0.0.1",
-      COHALL_RELAY_PORT: String(relayPort),
-      COHALL_DATA_DIR: directory,
-      COHALL_TOKEN: token,
-    },
-    stdio: "ignore",
-  })
+  const { relay, baseUrl } = await startRelay(directory, token)
   const sockets: Array<WebSocket> = []
   const device = testDevice({
     name: "replay-order-device",
@@ -397,9 +364,6 @@ it("replays the active coding turn before an older answered task on reconnect", 
     return { socket, events, send }
   }
   try {
-    await vi.waitFor(async () => expect((await fetch(`${baseUrl}/api/health`)).ok).toBe(true), {
-      timeout: 10_000,
-    })
     const original = await connect()
     const older = await Effect.runPromise(
       client.createTask({ targetDeviceId: device.id, provider: "codex", prompt: "Ask first" }),
@@ -476,9 +440,7 @@ it("replays the active coding turn before an older answered task on reconnect", 
     ).toMatchObject({ question: "Which tests?" })
   } finally {
     for (const socket of sockets) socket.terminate()
-    const exited = once(relay, "exit", { signal: AbortSignal.timeout(2_000) })
-    relay.kill("SIGTERM")
-    await exited.catch(() => relay.kill("SIGKILL"))
+    await stop(relay)
     await rm(directory, { recursive: true, force: true })
   }
 })

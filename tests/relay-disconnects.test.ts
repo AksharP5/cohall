@@ -1,6 +1,6 @@
 import { Database } from "../apps/relay/src/database.ts"
 import { testDevice } from "../apps/relay/src/test-fixtures.ts"
-import { availablePort, startRelay, stop } from "./relay-fixture.ts"
+import { startRelay, stop } from "../apps/relay/src/test-process.ts"
 import { RelayClient } from "../packages/client/src/index.ts"
 import { Effect } from "effect"
 import { once } from "node:events"
@@ -16,16 +16,11 @@ const listeningRelay = async (
   onError?: (chunk: string) => void,
 ) => {
   const directory = await mkdtemp(join(tmpdir(), "cohall-relay-disconnects-"))
-  const port = await availablePort()
   const token = "relay-disconnects-owner-token".padEnd(64, "0")
-  const baseUrl = `http://127.0.0.1:${port}`
-  const relay = startRelay(directory, port, token, onError)
+  const { relay, baseUrl, port } = await startRelay(directory, token, { onError })
   onTestFinished(async () => {
     await stop(relay)
     await rm(directory, { recursive: true, force: true })
-  })
-  await vi.waitFor(async () => expect((await fetch(`${baseUrl}/api/health`)).ok).toBe(true), {
-    timeout: 10_000,
   })
   return { baseUrl, token, directory, port, relay }
 }

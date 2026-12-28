@@ -1,5 +1,6 @@
+import type { ChildProcess } from "node:child_process"
 import { testDevice } from "../apps/relay/src/test-fixtures.ts"
-import { availablePort, startRelay, stop } from "./relay-fixture.ts"
+import { startRelay, stop } from "../apps/relay/src/test-process.ts"
 import { RelayClient } from "../packages/client/src/index.ts"
 import {
   BotId,
@@ -22,16 +23,12 @@ import { WebSocket } from "ws"
 it("reconnects to replay terminal replies after temporary persistence failures", async () => {
   const directory = await mkdtemp(join(tmpdir(), "cohall-persistence-recovery-"))
   const sockets: Array<WebSocket> = []
-  let relay: ReturnType<typeof startRelay> | undefined
+  let relay: ChildProcess | undefined
   let database: Database | undefined
   try {
-    const relayPort = await availablePort()
     const token = "persistence-recovery-owned-test-token".padEnd(64, "0")
-    const baseUrl = `http://127.0.0.1:${relayPort}`
-    relay = startRelay(directory, relayPort, token)
-    await vi.waitFor(async () => expect((await fetch(`${baseUrl}/api/health`)).ok).toBe(true), {
-      timeout: 10_000,
-    })
+    const { relay: child, baseUrl } = await startRelay(directory, token)
+    relay = child
     const client = RelayClient.make({ baseUrl, token })
     const botId = BotId.make("research")
     const device = testDevice({
@@ -252,19 +249,17 @@ it("reconnects to replay terminal replies after temporary persistence failures",
 it("recovers task and upgrade dispatch after assignment and disconnect failures", async () => {
   const directory = await mkdtemp(join(tmpdir(), "cohall-disconnect-recovery-"))
   const sockets: Array<WebSocket> = []
-  let relay: ReturnType<typeof startRelay> | undefined
+  let relay: ChildProcess | undefined
   let database: Database | undefined
   try {
-    const relayPort = await availablePort()
     const token = "disconnect-recovery-owned-test-token".padEnd(64, "0")
-    const baseUrl = `http://127.0.0.1:${relayPort}`
     let errors = ""
-    relay = startRelay(directory, relayPort, token, (chunk) => {
-      errors += chunk
+    const { relay: child, baseUrl } = await startRelay(directory, token, {
+      onError: (chunk) => {
+        errors += chunk
+      },
     })
-    await vi.waitFor(async () => expect((await fetch(`${baseUrl}/api/health`)).ok).toBe(true), {
-      timeout: 10_000,
-    })
+    relay = child
     const client = RelayClient.make({ baseUrl, token })
     const device = Device.make({
       id: makeDeviceId(),
