@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.16.9](https://github.com/AksharP5/cohall/compare/v0.16.8...v0.16.9) (2026-12-28)
+
+
+### Bug Fixes
+
+* **bots:** flag stale listings and keep bot pairing instructions restricted ([#666](https://github.com/AksharP5/cohall/issues/666)) ([0bf878b](https://github.com/AksharP5/cohall/commit/0bf878b57e4c9690a41c09ba633d205c1e6047aa))
+* **cli:** keep urgent queues visible when the device list fills the terminal ([#663](https://github.com/AksharP5/cohall/issues/663)) ([2c77ba4](https://github.com/AksharP5/cohall/commit/2c77ba4e754f48c31367e87f93854aa87a5b2cd4))
+* **cli:** restore Ctrl-Z and foreground resume in paged device watches ([#670](https://github.com/AksharP5/cohall/issues/670)) ([110037b](https://github.com/AksharP5/cohall/commit/110037b48e2fe8ce841839704a0fb1aee0c90234))
+
+
+### Performance Improvements
+
+* **cli:** reuse the watch layout to page through 5,000 workers 22x faster ([#672](https://github.com/AksharP5/cohall/issues/672)) ([5da241e](https://github.com/AksharP5/cohall/commit/5da241e3b9acd15a9efffa90f745f4046660f02a))
+
 ## [0.16.8](https://github.com/AksharP5/cohall/compare/v0.16.7...v0.16.8) (2026-12-28)
 
 - **Threads.** `cohall thread` and MCP now show the latest message even when a long multilingual answer or heavily escaped prompt fills the history preview.
