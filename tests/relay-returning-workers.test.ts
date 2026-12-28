@@ -1,31 +1,26 @@
 import { testDevice } from "../apps/relay/src/test-fixtures.ts"
 import { RelayClient, exchangePairing } from "../packages/client/src/index.ts"
-import { availablePort, startRelay, stop } from "./relay-fixture.ts"
+import { startRelay, stop } from "../apps/relay/src/test-process.ts"
 import { Effect } from "effect"
 import { randomUUID } from "node:crypto"
 import { once } from "node:events"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { expect, it, vi } from "vitest"
+import { expect, it } from "vitest"
 import { WebSocket } from "ws"
 
 it.concurrent.for(["paired", "owner"] as const)(
   "a worker using a %s credential can replace a lost connection but never a live one",
   async (kind, { onTestFinished }) => {
     const directory = await mkdtemp(join(tmpdir(), "cohall-returning-workers-"))
-    const port = await availablePort()
     const owner = "returning-workers-owner-token".padEnd(64, "0")
-    const baseUrl = `http://127.0.0.1:${port}`
-    const relay = startRelay(directory, port, owner)
+    const { relay, baseUrl } = await startRelay(directory, owner)
     const sockets: Array<WebSocket> = []
     onTestFinished(async () => {
       for (const socket of sockets) socket.terminate()
       await stop(relay)
       await rm(directory, { recursive: true, force: true })
-    })
-    await vi.waitFor(async () => expect((await fetch(`${baseUrl}/api/health`)).ok).toBe(true), {
-      timeout: 10_000,
     })
     const client = RelayClient.make({ baseUrl, token: owner })
     const worker = async () => {

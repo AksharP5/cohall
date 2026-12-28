@@ -1,8 +1,7 @@
 import { execa } from "execa"
 import { spawn, type ChildProcess } from "node:child_process"
-import { once } from "node:events"
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises"
-import { createServer } from "node:net"
+import { startRelay, stop } from "../apps/relay/src/test-process.ts"
 import { tmpdir } from "node:os"
 import { delimiter, dirname, join, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
@@ -10,15 +9,6 @@ import { gunzipSync } from "node:zlib"
 import { expect, it, vi } from "vitest"
 import { z } from "zod"
 import metadata from "../package.json" with { type: "json" }
-
-const freePort = async (): Promise<number> => {
-  const server = createServer().listen(0, "127.0.0.1")
-  await once(server, "listening")
-  const address = server.address()
-  await new Promise((resolvePort) => server.close(resolvePort))
-  if (address === null || typeof address === "string") throw new Error("Expected a TCP port")
-  return address.port
-}
 
 const extractTgz = async (archivePath: string, destination: string): Promise<void> => {
   const tar = gunzipSync(await readFile(archivePath))
@@ -110,7 +100,7 @@ it("runs a provider fixture from the packed tarball without installing dependenc
     mkdir(relayData),
   ])
 
-  const children: Array<{ readonly child: ChildProcess; readonly exited: Promise<unknown[]> }> = []
+  const children: Array<ChildProcess> = []
 
   try {
     const { stdout: packStdout } = await execa("npm", [
@@ -197,30 +187,17 @@ process.stdin.on("end", () => {
       })
     }
 
-    const port = await freePort()
-    const relayUrl = `http://127.0.0.1:${port}`
     const ownerToken = "packaged-smoke-owner-token".padEnd(64, "0")
-    const launch = (args: ReadonlyArray<string>, env: NodeJS.ProcessEnv): void => {
-      const child = spawn(process.execPath, [...nodeArgs, ...args], { env, stdio: "ignore" })
-      children.push({ child, exited: once(child, "exit") })
-    }
-
     const baseEnv: NodeJS.ProcessEnv = Object.fromEntries(
       Object.entries(process.env).filter(([key]) => !key.toUpperCase().startsWith("COHALL_")),
     )
     const pathKey = Object.keys(baseEnv).find((key) => key.toLowerCase() === "path") ?? "PATH"
 
-    launch(["relay"], {
-      ...baseEnv,
-      COHALL_RELAY_HOST: "127.0.0.1",
-      COHALL_RELAY_PORT: String(port),
-      COHALL_DATA_DIR: relayData,
-      COHALL_RELAY_KEY_DIR: join(root, "keys"),
-      COHALL_TOKEN: ownerToken,
+    const { relay, baseUrl: relayUrl } = await startRelay(relayData, ownerToken, {
+      args: [...nodeArgs, "relay"],
+      env: { ...baseEnv, COHALL_RELAY_KEY_DIR: join(root, "keys") },
     })
-    await vi.waitFor(async () => expect((await fetch(`${relayUrl}/api/health`)).ok).toBe(true), {
-      timeout: 10_000,
-    })
+    children.push(relay)
 
     const inviteResponse = await fetch(`${relayUrl}/api/auth/pairings`, {
       method: "POST",
@@ -266,7 +243,9 @@ process.stdin.on("end", () => {
       COHALL_DEVICE_WORKSPACES_JSON: JSON.stringify([workspace]),
       COHALL_DEVICE_PROVIDERS: "codex",
     }
-    launch(["device"], deviceEnv)
+    children.push(
+      spawn(process.execPath, [...nodeArgs, "device"], { env: deviceEnv, stdio: "ignore" }),
+    )
 
     await vi.waitFor(
       async () => {
@@ -325,12 +304,7 @@ process.stdin.on("end", () => {
     expect(file.status).toBe(200)
     expect(await file.text()).toBe("round trip")
   } finally {
-    for (const { child, exited } of children.reverse()) {
-      if (child.exitCode === null && child.signalCode === null) {
-        child.kill("SIGTERM")
-        await exited
-      }
-    }
+    for (const child of children.reverse()) await stop(child)
     await rm(root, { recursive: true, force: true })
   }
 })

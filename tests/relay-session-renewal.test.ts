@@ -1,5 +1,6 @@
+import type { ChildProcess } from "node:child_process"
 import { testDevice } from "../apps/relay/src/test-fixtures.ts"
-import { availablePort, startRelay, stop } from "./relay-fixture.ts"
+import { startRelay, stop } from "../apps/relay/src/test-process.ts"
 import { Database } from "../apps/relay/src/database.ts"
 import { RelayClient, exchangePairing } from "../packages/client/src/index.ts"
 import { Effect } from "effect"
@@ -13,16 +14,12 @@ import { WebSocket } from "ws"
 it("renews HTTP clients and connected workers while retaining expiry and revocation guards", async () => {
   const directory = await mkdtemp(join(tmpdir(), "cohall-session-renewal-"))
   const sockets: Array<WebSocket> = []
-  let relay: ReturnType<typeof startRelay> | undefined
+  let relay: ChildProcess | undefined
   let database: Database | undefined
   try {
-    const relayPort = await availablePort()
     const token = "session-renewal-owner-token".padEnd(64, "0")
-    const baseUrl = `http://127.0.0.1:${relayPort}`
-    relay = startRelay(directory, relayPort, token)
-    await vi.waitFor(async () => expect((await fetch(`${baseUrl}/api/health`)).ok).toBe(true), {
-      timeout: 10_000,
-    })
+    const { relay: child, baseUrl } = await startRelay(directory, token)
+    relay = child
     const owner = RelayClient.make({ baseUrl, token })
     const invite = await Effect.runPromise(
       owner.createPairing({ label: "Worker", roles: ["client", "device"] }),

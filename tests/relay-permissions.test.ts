@@ -1,5 +1,5 @@
 import { testDevice } from "../apps/relay/src/test-fixtures.ts"
-import { availablePort, startRelay, stop } from "./relay-fixture.ts"
+import { startRelay, stop } from "../apps/relay/src/test-process.ts"
 import { RelayClient, exchangePairing } from "../packages/client/src/index.ts"
 import {
   type CreatePairingInput,
@@ -17,22 +17,17 @@ import { WebSocket } from "ws"
 const run = Effect.runPromise
 const fixture = async () => {
   const directory = await mkdtemp(join(tmpdir(), "cohall-restrictions-"))
-  const port = await availablePort()
-  const baseUrl = `http://127.0.0.1:${port}`
   const token = "permissions-owner".padEnd(64, "0")
+  const initial = await startRelay(directory, token)
+  const { port, baseUrl } = initial
   const owner = RelayClient.make({ baseUrl, token })
   const sockets: WebSocket[] = []
-  let relay = startRelay(directory, port, token)
+  let relay = initial.relay
   onTestFinished(async () => {
     for (const socket of sockets) socket.terminate()
     await stop(relay)
     await rm(directory, { recursive: true, force: true })
   })
-  const ready = () =>
-    vi.waitFor(async () => expect((await fetch(`${baseUrl}/api/health`)).ok).toBe(true), {
-      timeout: 10000,
-    })
-  await ready()
   const pair = async (input: CreatePairingInput) => {
     const invitation = await run(owner.createPairing(input))
     const result = await run(exchangePairing(baseUrl, { token: invitation.token }))
@@ -86,8 +81,7 @@ const fixture = async () => {
     token,
     restart: async () => {
       await stop(relay)
-      relay = startRelay(directory, port, token)
-      await ready()
+      relay = (await startRelay(directory, token, { port })).relay
     },
   }
 }

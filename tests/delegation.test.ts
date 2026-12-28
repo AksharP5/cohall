@@ -1,4 +1,4 @@
-import { availablePort, stop } from "./relay-fixture.ts"
+import { startRelay, stop } from "../apps/relay/src/test-process.ts"
 import { RelayClient, exchangePairing } from "../packages/client/src/index.ts"
 import {
   AttachmentName,
@@ -48,28 +48,16 @@ const runCohall = async (
   return result.stdout
 }
 
-const startPackaged = (command: "device" | "relay", env: NodeJS.ProcessEnv) => {
-  children.push(spawn("node", ["bin/cohall.js", command], { cwd: root, env, stdio: "ignore" }))
+const startDevice = (env: NodeJS.ProcessEnv) => {
+  children.push(spawn("node", ["bin/cohall.js", "device"], { cwd: root, env, stdio: "ignore" }))
 }
 
-const startRelay = async (directory: string, ownerToken: string, env = process.env) => {
-  const port = await availablePort()
-  const relayUrl = `http://127.0.0.1:${port}`
-  startPackaged("relay", {
-    ...env,
-    COHALL_DATA_DIR: join(directory, "relay"),
-    COHALL_RELAY_KEY_DIR: join(directory, "keys"),
-    COHALL_RELAY_PORT: String(port),
-    COHALL_TOKEN: ownerToken,
+const startTestRelay = async (directory: string, ownerToken: string, env = process.env) => {
+  const { relay, baseUrl: relayUrl } = await startRelay(join(directory, "relay"), ownerToken, {
+    env: { ...env, COHALL_RELAY_KEY_DIR: join(directory, "keys") },
   })
-  const owner = RelayClient.make({ baseUrl: relayUrl, token: ownerToken })
-
-  for (let attempt = 0; attempt < 100; attempt += 1) {
-    const response = await fetch(`${relayUrl}/api/health`).catch(() => undefined)
-    if (response?.ok === true) return { owner, relayUrl }
-    await new Promise((resolve) => setTimeout(resolve, 50))
-  }
-  throw new Error("Relay did not start")
+  children.push(relay)
+  return { owner: RelayClient.make({ baseUrl: relayUrl, token: ownerToken }), relayUrl }
 }
 
 const mcpTransport = (configPath: string, relayUrl: string, token: string) =>
@@ -328,7 +316,7 @@ printf '%s\n' '{"type":"text","sessionID":"44444444-4444-4444-8444-444444444444"
     expect(await runCohall(["delegate", "--help"])).toContain("cohall delegate")
     expect(await runCohall(["upgrade", "--help"])).toContain("cohall upgrade")
 
-    const { owner, relayUrl } = await startRelay(directory, ownerToken)
+    const { owner, relayUrl } = await startTestRelay(directory, ownerToken)
 
     const ownerEnvironment: NodeJS.ProcessEnv = {
       ...process.env,
@@ -409,7 +397,7 @@ printf '%s\n' '{"type":"text","sessionID":"44444444-4444-4444-8444-444444444444"
     expect(moved).not.toHaveProperty("deviceToken")
 
     const client = RelayClient.make({ baseUrl: relayUrl, token: clientCredential.token })
-    startPackaged("device", {
+    startDevice({
       ...process.env,
       PATH: `${bin}:${process.env.PATH ?? ""}`,
       PROVIDER_FAKE_LOG: fakeLog,
@@ -765,7 +753,7 @@ if (!process.argv.includes('resume')) {
     )
     await chmod(codex, 0o755)
     const ownerToken = "clarification-test-owner".padEnd(64, "0")
-    const { owner, relayUrl } = await startRelay(directory, ownerToken, {
+    const { owner, relayUrl } = await startTestRelay(directory, ownerToken, {
       ...baseEnvironment,
       COHALL_CONFIG: join(directory, "relay-config.json"),
     })
@@ -790,7 +778,7 @@ if (!process.argv.includes('resume')) {
       ),
       { mode: 0o600 },
     )
-    startPackaged("device", {
+    startDevice({
       ...baseEnvironment,
       PATH: `${bin}:${baseEnvironment.PATH ?? ""}`,
       COHALL_CONFIG: configPath,

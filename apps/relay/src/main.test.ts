@@ -1,9 +1,7 @@
-import { describe, expect, it, onTestFinished, vi } from "vitest"
+import { describe, expect, it, onTestFinished } from "vitest"
 import { Schema } from "effect"
-import { spawn } from "node:child_process"
-import { once } from "node:events"
+import { startRelay, stop } from "./test-process.ts"
 import { mkdtemp, rm } from "node:fs/promises"
-import { createServer } from "node:net"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -105,43 +103,23 @@ it("limits device file reads to its target tasks", () => {
 
 it("reports a storage failure while checking a credential as unavailable, not unauthorized", async () => {
   const directory = await mkdtemp(join(tmpdir(), "cohall-auth-storage-"))
-  const server = createServer().listen(0, "127.0.0.1")
-  await once(server, "listening")
-  const address = server.address()
-  await new Promise((resolve) => server.close(resolve))
-  if (address === null || typeof address === "string") throw new Error("Expected a TCP port")
   const owner = "storage-failure-owner-token".padEnd(64, "0")
-  const relay = spawn(process.execPath, [fileURLToPath(new URL("main.ts", import.meta.url))], {
-    env: {
-      ...process.env,
-      COHALL_RELAY_HOST: "127.0.0.1",
-      COHALL_RELAY_PORT: String(address.port),
-      COHALL_DATA_DIR: directory,
-      COHALL_TOKEN: owner,
-    },
-    stdio: "ignore",
+  const { relay, baseUrl } = await startRelay(directory, owner, {
+    args: [fileURLToPath(new URL("main.ts", import.meta.url))],
   })
-  const exited = once(relay, "exit")
   onTestFinished(async () => {
     try {
-      if (relay.exitCode === null && relay.signalCode === null) {
-        relay.kill("SIGTERM")
-        await exited
-      }
+      await stop(relay)
     } finally {
       await rm(directory, { recursive: true, force: true })
     }
   })
-  const baseUrl = `http://127.0.0.1:${address.port}`
   const request = (path: string, token: string, body?: unknown) =>
     fetch(`${baseUrl}${path}`, {
       method: body === undefined ? "GET" : "POST",
       headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     })
-  await vi.waitFor(async () => expect((await fetch(`${baseUrl}/api/health`)).ok).toBe(true), {
-    timeout: 10_000,
-  })
   const invite = (await (
     await request("/api/auth/pairings", owner, { label: "Client", roles: ["client"] })
   ).json()) as { readonly token: string }

@@ -1,5 +1,5 @@
 import { testDevice } from "../apps/relay/src/test-fixtures.ts"
-import { availablePort } from "./relay-fixture.ts"
+import { startRelay, stop } from "../apps/relay/src/test-process.ts"
 import { RelayClient, exchangePairing } from "../packages/client/src/index.ts"
 import { BotId, Task, TaskRequestId, Timestamp } from "../packages/protocol/src/index.ts"
 import { ClientConfiguration } from "../apps/device/src/config.ts"
@@ -8,7 +8,7 @@ import { RelayStore } from "../apps/relay/src/store.ts"
 import { Effect, ManagedRuntime, Schema } from "effect"
 import { Client as McpClient } from "@modelcontextprotocol/sdk/client/index.js"
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
-import { execFile, spawn, type ChildProcess } from "node:child_process"
+import { execFile } from "node:child_process"
 import { once } from "node:events"
 import { mkdtemp, rm } from "node:fs/promises"
 import { createServer } from "node:http"
@@ -33,27 +33,9 @@ it("returns an accepted task despite a lost HTTP response or restart, to its ori
   )
   await seed.dispose()
 
-  const relayPort = await availablePort()
-  const relayUrl = `http://127.0.0.1:${relayPort}`
-  const start = () =>
-    spawn("node", ["bin/cohall.js", "relay"], {
-      cwd: process.cwd(),
-      stdio: "ignore",
-      env: {
-        ...process.env,
-        COHALL_DATA_DIR: directory,
-        COHALL_TOKEN: token,
-        COHALL_RELAY_PORT: String(relayPort),
-        COHALL_RELAY_HOST: "127.0.0.1",
-      },
-    })
-  const stop = async (process: ChildProcess) => {
-    if (process.exitCode !== null || process.signalCode !== null) return
-    const exited = once(process, "exit")
-    process.kill("SIGTERM")
-    await exited
-  }
-  let relay = start()
+  const initial = await startRelay(directory, token)
+  const { port, baseUrl: relayUrl } = initial
+  let relay = initial.relay
   let accepted: Task | undefined
   let lost = false
   const proxy = createServer(async (request, response) => {
@@ -78,9 +60,6 @@ it("returns an accepted task despite a lost HTTP response or restart, to its ori
   })
   const mcp = new McpClient({ name: "retry-test", version: "1.0.0" })
   try {
-    await vi.waitFor(async () => expect((await fetch(`${relayUrl}/api/health`)).ok).toBe(true), {
-      timeout: 10_000,
-    })
     proxy.listen(0, "127.0.0.1")
     await once(proxy, "listening")
     const proxyAddress = proxy.address()
@@ -149,10 +128,7 @@ it("returns an accepted task despite a lost HTTP response or restart, to its ori
     })
     await Effect.runPromise(owner.forgetDevice(target.id))
     await stop(relay)
-    relay = start()
-    await vi.waitFor(async () => expect((await fetch(`${relayUrl}/api/health`)).ok).toBe(true), {
-      timeout: 10_000,
-    })
+    relay = (await startRelay(directory, token, { port })).relay
     expect((await Effect.runPromise(client.createTask(input))).status).toBe("cancelled")
     await expect(
       Effect.runPromise(client.createTask({ ...input, prompt: "Changed" })),
