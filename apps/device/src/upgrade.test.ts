@@ -1256,7 +1256,7 @@ describe("package installation", () => {
       const commands = join(root, "commands")
       const launcher = join(root, "snap")
       await mkdir(dirname(entrypoint), { recursive: true })
-      await mkdir(commands)
+      await mkdir(commands, { mode: 0o700 })
       await writeFile(entrypoint, "")
       await npmGlobalCommand(entrypoint)
       await writeFile(metadata, JSON.stringify({ name: packageName, version: "1.2.2" }))
@@ -1314,8 +1314,9 @@ esac
     "rejects a package manager in a directory writable by a secondary group",
     async ({ skip }) => {
       const { uid, gid } = userInfo()
-      const secondary = process.getgroups?.().find((group) => group !== gid)
-      if (secondary === undefined) return skip("No secondary group")
+      // Linux user services can report unmapped host groups as 65534.
+      const secondary = process.getgroups?.().find((group) => group !== gid && group !== 65_534)
+      if (secondary === undefined) return skip("No mapped secondary group")
       const directory = join(await temporaryDirectory(), "bin")
       const executable = join(directory, "npm")
       await mkdir(directory)
