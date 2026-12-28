@@ -921,10 +921,23 @@ const relayAnswering = async (
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve))
   finish(() => new Promise<void>((resolve) => server.close(() => resolve())))
   const { port } = server.address() as AddressInfo
-  return { client: make({ baseUrl: `http://127.0.0.1:${port}`, token: "test" }), requests }
+  return { client: make({ baseUrl: `http://127.0.0.1:${port}`, token: "test" }), requests, server }
 }
 const restarting = [503, { error: "Restarting" }] as const
 const notRunning = [409, { error: "Task must be running to report progress" }] as const
+
+it("reads consecutive device pages over one relay connection", async ({ onTestFinished }) => {
+  const first = pageDevice(1, "Alpha")
+  const second = pageDevice(2, "Beta")
+  const { client, server } = await relayAnswering(onTestFinished, [
+    [200, { devices: [first], nextCursor: first.id }],
+    [200, { devices: [second] }],
+  ])
+  let connections = 0
+  server.on("connection", () => connections++)
+  expect(await Effect.runPromise(client.devices())).toEqual([first, second])
+  expect(connections).toBe(1)
+})
 
 it.concurrent("delivers a worker's update through a relay restart", async ({ onTestFinished }) => {
   const progress = { note: "Halfway", at: now() }

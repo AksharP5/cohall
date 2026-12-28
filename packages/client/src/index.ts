@@ -46,6 +46,7 @@ import {
   type ThreadId,
 } from "@cohall/protocol"
 import { Context, Effect, Layer, Schedule, Schema, Struct } from "effect"
+import { setImmediate } from "node:timers/promises"
 
 export interface RelayClientOptions {
   readonly baseUrl: string
@@ -238,6 +239,8 @@ const fetchBody = <A>(
           operation,
           message: "Invalid Cohall credential. Check for whitespace or invalid header characters.",
         })
+      // Let Node return the previous connection to the fetch pool before the next request.
+      await setImmediate()
       const response = await fetch(url, {
         ...init,
         ...(token === undefined
