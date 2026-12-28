@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.16.10](https://github.com/AksharP5/cohall/compare/v0.16.9...v0.16.10) (2026-12-28)
+
+
+### Bug Fixes
+
+* **relay:** clarify that conversion leaves plaintext backups unchanged ([#675](https://github.com/AksharP5/cohall/issues/675)) ([19c73f9](https://github.com/AksharP5/cohall/commit/19c73f9dc433c667415e020be089edd746caa918))
+
 ## [0.16.9](https://github.com/AksharP5/cohall/compare/v0.16.8...v0.16.9) (2026-12-28)
 
 - **Device queues.** `cohall devices --watch` now fits the terminal and keeps offline workers with unfinished work, pending questions and cancellations at the top as space allows. Use `n` and `p` to turn pages or `q` to quit a paged watch. Piped output still includes every worker you can access.
