@@ -211,7 +211,7 @@ export const runMcp = async (configuration: TaskUpdateConfiguration): Promise<vo
           .string()
           .optional()
           .describe(
-            "Device name, hostname or ID; @BotName; or @device/BotName. Use list_bots targets to disambiguate.",
+            "Device name, hostname, ID, @BotName or @device/BotName. Use list_bots to disambiguate. Omit for new work only if any match will do. If no connected match has room, the task can queue on an offline worker.",
           ),
         provider: z
           .enum(Provider.literals)

@@ -502,14 +502,15 @@ export const resolveDelegation = (
     }
     // Only read sleeping workers' capabilities and workspaces when no connected worker
     // can take the job. Bot IDs must still be unique across all visible hosts.
-    const initial = yield* lookup(allowed, input.botId === undefined ? "connected" : "all")
-    const hasRoom = initial.some(
-      (device) => !device.atCapacity && !blocked.has(device.id) && eligible(device),
-    )
-    const visible =
-      hasRoom || input.botId !== undefined
-        ? initial
-        : [...(yield* lookup(allowed, "offline")), ...initial]
+    const canAccept = (device: RoutingDevice) =>
+      !device.atCapacity && !blocked.has(device.id) && eligible(device)
+    let visible = yield* lookup(allowed, input.botId === undefined ? "connected" : "all")
+    let hasRoom = visible.some(canAccept)
+    if (!hasRoom && input.botId === undefined) {
+      const offline = yield* lookup(allowed, "offline")
+      hasRoom = offline.some(canAccept)
+      visible = [...offline, ...visible]
+    }
     if (visible.length === 0)
       return yield* new RequestError({ status: 409, message: "No Cohall devices are registered" })
     const devices = input.workspace === undefined ? visible : visible.filter(matchesWorkspace)

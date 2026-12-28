@@ -297,7 +297,7 @@ it("spreads new work across tied busy workers without counting separate bot queu
   expect(targets).toEqual([first.id, second.id, first.id, second.id])
 })
 
-it("uses the sender's worker when the other worker has hit its device-wide limit", () => {
+it("uses the sender's worker when the other queue is full, even if the sender is offline", () => {
   const { runtime, store } = openTestRelay()
   const run = Effect.runSync
   const available = device("a")
@@ -315,6 +315,11 @@ it("uses the sender's worker when the other worker has hit its device-wide limit
       .targetDeviceId,
   ).toBe(full.id)
   expect(runtime.runSync(resolveDelegation(next)).targetDeviceId).toBe(available.id)
+
+  run(store.upsertDevice({ ...available, status: "offline" }))
+  expect(runtime.runSync(resolveDelegation(next, available.id)).targetDeviceId).toBe(available.id)
+  run(store.upsertDevice({ ...full, status: "offline" }))
+  expect(runtime.runSync(resolveDelegation(next, available.id)).targetDeviceId).toBe(available.id)
 })
 
 it.each(["windows", "linux"] as const)(

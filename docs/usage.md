@@ -22,7 +22,8 @@ cohall send @macbook \
   Xcode or a browser help choose among them. To require a particular computer,
   name it. Ties go to the shortest coding queue. Each worker can have 100
   unfinished tasks, including bot requests and tasks waiting for an answer.
-  If only an offline worker matches, the task waits for it to reconnect.
+  If no connected match has room, Cohall queues the task on a matching offline
+  worker with room. If every matching queue is full, the relay rejects the task.
 - New coding tasks use `codex`. Follow-ups use the thread's last provider. If that
   provider is missing, Cohall lists the available choices. Pass `--provider claude-code`
   or `--provider opencode` to switch.
