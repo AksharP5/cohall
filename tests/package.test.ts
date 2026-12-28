@@ -1,6 +1,6 @@
 import { execa } from "execa"
 import { spawn, type ChildProcess } from "node:child_process"
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises"
 import { startRelay, stop } from "../apps/relay/src/test-process.ts"
 import { tmpdir } from "node:os"
 import { delimiter, dirname, join, resolve } from "node:path"
@@ -103,22 +103,23 @@ it("runs a provider fixture from the packed tarball without installing dependenc
   const children: Array<ChildProcess> = []
 
   try {
-    const { stdout: packStdout } = await execa("npm", [
-      "pack",
-      "--ignore-scripts",
-      "--pack-destination",
-      packDirectory,
-      "--json",
-    ])
-    const packOutput: unknown = JSON.parse(packStdout)
-    const packed = z
-      .object({ filename: z.string() })
-      .parse(
-        Array.isArray(packOutput)
-          ? packOutput[0]
-          : z.record(z.string(), z.unknown()).parse(packOutput)[metadata.name],
-      )
-    await extractTgz(join(packDirectory, packed.filename), unpacked)
+    // A cold npm pack can use the entire Windows test timeout. Linux and macOS
+    // still run the same packer used for releases.
+    if (process.platform === "win32") {
+      await execa("bun", [
+        "pm",
+        "pack",
+        "--ignore-scripts",
+        "--gzip-level",
+        "0",
+        "--destination",
+        packDirectory,
+      ])
+    } else {
+      await execa("npm", ["pack", "--ignore-scripts", "--pack-destination", packDirectory])
+    }
+    const [archive] = z.tuple([z.string().endsWith(".tgz")]).parse(await readdir(packDirectory))
+    await extractTgz(join(packDirectory, archive), unpacked)
 
     const packageRoot = join(unpacked, "package")
     const entrypoint = join(packageRoot, "bin", "cohall.js")
