@@ -5,11 +5,13 @@ import type { RequestId } from "@modelcontextprotocol/sdk/types.js"
 import { Schema } from "effect"
 import { randomUUID } from "node:crypto"
 import { constants } from "node:fs"
-import { lstat, mkdir, open, opendir, rename, rm, writeFile } from "node:fs/promises"
-import { join } from "node:path"
+import { lstat, mkdir, open, opendir, rename, rm } from "node:fs/promises"
+import { basename, join } from "node:path"
 import { readBoundedFile } from "./bounded-file.ts"
 import { configurationPath } from "./config.ts"
+import { matchesOpenFile } from "./file-identity.ts"
 
+const maxEntries = 64
 const maxRecords = 8
 const maxRecordBytes = 4_096
 const retentionMs = 7 * 24 * 60 * 60 * 1_000
@@ -65,22 +67,102 @@ const replaceRecord = async (source: string, target: string): Promise<string | u
   }
 }
 
-const recordsIn = async (directory: string) => {
-  const records: Array<{ path: string; modified: number }> = []
+const recordPaths = async (directory: string, writing?: string) => {
+  const folder = await lstat(directory)
+  if (
+    !folder.isDirectory() ||
+    (process.platform !== "win32" &&
+      (folder.uid !== process.getuid?.() || (folder.mode & 0o077) !== 0))
+  )
+    throw new Error("Diagnostics need a private directory owned by this user without links")
+
+  const paths: string[] = []
   let entries = 0
   for await (const entry of await opendir(directory)) {
-    if (++entries > 64) throw new Error("MCP host diagnostics directory exceeded its entry limit")
-    if (!recordName.test(entry.name)) continue
-    const path = join(directory, entry.name)
-    const metadata = await lstat(path).catch((cause: unknown) => {
-      if (cause instanceof Error && "code" in cause && cause.code === "ENOENT") return undefined
-      throw cause
-    })
-    if (metadata !== undefined) records.push({ path, modified: metadata.mtimeMs })
+    if (++entries > maxEntries)
+      throw new Error("MCP host diagnostics directory exceeded its entry limit")
+    if (entry.isFile() && recordName.test(entry.name)) paths.push(join(directory, entry.name))
   }
-  return records.sort(
-    (left, right) => right.modified - left.modified || left.path.localeCompare(right.path),
+  if (entries === maxEntries && writing !== undefined && !paths.includes(writing))
+    throw new Error("MCP host diagnostics directory reached its entry limit")
+  return paths
+}
+
+const readRecord = async (path: string) => {
+  const handle = await open(
+    path,
+    constants.O_RDONLY |
+      (process.platform === "win32" ? 0 : constants.O_NOFOLLOW | constants.O_NONBLOCK),
   )
+  try {
+    const metadata = await handle.stat()
+    // Replacing a record after open can leave its readable snapshot with zero links.
+    if (!metadata.isFile() || metadata.nlink > 1 || metadata.size > maxRecordBytes)
+      throw new Error("Invalid record")
+    const data = await readBoundedFile(handle, maxRecordBytes)
+    if (data.length > maxRecordBytes) throw new Error("Invalid record")
+    const session = Schema.decodeUnknownSync(McpHostSession)(JSON.parse(data.toString("utf8")))
+    if (session.launch_id !== basename(path, ".json")) throw new Error("Mismatched launch ID")
+    return { path, session, metadata }
+  } finally {
+    await handle.close()
+  }
+}
+
+const readRecords = async (paths: ReadonlyArray<string>) => {
+  const records: Array<Awaited<ReturnType<typeof readRecord>>> = []
+  let invalid = 0
+  for (const path of paths) {
+    try {
+      records.push(await readRecord(path))
+    } catch (cause) {
+      if (!(cause instanceof Error && "code" in cause && cause.code === "ENOENT")) invalid += 1
+    }
+  }
+  records.sort(
+    (left, right) =>
+      right.metadata.mtimeMs - left.metadata.mtimeMs || left.path.localeCompare(right.path),
+  )
+  return { records, invalid }
+}
+
+const recordMetadata = async (path: string) =>
+  lstat(path).catch((cause: unknown) => {
+    if (cause instanceof Error && "code" in cause && cause.code === "ENOENT") return undefined
+    throw cause
+  })
+
+const pruneRecords = async (directory: string, previousExpiry: number) => {
+  // A different host can evict this session between the directory check and rename.
+  const paths = await recordPaths(directory)
+  const now = Date.now()
+  if (paths.length <= maxRecords) {
+    if (previousExpiry >= now) return previousExpiry
+    const files = await Promise.all(paths.map(recordMetadata))
+    const firstExpiry = Math.min(...files.map((file) => file?.mtimeMs ?? Infinity)) + retentionMs
+    if (firstExpiry >= now) return firstExpiry
+  }
+
+  // Unrelated files must neither be deleted nor displace valid launches.
+  const { records } = await readRecords(paths)
+  let nextExpiry = Infinity
+  for (const [index, { metadata, path }] of records.entries()) {
+    const expires = metadata.mtimeMs + retentionMs
+    if (index < maxRecords && expires >= now) {
+      nextExpiry = Math.min(nextExpiry, expires)
+      continue
+    }
+    // Another host may have replaced a stale record while we were inspecting it.
+    const current = await recordMetadata(path)
+    if (
+      current?.isFile() &&
+      current.nlink === 1 &&
+      current.mtimeMs === metadata.mtimeMs &&
+      (await matchesOpenFile(path, current, metadata))
+    )
+      await rm(path, { force: true })
+  }
+  return nextExpiry
 }
 
 export const readMcpHostDiagnostics = async (
@@ -88,9 +170,9 @@ export const readMcpHostDiagnostics = async (
 ): Promise<McpHostDiagnostics> => {
   const path = storagePath(configPath)
   const warnings: Array<string> = []
-  let records: Awaited<ReturnType<typeof recordsIn>>
+  let report: Awaited<ReturnType<typeof readRecords>>
   try {
-    records = await recordsIn(path)
+    report = await readRecords(await recordPaths(path))
   } catch (cause) {
     if (cause instanceof Error && "code" in cause && cause.code === "ENOENT") {
       return { status: "not_observed", path, sessions: [], warnings }
@@ -100,37 +182,18 @@ export const readMcpHostDiagnostics = async (
       path,
       sessions: [],
       warnings,
-      error: `Cannot read MCP host diagnostics at ${path}. Restore access to this diagnostics directory, then restart the Cohall MCP connection in your host.`,
+      error: `Cannot read MCP host diagnostics at ${path}. Restore access to a private folder you own (no links, mode 700 on Linux and macOS), then restart Cohall in your MCP host.`,
     }
   }
-  const sessions: Array<McpHostSession> = []
-  let invalid = 0
-  for (const record of records
-    .filter((record) => record.modified >= Date.now() - retentionMs)
-    .slice(0, maxRecords)) {
-    try {
-      const handle = await open(
-        record.path,
-        constants.O_RDONLY |
-          (process.platform === "win32" ? 0 : constants.O_NOFOLLOW | constants.O_NONBLOCK),
-      )
-      let data: Buffer
-      try {
-        const metadata = await handle.stat()
-        if (!metadata.isFile() || metadata.size > maxRecordBytes) throw new Error("Invalid record")
-        data = await readBoundedFile(handle, maxRecordBytes)
-      } finally {
-        await handle.close()
-      }
-      if (data.length > maxRecordBytes) throw new Error("Invalid record")
-      sessions.push(Schema.decodeUnknownSync(McpHostSession)(JSON.parse(data.toString("utf8"))))
-    } catch (cause) {
-      if (!(cause instanceof Error && "code" in cause && cause.code === "ENOENT")) invalid += 1
-    }
-  }
+  const { records, invalid } = report
+  const cutoff = Date.now() - retentionMs
+  const sessions = records
+    .filter(({ metadata }) => metadata.mtimeMs >= cutoff)
+    .slice(0, maxRecords)
+    .map(({ session }) => session)
   if (invalid > 0) {
     warnings.push(
-      `${invalid} MCP host diagnostics record(s) could not be read. Reset the diagnostics directory ${path}, then restart the Cohall MCP connection in your host.`,
+      `${invalid} MCP host diagnostics record(s) could not be read. Check the files in ${path} and move unrelated or damaged records aside.`,
     )
   }
   if (sessions.length === 0 && invalid > 0) {
@@ -183,6 +246,7 @@ export const createMcpHostDiagnostics = (server: Server): StdioServerTransport =
   let dirty = true
   let disabled = false
   let contended = false
+  let nextExpiry = 0
   let stopped = false
   let writing: Promise<void> | undefined
   let timer: ReturnType<typeof setTimeout> | undefined
@@ -205,12 +269,18 @@ export const createMcpHostDiagnostics = (server: Server): StdioServerTransport =
     const snapshot = session
     writing = (async () => {
       await mkdir(directory, { recursive: true, mode: 0o700 })
-      await recordsIn(directory)
+      await recordPaths(directory, path)
       const temporary = `${path}.tmp`
+      const json = `${JSON.stringify(snapshot)}\n`
+      if (Buffer.byteLength(json) > maxRecordBytes) throw new Error("Record exceeded its limit")
+      const file = await open(temporary, "wx", 0o600)
+      let published = false
       try {
-        const json = `${JSON.stringify(snapshot)}\n`
-        if (Buffer.byteLength(json) > maxRecordBytes) throw new Error("Record exceeded its limit")
-        await writeFile(temporary, json, { flag: "wx", mode: 0o600 })
+        try {
+          await file.writeFile(json)
+        } finally {
+          await file.close()
+        }
         const conflict = await replaceRecord(temporary, path)
         if (conflict !== undefined) {
           // Retry once while idle. If the file stays busy, wait for fresh activity.
@@ -223,15 +293,12 @@ export const createMcpHostDiagnostics = (server: Server): StdioServerTransport =
           }
           return
         }
+        published = true
         contended = false
       } finally {
-        await rm(temporary, { force: true })
+        if (!published) await rm(temporary, { force: true })
       }
-      const records = await recordsIn(directory)
-      const expired = records.filter(
-        (record, index) => index >= maxRecords || record.modified < Date.now() - retentionMs,
-      )
-      await Promise.all(expired.map((record) => rm(record.path, { force: true })))
+      nextExpiry = await pruneRecords(directory, nextExpiry)
     })()
       .catch((cause: unknown) => {
         disabled = true

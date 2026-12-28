@@ -2,7 +2,18 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { execa } from "execa"
 import { randomUUID } from "node:crypto"
-import { mkdtemp, mkdir, readFile, readdir, rm, stat, utimes, writeFile } from "node:fs/promises"
+import {
+  chmod,
+  mkdtemp,
+  mkdir,
+  readFile,
+  readdir,
+  rm,
+  stat,
+  symlink,
+  utimes,
+  writeFile,
+} from "node:fs/promises"
 import { createServer } from "node:http"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -264,7 +275,7 @@ it("keeps concurrent host launches and selected configurations separate", async 
 it("bounds retained launches, client identity size and stale storage", async () => {
   await withHost(async ({ configPath, connect }) => {
     const directory = `${configPath}.mcp-hosts`
-    await mkdir(directory)
+    await mkdir(directory, { mode: 0o700 })
     const history = Array.from({ length: 8 }, () => randomUUID())
     for (const [index, launchId] of history.entries()) {
       const path = join(directory, `${launchId}.json`)
@@ -307,6 +318,59 @@ it("bounds retained launches, client identity size and stale storage", async () 
   })
 })
 
+it("keeps tools available without reading, writing or pruning through a linked directory", async () => {
+  await withHost(async ({ directory, configPath, connect }) => {
+    const target = join(directory, "elsewhere")
+    await mkdir(target, { mode: 0o700 })
+    await symlink(target, `${configPath}.mcp-hosts`, "junction")
+    const { client, stderr } = await connect()
+    expect((await client.listTools()).tools.length).toBeGreaterThan(0)
+    await client.close()
+    expect(await readdir(target)).toEqual([])
+    expect(stderr()).toContain("MCP host diagnostics are unavailable")
+    expect(await readMcpHostDiagnostics(configPath)).toMatchObject({
+      status: "unavailable",
+      sessions: [],
+    })
+  })
+})
+
+it.skipIf(process.platform === "win32")("leaves shared diagnostics directories alone", async () => {
+  await withHost(async ({ configPath, connect }) => {
+    const directory = `${configPath}.mcp-hosts`
+    await mkdir(directory)
+    await chmod(directory, 0o755)
+    const { client } = await connect()
+    await client.close()
+    expect(await readdir(directory)).toEqual([])
+    expect((await stat(directory)).mode & 0o777).toBe(0o755)
+    expect(await readMcpHostDiagnostics(configPath)).toMatchObject({ status: "unavailable" })
+  })
+})
+
+it("prunes only Cohall records whose launch ID matches the file name", async () => {
+  await withHost(async ({ configPath, connect }) => {
+    const directory = `${configPath}.mcp-hosts`
+    const first = await connect()
+    await first.client.close()
+    const session = (await readMcpHostDiagnostics(configPath)).sessions[0]
+    if (!session) throw new Error("Missing launch record")
+    const original = join(directory, `${session.launch_id}.json`)
+    const unrelated = join(directory, `${randomUUID()}.json`)
+    const mismatch = join(directory, `${randomUUID()}.json`)
+    await writeFile(unrelated, '{"other":"application"}')
+    await writeFile(mismatch, JSON.stringify(session))
+    const old = new Date(Date.now() - 8 * 24 * 60 * 60 * 1_000)
+    for (const path of [original, unrelated, mismatch]) await utimes(path, old, old)
+    const next = await connect()
+    await next.client.close()
+    await expect(stat(original)).rejects.toMatchObject({ code: "ENOENT" })
+    expect(await readFile(unrelated, "utf8")).toBe('{"other":"application"}')
+    expect(await readFile(mismatch, "utf8")).toBe(JSON.stringify(session))
+    expect((await readMcpHostDiagnostics(configPath)).sessions).toHaveLength(1)
+  })
+})
+
 it("keeps MCP tools working when diagnostics cannot be written and reports the failure once", async () => {
   await withHost(async ({ configPath, connect }) => {
     await writeFile(`${configPath}.mcp-hosts`, "Blocked diagnostics directory")
@@ -329,12 +393,12 @@ it.each(["invalid JSON", "x".repeat(4_097)])(
   async (body) => {
     await withHost(async ({ configPath, connect }) => {
       const directory = `${configPath}.mcp-hosts`
-      await mkdir(directory)
+      await mkdir(directory, { mode: 0o700 })
       await writeFile(join(directory, `${randomUUID()}.json`), body)
       expect(await readMcpHostDiagnostics(configPath)).toMatchObject({
         status: "unavailable",
         sessions: [],
-        warnings: [expect.stringContaining("Reset the diagnostics directory")],
+        warnings: [expect.stringContaining("move unrelated or damaged records aside")],
       })
       const { client } = await connect()
       await client.listTools()
