@@ -156,15 +156,19 @@ COHALL_DATA_DIR="$PWD/restored" cohall relay restore ./cohall-relay-backup
 COHALL_DATA_DIR="$PWD/restored" cohall relay status
 ```
 
-On another machine, add `--key-file /private/path/to/recovery.key` to
-`restore`. Cohall installs a private copy in its key directory. On Unix use
-`chmod 600` on the file first. Leave a test copy stopped. Starting it can replay
-work and restore old credentials. To switch hosts, follow [Move a relay](services.md#move-a-relay).
+For an **encrypted backup** on another machine, add
+`--key-file /private/path/to/recovery.key` to `restore`. On Unix use `chmod 600`
+on the file first. Cohall installs a private copy by default. If you set
+[`COHALL_RELAY_KEY_FILE`](#manage-the-key), supply the original key there
+instead. Cohall uses that file directly.
 
-A trusted plaintext backup restores into an encrypted database. Save the new
-key shown by `restore`. The original files stay plaintext and their checksums
-only detect accidental damage. Use
-`backup --plaintext` only for [downgrades](upgrade.md#go-back-to-an-older-version).
+For a **plaintext backup**, omit `--key-file`. Restore encrypts the new database
+with a fresh key or the one in `COHALL_RELAY_KEY_FILE`. Save the file named by
+`key_file`. The backup stays plaintext and its checksums only detect accidental
+damage. Use `backup --plaintext` only for [downgrades](upgrade.md#go-back-to-an-older-version).
+
+Leave test restores stopped. Starting one can replay work and restore old
+credentials. To switch hosts, follow [Move a relay](services.md#move-a-relay).
 
 ## Encrypt an existing relay
 
@@ -175,9 +179,12 @@ only detect accidental damage. Use
 3. Let work finish, stop the relay and run `cohall relay encrypt`. For systemd
    use the [service instructions](services.md#encrypt-an-existing-linux-relay).
    The command checks the copy before replacing the database. It's safe to rerun.
-4. **Save the key shown by `encrypt` separately.** A test restore of a plaintext
-   backup uses a different key. Restart the relay, check `cohall relay status`
-   for `encrypted` and run `cohall doctor`. Clients keep their credentials.
+4. **Save the key file named by `encrypt` separately.** By default, a test restore
+   of a plaintext backup generates a different key. Restart the relay, check
+   `cohall relay status` for `encrypted` and run `cohall doctor`. Clients keep
+   their credentials.
+5. Make a new backup in a fresh directory and check that `encrypted` is true.
+   Earlier plaintext backups still contain readable history and the owner token.
 
 Conversion can't erase old disk blocks or earlier copies. If `cohall.db` is a
 link, [restore a backup into a new directory](services.md#move-a-relay) instead.

@@ -166,8 +166,9 @@ and wait on the same task. Run `cohall --help` for the command list.
   [providers](docs/install.md#providers).
 - **Interrupted work can run twice.** If a worker restarts in the middle of a task, the task
   may start again. Make consequential work safe to repeat.
-- **Existing plaintext relays** also back up in plaintext until you
-  [convert them](docs/security.md#encrypt-an-existing-relay).
+- **Existing plaintext relays** produce readable backups.
+  [Conversion](docs/security.md#encrypt-an-existing-relay) encrypts the live
+  database and makes encryption the default for new backups. Earlier copies stay readable.
 
 ## Documentation
 
