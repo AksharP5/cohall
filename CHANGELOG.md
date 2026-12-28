@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.16.5](https://github.com/AksharP5/cohall/compare/v0.16.4...v0.16.5) (2026-12-28)
+
+
+### Bug Fixes
+
+* **mcp:** include the host handshake in the first diagnostics update ([#632](https://github.com/AksharP5/cohall/issues/632)) ([7e345c3](https://github.com/AksharP5/cohall/commit/7e345c31c9c71c6646b636944cfb05cdea7f7dcf))
+* **relay:** keep old progress notes from replacing a resumed task’s progress ([#630](https://github.com/AksharP5/cohall/issues/630)) ([39c00e4](https://github.com/AksharP5/cohall/commit/39c00e42c25784a05e6706461091be8d7569eefb))
+
+
+### Performance Improvements
+
+* **client:** reuse relay connections for consecutive requests ([#627](https://github.com/AksharP5/cohall/issues/627)) ([e7a7029](https://github.com/AksharP5/cohall/commit/e7a7029b65ce0bc7d91bb1e44270f2e7612c6cd8))
+* **discovery:** list 500 devices in two requests instead of 32 ([#629](https://github.com/AksharP5/cohall/issues/629)) ([e48bbf6](https://github.com/AksharP5/cohall/commit/e48bbf6a89094297d89e267e7c24b43aa7ac51ff))
+* **relay:** reuse bot rosters when routing tasks ([#631](https://github.com/AksharP5/cohall/issues/631)) ([073288f](https://github.com/AksharP5/cohall/commit/073288f3dffe4f154c8a7625e904b974febed045))
+
 ## [0.16.4](https://github.com/AksharP5/cohall/compare/v0.16.3...v0.16.4) (2026-12-28)
 
 - **Inbox.** Read past 20 open questions without answering or cancelling them. Run `cohall inbox --after <nextCursor>` or pass `nextCursor` as `after` to MCP `completion_inbox`.
