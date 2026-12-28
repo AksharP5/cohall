@@ -4,7 +4,7 @@ import {
   RelayRequestError,
   type RelayClientError,
 } from "@cohall/client"
-import { compareVersions, fitsAuthorizationHeader } from "@cohall/protocol"
+import { SocketEvent, compareVersions, fitsAuthorizationHeader } from "@cohall/protocol"
 import { Effect, Option, Schema } from "effect"
 
 // Doctor reports are often shared. Keep response bodies and proxy messages out of them.
@@ -59,12 +59,15 @@ const checkClientCredential = (relayUrl: string, clientToken: string) =>
       ),
   )
 
-// Older relays reject device tokens on HTTP routes they do not have.
-const supportsDeviceCheck = (version: string | undefined) => {
+const isServerVersion = Schema.is(SocketEvent.cases.Connected.fields.serverVersion)
+
+const relayRelease = (version: string | undefined) => {
+  if (!isServerVersion(version)) return undefined
   try {
-    return version !== undefined && compareVersions(version, "0.10.2") >= 0
+    // Older relays reject device tokens on HTTP routes they do not have.
+    return { version, supportsDeviceCheck: compareVersions(version, "0.10.2") >= 0 }
   } catch {
-    return false
+    return undefined
   }
 }
 
@@ -92,6 +95,7 @@ export const checkRelay = async (
     )(body),
   )
 
+  const release = relayRelease(health?.version)
   const relayWarning = relayRedirected
     ? "Relay redirected the health check. Use the final relay address in your Cohall configuration."
     : response?.ok !== true
@@ -106,12 +110,13 @@ export const checkRelay = async (
       : health === undefined
         ? { status: "not checked" as const }
         : checkClientCredential(relayUrl, clientToken),
-    deviceToken !== undefined && supportsDeviceCheck(health?.version)
+    deviceToken !== undefined && release?.supportsDeviceCheck
       ? checkDeviceCredential(relayUrl, deviceToken)
       : undefined,
   ])
   return {
     relayWarning,
+    relayVersion: release?.version,
     clientAuthentication,
     deviceCredentialWarning: typeof deviceCheck === "string" ? deviceCheck : undefined,
     device: typeof deviceCheck === "string" ? undefined : deviceCheck,

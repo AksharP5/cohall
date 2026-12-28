@@ -353,7 +353,7 @@ it("warns when the relay cannot verify the credential of an online device", asyn
       if (url.endsWith("/api/device/credential"))
         return Response.json({ error: "private upstream detail" }, { status: 503 })
       return Response.json({
-        devices: [{ id: taskId, name: "worker", version: "0.14.4", status: "online" }],
+        devices: [{ id: taskId, name: "worker", version: "0.14.5", status: "online" }],
       })
     }),
   )
@@ -361,6 +361,8 @@ it("warns when the relay cannot verify the credential of an online device", asyn
   await runCli("doctor", [])
   const report = String(output.mock.lastCall?.[0])
   expect(JSON.parse(report)).toMatchObject({
+    relay_version: "0.14.4",
+    device_version: "0.14.5",
     client_authentication: { status: "ok" },
     device_status: "online",
     warnings: expect.arrayContaining([
@@ -370,6 +372,29 @@ it("warns when the relay cannot verify the credential of an online device", asyn
   expect(report).not.toContain("private upstream detail")
   expect(report).not.toContain("pair this device again")
 })
+
+it.each([undefined, "private proxy detail", "1.2.3+" + "x".repeat(200)])(
+  "omits missing or unrecognized relay versions without probing the device credential (%#)",
+  async (version) => {
+    const directory = await temporary()
+    vi.stubEnv("COHALL_DATA_DIR", directory)
+    vi.stubEnv("COHALL_CLIENT_TOKEN", undefined)
+    vi.stubEnv("COHALL_DEVICE_TOKEN", "test-device-token")
+    const fetch = vi
+      .fn<typeof globalThis.fetch>()
+      .mockResolvedValue(Response.json({ ok: true, version }))
+    vi.stubGlobal("fetch", fetch)
+    const output = vi.spyOn(console, "log").mockImplementation(() => undefined)
+
+    await runCli("doctor", [])
+
+    const report = String(output.mock.lastCall?.[0])
+    expect(JSON.parse(report)).toMatchObject({ relay: "reachable" })
+    expect(JSON.parse(report)).not.toHaveProperty("relay_version")
+    if (version !== undefined) expect(report).not.toContain(version)
+    expect(fetch).toHaveBeenCalledTimes(1)
+  },
+)
 
 it.each([
   ["a login page", "<html>Sign in</html>"],
