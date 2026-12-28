@@ -90,7 +90,8 @@ report a milestone with `cohall progress --message 'Running tests'`, which shows
 
 ## Send and receive files
 
-Attach up to two files of 256 KiB each:
+Attach up to two regular files, each between 1 byte and 256 KiB. Use the file
+itself if you have a symbolic link.
 
 ```bash
 cohall delegate --target @macbook --attach ./screenshot.png \

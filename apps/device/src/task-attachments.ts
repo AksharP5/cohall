@@ -13,6 +13,7 @@ import { tmpdir } from "node:os"
 import { basename, join } from "node:path"
 import type { DeviceConfiguration } from "./config.ts"
 import { readBoundedFile } from "./bounded-file.ts"
+import { matchesOpenFile } from "./file-identity.ts"
 
 const readAttachment = async (
   path: string,
@@ -31,8 +32,7 @@ const readAttachment = async (
     if (
       !metadata.isFile() ||
       !source.isFile() ||
-      metadata.dev !== source.dev ||
-      metadata.ino !== source.ino ||
+      !(await matchesOpenFile(path, source, metadata)) ||
       metadata.size < 1 ||
       metadata.size > maxAttachmentBytes
     ) {
