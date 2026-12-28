@@ -211,7 +211,9 @@ keep their original format.
 ## Troubleshooting
 
 Start with `cohall doctor`. It checks configuration, relay access, credentials, providers
-and workspaces. `cohall doctor --all` covers the machines your client can see.
+and workspaces. Before checking credentials, it requires a successful
+`/api/health` response with `"ok": true`, valid UTF-8 JSON and at most 2 MiB.
+It won't follow redirects. `cohall doctor --all` covers the machines your client can see.
 If a credential is invalid, check for extra whitespace or line breaks locally.
 Keep tokens out of relay URLs. Never share your configuration file. The local
 report gives HTTP status codes for failed credential checks and omits the

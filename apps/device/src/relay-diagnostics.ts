@@ -82,10 +82,14 @@ export const checkRelay = async (
     response.status >= 300 &&
     response.status < 400 &&
     response.headers.has("location")
+  if (response && !response.ok) await response.body?.cancel().catch(() => undefined)
+  const body = response?.ok
+    ? await RelayClient.readJsonResponse(response, "doctor.health").catch(() => undefined)
+    : undefined
   const health = Option.getOrUndefined(
     Schema.decodeUnknownOption(
       Schema.Struct({ ok: Schema.Literal(true), version: Schema.optionalKey(Schema.String) }),
-    )(response?.ok === true ? await response.json().catch(() => undefined) : undefined),
+    )(body),
   )
 
   const relayWarning = relayRedirected
