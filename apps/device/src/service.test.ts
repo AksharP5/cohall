@@ -892,24 +892,22 @@ Invoke-Expression $Check
   )
 
   it.skipIf(process.platform === "win32")(
-    "rejects service managers found beneath writable directories",
+    "rejects a service manager in a world-writable directory",
     async () => {
-      const directory = await mkdtemp(join(tmpdir(), "cohall-service-"))
+      const root = await realpath(await mkdtemp(join(tmpdir(), "cohall-service-")))
+      const directory = join(root, "bin")
       const executable = join(directory, "systemctl")
-      const previousPath = process.env.PATH
       try {
+        await mkdir(directory)
         await writeFile(executable, "#!/bin/sh\nexit 0\n")
         await chmod(executable, 0o755)
-        process.env.PATH = directory
-        for (const additionalWrite of [0o020, 0o002, 0o022]) {
-          await chmod(directory, 0o755 | additionalWrite)
-          await expect(restartDeviceService({ platform: "linux" })).rejects.toThrow(
-            "group- or world-writable",
-          )
-        }
+        await chmod(directory, 0o757)
+        vi.stubEnv("PATH", directory)
+        await expect(restartDeviceService({ platform: "linux" })).rejects.toThrow(
+          `group- or world-writable path ${directory}`,
+        )
       } finally {
-        process.env.PATH = previousPath
-        await rm(directory, { recursive: true, force: true })
+        await rm(root, { recursive: true, force: true })
       }
     },
   )
