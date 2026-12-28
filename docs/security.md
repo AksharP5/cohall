@@ -73,6 +73,11 @@ session IDs and attachments. Thread messages can repeat prompts and results. A t
 title can contain the start of its first prompt. `cohall inbox ack` only clears the
 inbox entry.
 
+On a **named bot's computer**, `cohall reply` saves the answer as plaintext in
+`bot-replies` beside the worker's config. Keep that directory private. The worker
+removes the file after the relay acknowledges delivery. If delivery is interrupted,
+the file can remain. A saved digest lets the bot retry the same answer for six hours.
+
 ### How long does history last?
 
 By default the relay keeps 1,000 finished tasks across all clients with no time

@@ -196,10 +196,11 @@ export const readBotReply = async (
   taskId: TaskId,
   runId?: TaskRunId,
 ): Promise<BotReply | undefined> => {
-  const pending = await pendingReply(taskId, runId)
-  if (pending === undefined) return undefined
+  // Most polls have no receipt. Recheck the saved deadline only when one arrives.
   const value = await readJson(paths(taskId, runId).receipt, 1024 * 1024)
   if (value === undefined) return undefined
+  const pending = await pendingReply(taskId, runId)
+  if (pending === undefined) return undefined
   const decoded = Schema.decodeUnknownResult(Receipt)(value)
   if (decoded._tag === "Failure" || decoded.success.taskId !== taskId) {
     throw new Error("Invalid local bot reply receipt")
