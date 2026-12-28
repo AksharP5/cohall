@@ -224,6 +224,38 @@ it.each(["heartbeat", "assigned", "running", "cancelling"] as const)(
   },
 )
 
+it("spreads new work across tied busy workers without counting separate bot queues", () => {
+  const { runtime, store } = openTestRelay()
+  const run = Effect.runSync
+  const first = device("a")
+  const second = device("b")
+  for (const worker of [first, second]) {
+    run(store.upsertDevice(worker))
+    const active = run(store.createDelegation({ prompt: "Long build" }, worker.id, "owner"))
+    run(store.assignTask(active.id))
+  }
+  run(store.createDelegation({ prompt: "Research", botId }, second.id, "owner"))
+  const targets = []
+  for (const prompt of ["One", "Two", "Three", "Four"]) {
+    const route = runtime.runSync(resolveDelegation({ prompt }))
+    targets.push(route.targetDeviceId)
+    run(store.createDelegation(route.input, route.targetDeviceId, "owner"))
+  }
+  expect(targets).toEqual([first.id, second.id, first.id, second.id])
+})
+
+it("keeps a worker at its device-wide limit from winning a coding queue tie", () => {
+  const { runtime, store } = openTestRelay()
+  const run = Effect.runSync
+  const available = device("a")
+  const full = device("b")
+  for (const worker of [available, full]) run(store.upsertDevice({ ...worker, status: "busy" }))
+  run(store.createDelegation({ prompt: "Next build" }, available.id, "owner"))
+  for (let i = 0; i < 100; i++)
+    run(store.createDelegation({ prompt: "Research", botId }, full.id, "owner"))
+  expect(runtime.runSync(resolveDelegation({ prompt: "Test" })).targetDeviceId).toBe(available.id)
+})
+
 it.each(["windows", "linux"] as const)(
   "uses %s path components across generated workspace roots",
   (platform) => {

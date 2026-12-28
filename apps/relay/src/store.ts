@@ -702,6 +702,7 @@ const interruptedTaskStatus = `CASE
 
 // Start at each device's entries in the index to skip retained prompts and results during recovery.
 const allTaskTargetsSql = "target_device_id IN (SELECT id FROM devices)"
+const maxOutstandingTasksPerDevice = 100
 const outstandingStatusesSql = "('queued', 'assigned', 'running', 'needs_input', 'cancelling')"
 const pendingStatusesSql = "('queued', 'cancelling')"
 const occupiedStatusesSql = "('assigned', 'running', 'cancelling')"
@@ -1343,12 +1344,12 @@ const makeService = (
       return row === null ? undefined : decodeRoutingDevice(routingFields(row))
     })
 
-  // An assignment can precede the worker's busy heartbeat. A restart marks every device offline, so
-  // list the latest seen first: those workers are about to reconnect.
+  // Bots run separately but count toward the same device limit. Rank full queues last in a tie.
+  // After a restart all workers are offline, so keep the most recently seen first.
   const routingDevices = (input: CreateTaskInput) =>
     persist("RelayStore.routingDevices", () =>
       db
-        .query<RoutingRow, [number, number]>(
+        .query<RoutingRow, [number, number, number]>(
           `SELECT ${routingColumns},
                 CASE WHEN status = 'online' AND EXISTS (
                   SELECT 1 FROM tasks WHERE target_device_id = devices.id
@@ -1356,9 +1357,23 @@ const makeService = (
                 ) THEN 'busy' ELSE status END AS status
            FROM devices WHERE forgotten_at IS NULL
            ORDER BY CASE WHEN devices.status = 'offline' THEN last_seen_at END DESC,
+             CASE WHEN ? AND devices.status <> 'offline' THEN (
+               SELECT CASE WHEN COUNT(*) >= ${maxOutstandingTasksPerDevice}
+                 THEN ${maxOutstandingTasksPerDevice}
+                 ELSE COUNT(CASE WHEN status = 'queued' AND provider <> 'grok-bot' THEN 1 END)
+               END FROM tasks WHERE target_device_id = devices.id
+                 AND status IN ${outstandingStatusesSql}
+             ) END,
              name COLLATE NOCASE, id`,
         )
-        .all(Number(input.botId !== undefined), Number(input.workspace !== undefined))
+        .all(
+          Number(input.botId !== undefined),
+          Number(input.workspace !== undefined),
+          Number(
+            input.botId === undefined &&
+              (input.threadId === undefined || input.parentTaskId !== undefined),
+          ),
+        )
         .map((row) => decodeRoutingDevice(routingFields(row))),
     )
 
@@ -2155,7 +2170,7 @@ const makeService = (
                AND status IN ${outstandingStatusesSql}`,
             )
             .get(targetDeviceId)
-          if ((outstanding?.count ?? 0) >= 100) {
+          if ((outstanding?.count ?? 0) >= maxOutstandingTasksPerDevice) {
             throw new Error(`Device ${targetDeviceId} has reached its outstanding task limit`)
           }
           if (thread !== undefined) {
@@ -2385,7 +2400,7 @@ const makeService = (
                SELECT 1 FROM device_operations WHERE target_device_id = tasks.target_device_id
                AND status IN ('queued', 'assigned', 'running')
              ))
-           ORDER BY dispatched_at IS NULL, created_at, rowid LIMIT 100`,
+           ORDER BY dispatched_at IS NULL, created_at, rowid LIMIT ${maxOutstandingTasksPerDevice}`,
         )
         .all(deviceId, deviceId),
     )
