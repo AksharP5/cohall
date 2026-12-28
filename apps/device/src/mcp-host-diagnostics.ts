@@ -245,21 +245,18 @@ export const createMcpHostDiagnostics = (server: Server): StdioServerTransport =
   const path = join(directory, `${session.launch_id}.json`)
   let dirty = true
   let disabled = false
-  let contended = false
+  let idleRetries = 0
   let nextExpiry = 0
   let stopped = false
   let writing: Promise<void> | undefined
   let timer: ReturnType<typeof setTimeout> | undefined
 
-  const schedule = () => {
+  const schedule = (delay = idleRetries === 0 ? 250 : idleRetries * 1_000) => {
     if (disabled || stopped || timer !== undefined || writing !== undefined) return
-    timer = setTimeout(
-      () => {
-        timer = undefined
-        void flush()
-      },
-      contended ? 1_000 : 250,
-    )
+    timer = setTimeout(() => {
+      timer = undefined
+      void flush()
+    }, delay)
     timer.unref()
   }
   const flush = (): Promise<void> => {
@@ -283,18 +280,20 @@ export const createMcpHostDiagnostics = (server: Server): StdioServerTransport =
         }
         const conflict = await replaceRecord(temporary, path)
         if (conflict !== undefined) {
-          // Retry once while idle. If the file stays busy, wait for fresh activity.
-          if (!contended) {
-            contended = true
-            dirty = true
+          if (idleRetries === 0) {
             console.error(
               `Cohall MCP host diagnostics are unavailable (${conflict}). MCP tools remain available.`,
             )
           }
+          // After two idle retries, wait for new activity or shutdown.
+          if (idleRetries < 2) {
+            idleRetries++
+            dirty = true
+          }
           return
         }
         published = true
-        contended = false
+        idleRetries = 0
       } finally {
         if (!published) await rm(temporary, { force: true })
       }
@@ -331,7 +330,9 @@ export const createMcpHostDiagnostics = (server: Server): StdioServerTransport =
     await writing
     await flush()
   }
-  void flush()
+  // Give the first record time to include the handshake. Windows readers can
+  // hold it open long enough to block every attempt to add the client later.
+  schedule(50)
   process.once("beforeExit", () => void shutdown())
   const initialized = server.oninitialized
   server.oninitialized = () => {

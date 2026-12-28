@@ -137,8 +137,10 @@ MCP tools still work if the folder is unavailable. Use a dedicated folder you ow
 with no symlink or junction and mode `700` on Linux and macOS. Cohall creates it
 automatically if it is missing.
 
-If another process has the record open on Windows, the report can lag behind. Close
-the file and call `list_devices` to refresh it.
+Cohall groups the first 50 ms of startup activity into one update. If another
+program holds the file open on Windows, Cohall retries for a few seconds while
+tools keep working. If the record is still stale, close the file and call
+`list_devices` to refresh it.
 
 After an upgrade, tool results tell you when the MCP server needs a restart.
 
