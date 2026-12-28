@@ -144,13 +144,17 @@ interface MessageRow {
   readonly device_id: string | null
 }
 
-interface RoutingRow {
+interface RosterRow {
+  readonly bots_json: string | null
+  readonly bots_unavailable: number | null
+}
+
+interface RoutingRow extends RosterRow {
   readonly id: string
   readonly name: string
   readonly platform: string
   readonly status: string
   readonly providers_json: string
-  readonly bots_json: string | null
   readonly capabilities_json: string
   readonly workspaces_json: string
 }
@@ -159,7 +163,6 @@ interface DeviceRow extends RoutingRow {
   readonly description: string | null
   readonly hostname: string
   readonly architecture: string
-  readonly bots_unavailable: number | null
   readonly version: string
   readonly last_seen_at: string
   readonly connected_at: string | null
@@ -373,17 +376,21 @@ const routingFields = (row: RoutingRow) => ({
   platform: row.platform,
   status: row.status,
   providers: JSON.parse(row.providers_json) as unknown,
-  ...(row.bots_json === null ? {} : { bots: JSON.parse(row.bots_json) as unknown }),
   capabilities: JSON.parse(row.capabilities_json) as unknown,
   workspaces: JSON.parse(row.workspaces_json) as unknown,
 })
 
+const rosterFields = (row: RosterRow) => ({
+  ...(row.bots_json === null ? {} : { bots: JSON.parse(row.bots_json) as unknown }),
+  ...(row.bots_unavailable === 1 ? { botsUnavailable: true } : {}),
+})
+
 const deviceFields = (row: DeviceRow) => ({
   ...routingFields(row),
+  ...rosterFields(row),
   ...(row.description === null ? {} : { description: row.description }),
   hostname: row.hostname,
   architecture: row.architecture,
-  ...(row.bots_unavailable === 1 ? { botsUnavailable: true } : {}),
   version: row.version,
   lastSeenAt: row.last_seen_at,
   ...(row.connected_at === null ? {} : { connectedAt: row.connected_at }),
@@ -405,10 +412,6 @@ const deviceFromRow = (row: DeviceRow) =>
 const decodeFullDevice = Schema.decodeUnknownSync(Device)
 const decodeDeviceHealth = Schema.decodeUnknownSync(DeviceHealth)
 const decodeBotHost = Schema.decodeUnknownSync(BotHost)
-const rosterFields = (row: Pick<BotHostRow, "bots_json" | "bots_unavailable">) => ({
-  ...(row.bots_json === null ? {} : { bots: JSON.parse(row.bots_json) as unknown }),
-  ...(row.bots_unavailable === 1 ? { botsUnavailable: true } : {}),
-})
 const decodeTargetRoster = Schema.decodeUnknownSync(
   DeviceTarget.mapFields(Struct.pick(["bots", "botsUnavailable"])),
 )
@@ -1348,18 +1351,28 @@ const makeService = (
   })
 
   const routingColumns = `id, name, platform, providers_json, capabilities_json,
-    CASE WHEN ? THEN bots_json END AS bots_json,
     CASE WHEN ? THEN workspaces_json ELSE '[]' END AS workspaces_json`
+  const noRoster = "NULL AS bots_json, NULL AS bots_unavailable"
+
+  const routingDevice = (row: RoutingRow, botId?: BotId): RoutingDevice => {
+    const device = decodeRoutingDevice(routingFields(row))
+    if (botId === undefined) return device
+    const { bots } = targetRoster(device.id, row).roster
+    return bots === undefined ? device : { ...device, bots }
+  }
 
   // An explicit destination needs no workspace scoring. Only bot selection needs its roster.
   const findRoutingDevice = (id: DeviceId, botId?: BotId) =>
     persist("RelayStore.findRoutingDevice", () => {
+      const roster =
+        botId !== undefined && !targetRosters.has(id) ? "bots_json, bots_unavailable" : noRoster
       const row = db
-        .query<RoutingRow, [number, number, string]>(
-          `SELECT ${routingColumns}, status FROM devices WHERE id = ? AND forgotten_at IS NULL`,
+        .query<RoutingRow, [number, string]>(
+          `SELECT ${routingColumns}, status, ${roster}
+           FROM devices WHERE id = ? AND forgotten_at IS NULL`,
         )
-        .get(Number(botId !== undefined), 0, id)
-      return row === null ? undefined : decodeRoutingDevice(routingFields(row))
+        .get(0, id)
+      return row === null ? undefined : routingDevice(row, botId)
     })
 
   // Bots run separately but count toward the same device limit. Rank full queues last in a tie.
@@ -1367,12 +1380,27 @@ const makeService = (
   const routingDevices = (input: CreateTaskInput, targets?: ClientScope["targets"]) =>
     persist("RelayStore.routingDevices", () => {
       const filter = deviceFilter(targets)
-      const balanceQueues =
-        input.botId === undefined &&
-        (input.threadId === undefined || input.parentTaskId !== undefined)
+      // A bot must match exactly one host. It has its own slot and no workspace.
+      // A parent can supply a deadline even when the child didn't specify one.
+      if (input.botId !== undefined)
+        return db
+          .query<RoutingRow, [number, string, ...string[]]>(
+            `SELECT id, name, platform, status, providers_json,
+               CASE WHEN ? THEN capabilities_json ELSE '[]' END AS capabilities_json,
+               '[]' AS workspaces_json, ${uncachedRosters}
+             FROM devices WHERE forgotten_at IS NULL ${filter.sql}
+             ORDER BY name COLLATE NOCASE, id`,
+          )
+          .all(
+            Number(input.expiresAt !== undefined || input.parentTaskId !== undefined),
+            cachedRosterIds(),
+            ...filter.parameters,
+          )
+          .map((row) => routingDevice(row, input.botId))
+      const balanceQueues = input.threadId === undefined || input.parentTaskId !== undefined
       return db
-        .query<RoutingRow, [number, number, ...string[], number]>(
-          `SELECT ${routingColumns},
+        .query<RoutingRow, [number, ...string[], number]>(
+          `SELECT ${routingColumns}, ${noRoster},
                 CASE WHEN status = 'online' AND EXISTS (
                   SELECT 1 FROM tasks WHERE target_device_id = devices.id
                     AND status IN ${occupiedStatusesSql}
@@ -1388,12 +1416,7 @@ const makeService = (
              ) END,
              name COLLATE NOCASE, id`,
         )
-        .all(
-          Number(input.botId !== undefined),
-          Number(input.workspace !== undefined),
-          ...filter.parameters,
-          Number(balanceQueues),
-        )
+        .all(Number(input.workspace !== undefined), ...filter.parameters, Number(balanceQueues))
         .map((row) => decodeRoutingDevice(routingFields(row)))
     })
 
@@ -1461,15 +1484,13 @@ const makeService = (
     DeviceId,
     { roster: ReturnType<typeof decodeTargetRoster>; aliases: Set<string> }
   >()
-  const targetRoster = (id: DeviceId) => {
+  // Load all missing rosters in the same query, including fleets larger than the cache.
+  const uncachedRosters = `bots_unavailable,
+    CASE WHEN id NOT IN (SELECT value FROM json_each(?)) THEN bots_json END AS bots_json`
+  const cachedRosterIds = () => JSON.stringify([...targetRosters.keys()])
+  const targetRoster = (id: DeviceId, row: RosterRow) => {
     const cached = targetRosters.get(id)
     if (cached) return cached
-    const row = db
-      .query<Pick<DeviceRow, "bots_json" | "bots_unavailable">, [string]>(
-        "SELECT bots_json, bots_unavailable FROM devices WHERE id = ?",
-      )
-      .get(id)
-    if (!row) throw new Error(`Unknown device ${id}`)
     const roster = decodeTargetRoster(rosterFields(row))
     const aliases = new Set<string>()
     for (const bot of roster.bots ?? []) {
@@ -1513,7 +1534,9 @@ const makeService = (
         return readDevicePage(rows, limit, (row) => decodeBotHost({ ...row, ...rosterFields(row) }))
       }
       if (view === "targets") {
-        const rows = db.query(`SELECT id, name, hostname, status ${range}`).iterate(...parameters)
+        const rows = db
+          .query<BotHostRow>(`SELECT id, name, hostname, status, ${uncachedRosters} ${range}`)
+          .iterate(cachedRosterIds(), ...parameters)
         // A slash may be part of either name. Keep every possible suffix and
         // let the client apply host matching, exact ID priority and ambiguity checks.
         const candidates = new Set<string>()
@@ -1526,7 +1549,7 @@ const makeService = (
         const hints = [...candidates]
         return readDevicePage(rows, limit, (row) => {
           const host = decodeBotHost(row)
-          const { roster, aliases } = targetRoster(host.id)
+          const { roster, aliases } = targetRoster(host.id, row)
           if (!roster.bots || candidates.size === 0) return { ...host, ...roster }
           if (!hints.some((hint) => aliases.has(hint))) return { ...host, ...roster, bots: [] }
           const bots = roster.bots.filter(
