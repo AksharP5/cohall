@@ -185,6 +185,8 @@ it is stopped in its own app.
   questions, answers, device details and paths before sharing.
 - `cohall thread <thread-id>` shows recent prompts and results. Check `truncated` for
   missing history. It does not include `--context`.
+- If a provider returned invalid JSON or UTF-8, check what it already did before
+  retrying. It may have changed files before Cohall failed to read the answer.
 - Run `cohall doctor` for connection problems. Check the relay address first.
   If the device ID and worker credential differ, check for overrides from a
   different pairing. Never print either value.

@@ -1,5 +1,6 @@
 import { Provider } from "@cohall/protocol"
 import { Schema } from "effect"
+import { isUtf8 } from "node:buffer"
 import type { Readable } from "node:stream"
 import { stripVTControlCharacters } from "node:util"
 import type { CliProvider } from "./index.ts"
@@ -27,6 +28,7 @@ export interface ProviderOutput extends RunResult {
 
 type JsonRecord = Readonly<Record<string, unknown>>
 export const maxResultBytes = 131_072
+export const maxStderrBytes = 64 * 1024
 const maxJsonBytes = 1024 * 1024
 // Claude Code prints one JSON document that repeats the full input of every denied tool call.
 const maxClaudeDocumentBytes = 32 * 1024 * 1024
@@ -37,6 +39,24 @@ export const record = (value: unknown): JsonRecord | undefined =>
   isRecord(value) ? value : undefined
 const text = (value: unknown): string | undefined => (typeof value === "string" ? value : undefined)
 
+const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true })
+export const decodeProviderText = (bytes: Uint8Array): string => {
+  try {
+    return utf8.decode(bytes)
+  } catch {
+    throw new Error("Provider returned invalid UTF-8. Check the CLI on the worker.")
+  }
+}
+
+export const parseProviderJson = (value: string): unknown => {
+  try {
+    return JSON.parse(value) as unknown
+  } catch {
+    // A JSON.parse error can quote private stdout in the task's error message.
+    throw new Error("Provider returned invalid JSON. Check the CLI on the worker.")
+  }
+}
+
 export interface CapturedText {
   readonly text: string
   readonly truncated: boolean
@@ -45,7 +65,7 @@ export interface CapturedText {
 export const captureText = async (
   stream: Readable,
   limit: number,
-  overflow: "truncate" | "reject",
+  mode: "truncate" | "strict",
 ): Promise<CapturedText> => {
   const chunks: Buffer[] = []
   let captured = 0
@@ -54,7 +74,7 @@ export const captureText = async (
     const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk))
     const remaining = limit - captured
     if (bytes.length > remaining) {
-      if (overflow === "reject") throw new Error(`Provider output exceeded ${limit / 1024} KiB`)
+      if (mode === "strict") throw new Error(`Provider output exceeded ${limit / 1024} KiB`)
       truncated = true
     }
     if (remaining > 0) {
@@ -63,7 +83,11 @@ export const captureText = async (
       captured += prefix.length
     }
   }
-  return { text: Buffer.concat(chunks, captured).toString("utf8"), truncated }
+  const bytes = Buffer.concat(chunks, captured)
+  return {
+    text: mode === "strict" ? decodeProviderText(bytes) : bytes.toString("utf8"),
+    truncated,
+  }
 }
 
 export const exitStatus = (command: string, exitCode: number): string =>
@@ -79,7 +103,7 @@ export const failureMessage = (
   if (diagnostic.length === 0) return status ?? `${command} failed`
   // A launcher such as mise can fill stderr with its own output, so always say how the CLI ended.
   const suffix = [
-    ...(stderr.truncated ? ["[stderr truncated after 64 KiB]"] : []),
+    ...(stderr.truncated ? [`[stderr truncated after ${maxStderrBytes / 1024} KiB]`] : []),
     ...(status === undefined ? [] : [status]),
   ]
     .map((line) => `\n${line}`)
@@ -102,7 +126,7 @@ const forEachJsonEvent = async (
   }
   const parseLine = (line: string): void => {
     if (line.trim().length === 0) return
-    const event = record(JSON.parse(line) as unknown)
+    const event = record(parseProviderJson(line))
     if (event !== undefined) onEvent(event)
   }
   const finishLine = (): void => {
@@ -111,17 +135,23 @@ const forEachJsonEvent = async (
       onOversized()
       return
     }
-    parseLine(Buffer.concat(chunks, size).toString("utf8"))
+    parseLine(decodeProviderText(Buffer.concat(chunks, size)))
     chunks = []
     size = 0
   }
 
   for await (const chunk of stdout) {
     const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk))
+    // A pipe read can split a character. Only reject invalid bytes in a complete event.
+    const validUtf8 = isUtf8(bytes)
     let start = 0
     for (let newline = bytes.indexOf(0x0a, start); newline !== -1;) {
       if (size === 0 && newline - start <= maxJsonBytes) {
-        parseLine(bytes.toString("utf8", start, newline))
+        parseLine(
+          validUtf8
+            ? bytes.toString("utf8", start, newline)
+            : decodeProviderText(bytes.subarray(start, newline)),
+        )
       } else {
         append(bytes.subarray(start, newline))
         finishLine()
@@ -178,7 +208,7 @@ const parseCodex = async (stdout: Readable, existingSession?: string): Promise<R
 }
 
 export const parseClaude = (stdout: string, existingSession?: string): RunResult => {
-  const value = record(JSON.parse(stdout) as unknown)
+  const value = record(parseProviderJson(stdout))
   if (value?.is_error === true) {
     throw new ProviderRunError({
       provider: "claude-code",
@@ -395,7 +425,7 @@ export const readOutput = (
     case "codex":
       return parseCodex(stdout, sessionId)
     case "claude-code":
-      return captureText(stdout, maxClaudeDocumentBytes, "reject").then(({ text }) => text)
+      return captureText(stdout, maxClaudeDocumentBytes, "strict").then(({ text }) => text)
     case "opencode":
       return parseOpenCode(stdout, sessionId)
   }

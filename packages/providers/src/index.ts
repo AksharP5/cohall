@@ -10,12 +10,15 @@ import { finished } from "node:stream/promises"
 import {
   captureText,
   claudeFailureMessage,
+  decodeProviderText,
   exitStatus,
   failureMessage,
   maxResultBytes,
+  maxStderrBytes,
   MissingProviderResult,
   missingSession,
   parseClaude,
+  parseProviderJson,
   ProviderRunError,
   readOutput,
   record,
@@ -397,7 +400,7 @@ const runOnce = (options: RunOptions): Effect.Effect<RunResult, ProviderError> =
         })
         const [output, stderrResult, exit, input] = await Promise.all([
           settlePromise(readOutput(options.provider, child.stdout, options.sessionId), terminate),
-          settlePromise(captureText(child.stderr, 64 * 1024, "truncate")),
+          settlePromise(captureText(child.stderr, maxStderrBytes, "truncate")),
           settlePromise(exited),
           settlePromise(written, terminate),
         ])
@@ -493,13 +496,24 @@ const openCodeSessionIn = (
         env: providerEnvironment(),
         extendEnv: false,
         stdin: "ignore",
+        encoding: "buffer",
+        reject: false,
         detached: platform() !== "win32",
         cleanup: false,
       })
       const { dispose } = monitorProcess(child, signal)
-      const { stdout } = await child.finally(dispose)
+      const { stdout, stderr, failed, exitCode } = await child.finally(dispose)
+      if (failed) {
+        // The default subprocess error includes stdout, which can list unrelated sessions.
+        const diagnostic = {
+          text: new TextDecoder().decode(stderr.subarray(0, maxStderrBytes)),
+          truncated: stderr.length > maxStderrBytes,
+        }
+        throw new Error(failureMessage("opencode session list", diagnostic, exitCode))
+      }
       // OpenCode prints nothing when the project has no sessions.
-      const sessions: unknown = JSON.parse(stdout || "[]")
+      if (!stdout.length) return false
+      const sessions = parseProviderJson(decodeProviderText(stdout))
       if (!Array.isArray(sessions)) throw new Error("OpenCode returned an invalid session list")
       return sessions.some((session: unknown) => {
         const value = record(session)

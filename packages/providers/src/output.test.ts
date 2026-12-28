@@ -18,6 +18,19 @@ function chunks(bytes: Buffer, width: number) {
 const events = (values: readonly unknown[], width: number) =>
   chunks(Buffer.from(values.map((value) => JSON.stringify(value)).join("\n")), width)
 
+it.each([
+  ["codex", '{"type":"item.completed","item":{"type":"agent_message","text":"?"}}\n', 128],
+  ["opencode", '{"type":"text","part":{"text":"?"}}', 4],
+  ["claude-code", '{"result":"?"}', 4],
+] as const)(
+  "rejects invalid UTF-8 in %s output instead of changing it",
+  async (provider, answer, width) => {
+    const bytes = Buffer.from(answer)
+    bytes[bytes.indexOf("?")] = 0xff
+    await expect(readOutput(provider, chunks(bytes, width))).rejects.toThrow(/invalid UTF-8/)
+  },
+)
+
 it("ignores empty provider session IDs without losing answers or resumable sessions", async () => {
   const codex = events(
     [
@@ -141,7 +154,7 @@ it("stdout and stderr enforce byte budgets independently of the size of each rea
         await expect(captureText(chunks(bytes, width), limit, "truncate")).resolves.toEqual(
           expected,
         )
-        const bounded = captureText(chunks(bytes, width), limit, "reject")
+        const bounded = captureText(chunks(bytes, width), limit, "strict")
         if (expected.truncated) await expect(bounded).rejects.toThrow(/exceeded/)
         else await expect(bounded).resolves.toEqual(expected)
       },

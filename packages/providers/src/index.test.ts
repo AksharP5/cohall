@@ -81,6 +81,13 @@ const runIn = (
 it.each([
   ["claude-code", "", 1, "Not logged in.", "Not logged in.\nclaude exited with status 1"],
   ["claude-code", "not JSON", 1, "Not logged in.", "Not logged in.\nclaude exited with status 1"],
+  [
+    "claude-code",
+    "private response",
+    0,
+    "",
+    "Provider returned invalid JSON. Check the CLI on the worker.",
+  ],
   ["claude-code", "{}", 0, "", "Claude Code returned JSON without a result"],
   ["claude-code", '{"is_error":true,"result":"Not logged in."}', 1, "", "Not logged in."],
   ["claude-code", '{"is_error":true,"result":"Turn limit reached."}', 0, "", "Turn limit reached."],
@@ -203,17 +210,17 @@ it.skipIf(process.platform === "win32")(
 )
 
 it.skipIf(process.platform === "win32").each([false, true])(
-  "preserves a Codex parse failure when the malformed process stays running: %s",
+  "reports malformed Codex output without quoting it, process stays running: %s",
   async (stayRunning) => {
     const directory = await providerFixture(
       "codex",
       `
-      process.stdout.write("not JSON\\n")
+      process.stdout.write("private response\\n")
       if (${stayRunning}) setInterval(() => {}, 1000)
     `,
     )
     await expect(runIn("codex", directory)).rejects.toMatchObject({
-      message: expect.stringMatching(/JSON|Unexpected token/),
+      message: "Provider returned invalid JSON. Check the CLI on the worker.",
     })
   },
 )
@@ -453,7 +460,16 @@ it("resumes an OpenCode session only in the directory that created it", async ()
     "opencode",
     `
     if (process.argv.includes("list")) {
-      if (require("node:fs").existsSync("unsupported-list")) { console.log(JSON.stringify({ message: "Format changed" })); return }
+      const fs = require("node:fs")
+      if (fs.existsSync("unsupported-list")) {
+        const content = fs.readFileSync("unsupported-list", "utf8")
+        console.log(content)
+        if (content.startsWith("partial")) {
+          console.error("Upgrade OpenCode.")
+          process.exitCode = 2
+        }
+        return
+      }
       console.log(JSON.stringify([
         { id: "here", directory: process.cwd() },
         { id: "elsewhere", directory: "/elsewhere" },
@@ -473,8 +489,17 @@ it("resumes an OpenCode session only in the directory that created it", async ()
   const moved = await turn("elsewhere")
   expect(moved.sessionId).toBe("new")
   expect(moved.result).toMatch(/^Started\n\n\[Started a new opencode session: /)
-  await writeFile(join(directory, "unsupported-list"), "")
+  const list = join(directory, "unsupported-list")
+  await writeFile(list, '{"message":"Format changed"}')
   await expect(turn("here")).rejects.toThrow("OpenCode returned an invalid session list")
+  await writeFile(list, "private session title")
+  await expect(turn("here")).rejects.toMatchObject({
+    message: "Provider returned invalid JSON. Check the CLI on the worker.",
+  })
+  await writeFile(list, "partial private session list")
+  await expect(turn("here")).rejects.toMatchObject({
+    message: "Upgrade OpenCode.\nopencode session list exited with status 2",
+  })
 })
 
 it("validates the workspace before launching OpenCode's session lookup", async () => {
