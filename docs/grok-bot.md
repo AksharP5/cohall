@@ -1,16 +1,16 @@
 # Connect a Grok Bot computer
 
-Bots on current Grok Bot computers can send work to your devices and get the results.
-They cannot receive work, because Grok Bot keeps its local gateway private to another
-user.
+Start with a client that sends work and collects results. To receive messages
+as a named bot, Cohall also needs [access to the local gateway](#3-receive-messages-if-the-gateway-is-readable).
+Some hosts keep that file private to another account. Leave its permissions alone.
 
 You need a running [relay](services.md#linux-relay) and Node.js 24 or newer on the Bot's
 computer.
 
 ## 1. Let the computer reach the relay
 
-If your relay has an HTTPS address the computer can open, skip to
-[pairing](#2-pair-the-computer).
+Use your relay's address in place of `http://100.101.102.103:8787` throughout.
+If the computer can already reach it over HTTPS, skip to [pairing](#2-pair-the-computer).
 
 If the relay is only on your Tailscale network, add the Bot's computer to that network
 with access to nothing else. In the Tailscale admin console, under **Access controls**,
@@ -31,8 +31,8 @@ add these entries to your policy, with your relay's Tailscale IP and port:
 }
 ```
 
-If your relay uses `tailscale serve`, the port is 443. Check that no broader rule in your
-policy gives the tag more access.
+For `tailscale serve`, use `tcp:443` in the rule. In the commands below, use
+the HTTPS address Serve prints. Check that no broader rule gives the tag more access.
 
 Under **Keys**, create a one-off, non-ephemeral
 [auth key](https://tailscale.com/docs/features/access-control/auth-keys) with
@@ -53,7 +53,7 @@ The network rule limits which host the computer can reach. Its
 through the relay. Add `--allow-device <id>` for each worker it should reach
 if it doesn't need all of them.
 
-On the relay machine:
+As the [relay owner](services.md#linux-relay), create a token.
 
 ```bash
 cohall pair --client-only --restricted --label "Grok Bot computer"
@@ -69,7 +69,7 @@ rm /path/to/token
 cohall doctor
 ```
 
-A Bot can now send work to any computer in `cohall devices`:
+Choose a worker from `cohall devices` that advertises the requested provider.
 
 ```bash
 cohall delegate --target @workstation --prompt 'Run the test suite and report failures.'
@@ -80,16 +80,23 @@ If the Bot's computer pauses before the result arrives, find it later with
 
 ## 3. Receive messages, if the gateway is readable
 
-Skip this on current Grok Bot computers. It applies only where Cohall's user can already
-read the gateway file, usually `$HOME/agent-data/gateway.json`:
+Check the discovery file as the account that will run the worker. Adjust the
+path if the host uses a different location.
 
 ```bash
 test -r "$HOME/agent-data/gateway.json" && echo readable
 ```
 
-If that prints nothing, leave the file's permissions alone and use the computer for
-sending only. If it prints `readable`, pair the computer again as a worker, with a token
-from `cohall pair` without `--client-only`:
+If that prints nothing, keep the client-only setup. A readable file also needs
+a running, compatible gateway.
+
+Collect the old client's results first. Have the relay owner issue a new token.
+
+- To send and receive, use `cohall pair --restricted --label "Grok Bot worker"`
+  and repeat any `--allow-device` limits.
+- To receive only, use `cohall pair --worker-only --label "Grok Bot worker"`.
+
+Put the token in a private file. Replace `/workspace` with an existing folder.
 
 ```bash
 cohall init --relay http://100.101.102.103:8787 --name grokbot \
@@ -101,15 +108,15 @@ cohall device
 Add `codex` to `--providers` if Codex is signed in on that computer and should take work
 too.
 
-These computers may have no systemd, so start `cohall device` from the computer's own
-supervisor or a recurring routine. Keep Cohall's configuration and Tailscale's state on
+After checking the new pairing, [revoke the old client session](security.md#choose-access-when-pairing).
+For unattended use, run one `cohall device` under the computer's own supervisor.
+Keep Cohall's configuration and Tailscale's state on
 storage that survives updates. The Bot's shell needs `cohall` on its `PATH` to send its
 answer back. A supervisor that restarts on clean exits can also
 [pick up remote upgrades](upgrade.md#custom-worker-supervisors).
 
-`cohall bots` now lists the Bots, and [named bots](usage.md#named-bots) explains how to
-message them. If a Grok Bot update makes the gateway private, `cohall doctor` says so.
-Sending keeps working.
+From an authorized client, check `cohall bots` for the [targets](usage.md#named-bots).
+If a bot is missing, check `cohall doctor` on its computer for a gateway warning.
 
 ## Have a Bot do the setup
 

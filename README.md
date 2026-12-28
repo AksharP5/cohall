@@ -178,7 +178,7 @@ before pairing again.
   troubleshooting
 - [Upgrading](docs/upgrade.md): one computer or all of them, and rolling back
 - [Muse](docs/muse.md): send work from a hosted Muse sandbox, and receive it
-- [Grok Bot](docs/grok-bot.md): send work from Grok Bot computers
+- [Grok Bot](docs/grok-bot.md) covers sending work and checking whether the host can receive it.
 - [Contributing](CONTRIBUTING.md)
 
 Cohall is licensed under the [MIT License](LICENSE).

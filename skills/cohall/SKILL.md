@@ -143,8 +143,9 @@ path. Use `--direction input` for the original.
 
 ## Message named bots
 
-`cohall bots` lists the bots that can receive messages. Bots on current Grok Bot computers
-are not listed, because they can only send. Reach those another way.
+Run `cohall bots` for targets and gateway warnings. A listed bot can be offline
+or waiting for its gateway. If the gateway is unavailable, tell the user before
+relying on a quick reply. Leave gateway permissions alone.
 
 ```bash
 cohall send @Research --prompt 'Find three project ideas worth exploring.'
@@ -154,10 +155,10 @@ cohall send '@cloud/Video ideas' --prompt 'Suggest an opening for the video.'
 Use the full target from `cohall bots` when a name repeats. Leave out `--workspace`.
 A bot answers in its existing conversation, so a Cohall thread does not isolate it.
 
-Each bot handles one request at a time, and one that waits for its owner's approval holds
-up the rest for up to six hours. Give a bot request a deadline unless it may wait that
-long, and cancel one that never gets an answer. The bot may keep working after that until
-it is stopped in its own app.
+Each bot handles one request at a time. Once the worker starts a turn it waits
+up to six hours for a reply. Set `--deadline` to limit the whole task, including
+queue time. Cancellation and expiry free the queue, but the bot may keep
+working until stopped in its own app.
 
 ## When you are the worker
 

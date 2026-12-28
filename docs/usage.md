@@ -183,7 +183,8 @@ shares the thread, the deadline, and cancellation. Named bots pass `--thread` an
 
 ## Named bots
 
-`cohall bots` lists the bots that can receive messages. Send to one by name:
+`cohall bots` lists advertised bots and the last known status of their workers.
+Send to one by name.
 
 ```bash
 cohall bots
@@ -200,9 +201,11 @@ one stuck request holds up the rest. Give bot requests a deadline, or cancel one
 gets an answer. Cancelling frees the queue, but the bot may keep working until you stop it
 in its own app.
 
-This feature is experimental. It works with [Muse](muse.md#send-work-to-muse) through an
-adapter you run. Current [Grok Bot computers](grok-bot.md) can send work but not receive
-it.
+This feature is experimental. [Muse](muse.md#send-work-to-muse) needs an adapter
+you run. [Grok Bot](grok-bot.md) needs a readable gateway to receive messages.
+If a gateway is unavailable, the list may still show its last known bots.
+Check `cohall doctor` on that computer before sending. A connection outage can
+delay delivery, but a gateway that denies access can fail the task immediately.
 
 ## Manage your computers
 
