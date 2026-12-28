@@ -68,7 +68,11 @@ const relayRelease = (version: string | undefined) => {
   if (!isServerVersion(version)) return undefined
   try {
     // Older relays reject device tokens on HTTP routes they do not have.
-    return { version, supportsDeviceCheck: compareVersions(version, "0.10.2") >= 0 }
+    return {
+      version,
+      supportsDeviceCheck: compareVersions(version, "0.10.2") >= 0,
+      reportsDeviceStatus: compareVersions(version, "0.15.0") >= 0,
+    }
   } catch {
     return undefined
   }
@@ -108,20 +112,18 @@ export const checkRelay = async (
         : undefined
 
   const canCheckDevice = deviceToken !== undefined && release?.supportsDeviceCheck === true
+  const needDeviceList = deviceToken !== undefined && !release?.reportsDeviceStatus
   const [authentication, deviceCheck] = await Promise.all([
     clientToken === undefined
       ? { status: "not configured" as const }
       : health === undefined
         ? { status: "not checked" as const }
-        : checkClientCredential(
-            relayUrl,
-            clientToken,
-            deviceToken !== undefined && !canCheckDevice,
-          ),
+        : checkClientCredential(relayUrl, clientToken, needDeviceList),
     canCheckDevice ? checkDeviceCredential(relayUrl, deviceToken) : undefined,
   ])
-  // Older relays and unbound credentials may authenticate without returning worker status.
+  // Fall back when the worker check fails or the credential isn't bound to a device.
   const clientAuthentication =
+    !needDeviceList &&
     deviceCheck !== undefined &&
     (typeof deviceCheck === "string" || deviceCheck.device === undefined) &&
     clientToken !== undefined &&
