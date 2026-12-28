@@ -133,6 +133,8 @@ cohall send @macbook 'Reply with exactly cohall-ready.'
 
 Look for `"status": "completed"` and `"result": "cohall-ready"`. The default provider
 is Codex. For another provider, add `--provider claude-code` or `--provider opencode`.
+If a check fails, follow [troubleshooting](docs/services.md#troubleshooting)
+before pairing again.
 
 ## Everyday commands
 

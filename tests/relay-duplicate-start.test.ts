@@ -1,5 +1,5 @@
 import { testDevice } from "../apps/relay/src/test-fixtures.ts"
-import { availablePort, startRelay, stop } from "./relay-fixture.ts"
+import { availablePort, spawnRelay, startRelay, stop } from "../apps/relay/src/test-process.ts"
 import { RelayClient } from "../packages/client/src/index.ts"
 import { TaskProgressInput } from "../packages/protocol/src/index.ts"
 import { Effect } from "effect"
@@ -10,20 +10,15 @@ import { join } from "node:path"
 import { expect, it, vi } from "vitest"
 import { WebSocket } from "ws"
 
-it("protects running work when a second relay uses the same data directory on either port", async () => {
+it("protects running work when a second relay uses the same port or data directory", async () => {
   const directory = await mkdtemp(join(tmpdir(), "cohall-duplicate-relay-"))
-  const relayPort = await availablePort()
   const token = "duplicate-relay-owner-token".padEnd(64, "0")
-  const baseUrl = `http://127.0.0.1:${relayPort}`
-  const relay = startRelay(directory, relayPort, token)
+  const { relay, baseUrl, port: relayPort } = await startRelay(directory, token)
   const client = RelayClient.make({ baseUrl, token })
   const device = testDevice()
   let socket: WebSocket | undefined
-  let duplicate: ReturnType<typeof startRelay> | undefined
+  let duplicate: ReturnType<typeof spawnRelay> | undefined
   try {
-    await vi.waitFor(async () => expect((await fetch(`${baseUrl}/api/health`)).ok).toBe(true), {
-      timeout: 10_000,
-    })
     const worker = new WebSocket(`${baseUrl.replace("http", "ws")}/ws/device`)
     socket = worker
     await once(worker, "open")
@@ -42,8 +37,12 @@ it("protects running work when a second relay uses the same data directory on ei
       expect((await Effect.runPromise(client.getTask(task.id))).status).toBe("running"),
     )
 
+    // The running relay answers health checks but cannot confirm the other process started.
+    await expect(startRelay(join(directory, "other"), token, { port: relayPort })).rejects.toThrow(
+      "EADDRINUSE",
+    )
     for (const port of [relayPort, await availablePort()]) {
-      duplicate = startRelay(directory, port, token)
+      duplicate = spawnRelay(directory, port, token)
       const [code] = await once(duplicate, "exit", { signal: AbortSignal.timeout(5_000) })
       expect(code).toBe(1)
     }

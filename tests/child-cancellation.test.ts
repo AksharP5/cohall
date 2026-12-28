@@ -1,5 +1,6 @@
+import type { ChildProcess } from "node:child_process"
 import { testDevice } from "../apps/relay/src/test-fixtures.ts"
-import { availablePort, startRelay, stop } from "./relay-fixture.ts"
+import { startRelay, stop } from "../apps/relay/src/test-process.ts"
 import { RelayClient } from "../packages/client/src/index.ts"
 import { SocketEvent } from "../packages/protocol/src/index.ts"
 import { RelayStore } from "../apps/relay/src/store.ts"
@@ -14,7 +15,7 @@ import { WebSocket } from "ws"
 it("stops delegated child work when its parent task is cancelled", async () => {
   const directory = await mkdtemp(join(tmpdir(), "cohall-child-cancel-"))
   const runtime = ManagedRuntime.make(RelayStore.layer(join(directory, "cohall.db")))
-  let relay: ReturnType<typeof startRelay> | undefined
+  let relay: ChildProcess | undefined
   let socket: WebSocket | undefined
   try {
     const store = await runtime.runPromise(RelayStore.Service)
@@ -48,13 +49,9 @@ it("stops delegated child work when its parent task is cancelled", async () => {
     )
     await runtime.dispose()
 
-    const relayPort = await availablePort()
     const token = "child-cancellation-owner-token".padEnd(64, "0")
-    const baseUrl = `http://127.0.0.1:${relayPort}`
-    relay = startRelay(directory, relayPort, token)
-    await vi.waitFor(async () => expect((await fetch(`${baseUrl}/api/health`)).ok).toBe(true), {
-      timeout: 10_000,
-    })
+    const { relay: server, baseUrl } = await startRelay(directory, token)
+    relay = server
     const client = RelayClient.make({ baseUrl, token })
     const events: Array<SocketEvent> = []
     const connection = new WebSocket(`${baseUrl.replace("http", "ws")}/ws/device`)

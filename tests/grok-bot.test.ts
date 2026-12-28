@@ -1,4 +1,4 @@
-import { availablePort, stop } from "./relay-fixture.ts"
+import { startRelay, stop } from "../apps/relay/src/test-process.ts"
 import { TaskResult } from "../apps/device/src/delegation.ts"
 import { StoredConfiguration } from "../apps/device/src/config.ts"
 import { RelayClient, exchangePairing } from "../packages/client/src/index.ts"
@@ -189,35 +189,15 @@ console.log(JSON.stringify({ type: 'item.completed', item: { type: 'agent_messag
       }),
       { mode: 0o600 },
     )
-    const relayPort = await availablePort()
-    const relayUrl = `http://127.0.0.1:${relayPort}`
     const ownerToken = "native-bot-test-owner".padEnd(64, "0")
-    children.push(
-      spawn("node", ["bin/cohall.js", "relay"], {
-        cwd: root,
-        env: {
-          ...baseEnvironment,
-          COHALL_CONFIG: join(directory, "relay-config.json"),
-          COHALL_DATA_DIR: join(directory, "relay"),
-          COHALL_RELAY_KEY_DIR: join(directory, "keys"),
-          COHALL_RELAY_PORT: String(relayPort),
-          COHALL_TOKEN: ownerToken,
-        },
-        stdio: "ignore",
-      }),
-    )
-    await Effect.runPromise(
-      Effect.tryPromise({
-        try: () =>
-          fetch(`${relayUrl}/api/health`)
-            .then((value) => value.ok)
-            .catch(() => false),
-        catch: (cause) => cause,
-      }).pipe(
-        Effect.repeat({ until: Boolean, schedule: Schedule.spaced("50 millis") }),
-        Effect.timeout("10 seconds"),
-      ),
-    )
+    const { relay, baseUrl: relayUrl } = await startRelay(join(directory, "relay"), ownerToken, {
+      env: {
+        ...baseEnvironment,
+        COHALL_CONFIG: join(directory, "relay-config.json"),
+        COHALL_RELAY_KEY_DIR: join(directory, "keys"),
+      },
+    })
+    children.push(relay)
     const owner = RelayClient.make({ baseUrl: relayUrl, token: ownerToken })
     const pairing = await Effect.runPromise(
       owner.createPairing({ label: "Cloud", roles: ["client", "device"] }),

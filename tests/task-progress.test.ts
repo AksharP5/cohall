@@ -1,11 +1,10 @@
 import { testDevice } from "../apps/relay/src/test-fixtures.ts"
-import { availablePort } from "./relay-fixture.ts"
+import { startRelay, stop } from "../apps/relay/src/test-process.ts"
 import { RelayClient, exchangePairing } from "../packages/client/src/index.ts"
 import { TaskProgress } from "../packages/protocol/src/index.ts"
 import { Effect, Schema } from "effect"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
-import { spawn } from "node:child_process"
 import { once } from "node:events"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
@@ -15,45 +14,15 @@ import { expect, it, vi } from "vitest"
 import { WebSocket } from "ws"
 
 it("reports progress through CLI and MCP only for the authenticated target worker", async () => {
-  const relayPort = await availablePort()
   const directory = await mkdtemp(join(tmpdir(), "cohall-progress-api-"))
   const token = "progress-test-owner-token".padEnd(64, "0")
-  const relayUrl = `http://127.0.0.1:${relayPort}`
-  const relay = spawn(process.execPath, ["bin/cohall.js", "relay"], {
-    env: {
-      ...process.env,
-      COHALL_CONFIG: join(directory, "missing.json"),
-      COHALL_DATA_DIR: directory,
-      COHALL_RELAY_HOST: "127.0.0.1",
-      COHALL_RELAY_PORT: String(relayPort),
-      COHALL_TOKEN: token,
-    },
-    stdio: ["ignore", "ignore", "pipe"],
+  const { relay, baseUrl: relayUrl } = await startRelay(directory, token, {
+    env: { ...process.env, COHALL_CONFIG: join(directory, "missing.json") },
   })
-  let startupError = ""
-  relay.stderr?.on("data", (chunk: Buffer) => {
-    startupError = `${startupError}${chunk.toString("utf8")}`.slice(-4_096)
-  })
-  const exited = once(relay, "exit")
   const owner = RelayClient.make({ baseUrl: relayUrl, token })
   const mcp = new Client({ name: "progress-test", version: "1.0.0" })
   let socket: WebSocket | undefined
   try {
-    await vi
-      .waitFor(
-        async () => {
-          expect(relay.exitCode).toBeNull()
-          expect(
-            (await fetch(`${relayUrl}/api/health`, { signal: AbortSignal.timeout(1_000) })).ok,
-          ).toBe(true)
-        },
-        { timeout: 5_000 },
-      )
-      .catch((cause: unknown) => {
-        throw new Error(`Relay startup failed${startupError === "" ? "" : `: ${startupError}`}`, {
-          cause,
-        })
-      })
     const pairing = await Effect.runPromise(
       owner.createPairing({ label: "Progress worker", roles: ["client", "device"] }),
     )
@@ -230,8 +199,7 @@ it("reports progress through CLI and MCP only for the authenticated target worke
   } finally {
     await mcp.close()
     socket?.terminate()
-    relay.kill("SIGTERM")
-    await exited
+    await stop(relay)
     await rm(directory, { recursive: true, force: true })
   }
 })

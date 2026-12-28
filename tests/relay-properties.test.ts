@@ -1,3 +1,4 @@
+import type { ChildProcess } from "node:child_process"
 import { openTestRelay, testDevice } from "../apps/relay/src/test-fixtures.ts"
 import { Effect, ManagedRuntime, Schema } from "effect"
 import { execa } from "execa"
@@ -8,7 +9,7 @@ import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { WebSocket } from "ws"
-import { availablePort, startRelay, stop } from "./relay-fixture.ts"
+import { startRelay, stop } from "../apps/relay/src/test-process.ts"
 import { Database } from "../apps/relay/src/database.ts"
 import { RelayStore } from "../apps/relay/src/store.ts"
 import { RelayClient } from "../packages/client/src/index.ts"
@@ -458,7 +459,7 @@ const liveRelay = async () => {
   const database = new Database(join(directory, "cohall.db"))
   const runtime = ManagedRuntime.make(RelayStore.layerFromDatabase(database, 1))
   const token = crypto.randomUUID().repeat(2)
-  let relay: ReturnType<typeof startRelay> | undefined
+  let relay: ChildProcess | undefined
   onTestFinished(async () => {
     try {
       await stop(relay)
@@ -469,12 +470,8 @@ const liveRelay = async () => {
     }
   })
   const store = await runtime.runPromise(RelayStore.Service)
-  const port = await availablePort()
-  const url = `http://127.0.0.1:${port}`
-  relay = startRelay(directory, port, token)
-  await vi.waitFor(async () => expect((await fetch(url + "/api/health")).ok).toBe(true), {
-    timeout: 10_000,
-  })
+  const { relay: child, baseUrl: url } = await startRelay(directory, token)
+  relay = child
   const post = (path: string, body: unknown) =>
     fetch(url + path, {
       method: "POST",

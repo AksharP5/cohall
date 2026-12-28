@@ -1,5 +1,5 @@
 import { testDevice } from "../apps/relay/src/test-fixtures.ts"
-import { availablePort, startRelay, stop } from "./relay-fixture.ts"
+import { startRelay, stop } from "../apps/relay/src/test-process.ts"
 import { exchangePairing, RelayClient } from "../packages/client/src/index.ts"
 import {
   BotId,
@@ -21,17 +21,12 @@ import { WebSocket } from "ws"
 it("rejects duplicate credentials and limits pairing requests by UTF-8 bytes", async ({
   onTestFinished,
 }) => {
-  const port = await availablePort()
   const directory = await mkdtemp(join(tmpdir(), "cohall-http-"))
   const token = "http-owner".padEnd(64, "0")
-  const baseUrl = `http://127.0.0.1:${port}`
-  const relay = startRelay(directory, port, token)
+  const { relay, baseUrl } = await startRelay(directory, token)
   onTestFinished(async () => {
     await stop(relay)
     await rm(directory, { recursive: true, force: true })
-  })
-  await vi.waitFor(async () => expect((await fetch(`${baseUrl}/api/health`)).ok).toBe(true), {
-    timeout: 10_000,
   })
 
   // Node normally keeps just the first Authorization value.
@@ -70,11 +65,9 @@ it("rejects duplicate credentials and limits pairing requests by UTF-8 bytes", a
 })
 
 it("isolates invalid connections and requeues work when a device connection fails", async () => {
-  const relayPort = await availablePort()
   const directory = await mkdtemp(join(tmpdir(), "cohall-transport-"))
   const token = "\\".repeat(512)
-  const baseUrl = `http://127.0.0.1:${relayPort}`
-  const relay = startRelay(directory, relayPort, token)
+  const { relay, baseUrl, port: relayPort } = await startRelay(directory, token)
   const sockets: Array<WebSocket> = []
   const client = RelayClient.make({ baseUrl, token })
   const openSocket = async () => {
@@ -88,7 +81,7 @@ it("isolates invalid connections and requeues work when a device connection fail
     expect((await fetch(`${baseUrl}/api/health`)).ok).toBe(true)
   }
   try {
-    await vi.waitFor(healthy, { timeout: 10_000 })
+    await healthy()
 
     const invalidUpgrade = connect(relayPort, "127.0.0.1")
     let response = ""

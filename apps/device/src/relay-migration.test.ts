@@ -2,7 +2,7 @@ import { Database } from "../../relay/src/database.ts"
 import { RelayClient, exchangePairing } from "@cohall/client"
 import { Device, DeviceId, SocketEvent, now, version } from "@cohall/protocol"
 import { Effect } from "effect"
-import { spawn } from "node:child_process"
+import { startRelay } from "../../relay/src/test-process.ts"
 import { once } from "node:events"
 import { createServer } from "node:http"
 import { chmod, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises"
@@ -449,32 +449,13 @@ describe("relay migration", () => {
 
   it("switches a connected worker's relay address without taking its credential connection", async () => {
     const root = await temporary()
-    const reservation = createServer()
-    await new Promise<void>((resolve) => reservation.listen(0, "127.0.0.1", resolve))
-    const address = reservation.address()
-    if (address === null || typeof address === "string") throw new Error("Expected test port")
-    await new Promise<void>((resolve) => reservation.close(() => resolve()))
-    const relayUrl = `http://127.0.0.1:${address.port}`
-    const alias = `http://localhost:${address.port}`
     const ownerToken = "relay-switch-test-owner-token".padEnd(64, "0")
-    const relay = spawn(process.execPath, ["bin/cohall.js", "relay"], {
-      cwd: process.cwd(),
-      env: {
-        ...process.env,
-        COHALL_RELAY_HOST: "127.0.0.1",
-        COHALL_RELAY_PORT: String(address.port),
-        COHALL_DATA_DIR: join(root, "relay"),
-        COHALL_TOKEN: ownerToken,
-      },
-      stdio: "ignore",
-    })
+    const { relay, port, baseUrl: relayUrl } = await startRelay(join(root, "relay"), ownerToken)
+    const alias = `http://localhost:${port}`
     const exited = once(relay, "exit")
     const owner = RelayClient.make({ baseUrl: relayUrl, token: ownerToken })
     let worker: WebSocket | undefined
     try {
-      await vi.waitFor(async () => expect((await fetch(`${relayUrl}/api/health`)).ok).toBe(true), {
-        timeout: 10_000,
-      })
       const invite = await Effect.runPromise(
         owner.createPairing({ label: "Switching worker", roles: ["client", "device"] }),
       )

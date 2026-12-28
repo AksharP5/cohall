@@ -1,5 +1,5 @@
 import { testDevice } from "../apps/relay/src/test-fixtures.ts"
-import { availablePort, startRelay, stop } from "./relay-fixture.ts"
+import { startRelay, stop } from "../apps/relay/src/test-process.ts"
 import { RelayClient } from "../packages/client/src/index.ts"
 import { version } from "../packages/protocol/src/index.ts"
 import { Effect } from "effect"
@@ -11,16 +11,11 @@ import { expect, it, vi } from "vitest"
 import { WebSocket } from "ws"
 
 it("explains which legacy devices block an all-device upgrade and resumes work after abandonment", async () => {
-  const relayPort = await availablePort()
   const directory = await mkdtemp(join(tmpdir(), "cohall-upgrades-"))
   const token = "legacy-upgrade-owned-test-token".padEnd(64, "0")
-  const baseUrl = `http://127.0.0.1:${relayPort}`
-  const relay = startRelay(directory, relayPort, token)
+  const { relay, baseUrl } = await startRelay(directory, token)
   let worker: WebSocket | undefined
   try {
-    await vi.waitFor(async () => expect((await fetch(`${baseUrl}/api/health`)).ok).toBe(true), {
-      timeout: 10_000,
-    })
     const client = RelayClient.make({ baseUrl, token })
     worker = new WebSocket(`${baseUrl.replace("http", "ws")}/ws/device`)
     await once(worker, "open")
