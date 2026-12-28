@@ -52,6 +52,7 @@ export class DeviceConnectionError extends Schema.TaggedError<DeviceConnectionEr
 
 interface State {
   socket: WebSocket | undefined
+  reportStatusChange: (() => void) | undefined
   stopping: boolean
   supportsAttachments: boolean
   supportsClarification: boolean
@@ -394,6 +395,7 @@ const drain = (configuration: DeviceConfiguration, state: State): void => {
     occupied.add(taskSlot(next))
     execute(configuration, state, next)
   }
+  state.reportStatusChange?.()
 }
 
 const execute = (configuration: DeviceConfiguration, state: State, task: Task): void => {
@@ -575,6 +577,7 @@ const execute = (configuration: DeviceConfiguration, state: State, task: Task): 
       drain(configuration, state)
     })
   state.tasks.set(task.id, { task, controller, done })
+  state.reportStatusChange?.()
 }
 
 const executeOperation = (
@@ -587,6 +590,7 @@ const executeOperation = (
   }
   state.operation = operation
   send(state, SocketEvent.make({ _tag: "OperationAccepted", operationId: operation.id }))
+  state.reportStatusChange?.()
   void performDeviceOperation(operation, version, {
     exitOnUpgrade: configuration.exitOnUpgrade === true,
   })
@@ -788,10 +792,9 @@ const connect = (
           refreshing = false
           // Losing the relay stops the lookup, which says nothing about the gateway.
           if (closed) return
-          const changed = !isDeepStrictEqual(state.roster, roster)
-          if (!changed && reportedStatus === deviceStatus(state)) return
+          if (isDeepStrictEqual(state.roster, roster)) return
           state.roster = roster
-          sendHeartbeat(changed ? roster : undefined)
+          sendHeartbeat(roster)
         }
         const sendHeartbeat = (roster?: BotRoster): void => {
           reportedStatus = deviceStatus(state)
@@ -829,6 +832,7 @@ const connect = (
           clearInterval(heartbeat)
           if (state.socket === socket) {
             state.socket = undefined
+            state.reportStatusChange = undefined
           }
           complete()
         }
@@ -875,6 +879,9 @@ const connect = (
                 state.supportsAttachments = event.taskAttachments === true
                 state.supportsClarification = event.taskClarification === true
                 state.socket = socket
+                state.reportStatusChange = () => {
+                  if (reportedStatus !== deviceStatus(state)) sendHeartbeat()
+                }
                 resetConnectionDeadline()
                 reportedStatus = deviceStatus(state)
                 socket.send(
@@ -964,6 +971,7 @@ export const runDaemon = (
 ): Effect.Effect<void, DeviceConnectionError> => {
   const state: State = {
     socket: undefined,
+    reportStatusChange: undefined,
     stopping: false,
     supportsAttachments: false,
     supportsClarification: false,
