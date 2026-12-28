@@ -9,6 +9,7 @@ import { lstat, mkdir, open, opendir, rename, rm } from "node:fs/promises"
 import { basename, join } from "node:path"
 import { readBoundedFile } from "./bounded-file.ts"
 import { configurationPath } from "./config.ts"
+import { matchesOpenFile } from "./file-identity.ts"
 
 const maxEntries = 64
 const maxRecords = 8
@@ -95,7 +96,8 @@ const readRecord = async (path: string) => {
   )
   try {
     const metadata = await handle.stat()
-    if (!metadata.isFile() || metadata.nlink !== 1 || metadata.size > maxRecordBytes)
+    // Replacing a record after open can leave its readable snapshot with zero links.
+    if (!metadata.isFile() || metadata.nlink > 1 || metadata.size > maxRecordBytes)
       throw new Error("Invalid record")
     const data = await readBoundedFile(handle, maxRecordBytes)
     if (data.length > maxRecordBytes) throw new Error("Invalid record")
@@ -155,9 +157,8 @@ const pruneRecords = async (directory: string, previousExpiry: number) => {
     if (
       current?.isFile() &&
       current.nlink === 1 &&
-      current.dev === metadata.dev &&
-      current.ino === metadata.ino &&
-      current.mtimeMs === metadata.mtimeMs
+      current.mtimeMs === metadata.mtimeMs &&
+      (await matchesOpenFile(path, current, metadata))
     )
       await rm(path, { force: true })
   }
