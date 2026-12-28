@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.16.8](https://github.com/AksharP5/cohall/compare/v0.16.7...v0.16.8) (2026-12-28)
+
+- **Threads.** `cohall thread` and MCP now show the latest message even when a long multilingual answer or heavily escaped prompt fills the history preview.
+- **Text input.** Save prompts, context, replies and pairing tokens as UTF-8. Cohall rejects invalid bytes instead of changing the text. Use `--attach` for binary files.
+- **Provider errors.** Malformed JSON from Codex, Claude Code or OpenCode no longer appears in parse errors. Cohall rejects damaged UTF-8 answers. Check what the provider already did before retrying. A provider's own errors and stderr can still reach the sender.
+- **Bots.** `cohall bots` and MCP `list_bots` skip computers with no bots or warnings. Listing one bot on a test relay with 2,000 computers took one request instead of eight. Workers also stop rereading the same task file while they wait for a reply.
+- **Live queues.** `cohall devices --watch` can now show fleets whose status takes more than 2 MiB. Update both the relay and CLI to use this fix.
+
+[Upgrade the relay first](https://github.com/AksharP5/cohall/blob/v0.16.8/docs/upgrade.md), then update workers and clients. Restart running MCP servers to load the update. No configuration changes are required.
+
 ## [0.16.7](https://github.com/AksharP5/cohall/compare/v0.16.6...v0.16.7) (2026-12-28)
 
 - **Named targets.** The relay skips unrelated computers when the CLI or MCP looks up a name. In a test with 2,000 workers, ASCII names and one bot host, `cohall send @name` needed one discovery request instead of eight. Duplicate names still require a device ID.
