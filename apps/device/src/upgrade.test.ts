@@ -1,5 +1,6 @@
 import {
   chmod,
+  chown,
   mkdir,
   mkdtemp,
   readFile,
@@ -747,6 +748,9 @@ describe("latest upgrades", () => {
       npm_config_userconfig: userConfig,
       npm_config_cache: join(root, "cache"),
       npm_config_update_notifier: "false",
+      npm_config_fetch_retries: "0",
+      NO_PROXY: "127.0.0.1",
+      no_proxy: "127.0.0.1",
     }
     const runner: CommandRunner = {
       run: async (command, arguments_) => {
@@ -1307,14 +1311,20 @@ esac
   )
 
   it.skipIf(process.platform === "win32")(
-    "rejects executables beneath writable directories",
-    async () => {
-      const root = await temporaryDirectory()
-      const executable = join(root, "npm")
-      await writeFile(executable, "#!/bin/sh\nexit 0\n")
-      await chmod(root, 0o777)
-      await chmod(executable, 0o755)
-      await expect(trustedExecutable(executable)).rejects.toThrow("group- or world-writable")
+    "rejects a package manager in a directory writable by a secondary group",
+    async ({ skip }) => {
+      const { uid, gid } = userInfo()
+      const secondary = process.getgroups?.().find((group) => group !== gid)
+      if (secondary === undefined) return skip("No secondary group")
+      const directory = join(await temporaryDirectory(), "bin")
+      const executable = join(directory, "npm")
+      await mkdir(directory)
+      await writeFile(executable, "#!/bin/sh\nexit 0\n", { mode: 0o755 })
+      await chown(directory, uid, secondary)
+      await chmod(directory, 0o775)
+      await expect(trustedExecutable(executable)).rejects.toThrow(
+        `group- or world-writable path ${directory}`,
+      )
     },
   )
 
@@ -1325,6 +1335,9 @@ esac
       const root = await trustedTemporaryDirectory()
       const executable = join(root, "npm")
       await writeFile(executable, "#!/bin/sh\nexit 0\n")
+      const { uid, gid } = userInfo()
+      await chown(root, uid, gid)
+      await chown(executable, uid, gid)
       await chmod(root, 0o775)
       await chmod(executable, 0o775)
 
