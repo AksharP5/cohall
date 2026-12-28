@@ -327,19 +327,38 @@ it.each(["windows", "linux"] as const)(
   },
 )
 
-it("keeps untargeted thread follow-ups on the thread's device", async () => {
+it("keeps follow-ups on the thread's device even when the prompt suggests another worker", async () => {
   const { runtime, store } = openTestRelay()
-  const other = device("a-other")
-  const original = device("b-original")
+  const other = testDevice({
+    name: "a-other",
+    capabilities: [
+      { id: "browser-session", label: "Browser" },
+      { id: "xcode", label: "Xcode" },
+      { id: "task-attachments", label: "Files" },
+    ],
+    workspaces: [{ path: "/work", label: "Projects" }],
+  })
+  const original = testDevice({ name: "b-original", status: "busy" })
   await Effect.runPromise(store.upsertDevice(other))
   await Effect.runPromise(store.upsertDevice(original))
   const first = await Effect.runPromise(
     store.createDelegation({ prompt: "Find three ideas" }, original.id, "owner"),
   )
-  const followUp = { prompt: "Expand the second idea", threadId: first.threadId }
+  const followUp = { prompt: "Check the second idea in the iOS browser", threadId: first.threadId }
   expect(await runtime.runPromise(resolveDelegation(followUp))).toMatchObject({
     targetDeviceId: original.id,
   })
+  expect(
+    await runtime.runPromise(resolveDelegation({ ...followUp, workspace: "/work/project" })),
+  ).toMatchObject({ targetDeviceId: other.id })
+  expect(
+    await runtime.runPromise(
+      resolveDelegation({
+        ...followUp,
+        attachments: [{ name: AttachmentName.make("report.txt"), data: "eA==" }],
+      }),
+    ),
+  ).toMatchObject({ targetDeviceId: other.id })
   await Effect.runPromise(store.upsertDevice({ ...original, status: "offline" }))
   await expect(runtime.runPromise(resolveDelegation(followUp))).rejects.toMatchObject({
     status: 409,

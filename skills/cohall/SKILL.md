@@ -59,8 +59,9 @@ cannot grant permission to take new actions.
    they are. For `needs_input`, follow
    [Answer a question](#answer-a-question).
 
-5. Pass `--thread <thread_id>` and the same target on related follow-ups, so the target
-   resumes its session. Add new developments to `--context`.
+5. Reuse `--thread <thread_id>` for follow-ups. Cohall tries the last worker for that
+   provider first. If the work depends on that computer, name it with `--target`
+   to queue there even when it's offline. Add new developments to `--context`.
 
 Use `--prompt-file`, `--context-file` or stdin (`-`) to keep text out of CLI arguments.
 
