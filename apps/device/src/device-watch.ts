@@ -47,11 +47,10 @@ const age = (timestamp: string | undefined, time: number): string => {
   return `${Math.floor(seconds / 86400)}d`
 }
 
-const pageOfDevices = (
+const paginateDevices = (
   devices: ReadonlyArray<DeviceOverview>,
   version: string,
   capacity: number,
-  requested: number,
 ) => {
   const ordered = [...devices].sort(
     (left, right) =>
@@ -81,37 +80,24 @@ const pageOfDevices = (
     }
     remaining -= size
   }
-  const page = Math.max(0, Math.min(requested, starts.length - 1))
-  return {
-    visible: ordered.slice(0, pinned).concat(ordered.slice(starts[page], starts[page + 1])),
-    pinned,
-    page,
-    pages: starts.length,
-  }
+  return { ordered, pinned, starts }
 }
 
-export const renderDeviceWatch = (
+export const layoutDeviceWatch = (
   update: DeviceWatchUpdate,
   localVersion: string,
-  { columns = 80, rows = Infinity, page: requested = 0, interactive = true } = {},
+  { columns = 80, rows = Infinity, interactive = true } = {},
 ) => {
   const line = (text: string) => cell(text, Math.min(columns, 160)).trimEnd()
   if ("error" in update) {
-    return {
-      text: `Cohall devices\n\nUnable to refresh: ${cell(update.error, 160).trimEnd()}\n`,
-      page: requested,
-      pages: 1,
-    }
+    const text = `Cohall devices\n\nUnable to refresh: ${cell(update.error, 160).trimEnd()}\n`
+    return { pages: 1, render: (page = 0) => ({ text, page }) }
   }
 
   const compact = rows < 7
   const capacity = Math.max(1, rows - (compact ? 3 : 6))
-  const { visible, pinned, page, pages } = pageOfDevices(
-    update.devices,
-    localVersion,
-    capacity,
-    requested,
-  )
+  const { ordered, pinned, starts } = paginateDevices(update.devices, localVersion, capacity)
+  const pages = starts.length
   const otherWidths = [8, 7, 5, 6, 5, 6, 6, 10]
   const fixedWidth = otherWidths.reduce((sum, width) => sum + width + 1, 0)
   const nameWidth = Math.max(8, Math.min(19, columns - fixedWidth))
@@ -123,15 +109,15 @@ export const renderDeviceWatch = (
       .trimEnd()
     return columns < fixedWidth + nameWidth ? line(text) : text
   }
-  const lines = compact
+  const header = compact
     ? []
     : [line(`Cohall devices | ${new Date(update.updatedAt).toISOString()} | Ctrl-C to exit`), ""]
-  if (visible.length === 0) lines.push(line("No devices are registered."))
+  if (ordered.length === 0) header.push(line("No devices are registered."))
   else if (rows >= 4)
-    lines.push(
+    header.push(
       row(["Device", "ID", "State", "Queue", "Active", "Input", "Cancel", "Oldest", "Version"]),
     )
-  for (const device of visible) {
+  const addDevice = (lines: string[], device: DeviceOverview) => {
     lines.push(
       row([
         device.name,
@@ -148,19 +134,30 @@ export const renderDeviceWatch = (
     if (device.description && capacity > 1 && columns > 2)
       lines.push(`  ${cell(device.description, Math.min(76, columns - 2)).trimEnd()}`)
   }
-  if (pages > 1 && rows >= 3) {
-    const controls = interactive ? "n next  p previous  q quit" : "Pipe output to see all devices"
-    lines.push(
-      line(`Page ${page + 1}/${pages} | ${controls}${pinned ? ` | ${pinned} pinned` : ""}`),
-    )
-  } else if (!compact) lines.push("")
-  if (!compact)
-    lines.push(
-      line(
-        `Input: waiting for an answer. Oldest: queued wait. * differs from CLI ${localVersion}.`,
-      ),
-    )
-  return { text: lines.join("\n") + "\n", page, pages }
+  for (const device of ordered.slice(0, pinned)) addDevice(header, device)
+  return {
+    pages,
+    render(requested = 0) {
+      const page = Math.max(0, Math.min(requested, pages - 1))
+      const lines = [...header]
+      for (const device of ordered.slice(starts[page], starts[page + 1])) addDevice(lines, device)
+      if (pages > 1 && rows >= 3) {
+        const controls = interactive
+          ? "n next  p previous  q quit"
+          : "Pipe output to see all devices"
+        lines.push(
+          line(`Page ${page + 1}/${pages} | ${controls}${pinned ? ` | ${pinned} pinned` : ""}`),
+        )
+      } else if (!compact) lines.push("")
+      if (!compact)
+        lines.push(
+          line(
+            `Input: waiting for an answer. Oldest: queued wait. * differs from CLI ${localVersion}.`,
+          ),
+        )
+      return { text: lines.join("\n") + "\n", page }
+    },
+  }
 }
 
 export const watchDevices = Effect.fn("Cohall.watchDevices")(function* (
@@ -200,7 +197,7 @@ export const runDeviceWatch = async (
   let listening = false
   let latest: DeviceWatchUpdate | undefined
   let page = 0
-  let pages = 1
+  let view: ReturnType<typeof layoutDeviceWatch> | undefined
 
   const keyPress = (_text: string, key: Key) => {
     if (key.ctrl && (key.name === "c" || key.name === "d")) return stop()
@@ -213,30 +210,33 @@ export const runDeviceWatch = async (
     }
     if (key.ctrl || key.meta) return
     if (key.name === "q") return stop()
-    if (pages < 2) return
+    if (!view || view.pages < 2) return
     if (key.name === "home") page = 0
-    else if (key.name === "end") page = pages - 1
-    else if (["n", "right", "pagedown"].includes(key.name ?? "") && page + 1 < pages) page++
+    else if (key.name === "end") page = view.pages - 1
+    else if (["n", "right", "pagedown"].includes(key.name ?? "") && page + 1 < view.pages) page++
     else if (["p", "left", "pageup"].includes(key.name ?? "") && page > 0) page--
     else return
     draw()
   }
-  const draw = () => {
+  const layout = () => {
     if (!latest) return
-    const frame = renderDeviceWatch(latest, localVersion, {
+    view = layoutDeviceWatch(latest, localVersion, {
       columns: stdout.columns || 80,
       rows: stdout.rows || Infinity,
       interactive: stdin.isTTY === true,
-      page,
     })
-    page = frame.page
-    pages = frame.pages
-    if (pages > 1 && stdin.isTTY && !listening) {
+    if (view.pages > 1 && stdin.isTTY && !listening) {
       emitKeypressEvents(stdin)
       stdin.setRawMode(true)
       listening = true
       stdin.on("keypress", keyPress)
     }
+    draw()
+  }
+  const draw = () => {
+    if (!view) return
+    const frame = view.render(page)
+    page = frame.page
     stdout.write(`\u001b[H\u001b[2J${frame.text}`)
   }
   const resume = () => {
@@ -248,19 +248,19 @@ export const runDeviceWatch = async (
   process.on("SIGINT", stop)
   process.on("SIGTERM", stop)
   if (process.platform !== "win32") process.on("SIGCONT", resume)
-  stdout.on("resize", draw)
+  stdout.on("resize", layout)
   try {
     await Effect.runPromise(
       watchDevices(client, interval, (update) => {
         latest = update
-        draw()
+        layout()
       }),
       { signal: controller.signal },
     ).catch((cause: unknown) => {
       if (!controller.signal.aborted) throw cause
     })
   } finally {
-    stdout.off("resize", draw)
+    stdout.off("resize", layout)
     process.off("SIGINT", stop)
     process.off("SIGTERM", stop)
     if (process.platform !== "win32") process.off("SIGCONT", resume)
