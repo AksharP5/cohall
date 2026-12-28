@@ -206,19 +206,24 @@ it.
 
 ## Manage your computers
 
-`cohall devices`, `cohall devices --watch` and `cohall bots` fetch every page
-automatically. If a watch exceeds 2 MiB, [update the relay and CLI](upgrade.md).
-When you pipe the watch to another command it prints one JSON snapshot and exits.
-On updated relays, `cohall bots` and MCP `list_bots` fetch only computers with
-bots or gateway warnings. For a quick status check, `cohall versions` skips
-workspaces, capabilities and bot lists.
-
 ```bash
-cohall devices --watch     # live view of every computer and its queue
+cohall devices --watch     # live queues, refreshed every five seconds
 cohall doctor --all        # health, providers, workspaces, and version differences
 cohall versions            # which version each computer runs
 cohall usage               # task counts by computer, status, and provider
 ```
+
+Use `--interval 10` to refresh every ten seconds. If the list fills the terminal,
+press `n` or `p` to change pages, Home or End to jump to the first or last page,
+and `q` to quit. Ctrl-C always exits. The watch pins offline computers with
+unfinished work, unanswered questions and cancellations at the top. If too many
+need attention, the rest come first in the pages below.
+
+Pipe `cohall devices --watch` to another command for one JSON snapshot of all
+visible computers. If a watch exceeds 2 MiB, [update the relay and CLI](upgrade.md).
+On updated relays, `cohall bots` and MCP `list_bots` fetch only computers with
+bots or gateway warnings. For a quick status check, `cohall versions` skips
+workspaces, capabilities and bot lists.
 
 Workers report `busy` while running tasks or upgrades, including when they
 reconnect mid-task. They return to `online` when the last job finishes.

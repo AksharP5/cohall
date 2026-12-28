@@ -33,7 +33,7 @@ it("puts stranded work and unanswered questions first and escapes terminal contr
       description: "iOS\u001b[2J\nworker",
     },
   ]
-  const output = renderDeviceWatch({ devices, updatedAt: time }, "0.12.0")
+  const { text: output } = renderDeviceWatch({ devices, updatedAt: time }, "0.12.0")
   expect(output.indexOf("offline queue")).toBeLessThan(output.indexOf("needs an answer"))
   expect(output.indexOf("needs an answer")).toBeLessThan(output.indexOf("old version"))
   expect(output.indexOf("old version")).toBeLessThan(output.indexOf("healthy worker"))
@@ -41,7 +41,7 @@ it("puts stranded work and unanswered questions first and escapes terminal contr
   expect(output).toContain("*0.11.3")
   expect(output).not.toContain("\u001b")
   expect(output).toContain("iOS [2J worker")
-  expect(renderDeviceWatch({ devices: [], updatedAt: time }, "0.12.0")).toContain(
+  expect(renderDeviceWatch({ devices: [], updatedAt: time }, "0.12.0").text).toContain(
     "No devices are registered",
   )
 })
@@ -83,8 +83,69 @@ it("keeps identically named devices distinguishable", () => {
     { ...device, id: makeDeviceId(), name: "production mac for iOS builds" },
     { ...device, id: makeDeviceId(), name: "production mac for iOS builds" },
   ]
-  const output = renderDeviceWatch({ devices, updatedAt: time }, "0.12.0")
+  const { text: output } = renderDeviceWatch({ devices, updatedAt: time }, "0.12.0")
   for (const target of devices) expect(output).toContain(target.id.slice(0, 8))
+})
+
+it("keeps IDs aligned after wide or combining characters without splitting a name", () => {
+  const devices = [
+    { ...device, name: "Cafe\u0301" },
+    { ...device, name: "工程团队共享工作站西区三楼", description: "界".repeat(39) },
+    { ...device, name: "123456789012345678e\u0301" },
+  ]
+  const { text: output } = renderDeviceWatch({ devices, updatedAt: time }, "0.12.0")
+  const id = device.id.slice(0, 8)
+  expect(output).toContain(`Cafe\u0301                ${id}`)
+  expect(output).toContain(`工程团队共享工作站~ ${id}`)
+  expect(output).toContain(`123456789012345678e\u0301 ${id}`)
+  expect(output).toContain(`  ${"界".repeat(37)}~\n`)
+})
+
+it("keeps stranded work and unanswered questions on screen when paging and resizing", () => {
+  const devices = [
+    { ...device, name: "offline queue", status: "offline" as const, queued: 1 },
+    { ...device, name: "question", needsInput: 1, description: "Check the inbox" },
+    ...Array.from({ length: 27 }, (_, i) => ({ ...device, name: `worker-${i + 10}` })),
+  ]
+  const update = { devices, updatedAt: time }
+  const first = renderDeviceWatch(update, "0.12.0", { rows: 24 })
+  const second = renderDeviceWatch(update, "0.12.0", { rows: 24, page: 1 })
+  for (const { text } of [first, second]) {
+    expect(text.split("\n").length).toBeLessThanOrEqual(24)
+    expect(text).toContain("offline queue")
+    expect(text).toContain("question")
+    expect(text).toContain("Check the inbox")
+  }
+  expect(second.text).toContain("Page 2/2")
+  expect((first.text + second.text).match(/worker-\d+/g)).toEqual(
+    devices.slice(2).map((worker) => worker.name),
+  )
+  const expanded = renderDeviceWatch(update, "0.12.0", { rows: 40, page: 1 })
+  expect(expanded.page).toBe(0)
+  expect(expanded.text).not.toContain("Page ")
+  expect(expanded.text.match(/worker-\d+/g)).toHaveLength(27)
+})
+
+it("lets the user reach every worker even when a screen is full of urgent work", () => {
+  const devices = Array.from({ length: 6 }, (_, i) => ({
+    ...device,
+    name: `worker-${i}`,
+    needsInput: 1,
+    description: `project-${i}`,
+  }))
+  const update = { devices, updatedAt: time }
+  const seen = new Set<string>()
+  for (let page = 0; page < devices.length; page++) {
+    const frame = renderDeviceWatch(update, "0.12.0", { rows: 11, page })
+    expect(frame.text.split("\n").length).toBeLessThanOrEqual(11)
+    for (const worker of devices) {
+      if (!frame.text.includes(worker.name)) continue
+      expect(frame.text).toContain(worker.description)
+      seen.add(worker.name)
+    }
+    if (page + 1 === frame.pages) break
+  }
+  expect([...seen]).toEqual(devices.map((worker) => worker.name))
 })
 
 it("refreshes again after the relay connection closes during a response body", async () => {
