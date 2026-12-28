@@ -1338,6 +1338,7 @@ describe("device relay connection", () => {
   it("lets bots delegate to the CLI while serializing each bot and waiting to upgrade", async () => {
     const { server, relayUrl } = await startServer()
     const started: Array<string> = []
+    const availability: Array<Device["status"]> = []
     const finish = new Map<string, () => void>()
     const botA = BotId.make("bot-a")
     const botB = BotId.make("bot-b")
@@ -1379,13 +1380,10 @@ describe("device relay connection", () => {
     server.once("connection", (socket) => {
       socket.once("message", () => sendConnected(socket))
       socket.on("message", (message) => {
-        const event = JSON.parse(message.toString()) as {
-          _tag: string
-          bots?: ReadonlyArray<unknown>
-        }
-        if (event._tag !== "DeviceHeartbeat" || event.bots?.length !== 2) {
-          return
-        }
+        const event = Schema.decodeUnknownSync(SocketEvent)(JSON.parse(message.toString()))
+        if (event._tag !== "DeviceHeartbeat") return
+        availability.push(event.status)
+        if (event.bots?.length !== 2) return
         for (const task of assigned) {
           socket.send(JSON.stringify({ _tag: "TaskAssigned", task }))
         }
@@ -1409,6 +1407,7 @@ describe("device relay connection", () => {
     void run(relayUrl, "/fake/gateway.json")
     await vi.waitFor(() => expect(started).toHaveLength(3))
     expect(started).toEqual(expect.arrayContaining(["bot-a-one", "bot-b-one", "cli-one"]))
+    await vi.waitFor(() => expect(availability).toEqual(["online", "busy"]))
     expect(upgrade).not.toHaveBeenCalled()
     finish.get("cli-one")?.()
     finish.get("bot-a-one")?.()
@@ -1420,6 +1419,7 @@ describe("device relay connection", () => {
     expect(upgrade).not.toHaveBeenCalled()
     finish.get("bot-b-one")?.()
     await vi.waitFor(() => expect(upgrade).toHaveBeenCalledOnce())
+    await vi.waitFor(() => expect(availability).toEqual(["online", "busy", "online"]))
   })
 
   it("reports task and upgrade failures even if the thrown errors have no message", async () => {

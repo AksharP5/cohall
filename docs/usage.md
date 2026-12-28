@@ -189,6 +189,9 @@ cohall versions            # which version each computer runs
 cohall usage               # task counts by computer, status, and provider
 ```
 
+Workers report `busy` when a task or upgrade starts and `online` when the last one
+finishes. A busy worker can still run a bot alongside a coding task.
+
 Tell agents what a computer is good for, then restart its worker:
 
 ```bash
