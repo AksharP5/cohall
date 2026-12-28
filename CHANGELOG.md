@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.16.5](https://github.com/AksharP5/cohall/compare/v0.16.4...v0.16.5) (2026-12-28)
+
+- **Faster discovery.** `cohall devices` and `cohall bots` fetch larger pages. Listing 500 devices took two requests instead of 32 in a local test. The CLI also reuses the relay connection when it looks up a device and sends a task.
+- **Bot routing.** When an API client sends a bot ID without a device, the relay reuses each worker’s bot list. In a local test with 192 simulated workers and 256 bots each, the median time to queue a task after the first lookup fell from 153 ms to 8 ms.
+- **Resumed tasks.** After a task resumes, the relay rejects progress notes tagged with the previous turn. Update both the relay and worker for this protection.
+- **Windows.** `cohall doctor` is less likely to miss an MCP connection when another program holds the diagnostics file open.
+
+[Upgrade the relay first](https://github.com/AksharP5/cohall/blob/v0.16.5/docs/upgrade.md), then update workers and clients. Restart MCP connections to load the new version. No configuration changes are required.
+
 ## [0.16.4](https://github.com/AksharP5/cohall/compare/v0.16.3...v0.16.4) (2026-12-28)
 
 - **Inbox.** Read past 20 open questions without answering or cancelling them. Run `cohall inbox --after <nextCursor>` or pass `nextCursor` as `after` to MCP `completion_inbox`.
