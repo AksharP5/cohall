@@ -502,18 +502,24 @@ const openCodeSessionIn = (
         cleanup: false,
       })
       const { dispose } = monitorProcess(child, signal)
-      const { stdout, stderr, failed, exitCode } = await child.finally(dispose)
-      if (failed) {
+      const lookup = await child.finally(dispose)
+      if (lookup.failed) {
         // The default subprocess error includes stdout, which can list unrelated sessions.
+        const command = "opencode session list"
+        const { stderr, exitCode, code, signal } = lookup
+        let reason: string | undefined
+        if (lookup.isMaxBuffer) reason = `${command} exceeded its output limit`
+        else if (signal) reason = `${command} terminated by ${signal}`
+        else if (code) reason = `${command} failed (${code})`
         const diagnostic = {
           text: new TextDecoder().decode(stderr.subarray(0, maxStderrBytes)),
           truncated: stderr.length > maxStderrBytes,
         }
-        throw new Error(failureMessage("opencode session list", diagnostic, exitCode))
+        throw new Error(failureMessage(command, diagnostic, exitCode, reason))
       }
       // OpenCode prints nothing when the project has no sessions.
-      if (!stdout.length) return false
-      const sessions = parseProviderJson(decodeProviderText(stdout))
+      if (!lookup.stdout.length) return false
+      const sessions = parseProviderJson(decodeProviderText(lookup.stdout))
       if (!Array.isArray(sessions)) throw new Error("OpenCode returned an invalid session list")
       return sessions.some((session: unknown) => {
         const value = record(session)

@@ -235,6 +235,20 @@ it.skipIf(process.platform === "win32")(
   },
 )
 
+it.skipIf(process.platform === "win32")(
+  "reports a killed session lookup without including partial session titles",
+  async () => {
+    const directory = await providerFixture(
+      "opencode",
+      `require("node:fs").writeSync(1, "private session title")
+       process.kill(process.pid, "SIGKILL")`,
+    )
+    await expect(runIn("opencode", directory, { sessionId: "prior" })).rejects.toMatchObject({
+      message: "opencode session list terminated by SIGKILL",
+    })
+  },
+)
+
 it("preserves structured OpenCode errors on failed exits", async () => {
   const directory = await providerFixture(
     "opencode",

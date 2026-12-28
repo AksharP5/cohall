@@ -97,8 +97,9 @@ export const failureMessage = (
   command: string,
   stderr: CapturedText,
   exitCode: number | undefined,
+  reason?: string,
 ): string => {
-  const status = exitCode === undefined ? undefined : exitStatus(command, exitCode)
+  const status = reason ?? (exitCode === undefined ? undefined : exitStatus(command, exitCode))
   const diagnostic = stderr.text.trim()
   if (diagnostic.length === 0) return status ?? `${command} failed`
   // A launcher such as mise can fill stderr with its own output, so always say how the CLI ended.
