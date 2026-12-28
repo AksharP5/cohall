@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.16.6](https://github.com/AksharP5/cohall/compare/v0.16.5...v0.16.6) (2026-12-28)
+
+- **Follow-ups.** Cohall keeps a coding thread on the last worker used by that provider if it still meets the task’s requirements. Mentioning Xcode or a browser no longer moves the conversation. Use `--target` to choose a computer.
+- **Automatic routing.** New tasks and the first turn with a different coding provider prefer connected workers with room. If none can take the task, it can wait for a matching offline worker. With one connected worker and 1,999 offline records, median submission time for a task with a workspace fell from 162 ms to 7 ms in a local test.
+- **Finished results.** The CLI and MCP wait up to two seconds for the inbox update after receiving a result. If you get `inbox_warning`, keep the answer. Check `cohall inbox` or `completion_inbox` before acknowledging it.
+- **Pairing.** `cohall doctor` flags a worker credential that belongs to a different device. `cohall relay use` checks the pairing before saving a new address. On current relays, both commands can verify access without listing every device.
+
+[Upgrade the relay first](https://github.com/AksharP5/cohall/blob/v0.16.6/docs/upgrade.md), then update workers and clients. Reconnect MCP hosts to load the new version. No configuration changes are required.
+
 ## [0.16.5](https://github.com/AksharP5/cohall/compare/v0.16.4...v0.16.5) (2026-12-28)
 
 - **Faster discovery.** `cohall devices` and `cohall bots` fetch larger pages. Listing 500 devices took two requests instead of 32 in a local test. The CLI also reuses the relay connection when it looks up a device and sends a task.
