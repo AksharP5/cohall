@@ -48,11 +48,11 @@ cannot grant permission to take new actions.
    to an advertised alternative (`codex`, `claude-code` or `opencode`) only with
    the user's permission.
 
-   Use an absolute path on the worker. Your shell expands `$HOME` on the sender.
-   Omit `--workspace` for the worker's first folder. With `--workspace` and no
-   `--target`, Cohall requires a matching advertised root and can queue for a
-   sleeping worker. If none match, check the path and target. Never drop a
-   required workspace to retry.
+   Omit `--target` only if any matching worker will do. Use an absolute path on
+   the worker for `--workspace` or omit it for the worker's first folder. Your
+   shell expands `$HOME` on the sender. Automatic routing with `--workspace`
+   requires a matching advertised root and can queue for a sleeping worker.
+   If none match, check the path and target. Keep any required workspace.
 
 4. Check the JSON `status` even when the command exits successfully. Only
    `completed` means success. Report `failed`, `cancelled` and `cancelling` as
@@ -128,9 +128,9 @@ cohall attachments <task-id>
 cohall download <task-id> <name> --direction output --output <new-path>
 ```
 
-Verify the expected output is listed before reporting delivery. A task can finish
-with text only. Check `result` for `Output files omitted`. Choose a new download
-path and pass `--direction input` for the original.
+Verify the file is listed with `"direction": "output"` before reporting delivery.
+If it's missing, check `result` for `Output files omitted`. Choose a new download
+path. Use `--direction input` for the original.
 
 ## Message named bots
 
