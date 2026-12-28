@@ -29,9 +29,9 @@ cohall send @macbook \
   tasks waiting for an answer.
   If no connected match has room, Cohall queues the task on a matching offline
   worker with room. If every matching queue is full, the relay rejects the task.
-- New coding tasks use `codex`. Follow-ups reuse the provider of the latest
-  top-level coding task in that thread. Pass
-  `--provider claude-code` or `--provider opencode` to switch.
+- New coding tasks use `codex`. Coding follow-ups reuse the provider of the
+  latest top-level coding task in that thread. Pass `--provider claude-code`
+  or `--provider opencode` to switch.
 - `--workspace` takes an absolute path on the worker. Automatic routing requires
   a root listed in `cohall devices` or a path inside it. If none matches, Cohall
   creates no task. For a symlink outside the advertised roots, name the worker
@@ -83,6 +83,9 @@ Pass the `thread_id` from a result to continue the conversation.
 ```bash
 cohall delegate --thread <thread-id> --prompt 'Now fix it and run the tests.'
 ```
+
+If the latest top-level task went to a [named bot](#named-bots), this command
+returns to that bot. Pass `--provider codex` to switch back to a coding agent.
 
 For a coding follow-up, Cohall prefers the last computer selected for that
 provider in the thread. It must still match the workspace, provider, files
