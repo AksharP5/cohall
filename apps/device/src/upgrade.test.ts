@@ -1694,6 +1694,27 @@ describe("managed service upgrades", () => {
     },
   )
 
+  it("restarts the relay launched through Node alongside a directly launched worker", async () => {
+    const relay = "systemd-user:cohall-relay.service"
+    const fixture = await linuxUpgradeFixture("1.2.3", [workerUnit])
+    fixture.units.set(relay, `/usr/bin/node ; argv[]=/usr/bin/node ${fixture.entrypoint} relay`)
+    await expect(fixture.run({ target: "1.2.4", dryRun: true })).resolves.toMatchObject({
+      services_pending_restart: [relay, workerUnit],
+    })
+    await fixture.run({ target: "1.2.4" })
+    expect(fixture.restarts).toEqual([relay, workerUnit])
+  })
+
+  it("leaves a Node wrapper alone when it only takes Cohall as an argument", async () => {
+    const fixture = await linuxUpgradeFixture("1.2.3", [workerUnit])
+    fixture.units.set(
+      "systemd-user:cohall-relay.service",
+      `/usr/bin/node ; argv[]=/usr/bin/node /other.js ${fixture.entrypoint} relay`,
+    )
+    await fixture.run({ target: "1.2.4" })
+    expect(fixture.restarts).toEqual([workerUnit])
+  })
+
   it.each(linuxServices)(
     "refuses to restart %s backed by a different installation",
     async (unit) => {

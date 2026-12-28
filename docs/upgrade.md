@@ -28,6 +28,12 @@ databases and their backups stay plaintext until a
 Installing the package directly with npm, Bun, or pnpm also works, but services keep
 running the old version until you restart them.
 
+For a custom systemd unit, point `ExecStart` at the global `cohall` command.
+Cohall also recognizes `node /absolute/path/to/cohall.js relay` or
+`node /absolute/path/to/cohall.js device` without extra arguments or spaces
+in the paths. Check `services_pending_restart` in `cohall upgrade --dry-run`
+before relying on an automatic restart.
+
 After an upgrade, [refresh standard skills](integrations.md#skill) with
 `cohall skill install all --replace` only if you haven't customized them.
 Reconnect any running MCP servers.
