@@ -54,7 +54,8 @@ jobs:
           bun-version: 1.4.4
       - run: bun install --frozen-lockfile
       - run: bun run build:package
-      - run: bunx vitest run --shard=${{ matrix.shard }}/2
+      # Overlap tests waiting on relay deadlines, reconnects and subprocesses.
+      - run: bunx vitest run --maxWorkers=6 --shard=${{ matrix.shard }}/2
 
   platform:
     name: ${{ matrix.os }} (${{ matrix.name }})
@@ -65,7 +66,7 @@ jobs:
         include:
           - os: windows
             name: services
-            command: bunx vitest run apps/device/src/daemon-connection.test.ts apps/device/src/relay-migration.test.ts packages/client/src/index.test.ts tests/mcp-cancellation.test.ts tests/package.test.ts tests/relay-encryption.test.ts
+            command: bunx vitest run --maxWorkers=6 apps/device/src/daemon-connection.test.ts apps/device/src/relay-migration.test.ts packages/client/src/index.test.ts tests/mcp-cancellation.test.ts tests/package.test.ts tests/relay-encryption.test.ts
           - os: windows
             name: commands
             command: bun run --parallel --no-exit-on-error test:windows:commands test:windows:platform
