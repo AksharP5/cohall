@@ -2,17 +2,11 @@
 
 ## [0.16.9](https://github.com/AksharP5/cohall/compare/v0.16.8...v0.16.9) (2026-12-28)
 
-
-### Bug Fixes
-
-* **bots:** flag stale listings and keep bot pairing instructions restricted ([#666](https://github.com/AksharP5/cohall/issues/666)) ([0bf878b](https://github.com/AksharP5/cohall/commit/0bf878b57e4c9690a41c09ba633d205c1e6047aa))
-* **cli:** keep urgent queues visible when the device list fills the terminal ([#663](https://github.com/AksharP5/cohall/issues/663)) ([2c77ba4](https://github.com/AksharP5/cohall/commit/2c77ba4e754f48c31367e87f93854aa87a5b2cd4))
-* **cli:** restore Ctrl-Z and foreground resume in paged device watches ([#670](https://github.com/AksharP5/cohall/issues/670)) ([110037b](https://github.com/AksharP5/cohall/commit/110037b48e2fe8ce841839704a0fb1aee0c90234))
-
-
-### Performance Improvements
-
-* **cli:** reuse the watch layout to page through 5,000 workers 22x faster ([#672](https://github.com/AksharP5/cohall/issues/672)) ([5da241e](https://github.com/AksharP5/cohall/commit/5da241e3b9acd15a9efffa90f745f4046660f02a))
+- **Device queues.** `cohall devices --watch` now fits the terminal and keeps offline workers with unfinished work, pending questions and cancellations at the top as space allows. Use `n` and `p` to turn pages or `q` to quit a paged watch. Piped output still includes every worker you can access.
+- **Page speed.** The watch reuses its layout until the next refresh or resize. In an 80×24 Linux terminal with 5,000 simulated workers, median page changes took 0.11 ms, down from 2.44 ms in the first paging implementation. With 30 workers the difference was small.
+- **Named bots.** An unavailable gateway can leave old names in the list. Cohall now warns you to check `cohall doctor` on the worker before sending.
+- **Agent setup.** `cohall integrations` now prints the OpenCode setup command. The quickstart, agent skill and service guides explain pairing permissions, which account to use, how follow-ups choose a worker and what to do after a timeout.
+- **Backups.** The recovery guide clarifies that converting a plaintext relay leaves earlier backups readable. Protect those copies separately and check that a fresh backup reports `encrypted: true`.
 
 ## [0.16.8](https://github.com/AksharP5/cohall/compare/v0.16.7...v0.16.8) (2026-12-28)
 
