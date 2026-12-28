@@ -44,20 +44,26 @@ it("checks a named worker's capabilities without loading unrelated rosters or wo
   expect(Effect.runSync(store.findRoutingDevice(worker.id, botId))?.bots).toEqual(worker.bots)
 })
 
-it("updates named targets when a worker changes bots, loses its gateway or reconnects", () => {
-  const { store } = openTestRelay()
+it("keeps bot discovery and routing in sync across roster changes and gateway outages", () => {
+  const { runtime, store } = openTestRelay()
   const worker = device("studio")
+  const input = { prompt: "Inspect", botId, targetDeviceId: worker.id }
   const targets = (target: string) =>
     Effect.runSync(store.listDevicePage(undefined, "targets", { target })).devices[0]
   Effect.runSync(store.upsertDevice(worker))
   expect(targets("studio/research")).toMatchObject({ bots: [{ id: botId }] })
+  expect(runtime.runSync(resolveDelegation(input)).targetDeviceId).toBe(worker.id)
 
   const replacement = { id: otherBotId, name: "Design" }
   Effect.runSync(store.heartbeat(worker.id, "busy", [replacement]))
+  expect(runtime.runSync(Effect.flip(resolveDelegation(input)))).toMatchObject({ status: 404 })
   expect(targets("studio/research")).toMatchObject({ status: "busy", bots: [] })
   expect(targets("DESIGN")).toMatchObject({ bots: [replacement] })
 
   Effect.runSync(store.heartbeat(worker.id, "online", [], true))
+  expect(
+    runtime.runSync(resolveDelegation({ prompt: "Design", botId: otherBotId })).targetDeviceId,
+  ).toBe(worker.id)
   expect(targets(otherBotId)).toMatchObject({
     status: "online",
     bots: [replacement],
@@ -151,21 +157,27 @@ it("queues for a sleeping workspace instead of sending work to an unrelated onli
   ).toBe(online.id)
 })
 
+const restrictedClient = (store: RelayStore.Interface, worker: Device) => {
+  const run = Effect.runSync
+  const pairing = run(
+    store.createPairing({
+      label: "CI",
+      roles: ["client"],
+      scope: { tasks: "own", targets: [worker.id] },
+    }),
+  )
+  const client = run(store.exchangePairing(pairing.token)).credentials[0]?.session
+  if (!client) throw new Error("Missing restricted client")
+  return client
+}
+
 it("offers only visible coding providers without switching a new task away from Codex", () => {
   const { runtime, store } = openTestRelay()
   const studio = testDevice({ providers: ["claude-code", "grok-bot"] })
   const other = testDevice({ name: "other", providers: ["opencode"] })
   const run = Effect.runSync
   for (const worker of [studio, other]) run(store.upsertDevice(worker))
-  const pairing = run(
-    store.createPairing({
-      label: "CI",
-      roles: ["client"],
-      scope: { tasks: "own", targets: [studio.id] },
-    }),
-  )
-  const client = run(store.exchangePairing(pairing.token)).credentials[0]?.session
-  if (!client) throw new Error("Missing restricted client")
+  const client = restrictedClient(store, studio)
   const input = { prompt: "Inspect" }
   for (const request of [
     resolveDelegation({ ...input, targetDeviceId: studio.id }),
@@ -181,17 +193,23 @@ it("offers only visible coding providers without switching a new task away from 
   ).toBe(studio.id)
 })
 
-it("loads bot rosters only for workers the client can use", () => {
-  const { store } = openTestRelay()
+it("checks bot ambiguity only among visible workers, even after a wider lookup", () => {
+  const { store, runtime } = openTestRelay()
+  const run = Effect.runSync
   const studio = device("studio")
   const backup = device("backup")
-  for (const worker of [studio, device("other"), backup]) Effect.runSync(store.upsertDevice(worker))
+  for (const worker of [studio, device("other"), backup]) run(store.upsertDevice(worker))
   const input = { prompt: "Inspect", botId }
-  const roster = Effect.runSync(store.routingDevices(input, [studio.id, backup.id]))
+  const roster = run(store.routingDevices(input, [studio.id, backup.id]))
   expect(roster).toMatchObject([
     { id: backup.id, bots: backup.bots },
     { id: studio.id, bots: studio.bots },
   ])
+  expect(runtime.runSync(Effect.flip(resolveDelegation(input))).message).toContain("more than one")
+  const client = restrictedClient(store, studio)
+  expect(runtime.runSync(resolveDelegation(input, undefined, client)).targetDeviceId).toBe(
+    studio.id,
+  )
 })
 
 it("explains when matching workers need file attachment support", async () => {
