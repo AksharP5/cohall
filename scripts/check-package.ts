@@ -1,5 +1,6 @@
 import assert from "node:assert/strict"
 import { execa } from "execa"
+import GithubSlugger from "github-slugger"
 import { z } from "zod"
 import metadata from "../package.json" with { type: "json" }
 
@@ -44,12 +45,45 @@ for (const platform of ["linux", "linuxmusl", "darwin", "win32"]) {
     assert(files.has(path), `Missing packaged SQLite driver: ${path}`)
   }
 }
-const readme = await Bun.file("README.md").text()
-for (const [, path] of readme.matchAll(/\]\(([^):#]+)(?:#[^)]*)?\)/g)) {
+// The skill and onboarding guide also link back to the guides on GitHub.
+const root = new URL(`${metadata.homepage.split("#")[0]}/blob/main/`)
+const guides = [...files].filter((file) => file.endsWith(".md") && file !== "CHANGELOG.md")
+const headings = new Map<string, Set<string>>()
+const links: Array<{ from: string; href: string }> = []
+for (const from of [...guides, "skills/cohall/SKILL.md"]) {
+  const slugger = new GithubSlugger()
+  const ids = new Set<string>()
+  Bun.markdown.render(await Bun.file(from).text(), {
+    heading(text) {
+      ids.add(slugger.slug(text))
+      return text
+    },
+    link(label, { href }) {
+      links.push({ from, href })
+      return label
+    },
+    image(alt, { src }) {
+      links.push({ from, href: src })
+      return alt
+    },
+  })
+  headings.set(from, ids)
+}
+for (const { from, href } of links) {
+  const target = new URL(href, new URL(from, root))
+  const inRepo = target.href.startsWith(root.href)
+  if (!inRepo && (URL.canParse(href) || href.startsWith("//"))) continue
+  const path = decodeURIComponent(target.pathname.slice(root.pathname.length))
+  const reason = `${from} links to ${href}`
   assert(
-    path && files.has(path),
-    `The README links to ${path}, which is missing from the npm package`,
+    inRepo && (path === from || files.has(path)),
+    `${reason}, which is missing from the npm package`,
   )
+  if (target.hash)
+    assert(
+      headings.get(path)?.has(decodeURIComponent(target.hash.slice(1))),
+      `${reason}, which has no matching heading`,
+    )
 }
 console.log(`${packed.filename} (${files.size} files)`)
 

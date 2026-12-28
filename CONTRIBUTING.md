@@ -27,8 +27,9 @@ bun install --frozen-lockfile
 bun run check
 ```
 
-`bun run check` type-checks, lints, checks formatting, runs the tests, and validates the
-npm package.
+`bun run check` checks types, lint and formatting, runs the tests and validates the
+npm package. After renaming a guide or heading, run `bun run package:check` on a
+built checkout to catch broken links in the shipped guides and agent skill.
 
 Format changed files with `bunx oxfmt <files>` and verify the patch with `git
 diff --check`. Do not hand-edit generated files in `bin/`.
