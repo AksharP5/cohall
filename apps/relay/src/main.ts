@@ -47,6 +47,7 @@ import { posix, win32 } from "node:path"
 import { WebSocketServer, type RawData } from "ws"
 import { loadEnvironmentConfiguration, type RelayConfiguration } from "./config.ts"
 import { Hub, sendSocketEvent, settleProbe, type ConnectionSocket } from "./hub.ts"
+import { plaintextRelayWarning } from "./storage.ts"
 import {
   RelayStore,
   type PendingTask,
@@ -612,10 +613,7 @@ export const runRelay = async (): Promise<void> => {
     console.warn(
       `Encrypted relay. Save a private copy of ${store.keyFile} separately from the data and backups. Without it, you can't restore them.`,
     )
-  else
-    console.warn(
-      "This relay and its backups are plaintext. Back it up, stop the relay and run cohall relay encrypt to protect both.",
-    )
+  else console.warn(plaintextRelayWarning)
   if (
     platform() !== "win32" &&
     (await access(configuration.databasePath)

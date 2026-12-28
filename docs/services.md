@@ -78,11 +78,18 @@ Node.js in a system location.
    curl -fsS http://127.0.0.1:8787/api/health
    ```
 
-4. Save a private copy of the key file listed by `status`, then pair your machines.
-   Run these commands with the service's settings.
+4. Run `status` with the service's settings. Check for `"storage": "encrypted"`
+   and save a private copy of the key file separately from the backups. If you
+   see `plaintext`, follow [the conversion steps](#encrypt-an-existing-linux-relay)
+   before pairing.
 
    ```bash
    sudo -u cohall sh -c 'set -a; . /etc/cohall/relay.env; exec /usr/local/bin/cohall relay status'
+   ```
+
+   Create a pairing token for each machine.
+
+   ```bash
    sudo -u cohall sh -c 'set -a; . /etc/cohall/relay.env; exec /usr/local/bin/cohall pair --label "MacBook"'
    ```
 
@@ -99,6 +106,8 @@ terminal, stop that relay and bring its data over with a
 [backup and restore](#move-a-relay) between steps 2 and 3.
 
 ### Encrypt an existing Linux relay
+
+This requires Cohall 0.15.0 or newer. [Upgrade](upgrade.md) first if needed.
 
 If you copied an older service file, update it from the package in step 3.
 Preserve your local changes. The new unit makes `/var/lib/cohall-keys` writable

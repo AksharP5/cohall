@@ -161,6 +161,7 @@ it("rejects incorrect keys, modified credentials and swapped or truncated snapsh
 
 it("preserves a legacy relay until offline conversion and can export for older versions", async () => {
   const { database, backup, source, keys } = await fixture()
+  const scheduledBackup = backup + "-scheduled"
   const db = new DatabaseSync(database)
   db.exec(
     `PRAGMA journal_mode=WAL;
@@ -171,8 +172,11 @@ it("preserves a legacy relay until offline conversion and can export for older v
   const lock = lockRelay(database)
   try {
     expect(() => encryptRelay()).toThrow("already using")
-    expect(storageStatus().storage).toBe("plaintext")
-    const scheduled = await backupRelay(backup + "-scheduled")
+    expect(storageStatus()).toMatchObject({
+      storage: "plaintext",
+      next: expect.stringMatching(/backups.*unchanged/i),
+    })
+    const scheduled = await backupRelay(scheduledBackup)
     expect(scheduled).toMatchObject({
       encrypted: false,
       warning: expect.stringContaining("plaintext"),
@@ -183,7 +187,13 @@ it("preserves a legacy relay until offline conversion and can export for older v
     lock.close()
     db.close()
   }
-  expect(encryptRelay()).toMatchObject({ changed: true, storage: "encrypted" })
+  expect(encryptRelay()).toMatchObject({
+    changed: true,
+    storage: "encrypted",
+    next: expect.stringMatching(/plaintext backups.*owner token/i),
+  })
+  const originalBackup = join(scheduledBackup, "cohall.db")
+  expect((await readFile(originalBackup)).includes("still queued")).toBe(true)
   expect(encryptRelay().changed).toBe(false)
   expect((await readFile(database)).includes("still queued")).toBe(false)
   const reopened = openCipher(database, relayKey(source), { readonly: true })

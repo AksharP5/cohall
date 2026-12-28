@@ -10,6 +10,9 @@ export { assertKeyOutside, deriveKey, findKey, syncPath, type RelayKey } from ".
 
 const fileName = "cohall.db"
 
+export const plaintextRelayWarning =
+  "This relay saves history and backups in plaintext. Back up to private encrypted storage, stop the relay and run cohall relay encrypt. Conversion leaves existing backups unchanged."
+
 export const storageStatus = (data_directory = relayDataDirectory()) => {
   const path = join(data_directory, fileName)
   const storage = databaseKind(path)
@@ -19,12 +22,7 @@ export const storageStatus = (data_directory = relayDataDirectory()) => {
       storage: "not initialized" as const,
       next: "Set COHALL_DATA_DIR to the directory used by the relay service.",
     }
-  if (storage === "plaintext")
-    return {
-      data_directory,
-      storage,
-      next: "Backups are also plaintext. Back up on private storage, stop the relay and run cohall relay encrypt.",
-    }
+  if (storage === "plaintext") return { data_directory, storage, next: plaintextRelayWarning }
   const key = relayKey(data_directory)
   openCipher(path, key, { readonly: true }).close()
   return {
@@ -142,7 +140,12 @@ export const encryptRelay = () => {
     } finally {
       rmSync(scratch, { recursive: true, force: true })
     }
-    return { ...storageStatus(), changed: true }
+    const status = storageStatus()
+    return {
+      ...status,
+      changed: true,
+      next: `${status.next} Earlier plaintext backups still contain readable history and the owner token. Make a new backup and check that "encrypted" is true.`,
+    }
   } finally {
     lock.close()
   }
