@@ -8,7 +8,7 @@ versions, and GitHub Actions publishes to npm.
 3. Merging it tags the version, creates the GitHub release, and publishes
    `@akshar5/cohall` to npm.
 
-The `package` job builds and tests Cohall, then saves `cohall.tgz` in the
+The `package` job builds and tests the tagged commit, then saves `cohall.tgz` in the
 `cohall-npm` artifact. Only the `publish` job can request an npm publishing
 token. It publishes that tarball without checking out the repo or running
 package scripts. Keep npm trusted publishing pointed at `release.yml` in
