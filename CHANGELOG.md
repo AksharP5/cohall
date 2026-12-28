@@ -2,19 +2,13 @@
 
 ## [0.16.8](https://github.com/AksharP5/cohall/compare/v0.16.7...v0.16.8) (2026-12-28)
 
+- **Threads.** `cohall thread` and MCP now show the latest message even when a long multilingual answer or heavily escaped prompt fills the history preview.
+- **Text input.** Save prompts, context, replies and pairing tokens as UTF-8. Cohall rejects invalid bytes instead of changing the text. Use `--attach` for binary files.
+- **Provider errors.** Malformed JSON from Codex, Claude Code or OpenCode no longer appears in parse errors. Cohall rejects damaged UTF-8 answers. Check what the provider already did before retrying. A provider's own errors and stderr can still reach the sender.
+- **Bots.** `cohall bots` and MCP `list_bots` skip computers with no bots or warnings. Listing one bot on a test relay with 2,000 computers took one request instead of eight. Workers also stop rereading the same task file while they wait for a reply.
+- **Live queues.** `cohall devices --watch` can now show fleets whose status takes more than 2 MiB. Update both the relay and CLI to use this fix.
 
-### Bug Fixes
-
-* **cli:** reject damaged text before sending a task or reply ([#657](https://github.com/AksharP5/cohall/issues/657)) ([def4eef](https://github.com/AksharP5/cohall/commit/def4eef8fd46d36a8e41ad5c8e3bac0a04062b57))
-* **devices:** keep the live queue view working on large relays ([#660](https://github.com/AksharP5/cohall/issues/660)) ([edba077](https://github.com/AksharP5/cohall/commit/edba077de19643b64e14b59857e646a483ba9e01))
-* **providers:** keep malformed CLI output out of task history ([#659](https://github.com/AksharP5/cohall/issues/659)) ([b499cb6](https://github.com/AksharP5/cohall/commit/b499cb60bd4c575169a8c7c7c329b614d7d24a32))
-* **relay:** keep the newest message visible in long threads ([#654](https://github.com/AksharP5/cohall/issues/654)) ([8099a63](https://github.com/AksharP5/cohall/commit/8099a6305f76fa1e23a204465449c0c52d60080d))
-
-
-### Performance Improvements
-
-* **bot:** skip repeated task file reads while waiting for a reply ([#658](https://github.com/AksharP5/cohall/issues/658)) ([143e383](https://github.com/AksharP5/cohall/commit/143e3831bd06fb4218d5ec9026e2e4737fe8b522))
-* **bots:** skip computers with no bots or gateway warnings ([#656](https://github.com/AksharP5/cohall/issues/656)) ([87ceec4](https://github.com/AksharP5/cohall/commit/87ceec4d39e83c58c7cdb434776cc0520b1c15e5))
+[Upgrade the relay first](https://github.com/AksharP5/cohall/blob/v0.16.8/docs/upgrade.md), then update workers and clients. Restart running MCP servers to load the update. No configuration changes are required.
 
 ## [0.16.7](https://github.com/AksharP5/cohall/compare/v0.16.6...v0.16.7) (2026-12-28)
 
