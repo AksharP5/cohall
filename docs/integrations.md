@@ -77,9 +77,10 @@ opencode mcp add cohall -- npx -y @akshar5/cohall mcp
 opencode mcp list
 ```
 
-Look for `cohall` marked `connected`. In `cohall integrations`, the setup
-command is in `opencode_mcp_add`. The `opencode_mcp` entry contains the server settings
-for clients that use `mcp.cohall`.
+If prompted, choose a local server and enter `npx -y @akshar5/cohall mcp`.
+Look for `cohall` marked `connected`. In `cohall integrations`, use the
+`opencode_mcp_add` command, or copy the `opencode_mcp` settings into
+`mcp.cohall` if your version uses that layout.
 
 ### Other clients
 
@@ -149,7 +150,7 @@ with no symlink or junction and mode `700` on Linux and macOS. Cohall creates it
 automatically if it is missing.
 
 On Windows, another program holding the file open can delay updates.
-Close the file and call `list_devices` to refresh the record.
+Close the file and reconnect the server to refresh the record.
 
 Reconnect after an upgrade. If the executable in use changes version, a tool
 result can also remind you to restart. A server launched from an `npx` cache
