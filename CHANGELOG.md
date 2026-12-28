@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.16.7](https://github.com/AksharP5/cohall/compare/v0.16.6...v0.16.7) (2026-12-28)
+
+- **Named targets.** The relay skips unrelated computers when the CLI or MCP looks up a name. In a test with 2,000 workers, ASCII names and one bot host, `cohall send @name` needed one discovery request instead of eight. Duplicate names still require a device ID.
+- **Interrupted upgrades.** When a restart is pending, `cohall upgrade` uses the first version it finds for `latest`. A second lookup could previously fail or select a different release. If the registry is offline, Cohall can still finish a pending restart for a running service.
+- **Diagnostics.** `cohall doctor` starts faster on unpaired and worker-only machines. It skips loading the MCP SDK when there is no client credential to test.
+
+[Upgrade the relay first](https://github.com/AksharP5/cohall/blob/v0.16.7/docs/upgrade.md), then update workers and clients. Reconnect running MCP servers to load the update. No configuration changes are required.
+
 ## [0.16.6](https://github.com/AksharP5/cohall/compare/v0.16.5...v0.16.6) (2026-12-28)
 
 - **Follow-ups.** Cohall keeps a coding thread on the last worker used by that provider if it still meets the task’s requirements. Mentioning Xcode or a browser no longer moves the conversation. Use `--target` to choose a computer.
