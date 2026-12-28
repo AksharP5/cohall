@@ -26,8 +26,14 @@ After upgrading, check `cohall relay status` on the host. Existing plaintext
 databases and their backups stay plaintext until a
 [one-time conversion](security.md#encrypt-an-existing-relay).
 
-For the [packaged Linux relay](services.md#linux-relay), run
-`sudo /usr/local/bin/cohall upgrade` to update the root-owned installation.
+For the [packaged Linux relay](services.md#linux-relay), keep the root-owned
+installation readable by the service account.
+
+```bash
+(umask 022 && sudo /usr/local/bin/cohall upgrade)
+sudo -u cohall /usr/local/bin/cohall --version
+```
+
 Check `relay status` as the service account. If a worker uses the same
 installation, run `systemctl --user restart cohall-device` as the worker's
 user once it is idle. The system upgrade can't restart another user's worker.
@@ -136,6 +142,7 @@ those clients need access.
   command again. It finishes the restarts it still owes.
 - **The error names a different Cohall executable.** Run that executable's
   `upgrade`. To switch installations, run `cohall service install` from the
-  new copy for a worker. For a relay, update its service command and restart it.
+  new copy for a worker. For a system relay, update the unit's command,
+  run `sudo systemctl daemon-reload`, then restart the relay.
 - **Cohall no longer starts.** Reinstall it with the package manager you used, for example
   `npm install --global @akshar5/cohall`, then restart the services.
