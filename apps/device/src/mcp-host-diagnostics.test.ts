@@ -425,6 +425,15 @@ it("distinguishes a launch without initialization from a failure before MCP star
       sessions: [{ closed_at: expect.any(String) }],
       warnings: [expect.stringContaining("without client initialization")],
     })
+    // A host can close stdin before the first scheduled write.
+    const early = join(directory, "immediate-close.json")
+    const shortLaunch = transport(early)
+    await shortLaunch.transport.start()
+    await shortLaunch.transport.close()
+    expect(await readMcpHostDiagnostics(early)).toMatchObject({
+      status: "not_observed",
+      sessions: [{ closed_at: expect.any(String) }],
+    })
     const missing = join(directory, "missing-credential.json")
     await expect(
       execa(process.execPath, [entrypoint, "mcp"], {

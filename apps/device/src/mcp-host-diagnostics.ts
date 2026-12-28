@@ -331,7 +331,9 @@ export const createMcpHostDiagnostics = (server: Server): StdioServerTransport =
     await writing
     await flush()
   }
-  void flush()
+  // Give the first record time to include the handshake. Windows readers can
+  // hold it open long enough to block every attempt to add the client later.
+  schedule()
   process.once("beforeExit", () => void shutdown())
   const initialized = server.oninitialized
   server.oninitialized = () => {
