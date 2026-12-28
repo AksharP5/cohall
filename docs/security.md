@@ -23,8 +23,10 @@ questions and progress notes for secrets before sharing them.
 
 ## Choose access when pairing
 
-Run `cohall pair` on the relay host. With no flags it issues a full client and
-a worker credential. Choose the smallest set of permissions the machine needs.
+Run `cohall pair` as the relay owner. For the packaged [Linux service](services.md#linux-relay),
+use the service account for `pair`, `sessions` and `revoke`. By default a pairing
+allows both full client and worker access. Choose the smallest set of permissions
+the machine needs.
 
 | Pairing flag          | What it allows                                                                                                   |
 | --------------------- | ---------------------------------------------------------------------------------------------------------------- |
@@ -197,7 +199,7 @@ the original. Cohall can't reset it.
 
 ## Lost a device?
 
-On the relay host, run `cohall sessions` and `cohall revoke <session-id>` for each
+As the relay owner, run `cohall sessions` and `cohall revoke <session-id>` for each
 affected client and worker credential. A client-only pairing has no worker to forget.
 If the owner token was exposed, replace it on the relay and restart it. Review sessions
 as well. Changing the owner token leaves paired credentials valid.
