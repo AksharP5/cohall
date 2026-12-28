@@ -23,7 +23,8 @@ Usage:
                   [--thread uuid] [--parent task-id] [--workspace path]
                   [--attach path] [--request-id uuid] [--timeout seconds] [--deadline UTC-timestamp] [--no-wait]
   cohall status <task-id>
-  cohall inbox [ack <task-id>]
+  cohall inbox [--after <cursor>]
+  cohall inbox ack <task-id>
   cohall trace <task-id> [--follow]
   cohall wait <task-id> [--timeout seconds]
   cohall attachments <task-id>

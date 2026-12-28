@@ -163,7 +163,6 @@ export const runMcp = async (configuration: TaskUpdateConfiguration): Promise<vo
       extra,
     )
 
-  // Tools without inputs declare no schema: hosts may omit `arguments`, which a schema rejects.
   server.registerTool(
     "list_devices",
     {
@@ -314,9 +313,11 @@ export const runMcp = async (configuration: TaskUpdateConfiguration): Promise<vo
     {
       title: "List pending questions and completed work",
       description:
-        "List up to 20 unanswered clarification requests and unacknowledged completed tasks sent by this client. hasMore signals additional entries. Answer questions with task_answer; use task_status for full results and acknowledge only handled completions.",
+        "List up to 20 open questions and unseen results for this client. Pass nextCursor as after to read the next page without clearing entries. Answer questions with task_answer. Use task_status for full results and acknowledge only handled completions.",
+      inputSchema: { after: z.string().optional() },
     },
-    async ({ signal }) => output(await Effect.runPromise(client.inbox(), { signal })),
+    async ({ after }, { signal }) =>
+      output(await Effect.runPromise(client.inbox(after), { signal })),
   )
 
   server.registerTool(

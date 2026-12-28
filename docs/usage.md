@@ -49,8 +49,10 @@ cohall inbox
 cohall status <task-id>
 ```
 
-The inbox shows up to 20 finished tasks and open questions. If `hasMore` is true,
-read it again after handling entries.
+The inbox shows up to 20 finished tasks and open questions, oldest first.
+If `hasMore` is true, run `cohall inbox --after <nextCursor>` with the value
+from that page. Reading another page leaves earlier entries untouched.
+On older relays without `nextCursor`, handle earlier entries and check again.
 
 - `status` shows the full result. Run `cohall inbox ack <task-id>` after handling
   a finished task. This clears the entry and leaves the task and files on the relay.

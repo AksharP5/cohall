@@ -969,7 +969,7 @@ it("keeps completion inboxes private to each client and retains acknowledgements
   expect((await Effect.runPromise(recovered.inboxFor(secondClient))).items[0]?.id).toBe(failed.id)
 })
 
-it("reveals additional completions as older inbox entries are acknowledged", async () => {
+it("pages past simultaneous completions even if an earlier entry is acknowledged", async () => {
   const database = new Database(":memory:")
   const runtime = ManagedRuntime.make(RelayStore.layerFromDatabase(database))
   try {
@@ -982,6 +982,7 @@ it("reveals additional completions as older inbox entries are acknowledged", asy
       )
       await Effect.runPromise(store.finishTask(task.id, device.id, "Done"))
     }
+    database.exec("UPDATE tasks SET completed_at = '2026-01-01T00:00:00.000Z'")
     const queries = vi.spyOn(database, "query")
     const firstPage = await Effect.runPromise(store.inboxFor("owner"))
     const inboxQuery = queries.mock.calls.find(([sql]) => sql.includes("AS prompt_preview"))?.[0]
@@ -992,6 +993,13 @@ it("reveals additional completions as older inbox entries are acknowledged", asy
     expect(plan.some((detail) => detail.includes("USING INDEX tasks_unseen_inbox"))).toBe(true)
     expect(firstPage.items).toHaveLength(20)
     expect(firstPage.hasMore).toBe(true)
+    const cursor = firstPage.nextCursor
+    if (!cursor) throw new Error("Expected an inbox cursor")
+    const tail = await Effect.runPromise(store.inboxFor("owner", cursor))
+    expect(tail.items).toHaveLength(1)
+    expect(tail.hasMore).toBe(false)
+    expect(tail.nextCursor).toBeUndefined()
+    expect(new Set([...firstPage.items, ...tail.items].map((item) => item.id)).size).toBe(21)
     const first = firstPage.items[0]
     if (first === undefined) throw new Error("Expected an inbox task")
     await Effect.runPromise(store.acknowledgeCompletion(first.id, "owner"))
@@ -999,6 +1007,7 @@ it("reveals additional completions as older inbox entries are acknowledged", asy
     expect(nextPage.items).toHaveLength(20)
     expect(nextPage.hasMore).toBe(false)
     expect(nextPage.items).not.toContainEqual(expect.objectContaining({ id: first.id }))
+    expect(await Effect.runPromise(store.inboxFor("owner", cursor))).toEqual(tail)
   } finally {
     await runtime.dispose()
     database.close()
