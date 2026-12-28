@@ -241,9 +241,10 @@ Page Down and Page Up. Home and End jump to the first and last page. Press
 `q` to exit a paged watch. Ctrl-C exits even on a single page. In a Linux
 or macOS shell with job control, Ctrl-Z suspends the watch. Run `fg` to resume.
 
-The watch pins offline computers with
-unfinished work, unanswered questions and cancellations at the top. If too many
-need attention, the rest come first in the pages below.
+Changing pages uses the latest snapshot without contacting the relay. The
+watch pins offline computers with unfinished work, unanswered questions and
+cancellations at the top. If too many need attention, the rest come first
+in the pages below.
 
 Pipe `cohall devices --watch` to another command for one JSON snapshot of
 every computer you can access, across all pages. If a watch exceeds 2 MiB,
