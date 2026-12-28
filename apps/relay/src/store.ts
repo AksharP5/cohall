@@ -1343,12 +1343,12 @@ const makeService = (
       return row === null ? undefined : decodeRoutingDevice(routingFields(row))
     })
 
-  // An assignment can precede the worker's busy heartbeat. A restart marks every device offline, so
-  // list the latest seen first: those workers are about to reconnect.
+  // The first worker wins a score tie. Prefer the shortest coding queue for new work.
+  // After a restart all workers are offline, so keep the most recently seen first.
   const routingDevices = (input: CreateTaskInput) =>
     persist("RelayStore.routingDevices", () =>
       db
-        .query<RoutingRow, [number, number]>(
+        .query<RoutingRow, [number, number, number]>(
           `SELECT ${routingColumns},
                 CASE WHEN status = 'online' AND EXISTS (
                   SELECT 1 FROM tasks WHERE target_device_id = devices.id
@@ -1356,9 +1356,20 @@ const makeService = (
                 ) THEN 'busy' ELSE status END AS status
            FROM devices WHERE forgotten_at IS NULL
            ORDER BY CASE WHEN devices.status = 'offline' THEN last_seen_at END DESC,
+             CASE WHEN ? AND devices.status <> 'offline' THEN (
+               SELECT COUNT(*) FROM tasks WHERE target_device_id = devices.id
+                 AND status = 'queued' AND provider <> 'grok-bot'
+             ) END,
              name COLLATE NOCASE, id`,
         )
-        .all(Number(input.botId !== undefined), Number(input.workspace !== undefined))
+        .all(
+          Number(input.botId !== undefined),
+          Number(input.workspace !== undefined),
+          Number(
+            input.botId === undefined &&
+              (input.threadId === undefined || input.parentTaskId !== undefined),
+          ),
+        )
         .map((row) => decodeRoutingDevice(routingFields(row))),
     )
 

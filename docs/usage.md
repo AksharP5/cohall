@@ -17,8 +17,9 @@ cohall send @macbook \
 ```
 
 - `--target` is a name or ID from `cohall devices`. Without it, Cohall chooses among
-  workers that support the request. If only an offline worker matches, the task
-  waits for it to reconnect.
+  workers that support the request. For new coding tasks, the shorter coding queue
+  breaks a tie between connected workers. If only an offline worker matches,
+  the task waits for it to reconnect.
 - New coding tasks use `codex`. Follow-ups use the thread's last provider. If that
   provider is missing, Cohall lists the available choices. Pass `--provider claude-code`
   or `--provider opencode` to switch.
