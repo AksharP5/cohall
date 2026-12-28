@@ -17,7 +17,9 @@ relays for projects that must stay private from each other.
   sandbox and OS account determine which files it can access.
 
 Keep secrets on the machine that needs them. Ask the worker to use its existing login.
-Check attachments, questions, progress notes and error output for secrets before sharing.
+Cohall omits malformed provider output from JSON parse errors. A provider's own
+error messages and stderr can still reach the sender. Check errors, attachments,
+questions and progress notes for secrets before sharing them.
 
 ## Choose access when pairing
 

@@ -233,6 +233,7 @@ server's error text. Redact relay addresses, paths and device names before shari
 | A worker is offline                          | Check the service with the commands [above](#check-it)                                    |
 | "does not advertise the codex provider"      | Choose a provider listed in the error or check `cohall devices`                           |
 | A provider reports an authentication error   | Sign in to it on that machine                                                             |
+| Provider returned invalid JSON or UTF-8      | Check the worker's CLI. Its wrapper should send logs to stderr and UTF-8 JSON to stdout   |
 | A task seems stuck                           | `cohall trace <task-id> --follow`                                                         |
 | Two devices share a name after pairing again | `cohall forget <device-id>` for the offline one                                           |
 
