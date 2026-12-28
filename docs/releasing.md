@@ -3,9 +3,14 @@
 For maintainers. [Release Please](https://github.com/googleapis/release-please) manages
 versions, and GitHub Actions publishes to npm.
 
-1. Conventional commits that reach `main` open or update one release pull request.
-2. Its checks wait for a maintainer to approve the workflow run. All of them must pass.
-3. Merging it tags the version, creates the GitHub release, and publishes
+1. Releasable changes such as `fix`, `perf` and `feat` commits on `main` open or
+   update one release pull request.
+2. Keep the generated title. If you edit the description, keep the changelog
+   entry between the two `---` lines. Only that section goes into the GitHub
+   release. For `chore: release 1.2.3`, it must start with `## [1.2.3]`.
+3. Approve the workflow runs. Check that **Release notes** and **Check** pass
+   before merging. Editing the description reruns the notes check.
+4. Merging it tags the version, creates the GitHub release, and publishes
    `@akshar5/cohall` to npm.
 
 The `package` job builds and tests the tagged commit, then saves `cohall.tgz` in the
@@ -17,6 +22,11 @@ package scripts. Keep npm trusted publishing pointed at `release.yml` in
 npm can take a few minutes to serve a new version.
 
 ## If publishing fails
+
+If the `package` job was skipped, check for the tag first. If the tag is missing
+and the `release` log says `Pull request body did not match`, restore the
+separators and heading in the merged pull request. Rerun the original `release`
+job and confirm the new tag points to the merge commit.
 
 Check the exact version on npm. Replace `1.2.3` with the release version.
 
