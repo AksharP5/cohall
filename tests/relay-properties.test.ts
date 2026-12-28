@@ -492,7 +492,7 @@ it("sends only the requested inventory fields and keeps cached bot targets when 
   })
   run(store.upsertDevice(device))
   run(store.heartbeat(device.id, "busy", [], true))
-  const forgotten = testDevice({ status: "offline" })
+  const forgotten = testDevice({ status: "offline", providers: ["grok-bot"], bots: [bot] })
   run(store.upsertDevice(forgotten))
   run(store.forgetDevice(forgotten.id))
   const page = async (view: string) => {
@@ -571,6 +571,21 @@ it("sends only the requested inventory fields and keeps cached bot targets when 
     expect(rows.map(({ id }) => id).sort()).toEqual(expected)
     expect(rows.at(-1)?.name).toBe("worker")
   }
+
+  const gatewayOnly = testDevice({
+    name: "offline",
+    status: "offline",
+    providers: ["grok-bot"],
+    bots: [],
+    botsUnavailable: true,
+  })
+  run(store.upsertDevice(gatewayOnly))
+  run(store.upsertDevice(testDevice({ providers: ["grok-bot"], bots: [] })))
+  const commands = RelayClient.makeForCommands({ baseUrl: url, token })
+  expect(await Effect.runPromise(commands.botHosts())).toMatchObject([
+    { id: gatewayOnly.id, status: "offline", botsUnavailable: true },
+    { ...gateway, bots: [bot] },
+  ])
 })
 
 it("keeps every possible bot match when a slash could belong to either name", async () => {

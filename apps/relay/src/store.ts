@@ -1530,12 +1530,12 @@ const makeService = (
     {
       limit = defaultDevicePageSize(view),
       target,
-      omitBots,
+      bots,
       targets,
     }: {
       readonly limit?: number
       readonly target?: string
-      readonly omitBots?: boolean
+      readonly bots?: "omit" | "only"
       readonly targets?: ClientScope["targets"]
     } = {},
   ) =>
@@ -1552,7 +1552,9 @@ const makeService = (
                   OR name = ? COLLATE NOCASE OR hostname = ? COLLATE NOCASE
                   OR length(name) <> length(CAST(name AS BLOB))
                   OR length(hostname) <> length(CAST(hostname AS BLOB)))`
-      const range = `${visible} ${matches} ORDER BY id LIMIT ?`
+      const listings =
+        view === "bots" && bots === "only" ? "AND (bots_json <> '[]' OR bots_unavailable = 1)" : ""
+      const range = `${visible} ${matches} ${listings} ORDER BY id LIMIT ?`
       const parameters = [
         after ?? "",
         ...filter.parameters,
@@ -1605,7 +1607,7 @@ const makeService = (
       const columns =
         view === "health"
           ? `${deviceColumnsWithoutBots}, NULL AS connected_at, '[]' AS capabilities_json`
-          : deviceColumns(omitBots)
+          : deviceColumns(bots === "omit")
       const rows = db
         .query<DeviceRow>(
           `SELECT ${columns},

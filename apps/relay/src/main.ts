@@ -1215,12 +1215,13 @@ export const runRelay = async (): Promise<void> => {
             message: `Device page limit must be an integer from 1 to ${maxDevicePageDevices}`,
           })
         const hint = Schema.decodeUnknownOption(DeviceTargetHint)(request.headers["cohall-target"])
+        const bots = url.searchParams.get("bots")
         return json(
           yield* store.listDevicePage(
             after === null ? undefined : yield* pathId(DeviceId, after),
             view,
             {
-              omitBots: url.searchParams.get("bots") === "omit",
+              ...(bots === "omit" || bots === "only" ? { bots } : {}),
               ...(limit === undefined ? {} : { limit }),
               targets,
               ...(hint._tag === "Some" ? { target: hint.value } : {}),
