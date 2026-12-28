@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.16.4](https://github.com/AksharP5/cohall/compare/v0.16.3...v0.16.4) (2026-12-28)
+
+- **Inbox.** Read past 20 open questions without answering or cancelling them. Run `cohall inbox --after <nextCursor>` or pass `nextCursor` as `after` to MCP `completion_inbox`.
+- **Routing.** When connected workers tie for a new coding task, Cohall picks the shortest coding queue with room. In a local test with four busy workers and 24 simulated jobs, each took six jobs. Previously, one worker got all 24. The batch finished in 0.83 seconds instead of 3.19 seconds after the workers became free.
+- **Restricted clients.** Automatic routing loads only the workers the client can use.
+- **Worker status.** Workers report when they start and finish work. A worker reconnecting mid-task stays `busy`.
+
+[Upgrade the relay first](https://github.com/AksharP5/cohall/blob/v0.16.4/docs/upgrade.md), then update workers and clients. Restart MCP connections to use inbox paging. No configuration changes are required.
+
 ## [0.16.3](https://github.com/AksharP5/cohall/compare/v0.16.2...v0.16.3) (2026-12-28)
 
 After an [upgrade](https://github.com/AksharP5/cohall/blob/v0.16.3/docs/upgrade.md), run `cohall doctor`. You can now compare the CLI (`version`), running relay (`relay_version`) and local worker (`device_version`) in one report.
