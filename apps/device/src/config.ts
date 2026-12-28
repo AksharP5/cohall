@@ -382,6 +382,9 @@ export const clientCredentialForRelay = async (
   return ownerTokenForRelay(relayUrl).catch(() => undefined)
 }
 
+export const devicePairingMismatch =
+  "The worker credential and device ID do not match. Check COHALL_DEVICE_ID and COHALL_DEVICE_TOKEN against the original pairing."
+
 const noClientCredentialMessage =
   "No client credential. Run cohall join with a pairing token on stdin, set COHALL_CLIENT_TOKEN, or run this command on the relay host."
 

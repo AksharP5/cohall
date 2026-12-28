@@ -26,7 +26,7 @@ const checkDeviceCredential = (relayUrl: string, deviceToken: string) =>
       .verifyDeviceCredential()
       .pipe(
         Effect.match({
-          onSuccess: ({ device, deviceId }) => ({ device, boundDeviceId: device?.id ?? deviceId }),
+          onSuccess: ({ device, deviceId }) => ({ device, boundDeviceId: deviceId }),
           onFailure: (error) => {
             const status = error instanceof RelayRequestError ? error.status : undefined
             if (status === 401 || status === 403)

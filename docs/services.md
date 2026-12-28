@@ -188,8 +188,12 @@ backup. If the backup has no session for a first turn, the worker starts a fresh
    cohall relay use https://new-relay.example
    ```
 
-   It checks your credentials against the new relay before it saves the address, then
-   restarts the worker. Plain HTTP needs `--allow-http`, for networks such as Tailscale that
+   It checks your credentials against the new relay before saving the address and
+   restarting the worker. If the relay reports a device ID that conflicts with the
+   saved pairing or an environment override, neither step runs. When an older
+   relay omits the ID, Cohall can only check the credential.
+
+   Plain HTTP needs `--allow-http`, for networks such as Tailscale that
    already encrypt traffic. If you set the address with `COHALL_RELAY_URL`, change it there
    instead.
 

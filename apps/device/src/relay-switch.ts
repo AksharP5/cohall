@@ -4,6 +4,7 @@ import { Effect, Schema } from "effect"
 import { WebSocket } from "ws"
 import {
   StoredConfiguration,
+  devicePairingMismatch,
   isLoopback,
   normalizeRelayUrl,
   configurationForUpdate,
@@ -64,9 +65,11 @@ const verifyLegacyDeviceCredential = (relayUrl: string, token: string): Promise<
     socket.once("close", () => finish(new Error("New relay rejected the stored device credential")))
   })
 
-const verifyDeviceCredential = (relayUrl: string, token: string): Promise<void> =>
+const verifyDeviceCredential = (relayUrl: string, token: string) =>
   Effect.runPromise(
-    RelayClient.make({ baseUrl: relayUrl, token }).verifyDeviceCredential().pipe(Effect.asVoid),
+    RelayClient.make({ baseUrl: relayUrl, token })
+      .verifyDeviceCredential()
+      .pipe(Effect.map(({ deviceId }) => deviceId)),
   ).catch((cause: unknown) => {
     // Older relays can reject device HTTP authentication before checking for a missing route.
     if (cause instanceof RelayRequestError && (cause.status === 401 || cause.status === 404)) {
@@ -88,7 +91,7 @@ export const switchRelay = async (options: {
   readonly restart: boolean
   readonly allowHttp?: boolean
   readonly verifyClient?: (relayUrl: string, token: string) => Promise<void>
-  readonly verifyDevice?: (relayUrl: string, token: string) => Promise<void>
+  readonly verifyDevice?: typeof verifyDeviceCredential
   readonly restartService?: () => Promise<DeviceServiceRestart>
 }): Promise<RelaySwitchResult> => {
   if (process.env.COHALL_RELAY_URL !== undefined) {
@@ -113,7 +116,9 @@ export const switchRelay = async (options: {
   const clientTokens = [configuration.clientToken, process.env.COHALL_CLIENT_TOKEN].filter(
     (token): token is string => token !== undefined,
   )
-  const deviceTokens = [configuration.deviceToken, process.env.COHALL_DEVICE_TOKEN].filter(
+  const activeToken = process.env.COHALL_DEVICE_TOKEN ?? configuration.deviceToken
+  const activeId = process.env.COHALL_DEVICE_ID ?? configuration.deviceId
+  const deviceTokens = [configuration.deviceToken, activeToken].filter(
     (token): token is string => token !== undefined,
   )
   if (clientTokens.length === 0 && deviceTokens.length === 0) {
@@ -128,7 +133,13 @@ export const switchRelay = async (options: {
   }
   if (deviceTokens.length > 0) {
     for (const token of new Set(deviceTokens)) {
-      await (options.verifyDevice ?? verifyDeviceCredential)(relayUrl, token)
+      const boundId = await (options.verifyDevice ?? verifyDeviceCredential)(relayUrl, token)
+      if (boundId === undefined) continue
+      if (
+        (token === configuration.deviceToken && boundId !== configuration.deviceId) ||
+        (token === activeToken && boundId !== activeId)
+      )
+        throw new Error(devicePairingMismatch)
     }
     roles.push("device")
   }

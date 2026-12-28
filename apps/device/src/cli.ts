@@ -28,6 +28,7 @@ import {
   configurationPath,
   configurationForUpdate,
   credentialsForRelay,
+  devicePairingMismatch,
   environmentProviders,
   environmentWorkspaces,
   loadClientConfiguration,
@@ -610,7 +611,7 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
     const deviceId = process.env.COHALL_DEVICE_ID ?? configuration?.deviceId
     const mismatched = boundDeviceId !== undefined && boundDeviceId !== deviceId
     const deviceCredentialWarning = mismatched
-      ? "The worker credential and device ID do not match. Check COHALL_DEVICE_ID and COHALL_DEVICE_TOKEN against the original pairing."
+      ? devicePairingMismatch
       : relay.deviceCredentialWarning
     // A null device means this pairing has never registered. Only a missing field needs a fallback.
     const currentDevice =
