@@ -148,7 +148,7 @@ before pairing again.
 | `cohall answer <task-id> ...`         | Answer a question from a worker                  |
 | `cohall cancel <task-id>`             | Stop a task                                      |
 | `cohall trace <task-id> --follow`     | Watch a task as it runs                          |
-| `cohall devices --watch`              | Watch all computers and their queues             |
+| `cohall devices --watch`              | Watch queues and page through computers          |
 | `cohall doctor`                       | Check the setup and explain what is wrong        |
 | `cohall upgrade`                      | Upgrade Cohall and restart its services          |
 

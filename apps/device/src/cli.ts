@@ -65,7 +65,6 @@ import {
 } from "./setup.ts"
 import { readInputAttachments } from "./task-attachments.ts"
 import { readBoundedFile } from "./bounded-file.ts"
-import { renderDeviceWatch, watchDevices } from "./device-watch.ts"
 import {
   allowOptions,
   noPositionals,
@@ -867,23 +866,8 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
       printLine(await Effect.runPromise(relay.deviceOverview()))
       return
     }
-    const controller = new AbortController()
-    const stop = () => controller.abort()
-    process.on("SIGINT", stop)
-    process.on("SIGTERM", stop)
-    try {
-      await Effect.runPromise(
-        watchDevices(relay, interval, (update) => {
-          process.stdout.write(`\u001b[H\u001b[2J${renderDeviceWatch(update, version)}`)
-        }),
-        { signal: controller.signal },
-      ).catch((cause: unknown) => {
-        if (!controller.signal.aborted) throw cause
-      })
-    } finally {
-      process.off("SIGINT", stop)
-      process.off("SIGTERM", stop)
-    }
+    const { runDeviceWatch } = await import("./device-watch.ts")
+    await runDeviceWatch(relay, interval, version)
     return
   }
   if (command === "bots") {
