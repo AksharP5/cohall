@@ -46,8 +46,9 @@ Workers connect out to the relay, so they need no open ports. Provider logins st
 the computer they belong to.
 
 **Pair only computers you trust.** By default, clients can run work on any worker
-and read other clients' tasks by ID. New relays encrypt task history on disk.
-The relay can still read it. [Limit access or encrypt an existing relay](docs/security.md).
+and read other clients' tasks by ID. Since 0.15.0, new relays encrypt task
+history on disk. The relay can still read it.
+[Limit access or encrypt an existing relay](docs/security.md).
 
 With the skill installed, you can say "Queue the full test suite on `@server` and keep
 working here." Your agent sends a short brief. Cohall does not copy your conversation.
@@ -69,13 +70,16 @@ on each machine.
 
 ```bash
 npm install --global @akshar5/cohall
+cohall --version
 ```
 
 Bun and pnpm work too. See [installation](docs/install.md) if npm asks for root.
 
 ### 1. Start the relay
 
-On a machine that stays on:
+Choose a machine that stays on. **Check for Cohall 0.15.0 or newer first.**
+Your [package manager](docs/install.md#install) may select an older release
+that creates a plaintext database.
 
 ```bash
 cohall relay
@@ -85,9 +89,11 @@ Leave that terminal open. Run the host commands below in another terminal as
 the same user. For a permanent [Linux relay](docs/services.md#linux-relay),
 use the service guide's `sudo` commands for `relay status` and `pair`.
 
-**Save the recovery key.** Run `cohall relay status`.
-For an encrypted relay, keep a private copy of the key file separate from your
-[backups](docs/security.md#back-up-and-restore). Without it, you can't restore them.
+**Save the recovery key.** Run `cohall relay status` and look for
+`"storage": "encrypted"`. Keep a private copy of the file named by `key_file`
+separate from your [backups](docs/security.md#back-up-and-restore).
+Without it, you can't restore them.
+If you see `plaintext`, [convert the existing relay](docs/security.md#encrypt-an-existing-relay).
 
 The relay listens on `127.0.0.1:8787`. Give your other computers a private way to reach
 it. With [Tailscale](https://tailscale.com/docs/features/tailscale-serve), this gives it

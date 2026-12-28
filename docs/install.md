@@ -20,6 +20,15 @@ bun add --global @akshar5/cohall
 pnpm add --global @akshar5/cohall
 ```
 
+Run `cohall --version` to see what you installed. Package managers such as
+[pnpm](https://pnpm.io/settings/dependency-resolution#minimumreleaseage) and
+[Yarn](https://v4.yarnpkg.com/configuration/yarnrc#npmMinimalAgeGate) can skip recent
+releases until they reach a minimum age. If you need a newer version, wait until
+it qualifies and install again.
+
+**Before hosting a relay**, use Cohall 0.15.0 or newer. Earlier releases create
+plaintext databases that [stay plaintext after an upgrade](security.md#encrypt-an-existing-relay).
+
 If npm fails with `EACCES`, install into your home directory instead, and make sure
 `$HOME/.local/bin` is on your `PATH`:
 
@@ -29,7 +38,8 @@ npm install --global --prefix "$HOME/.local" @akshar5/cohall
 
 To try Cohall, or to use a machine that only sends work, a package runner is enough:
 `npx -y @akshar5/cohall`, `bunx @akshar5/cohall`, `pnpm dlx @akshar5/cohall`, or
-`yarn dlx @akshar5/cohall`.
+`yarn dlx @akshar5/cohall`. Check the runner's version of Cohall with the
+same command, for example `pnpm dlx @akshar5/cohall --version`.
 
 ## Pair a machine
 

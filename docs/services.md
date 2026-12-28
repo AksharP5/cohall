@@ -50,7 +50,8 @@ These steps run the relay as its own user, start it at boot, and keep its socket
 while it restarts. The packaged unit expects Cohall at `/usr/local/bin/cohall`, with
 Node.js in a system location.
 
-1. On a fresh host, install Cohall and check that the service account can run it.
+1. On a fresh host, install Cohall and check that the service account can run
+   version 0.15.0 or newer. Earlier versions create plaintext databases.
 
    ```bash
    (umask 022 && sudo npm install --global --prefix /usr/local @akshar5/cohall)

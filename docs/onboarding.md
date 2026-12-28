@@ -27,6 +27,9 @@ shell history and logs. Use a hidden terminal prompt, stdin or a private token f
 ## Host a relay
 
 1. Choose a machine that stays awake, and install Cohall globally on it.
+   Check `cohall --version` before starting the relay. If it's older than
+   0.15.0, [update the installation](https://github.com/AksharP5/cohall/blob/main/docs/install.md#install)
+   first. Earlier versions create plaintext databases.
 2. Use the relay's default data folder or a dedicated folder owned by the relay
    user. Never change a shared folder's permissions to make setup pass.
    Set up the relay so it starts by itself. On Linux, follow
