@@ -213,7 +213,9 @@ keep their original format.
 Start with `cohall doctor`. It checks configuration, relay access, credentials, providers
 and workspaces. `cohall doctor --all` covers the machines your client can see.
 If a credential is invalid, check for extra whitespace or line breaks locally.
-Keep tokens out of relay URLs. Never share your configuration file.
+Keep tokens out of relay URLs. Never share your configuration file. The local
+report gives HTTP status codes for failed credential checks and omits the
+server's error text. Redact relay addresses, paths and device names before sharing.
 
 | Problem                                      | Try                                                                                       |
 | -------------------------------------------- | ----------------------------------------------------------------------------------------- |

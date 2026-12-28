@@ -173,6 +173,7 @@ const responseMessage = async (
   response: Response,
   operation: string,
   url: string,
+  credential: string | undefined,
 ): Promise<string> => {
   const json = await jsonBody(response, operation).catch(() => undefined)
   const decoded = Schema.decodeUnknownOption(ErrorResponse)(json)
@@ -187,9 +188,14 @@ const responseMessage = async (
     return ownerRoute.test(url)
       ? "Unauthorized. The relay did not accept this owner token. On the relay host, set COHALL_TOKEN from the owner-token file in the relay's data directory or from the relay's own COHALL_TOKEN setting."
       : "Unauthorized. This Cohall credential may have expired or been revoked. Run cohall pair on the relay computer and cohall join here, then restart the Cohall MCP connection in your agent host."
-  return decoded._tag === "Some"
-    ? decoded.value.error
-    : `${response.status} ${response.statusText}`.trim()
+  const message =
+    decoded._tag === "Some"
+      ? decoded.value.error
+      : `${response.status} ${response.statusText}`.trim()
+  // A proxy can quote the Authorization header or pairing body in its error.
+  return credential && message.includes(credential)
+    ? `Relay returned HTTP ${response.status}`
+    : message
 }
 
 const requestError = (operation: string, cause: unknown): RelayClientError => {
@@ -214,12 +220,13 @@ const requestError = (operation: string, cause: unknown): RelayClientError => {
 
 interface RelayRequestInit extends RequestInit {
   readonly token?: string
+  readonly pairingToken?: string
 }
 
 const fetchBody = <A>(
   operation: string,
   url: string,
-  { token, ...init }: RelayRequestInit,
+  { token, pairingToken, ...init }: RelayRequestInit,
   read: (response: Response) => Promise<A>,
 ): Effect.Effect<A, RelayClientError> =>
   Effect.tryPromise({
@@ -249,7 +256,7 @@ const fetchBody = <A>(
       if (!response.ok) {
         throw new RelayRequestError({
           operation,
-          message: await responseMessage(response, operation, url),
+          message: await responseMessage(response, operation, url, token ?? pairingToken),
           status: response.status,
         })
       }
@@ -715,6 +722,7 @@ export const exchangePairing = (
     `${normalizeBaseUrl(baseUrl)}/api/auth/pair`,
     PairingResult,
     {
+      pairingToken: input.token,
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(input),

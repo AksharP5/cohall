@@ -34,7 +34,7 @@ describe("MCP doctor check", () => {
             JSON.stringify(
               status === 200
                 ? []
-                : { error: status === 401 ? "Unauthorized" : "Relay maintenance" },
+                : { error: status === 401 ? "Unauthorized" : "private upstream detail" },
             ),
           )
         return
@@ -91,9 +91,9 @@ describe("MCP doctor check", () => {
       expect(report.client_authentication.error).toContain(
         status === 401 ? "Client credential was rejected" : "Client relay check failed",
       )
-      expect(report.client_authentication.error).toContain(
-        status === 401 ? "Unauthorized" : "Relay maintenance",
-      )
+      expect(report.client_authentication.error).toContain(`HTTP ${status}`)
+      expect(report.client_authentication.error?.includes("cohall pair")).toBe(status === 401)
+      expect(stdout).not.toContain("private upstream detail")
     } finally {
       await new Promise<void>((resolve, reject) =>
         server.close((error) => (error === undefined ? resolve() : reject(error))),
