@@ -461,11 +461,9 @@ export const resolveDelegation = (
       }
       return { input: resolvedInput, targetDeviceId: target.id }
     }
-    const roster = yield* store
-      .routingDevices(input)
+    const visible = yield* store
+      .routingDevices(input, allowed)
       .pipe(Effect.mapError((cause) => new RequestError({ status: 500, message: cause.message })))
-    const visible =
-      allowed === undefined ? roster : roster.filter((device) => allowed.includes(device.id))
     if (visible.length === 0)
       return yield* new RequestError({ status: 409, message: "No Cohall devices are registered" })
     const workspace = input.workspace

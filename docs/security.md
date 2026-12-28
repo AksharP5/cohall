@@ -32,9 +32,9 @@ a worker credential. Choose the smallest set of permissions the machine needs.
 | `--allow-device <id>` | Restrict the client to its own tasks and to the listed workers. Repeat for each device ID from `cohall devices`. |
 
 For example, `cohall pair --client-only --allow-device <id> --label CI` lets a
-CI job use one machine. The relay filters device lists and automatic routing.
-Clients can still see the listed workers' capabilities, workspace names and queue
-counts.
+CI job use one machine. When listing devices or routing automatically, the
+relay loads only the allowed workers. The client can see their capabilities,
+workspace names and queue counts.
 
 Using `init --client-only` or `join --client-only` with a combined token issues
 only a client session. Anyone holding that token can still choose worker setup
