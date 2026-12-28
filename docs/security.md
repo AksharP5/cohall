@@ -172,6 +172,9 @@ credentials. To switch hosts, follow [Move a relay](services.md#move-a-relay).
 
 ## Encrypt an existing relay
 
+These commands require Cohall 0.15.0 or newer. [Upgrade](upgrade.md) first if
+needed. Conversion leaves existing backups unchanged.
+
 1. Run `cohall relay status` on the host. If the directory is wrong, set
    `COHALL_DATA_DIR` to the one used by the relay service.
 2. If it says `plaintext`, [make and test a backup](#back-up-and-restore)
