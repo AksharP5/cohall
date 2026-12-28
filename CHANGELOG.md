@@ -8,6 +8,8 @@
 - **Agent setup.** `cohall integrations` now prints the OpenCode setup command. The quickstart, agent skill and service guides explain pairing permissions, which account to use, how follow-ups choose a worker and what to do after a timeout.
 - **Backups.** The recovery guide clarifies that converting a plaintext relay leaves earlier backups readable. Protect those copies separately and check that a fresh backup reports `encrypted: true`.
 
+[Upgrade Cohall](https://github.com/AksharP5/cohall/blob/v0.16.9/docs/upgrade.md) and restart running MCP servers. No configuration changes are required for 0.16.8 users. If you customized the skill, compare it with `cohall skill` before replacing it.
+
 ## [0.16.8](https://github.com/AksharP5/cohall/compare/v0.16.7...v0.16.8) (2026-12-28)
 
 - **Threads.** `cohall thread` and MCP now show the latest message even when a long multilingual answer or heavily escaped prompt fills the history preview.
