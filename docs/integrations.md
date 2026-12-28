@@ -123,8 +123,17 @@ shows whether an agent has connected to it:
   `COHALL_CONFIG`.
 - `unavailable`: Cohall could not read its local record. The report says how to fix it.
 
+Cohall keeps up to eight recent launches in a private folder next to your config
+(`config.json.mcp-hosts` by default). It records the MCP client's name and version,
+timestamps and tool counts. Prompts, arguments and results stay out of these records. Cohall
+removes records after seven days of inactivity on the next diagnostics update.
+
+MCP tools still work if the folder is unavailable. Use a dedicated folder you own
+with no symlink or junction and mode `700` on Linux and macOS. Cohall creates it
+automatically if it is missing.
+
 If another process has the record open on Windows, the report can lag behind. Close
-the file and call `list_devices` to refresh it. MCP tools keep working while the file is busy.
+the file and call `list_devices` to refresh it.
 
 After an upgrade, tool results tell you when the MCP server needs a restart.
 
