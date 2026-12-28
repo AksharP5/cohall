@@ -3641,7 +3641,8 @@ const migrate = (db: Database): Effect.Effect<void, PersistenceError> =>
           author_name TEXT NOT NULL, content TEXT NOT NULL, created_at TEXT NOT NULL,
           task_id TEXT, reply_to TEXT, device_id TEXT REFERENCES devices(id)
         );
-        CREATE INDEX IF NOT EXISTS messages_thread_created ON messages(thread_id, created_at);
+        CREATE INDEX IF NOT EXISTS messages_thread_created_task ON messages(thread_id, created_at, task_id);
+        DROP INDEX IF EXISTS messages_thread_created;
         CREATE INDEX IF NOT EXISTS messages_task_id ON messages(task_id);
         CREATE TABLE IF NOT EXISTS tasks (
           id TEXT PRIMARY KEY, thread_id TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
@@ -3769,6 +3770,12 @@ const migrate = (db: Database): Effect.Effect<void, PersistenceError> =>
     db.exec(`CREATE INDEX IF NOT EXISTS tasks_requester_activity
         ON tasks(requester_id, thread_id, updated_at, target_device_id, status, provider)
         WHERE requester_id IS NOT NULL`)
+    // Find this client's turns in creation order and check message ownership
+    // without loading other clients' prompts or messages from a shared thread.
+    db.exec(`CREATE INDEX IF NOT EXISTS tasks_requester_created
+        ON tasks(requester_id, thread_id, created_at) WHERE requester_id IS NOT NULL;
+      CREATE INDEX IF NOT EXISTS tasks_requester_membership
+        ON tasks(requester_id, thread_id, id) WHERE requester_id IS NOT NULL`)
     db.exec("DROP INDEX IF EXISTS tasks_requester_thread_updated")
     if (!taskColumns.some((column) => column.name === "completion_seen_at")) {
       db.exec("ALTER TABLE tasks ADD COLUMN completion_seen_at TEXT")
