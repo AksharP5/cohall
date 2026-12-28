@@ -19,12 +19,12 @@ Add `--dry-run` to see the plan or `--no-restart` to restart them yourself.
 If a restart was interrupted, run `cohall upgrade` again. Cohall can finish a
 pending restart for a running service even when the registry is unreachable.
 
-Upgrade the relay's machine first. [Back up the relay](services.md#move-a-relay) before a
+Upgrade the relay's machine first. [Back up the relay](security.md#back-up-and-restore) before a
 production upgrade, because the new version can change its database.
 The first restart can take longer on large relays while Cohall indexes tasks and messages.
-After upgrading, check `cohall relay status` on the host. Existing plaintext
-databases and their backups stay plaintext until a
-[one-time conversion](security.md#encrypt-an-existing-relay).
+After upgrading, check `cohall relay status` on the host. If it says `plaintext`,
+[convert the relay](security.md#encrypt-an-existing-relay) to encrypt the database
+and future backups. Protect the pre-upgrade backup separately. It stays plaintext.
 
 For the [packaged Linux relay](services.md#linux-relay), keep the root-owned
 installation readable by the service account.
