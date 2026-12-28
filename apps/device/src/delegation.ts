@@ -225,17 +225,17 @@ export const acknowledgedTaskResult = async (
     client.acknowledgeCompletion(task.id).pipe(Effect.timeoutOption("2 seconds")),
     { signal },
   )
-    .then((ack) =>
-      ack._tag === "None"
-        ? "Result received. The inbox update timed out. Run cohall inbox to check for this task."
-        : undefined,
-    )
+    .then((ack) => (ack._tag === "None" ? "The inbox update timed out." : undefined))
     .catch((cause: unknown) => {
       signal?.throwIfAborted()
       if (cause instanceof RelayRequestError && cause.status === 404) return undefined
-      return `Result received, but the inbox could not be cleared: ${cause instanceof Error ? cause.message : String(cause)}`
+      return `The inbox update failed (${cause instanceof Error ? cause.message : String(cause)}).`
     })
-  return warning === undefined ? result : TaskResult.make({ ...result, inbox_warning: warning })
+  if (warning === undefined) return result
+  return TaskResult.make({
+    ...result,
+    inbox_warning: `Result received. ${warning} Check cohall inbox or the completion_inbox MCP tool.`,
+  })
 }
 
 // A client-only pairing can replace the client session without changing the worker;

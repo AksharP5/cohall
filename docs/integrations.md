@@ -112,9 +112,12 @@ Most accept this format:
 | `list_task_attachments`, `download_task_attachment` | Get files                                |
 | `task_progress`, `task_request_input`               | Used by the worker during a task         |
 
-They behave like the [commands](usage.md). If your agent's client ends a `delegate` call
-early, the task keeps running and its result appears in `completion_inbox`.
-To read more entries, pass the page's `nextCursor` as `after` to `completion_inbox`.
+If your client stops waiting after the relay accepts a task, the task keeps running. Check
+`completion_inbox` for its result. Pass `nextCursor` as `after` to read the next page.
+
+If `delegate` or `wait_task` returns `inbox_warning`, keep the result. The task may still
+appear in [your inbox](usage.md#wait-or-come-back-later). After handling it, check
+`completion_inbox`. If it's still there, call `acknowledge_completion` with its `task_id`.
 
 ### Verify the MCP host
 
