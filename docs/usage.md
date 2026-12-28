@@ -45,12 +45,16 @@ To send work and move on:
 cohall delegate --target @server --no-wait --prompt 'Run the full test suite.'
 cohall inbox
 cohall status <task-id>
-cohall inbox ack <task-id>
 ```
 
-The inbox lists finished work you have not handled and questions waiting for an answer.
-`status` shows the full result. `ack` clears the entry but leaves the task and files
-on the relay. `cohall wait <task-id>` goes back to waiting.
+The inbox shows up to 20 finished tasks and open questions. If `hasMore` is true,
+read it again after handling entries.
+
+- `status` shows the full result. Run `cohall inbox ack <task-id>` after handling
+  a finished task. This clears the entry and leaves the task and files on the relay.
+- `cohall wait <task-id>` resumes waiting. Commands that wait for a result clear
+  it from your inbox when the task finishes. Check `inbox_warning` if it remains.
+- For `needs_input`, [answer the question](#answer-a-question) or cancel the task.
 
 If the target is offline, the task waits on the relay until it reconnects.
 
@@ -97,13 +101,17 @@ itself if you have a symbolic link.
 cohall delegate --target @macbook --attach ./screenshot.png \
   --prompt 'Inspect the screenshot and return a short report file.'
 cohall attachments <task-id>
-cohall download <task-id> report.txt --output ./report.txt
+cohall download <task-id> report.txt --direction output --output ./report.txt
 ```
 
-The worker can return up to two files the same way. Claude Code can return files only if
-its permission settings allow edits. If the files are too large or too many, you still
-get the text result. The worker may shorten the end of a long answer so the reason
-fits within 128 KiB. Named bots do not take files.
+The worker can return up to two files. Claude Code needs permission to write them.
+If a task finishes without the expected file, check `result` for `Output files omitted`.
+The worker may shorten a long answer to fit the reason within 128 KiB. Named bots
+do not take files.
+
+Choose a new download path. Without `--direction`, a file returned by the worker
+takes precedence over an input with the same name. Use `--direction input` to
+download the original.
 
 ## Stop work
 

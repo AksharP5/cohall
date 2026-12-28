@@ -107,13 +107,14 @@ shell history and logs. Use a hidden terminal prompt, stdin or a private token f
 
 ## Verify before calling setup complete
 
-1. Run `cohall doctor`. Confirm relay access and client authentication. For a
+1. Run `cohall doctor`. Confirm relay access and client authentication. If a check
+   fails, verify the address and retry any outage before replacing credentials. For a
    worker-only pairing, the client should show `not configured`. A worker should
    be online or busy with the intended providers and workspaces.
    Run `doctor --all` from a client to check the workers it can see.
-2. If using MCP, check the real host connection in the doctor report after
-   asking the harness to call `list_devices`. A successful server self-test
-   alone does not establish that the harness loaded it.
+2. For MCP, call `list_devices` from the actual agent host and verify the reply.
+   The `mcp` field in `doctor` checks only the server. `mcp_host` records recent
+   connections. If that record is unavailable, the tools can still work.
 3. From the requesting client, run a harmless delegation to the intended
    worker, using its target from `cohall devices` and an advertised provider:
 
