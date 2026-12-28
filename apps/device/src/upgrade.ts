@@ -730,6 +730,19 @@ const scheduledTaskEntrypoint = (output: string): string | undefined => {
 
 const systemdLocaleEnvironment = { LC_ALL: "C", LANG: "C", LANGUAGE: "" } as const
 
+const systemdEntrypoint = (output: string, command: "device" | "relay") => {
+  const executable = output.match(/\bpath=(.*?)\s*;/)?.[1]?.trim()
+  if (!executable || !/^node(?:js)?$/.test(basename(executable))) return executable
+
+  // systemctl flattens argv. Only match a direct Node launch with unambiguous arguments.
+  const args = output
+    .match(/\bargv\[\]=([^;]+);/)?.[1]
+    ?.trim()
+    .split(/\s+/)
+  if (args?.length !== 3 || args[0] !== executable || args[2] !== command) return executable
+  return args[1]?.startsWith("/") ? args[1] : executable
+}
+
 // Task Scheduler owns the PowerShell wrapper, but stopping it can leave its Node child running.
 // Start the replacement first because the worker being stopped may be running this command.
 export const restartScheduledTask: CommandInvocation = {
@@ -797,7 +810,7 @@ export const serviceCandidates = (
             command: "systemctl",
             arguments: [...user, "show", "--property=ExecStart", "--value", unit],
           },
-          parse: (output) => output.match(/\bpath=(.*?)\s*;/)?.[1]?.trim(),
+          parse: (output) => systemdEntrypoint(output, device ? "device" : "relay"),
         },
         restart: [{ command: "systemctl", arguments: [...user, "restart", unit] }],
       }
