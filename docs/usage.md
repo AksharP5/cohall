@@ -184,6 +184,9 @@ it.
 
 ## Manage your computers
 
+`cohall devices` and `cohall bots` fetch every page automatically. For a quick
+status check, `cohall versions` skips workspaces, capabilities and bot lists.
+
 ```bash
 cohall devices --watch     # live view of every computer and its queue
 cohall doctor --all        # health, providers, workspaces, and version differences

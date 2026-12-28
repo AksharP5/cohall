@@ -313,7 +313,11 @@ it("assembles large device pages and restores name ordering", async () => {
     expect(result.map((device) => device.name)).toEqual(
       Array.from({ length: 15 }, (_, index) => `machine-${String(index + 1).padStart(2, "0")}`),
     )
-    expect(paths).toEqual(["/api/devices/page", `/api/devices/page?after=${firstCursor}`])
+    const fullPages = [
+      "/api/devices/page?limit=256",
+      `/api/devices/page?limit=256&after=${firstCursor}`,
+    ]
+    expect(paths).toEqual(fullPages)
     // Older paginated relays ignore the view and send full rows on every page.
     const targets = await Effect.runPromise(client.deviceTargets("machine-01/Agent 2"))
     expect(targets.map(({ id }) => id)).toEqual(result.map(({ id }) => id))
@@ -330,7 +334,7 @@ it("assembles large device pages and restores name ordering", async () => {
     const health = await Effect.runPromise(client.deviceHealth())
     expect(health.map(({ id }) => id)).toEqual(result.map(({ id }) => id))
     expect(health[0]).not.toHaveProperty("bots")
-    expect(paths.slice(4)).toEqual(["/api/devices/page", `/api/devices/page?after=${firstCursor}`])
+    expect(paths.slice(4)).toEqual(fullPages)
   } finally {
     fetch.mockRestore()
   }

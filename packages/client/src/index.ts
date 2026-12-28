@@ -5,6 +5,7 @@ import {
   CreateUpgradeOperationsInput,
   Device,
   DeviceHealth,
+  defaultDevicePageSize,
   devicePageSchema,
   BotHost,
   DeviceTarget,
@@ -34,6 +35,7 @@ import {
   TaskInboxItem,
   TaskTrace,
   makeTaskRequestId,
+  maxDevicePageDevices,
   ThreadContext,
   ThreadHistory,
   UsageSummary,
@@ -319,10 +321,12 @@ const makeClient = <Reply extends typeof Task | typeof TaskSnapshot>(
     entry: Schema.Decoder<D>,
     options?: { readonly omitBots?: boolean; readonly target?: string },
   ) => {
-    const schema = devicePageSchema(entry, view)
+    const schema = devicePageSchema(entry)
     const devicePage = (after?: DeviceId) => {
       const params = new URLSearchParams()
       if (view !== "full") params.set("view", view)
+      if (defaultDevicePageSize(view) < maxDevicePageDevices)
+        params.set("limit", String(maxDevicePageDevices))
       if (options?.omitBots) params.set("bots", "omit")
       if (after !== undefined) params.set("after", after)
       return request(

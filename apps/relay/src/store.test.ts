@@ -11,7 +11,7 @@ import {
   version,
   maxAttachmentBytes,
   maxDevicePageResponseBytes,
-  maxDevicePageDevices,
+  defaultDevicePageSize,
   maxSocketPayloadBytes,
   AnswerTaskInput,
   RequestTaskInput,
@@ -533,16 +533,17 @@ it("continues after one device merges near-limit hello and heartbeat frames", as
 it("pages every device exactly once across empty, partial and full page boundaries", () => {
   const { store } = openTestRelay()
   const ids: DeviceId[] = []
-  for (let count = 0; count <= 2 * maxDevicePageDevices + 1; count++) {
+  const pageSize = defaultDevicePageSize("full")
+  for (let count = 0; count <= 2 * pageSize + 1; count++) {
     if (count > 0) {
       const id = orderedDeviceId(count)
       Effect.runSync(store.upsertDevice(testDevice({ id, name: `device-${count}` })))
       ids.push(id)
     }
     let cursor: DeviceId | undefined
-    for (let start = 0; start < Math.max(1, count); start += maxDevicePageDevices) {
+    for (let start = 0; start < Math.max(1, count); start += pageSize) {
       const page = Effect.runSync(store.listDevicePage(cursor))
-      const expected = ids.slice(start, start + maxDevicePageDevices)
+      const expected = ids.slice(start, start + pageSize)
       expect(page.devices.map((device) => device.id)).toEqual(expected)
       expect(page.nextCursor).toBe(start + expected.length < count ? expected.at(-1) : undefined)
       cursor = page.nextCursor
