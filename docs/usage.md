@@ -79,10 +79,12 @@ cohall delegate --thread <thread-id> --prompt 'Now fix it and run the tests.'
 For coding tasks, Cohall first tries the computer that last ran that provider in the
 thread. It keeps the follow-up there even if another computer is idle or the prompt
 mentions tools like Xcode or Chrome. The worker still needs to match the workspace,
-provider, file and deadline requirements.
+provider, file and deadline requirements. When you switch to a provider the
+thread hasn't used, Cohall chooses a worker as it would for a new task.
 
-If that computer is offline and another one could take the work, choose with
-`--target`. Naming the original computer queues the follow-up until it reconnects.
+If the previous worker is offline, the follow-up queues there unless a connected
+match has room. In that case, choose with `--target`. Name the original computer
+to wait for it to reconnect.
 Switching computers or providers can start a new session. Use
 `cohall thread <thread-id>` to read recent messages.
 
