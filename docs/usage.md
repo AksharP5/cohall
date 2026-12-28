@@ -94,7 +94,9 @@ current task, including any new question, without changing the saved answer.
 
 A worker asks with `cohall request-input --question '...'` and then ends its turn. It can
 report a milestone with `cohall progress --message 'Running tests'`, which shows up in
-`status` and `trace`. Cohall fills in the task ID for both.
+`status` and `trace`. Cohall fills in the task and turn IDs for both. Once the task
+resumes, the relay rejects late progress notes tagged with the previous turn.
+Update both the relay and worker for this check. Older workers leave out the turn ID.
 
 ## Send and receive files
 

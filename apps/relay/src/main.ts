@@ -1401,7 +1401,7 @@ export const runRelay = async (): Promise<void> => {
           principal === "owner"
             ? (yield* store.getTaskTarget(id)).targetDeviceId
             : principal.deviceId
-        return json(yield* store.reportTaskProgress(id, deviceId, input.note))
+        return json(yield* store.reportTaskProgress(id, deviceId, input.note, input.runId))
       }
       const cancel = url.pathname.match(/^\/api\/tasks\/([^/]+)\/cancel$/)
       const inputRequest = url.pathname.match(/^\/api\/tasks\/([^/]+)\/input$/)
