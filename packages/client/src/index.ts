@@ -319,13 +319,14 @@ const makeClient = <Reply extends typeof Task | typeof TaskSnapshot>(
   const listDevices = <D extends NamedDevice>(
     view: DeviceView,
     entry: Schema.Decoder<D>,
-    options?: { readonly omitBots?: boolean; readonly target?: string },
+    options?: { readonly omitBots?: boolean; readonly target?: string; readonly probe?: boolean },
   ) => {
     const schema = devicePageSchema(entry)
     const devicePage = (after?: DeviceId) => {
       const params = new URLSearchParams()
       if (view !== "full") params.set("view", view)
-      if (defaultDevicePageSize(view) < maxDevicePageDevices)
+      if (options?.probe) params.set("limit", "1")
+      else if (defaultDevicePageSize(view) < maxDevicePageDevices)
         params.set("limit", String(maxDevicePageDevices))
       if (options?.omitBots) params.set("bots", "omit")
       if (after !== undefined) params.set("after", after)
@@ -349,6 +350,7 @@ const makeClient = <Reply extends typeof Task | typeof TaskSnapshot>(
           ),
         )
         if (!("devices" in first)) return first
+        if (options?.probe) return first.devices
         const devices = [...first.devices]
         let cursor = first.nextCursor
         while (cursor !== undefined) {
@@ -424,6 +426,8 @@ const makeClient = <Reply extends typeof Task | typeof TaskSnapshot>(
             : cause,
         ),
       ),
+    verifyClientCredential: () =>
+      listDevices("versions", DeviceVersion, { probe: true })().pipe(Effect.asVoid),
     verifyDeviceCredential: () =>
       request(
         "RelayClient.verifyDeviceCredential",

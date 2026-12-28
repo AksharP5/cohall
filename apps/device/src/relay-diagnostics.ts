@@ -37,27 +37,30 @@ const checkDeviceCredential = (relayUrl: string, deviceToken: string) =>
       ),
   )
 
-const checkClientCredential = (relayUrl: string, clientToken: string) =>
-  Effect.runPromise(
-    RelayClient.make({ baseUrl: relayUrl, token: clientToken })
-      .deviceVersions()
-      .pipe(
-        Effect.match({
-          onSuccess: (devices) => ({ status: "ok" as const, devices }),
-          onFailure: (error) => {
-            const httpStatus = error instanceof RelayRequestError ? error.status : undefined
-            return {
-              status: "error" as const,
-              ...(httpStatus === undefined ? {} : { http_status: httpStatus }),
-              error:
-                httpStatus === 401 || httpStatus === 403
-                  ? `Client credential was rejected by the relay (HTTP ${httpStatus}). Check the relay address. If the credential expired or was revoked, run cohall pair on the relay host and cohall join here, then restart the MCP connection.`
-                  : credentialFailure("Client relay check failed", error, clientToken),
-            }
-          },
-        }),
-      ),
+const checkClientCredential = (relayUrl: string, clientToken: string, includeDevices: boolean) => {
+  const client = RelayClient.make({ baseUrl: relayUrl, token: clientToken })
+  const check = includeDevices
+    ? client.deviceVersions()
+    : client.verifyClientCredential().pipe(Effect.as([]))
+  return Effect.runPromise(
+    check.pipe(
+      Effect.match({
+        onSuccess: (devices) => ({ status: "ok" as const, devices }),
+        onFailure: (error) => {
+          const httpStatus = error instanceof RelayRequestError ? error.status : undefined
+          return {
+            status: "error" as const,
+            ...(httpStatus === undefined ? {} : { http_status: httpStatus }),
+            error:
+              httpStatus === 401 || httpStatus === 403
+                ? `Client credential was rejected by the relay (HTTP ${httpStatus}). Check the relay address. If the credential expired or was revoked, run cohall pair on the relay host and cohall join here, then restart the MCP connection.`
+                : credentialFailure("Client relay check failed", error, clientToken),
+          }
+        },
+      }),
+    ),
   )
+}
 
 const isServerVersion = Schema.is(SocketEvent.cases.Connected.fields.serverVersion)
 
@@ -104,16 +107,27 @@ export const checkRelay = async (
         ? "Invalid Cohall health response. Check the relay address and any login page or proxy."
         : undefined
 
-  const [clientAuthentication, deviceCheck] = await Promise.all([
+  const canCheckDevice = deviceToken !== undefined && release?.supportsDeviceCheck === true
+  const [authentication, deviceCheck] = await Promise.all([
     clientToken === undefined
       ? { status: "not configured" as const }
       : health === undefined
         ? { status: "not checked" as const }
-        : checkClientCredential(relayUrl, clientToken),
-    deviceToken !== undefined && release?.supportsDeviceCheck
-      ? checkDeviceCredential(relayUrl, deviceToken)
-      : undefined,
+        : checkClientCredential(
+            relayUrl,
+            clientToken,
+            deviceToken !== undefined && !canCheckDevice,
+          ),
+    canCheckDevice ? checkDeviceCredential(relayUrl, deviceToken) : undefined,
   ])
+  // Older relays and unbound credentials may authenticate without returning worker status.
+  const clientAuthentication =
+    deviceCheck !== undefined &&
+    (typeof deviceCheck === "string" || deviceCheck.device === undefined) &&
+    clientToken !== undefined &&
+    authentication.status === "ok"
+      ? await checkClientCredential(relayUrl, clientToken, true)
+      : authentication
   return {
     relayWarning,
     relayVersion: release?.version,
