@@ -613,11 +613,13 @@ it("returns the finished result and stops waiting for a stalled inbox update", a
     const finished = acknowledgedTaskResult(relay, { ...task, result: "Ready" })
     await vi.advanceTimersByTimeAsync(2_000)
     expect(stopped).toHaveBeenCalledOnce()
-    await expect(finished).resolves.toMatchObject({
+    const result = await finished
+    expect(result).toMatchObject({
       status: "completed",
       result: "Ready",
       inbox_warning: expect.stringContaining("cohall inbox"),
     })
+    expect(result.inbox_warning).toContain("completion_inbox")
   } finally {
     vi.useRealTimers()
   }
