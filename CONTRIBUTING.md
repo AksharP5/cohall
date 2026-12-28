@@ -2,6 +2,8 @@
 
 Issues and focused pull requests are welcome.
 
+For security concerns, [report the vulnerability privately](docs/security.md#report-a-vulnerability).
+
 ## Before opening an issue
 
 - Search existing issues and confirm the problem still occurs on the latest
@@ -10,9 +12,6 @@ Issues and focused pull requests are welcome.
   command, expected behavior, and redacted output.
 - Remove relay URLs, device names, workspace paths, tokens, provider session
   IDs, and other private information.
-- Report security vulnerabilities through [GitHub's private vulnerability
-  form](https://github.com/AksharP5/cohall/security/advisories/new), not a public
-  issue.
 
 ## Development
 

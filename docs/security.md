@@ -3,6 +3,13 @@
 Use one relay for computers and people you trust with each other's work. Use separate
 relays for projects that must stay private from each other.
 
+## Report a vulnerability
+
+On [Cohall's security advisories page](https://github.com/AksharP5/cohall/security/advisories),
+choose **Report a vulnerability** if available. If the button is missing,
+open an issue asking only for a private security contact. Keep the details,
+logs and reproduction steps out of public issues and pull requests.
+
 ## Who can read a task?
 
 - **The relay** reads tasks and stores them in SQLite. Use HTTPS or an encrypted private
@@ -203,5 +210,3 @@ As the relay owner, run `cohall sessions` and `cohall revoke <session-id>` for e
 affected client and worker credential. A client-only pairing has no worker to forget.
 If the owner token was exposed, replace it on the relay and restart it. Review sessions
 as well. Changing the owner token leaves paired credentials valid.
-
-Report security issues [privately on GitHub](https://github.com/AksharP5/cohall/security/advisories/new).
