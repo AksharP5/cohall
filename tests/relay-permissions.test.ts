@@ -96,6 +96,9 @@ it("keeps a client's task history, files, mutations and routing scoped across a 
   if (!limited || !full) throw new Error("Missing clients")
   const client = limited.relay
   expect(limited.session.scope).toEqual(scope)
+  expect((await run(client.deviceTargets("private-worker"))).map(({ id }) => id)).toEqual([
+    allowed.id,
+  ])
   expect(await run(allowed.device.relay.verifyDeviceCredential())).toMatchObject({
     device: { id: allowed.id, status: "online" },
   })

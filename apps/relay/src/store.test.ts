@@ -412,6 +412,28 @@ it("migrates old device records and retains editable descriptions across relay r
 const orderedDeviceId = (index: number) =>
   DeviceId.make(`00000000-0000-4000-8000-${String(index).padStart(12, "0")}`)
 
+it("keeps ambiguous names and hostnames across filtered target pages", () => {
+  const { store } = openTestRelay()
+  const run = Effect.runSync
+  const byName = testDevice({ id: orderedDeviceId(2), name: "Kit" })
+  // JavaScript lowercases the Kelvin sign to ASCII k.
+  const byHost = testDevice({ id: orderedDeviceId(4), hostname: "\u212AIT" })
+  for (const device of [
+    testDevice({ id: orderedDeviceId(1) }),
+    byName,
+    testDevice({ id: orderedDeviceId(3) }),
+    byHost,
+  ])
+    run(store.upsertDevice(device))
+
+  const options = { target: "\u212Ait", limit: 1 }
+  const first = run(store.listDevicePage(undefined, "targets", options))
+  expect(first.nextCursor).toBe(byName.id)
+  const last = run(store.listDevicePage(first.nextCursor, "targets", options))
+  expect(last.devices.map(({ id }) => id)).toEqual([byHost.id])
+  expect(last.nextCursor).toBeUndefined()
+})
+
 it("pages Bot rosters by UUID without skipping a renamed device", async () => {
   const { store } = openTestRelay()
   const description =

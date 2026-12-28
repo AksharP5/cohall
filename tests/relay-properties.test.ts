@@ -537,12 +537,6 @@ it("sends only the requested inventory fields and keeps cached bot targets when 
   }
 
   const client = RelayClient.make({ baseUrl: url, token })
-  expect(await Effect.runPromise(client.deviceTargets("worker/research"))).toEqual([
-    { ...gateway, bots: [{ id: bot.id, name: bot.name }] },
-  ])
-  expect(await Effect.runPromise(client.deviceTargets("missing"))).toEqual([
-    { ...gateway, bots: [] },
-  ])
   const ids = [device.id]
   // Only the fixture writer seeds 256 peers. A disk flush per row can block
   // this process past the relay's HTTP keep-alive timeout on slow runners.
@@ -553,6 +547,12 @@ it("sends only the requested inventory fields and keeps cached bot targets when 
     ids.push(peer.id)
   }
   const expected = ids.sort()
+  expect(await Effect.runPromise(client.deviceTargets("worker/research"))).toEqual([
+    { ...gateway, bots: [{ id: bot.id, name: bot.name }] },
+  ])
+  expect(await Effect.runPromise(client.deviceTargets("missing"))).toEqual([
+    { ...gateway, bots: [] },
+  ])
   const first = run(store.listDevicePage(undefined, "versions"))
   expect(first.nextCursor).toBe(expected[255])
   for (const view of ["full", "bots"]) {
