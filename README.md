@@ -119,7 +119,7 @@ existing project folder. Choose providers when prompted, then paste the token.
 cohall init --relay https://your-relay.example --name macbook --workspace "$HOME/dev" --service
 ```
 
-This pairs the computer, installs missing skills and starts a worker at login.
+This pairs the computer, installs missing skills and starts a worker now and at each login.
 For a foreground trial, omit `--service` and run `cohall device` after pairing.
 On a Linux server with systemd, run `loginctl enable-linger "$USER"` to start
 the service at boot.

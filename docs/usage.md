@@ -22,8 +22,9 @@ cohall send @macbook \
 - Without a target, Cohall chooses among workers that support the request.
   For new coding tasks, Cohall first considers
   connected workers with room, including the sender's own computer. Mentions of
-  Xcode or a browser help choose among them. To require a particular computer,
-  name it. Ties between connected workers go to the shortest coding queue.
+  Xcode or a browser favor workers with those capabilities. To break ties,
+  Cohall prefers idle workers, then computers other than the sender, then the
+  shortest coding queue. To require a particular computer, name it.
   Each worker can have 100 unfinished tasks, including bot requests and
   tasks waiting for an answer.
   If no connected match has room, Cohall queues the task on a matching offline
@@ -91,9 +92,10 @@ thread, Cohall uses the usual routing rules.
 - If that worker is offline and a connected match has room, Cohall returns
   an error asking you to choose. Use `--target @macbook` to queue on the
   original computer or name another one to start a separate session.
-- If no connected match has room, the task queues on the original worker.
-  A full queue there causes an error. Cohall also respects an explicit
-  `--target` even when another worker is idle.
+- Otherwise, Cohall sends the follow-up to the original worker. If its queue
+  is full, the request fails even if another worker is idle.
+
+An explicit `--target` always takes precedence.
 
 Switching computers or providers can start a new session. Use
 `cohall thread <thread-id>` to read up to 20 recent messages and 20 task records.
@@ -169,9 +171,9 @@ The deadline includes time spent queued or waiting for an answer. Work past it f
 
 ## Retry safely
 
-Cohall retries submissions during brief outages (about 15 seconds). For a
-script, save a UUID v4 before submitting so you can recover a lost response.
-Set `device_id` to the full ID from `cohall devices`.
+Cohall retries submissions during brief outages (about 15 seconds). To recover
+a lost response, generate a UUID v4 once per task. Set `device_id` to the full
+ID from `cohall devices`.
 
 ```bash
 request_id=$(node -p 'crypto.randomUUID()')
@@ -181,7 +183,8 @@ cohall delegate --target "@$device_id" \
 ```
 
 Retry only the `cohall delegate` command with the same ID, input and client
-credential to recover the original task. Changing the input under a used ID
+credential to recover the original task. If a script must survive a restart,
+save the ID before submitting. Changing the input under a used ID
 fails. For a thread follow-up with a request ID, name the target or provider.
 For a named bot, use the full target from `cohall bots`.
 If the relay has pruned the task, the retry fails too. Check whether the work
