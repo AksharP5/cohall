@@ -20,7 +20,7 @@ The [packaged Linux relay](services.md#linux-relay) belongs to root, so use
 
 Upgrade the relay's machine first. [Back up the relay](services.md#move-a-relay) before a
 production upgrade, because the new version can change its database.
-The first restart can take longer on large relays while Cohall indexes thread history.
+The first restart can take longer on large relays while Cohall indexes tasks and messages.
 After upgrading, check `cohall relay status` on the host. Existing plaintext
 databases and their backups stay plaintext until a
 [one-time conversion](security.md#encrypt-an-existing-relay).

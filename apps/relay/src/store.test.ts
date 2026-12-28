@@ -26,10 +26,17 @@ import { getEventListeners } from "node:events"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import type { SQLInputValue } from "node:sqlite"
 import { expect, it, onTestFinished, vi } from "vitest"
 import { Database, lockRelay } from "./database.ts"
 import { canDispatchTaskToDevice, resolveDelegation } from "./main.ts"
 import { RelayStore } from "./store.ts"
+
+const queryPlan = (database: Database, sql: string, ...parameters: Array<SQLInputValue>) =>
+  database
+    .query<{ readonly detail: string }>(`EXPLAIN QUERY PLAN ${sql}`)
+    .all(...parameters)
+    .map((row) => row.detail)
 
 const temporaryStore = async (retainedTerminalTasks?: number) => {
   const directory = await mkdtemp(join(tmpdir(), "cohall-store-"))
@@ -194,10 +201,7 @@ it("prunes history without scanning retained task and message bodies", async () 
     }
     expect(pruning).toHaveLength(1)
     for (const sql of pruning) {
-      const plan = database
-        .query<{ readonly detail: string }>(`EXPLAIN QUERY PLAN ${sql}`)
-        .all(task.id, 1_000)
-        .map((row) => row.detail)
+      const plan = queryPlan(database, sql, task.id, 1_000)
       expect(plan).not.toContain("SCAN messages")
       expect(plan).not.toContain("SCAN tasks")
       expect(plan).not.toContain("USE TEMP B-TREE FOR ORDER BY")
@@ -219,10 +223,7 @@ it("looks up a restricted follow-up without reading turns from other providers o
     const sql = queries.mock.calls[0]?.[0]
     queries.mockRestore()
     if (!sql) throw new Error("Expected a thread lookup")
-    const plan = database
-      .query<{ readonly detail: string }>(`EXPLAIN QUERY PLAN ${sql}`)
-      .all(...lookup)
-      .map((row) => row.detail)
+    const plan = queryPlan(database, sql, ...lookup)
     for (const field of ["requester_id", "thread_id", "provider"]) {
       expect(plan).toContainEqual(expect.stringContaining(`${field}=?`))
     }
@@ -752,6 +753,27 @@ it("persists the latest progress, restricts its target, and clears it on recover
   ).rejects.toMatchObject({ status: 409 })
 })
 
+it("reads queue depth and pending assignments without loading task bodies", async () => {
+  const database = new Database(":memory:")
+  const runtime = ManagedRuntime.make(RelayStore.layerFromDatabase(database))
+  try {
+    const store = runtime.runSync(RelayStore.Service)
+    const device = makeDeviceId()
+    const queries = vi.spyOn(database, "query")
+    Effect.runSync(store.listDevices())
+    Effect.runSync(store.pendingTasksFor(device))
+    const [list, pending] = queries.mock.calls.map(([sql]) => sql)
+    queries.mockRestore()
+    if (!list || !pending) throw new Error("Expected device and queue lookups")
+    for (const plan of [queryPlan(database, list), queryPlan(database, pending, device, device)]) {
+      expect(plan.find((step) => step.startsWith("SEARCH tasks"))).toContain("USING COVERING INDEX")
+    }
+  } finally {
+    await runtime.dispose()
+    database.close()
+  }
+})
+
 it("derives queue depth and oldest wait from tasks through dispatch and reconnect", async () => {
   const { store } = openTestRelay()
   vi.useFakeTimers({ toFake: ["Date"] })
@@ -963,10 +985,7 @@ it("reveals additional completions as older inbox entries are acknowledged", asy
     const inboxQuery = queries.mock.calls.find(([sql]) => sql.includes("AS prompt_preview"))?.[0]
     queries.mockRestore()
     if (inboxQuery === undefined) throw new Error("Expected an inbox query")
-    const plan = database
-      .query<{ readonly detail: string }>(`EXPLAIN QUERY PLAN ${inboxQuery}`)
-      .all("owner")
-      .map((row) => row.detail)
+    const plan = queryPlan(database, inboxQuery, "owner")
     expect(plan).not.toContain("USE TEMP B-TREE FOR ORDER BY")
     expect(plan.some((detail) => detail.includes("USING INDEX tasks_unseen_inbox"))).toBe(true)
     expect(firstPage.items).toHaveLength(20)

@@ -263,6 +263,7 @@ it("adds bot discovery and task columns without changing CLI sessions or history
       DROP INDEX tasks_requester_root_provider;
       DROP INDEX tasks_requester_membership;
       DROP INDEX tasks_occupied_slots;
+      DROP INDEX tasks_pending_dispatch;
       ALTER TABLE devices DROP COLUMN bots_json;
       ALTER TABLE devices DROP COLUMN bots_unavailable;
       ALTER TABLE tasks DROP COLUMN bot_id;
@@ -322,6 +323,7 @@ it("preserves uncertain dispatch across restarts and migrates outstanding bot ta
       ),
     )
     await original.dispose()
+    database.exec("DROP INDEX tasks_pending_dispatch")
     database.exec("ALTER TABLE tasks DROP COLUMN dispatched_at")
     database.exec("ALTER TABLE tasks DROP COLUMN run_id")
     database.exec("ALTER TABLE tasks DROP COLUMN clarifications_json")
