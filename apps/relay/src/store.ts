@@ -370,6 +370,13 @@ const RoutingDevice = Device.mapFields(
 export type RoutingDevice = typeof RoutingDevice.Type & { readonly atCapacity?: boolean }
 const decodeRoutingDevice = Schema.decodeUnknownSync(RoutingDevice)
 
+const availabilityFilter = {
+  all: "",
+  connected: "AND devices.status <> 'offline'",
+  offline: "AND devices.status = 'offline'",
+}
+export type RoutingAvailability = keyof typeof availabilityFilter
+
 const routingFields = (row: RoutingRow) => ({
   id: row.id,
   name: row.name,
@@ -1377,7 +1384,11 @@ const makeService = (
 
   // Bots run separately but count toward the same device limit.
   // After a restart all workers are offline, so keep the most recently seen first.
-  const routingDevices = (input: CreateTaskInput, targets?: ClientScope["targets"]) =>
+  const routingDevices = (
+    input: CreateTaskInput,
+    targets?: ClientScope["targets"],
+    availability: RoutingAvailability = "all",
+  ) =>
     persist("RelayStore.routingDevices", () => {
       const filter = deviceFilter(targets)
       // A bot must match exactly one host. It has its own slot and no workspace.
@@ -1413,6 +1424,7 @@ const makeService = (
                     AND status IN ${outstandingStatusesSql}
                 ) END AS queue_depth
            FROM devices WHERE forgotten_at IS NULL ${filter.sql}
+             ${availabilityFilter[availability]}
            ORDER BY CASE WHEN devices.status = 'offline' THEN last_seen_at END DESC,
              queue_depth, name COLLATE NOCASE, id`,
         )

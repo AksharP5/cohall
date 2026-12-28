@@ -47,7 +47,12 @@ import { posix, win32 } from "node:path"
 import { WebSocketServer, type RawData } from "ws"
 import { loadEnvironmentConfiguration, type RelayConfiguration } from "./config.ts"
 import { Hub, sendSocketEvent, settleProbe, type ConnectionSocket } from "./hub.ts"
-import { RelayStore, type PendingTask, type RoutingDevice } from "./store.ts"
+import {
+  RelayStore,
+  type PendingTask,
+  type RoutingAvailability,
+  type RoutingDevice,
+} from "./store.ts"
 
 export type PendingTaskLoad<T> =
   | { readonly _tag: "Task"; readonly task: T }
@@ -460,9 +465,9 @@ export const resolveDelegation = (
       }
       return { input: resolvedInput, targetDeviceId: target.id }
     }
-    const lookup = (targets: typeof allowed) =>
+    const lookup = (targets: typeof allowed, availability?: RoutingAvailability) =>
       store
-        .routingDevices(input, targets)
+        .routingDevices(input, targets, availability)
         .pipe(Effect.mapError((cause) => new RequestError({ status: 500, message: cause.message })))
     const matchesWorkspace = (device: RoutingDevice) =>
       input.workspace === undefined || advertisesWorkspace(device, input.workspace)
@@ -474,6 +479,8 @@ export const resolveDelegation = (
     const supportsFiles = (device: RoutingDevice) =>
       !hasAttachments ||
       device.capabilities.some((capability) => capability.id === "task-attachments")
+    const eligible = (device: RoutingDevice) =>
+      matchesWorkspace(device) && supportsProvider(device) && supportsFiles(device)
 
     // Only the previous worker has the provider session. Prompt hints cannot move it.
     if (
@@ -481,12 +488,10 @@ export const resolveDelegation = (
       (allowed === undefined || allowed.includes(threadTurn.deviceId))
     ) {
       const [previous] = yield* lookup([threadTurn.deviceId])
-      const eligible = (device: RoutingDevice) =>
-        matchesWorkspace(device) && supportsProvider(device) && supportsFiles(device)
       if (previous !== undefined && eligible(previous)) {
         if (previous.status === "offline") {
-          const alternatives = yield* lookup(allowed)
-          if (alternatives.some((device) => device.status !== "offline" && eligible(device)))
+          const alternatives = yield* lookup(allowed, "connected")
+          if (alternatives.some(eligible))
             return yield* new RequestError({
               status: 409,
               message: `This thread ran on ${previous.name}, which is offline. Pass --target @${previous.name} to queue the follow-up for it, or target another device to start a new session without the thread's history`,
@@ -495,7 +500,16 @@ export const resolveDelegation = (
         return { input: resolvedInput, targetDeviceId: previous.id }
       }
     }
-    const visible = yield* lookup(allowed)
+    // Only read sleeping workers' capabilities and workspaces when no connected worker
+    // can take the job. Bot IDs must still be unique across all visible hosts.
+    const initial = yield* lookup(allowed, input.botId === undefined ? "connected" : "all")
+    const hasRoom = initial.some(
+      (device) => !device.atCapacity && !blocked.has(device.id) && eligible(device),
+    )
+    const visible =
+      hasRoom || input.botId !== undefined
+        ? initial
+        : [...(yield* lookup(allowed, "offline")), ...initial]
     if (visible.length === 0)
       return yield* new RequestError({ status: 409, message: "No Cohall devices are registered" })
     const devices = input.workspace === undefined ? visible : visible.filter(matchesWorkspace)
@@ -514,9 +528,6 @@ export const resolveDelegation = (
       })
     }
     const scoreDevice = deviceScorer(input, sourceDeviceId)
-    const hasRoom = candidates.some(
-      (device) => !device.atCapacity && device.status !== "offline" && !blocked.has(device.id),
-    )
     let selected: RoutingDevice | undefined
     let highestScore = -Infinity
     for (const device of candidates) {

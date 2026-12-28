@@ -92,6 +92,28 @@ it("matches capability hints in the prompt and context across candidates", () =>
   ).toBe(mac.id)
 })
 
+it("uses prompt hints among connected workers before queuing on a sleeping one", () => {
+  const { runtime, store } = openTestRelay()
+  const builder = testDevice({ name: "builder" })
+  const studio = testDevice({
+    name: "studio",
+    capabilities: [
+      { id: "xcode", label: "Xcode" },
+      { id: "browser-session", label: "Browser" },
+    ],
+  })
+  const input = { prompt: "Why does the iOS browser test fail?" }
+  Effect.runSync(store.upsertDevice(builder))
+  Effect.runSync(store.upsertDevice(studio))
+  expect(runtime.runSync(resolveDelegation(input)).targetDeviceId).toBe(studio.id)
+
+  Effect.runSync(store.upsertDevice({ ...studio, status: "offline" }))
+  expect(runtime.runSync(resolveDelegation(input)).targetDeviceId).toBe(builder.id)
+  expect(
+    runtime.runSync(resolveDelegation({ ...input, targetDeviceId: studio.id })).targetDeviceId,
+  ).toBe(studio.id)
+})
+
 it("prefers the worker that was connected until the relay restarted over one long offline", () => {
   const { runtime, store } = openTestRelay()
   const laptop = testDevice({ name: "a-laptop", status: "offline" })

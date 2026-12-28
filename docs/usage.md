@@ -17,9 +17,10 @@ cohall send @macbook \
 ```
 
 - `--target` is a name or ID from `cohall devices`. Without it, Cohall chooses among
-  workers that support the request. For new coding tasks, Cohall skips full
-  workers when another connected worker can take the task, even on the sender's
-  own computer. Ties go to the shortest coding queue. Each worker can have 100
+  workers that support the request. For new coding tasks, Cohall first considers
+  connected workers with room, including the sender's own computer. Mentions of
+  Xcode or a browser help choose among them. To require a particular computer,
+  name it. Ties go to the shortest coding queue. Each worker can have 100
   unfinished tasks, including bot requests and tasks waiting for an answer.
   If only an offline worker matches, the task waits for it to reconnect.
 - New coding tasks use `codex`. Follow-ups use the thread's last provider. If that
