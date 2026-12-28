@@ -275,6 +275,8 @@ const pathId = <S extends Schema.Top & { readonly DecodingServices: never }>(
     ),
   )
 
+const connectedStatus = (status: Device["status"]) => (status === "busy" ? "busy" : "online")
+
 // Workers without bot cancellation keep waiting for a bot past any deadline.
 const deadlineCapability = (provider: Task["provider"]) =>
   provider === "grok-bot" ? "bot-cancellation" : "task-deadlines"
@@ -913,7 +915,7 @@ export const runRelay = async (): Promise<void> => {
       }
       const device = Device.make({
         ...event.device,
-        status: "online",
+        status: connectedStatus(event.device.status),
         connectedAt: now(),
         lastSeenAt: now(),
       })
@@ -964,7 +966,7 @@ export const runRelay = async (): Promise<void> => {
               }
               yield* store.heartbeat(
                 deviceId,
-                event.status === "busy" ? "busy" : "online",
+                connectedStatus(event.status),
                 event.bots,
                 event.botsUnavailable,
               )

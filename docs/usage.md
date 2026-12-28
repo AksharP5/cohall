@@ -191,8 +191,9 @@ cohall versions            # which version each computer runs
 cohall usage               # task counts by computer, status, and provider
 ```
 
-Workers report `busy` when a task or upgrade starts and `online` when the last one
-finishes. A busy worker can still run a bot alongside a coding task.
+Workers report `busy` while running tasks or upgrades, including when they
+reconnect mid-task. They return to `online` when the last job finishes.
+A busy worker can still run a bot alongside a coding task.
 
 Tell agents what a computer is good for, then restart its worker:
 

@@ -339,7 +339,7 @@ it("replays the active coding turn before an older answered task on reconnect", 
     capabilities: [{ id: "task-clarification", label: "Clarification" }],
   })
   const client = RelayClient.make({ baseUrl, token })
-  const connect = async () => {
+  const connect = async (status: "online" | "busy") => {
     const socket = new WebSocket(`${baseUrl.replace("http", "ws")}/ws/device`)
     sockets.push(socket)
     const events: Array<SocketEvent> = []
@@ -347,7 +347,7 @@ it("replays the active coding turn before an older answered task on reconnect", 
     socket.on("message", (data) => {
       const event = Schema.decodeUnknownSync(SocketEvent)(JSON.parse(data.toString()))
       events.push(event)
-      if (event._tag === "Connected") send({ _tag: "DeviceHello", device })
+      if (event._tag === "Connected") send({ _tag: "DeviceHello", device: { ...device, status } })
       if (event._tag === "TaskAssigned") {
         send({
           _tag: "TaskAccepted",
@@ -359,12 +359,12 @@ it("replays the active coding turn before an older answered task on reconnect", 
     await once(socket, "open")
     send({ _tag: "Authenticate", token })
     await vi.waitFor(async () => {
-      expect((await Effect.runPromise(client.devices()))[0]?.status).toBe("online")
+      expect((await Effect.runPromise(client.devices()))[0]?.status).toBe(status)
     })
     return { socket, events, send }
   }
   try {
-    const original = await connect()
+    const original = await connect("online")
     const older = await Effect.runPromise(
       client.createTask({ targetDeviceId: device.id, provider: "codex", prompt: "Ask first" }),
     )
@@ -405,7 +405,7 @@ it("replays the active coding turn before an older answered task on reconnect", 
     await vi.waitFor(async () => {
       expect((await Effect.runPromise(client.devices()))[0]?.status).toBe("offline")
     })
-    const reconnected = await connect()
+    const reconnected = await connect("busy")
     await vi.waitFor(async () => {
       expect(await Effect.runPromise(client.getTask(newer.id))).toMatchObject({
         status: "running",
