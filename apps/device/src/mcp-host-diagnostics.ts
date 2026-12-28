@@ -1,6 +1,6 @@
 import { now, Timestamp, version } from "@cohall/protocol"
 import type { Server } from "@modelcontextprotocol/sdk/server/index.js"
-import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
+import type { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import type { RequestId } from "@modelcontextprotocol/sdk/types.js"
 import { Schema } from "effect"
 import { randomUUID } from "node:crypto"
@@ -231,9 +231,8 @@ export const readMcpHostDiagnostics = async (
   }
 }
 
-export const createMcpHostDiagnostics = (server: Server): StdioServerTransport => {
-  const transport = new StdioServerTransport()
-  if (process.env.COHALL_MCP_SELF_TEST === "1") return transport
+export const recordMcpHostDiagnostics = (server: Server, transport: StdioServerTransport) => {
+  if (process.env.COHALL_MCP_SELF_TEST === "1") return
   const directory = storagePath(configurationPath())
   let session = McpHostSession.make({
     schema_version: 1,
@@ -386,5 +385,4 @@ export const createMcpHostDiagnostics = (server: Server): StdioServerTransport =
       changed()
     }
   }
-  return transport
 }

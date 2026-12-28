@@ -16,6 +16,7 @@ import {
   type TaskSnapshot,
 } from "@cohall/protocol"
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
+import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import type { RequestHandlerExtra } from "@modelcontextprotocol/sdk/shared/protocol.js"
 import type { ServerNotification, ServerRequest } from "@modelcontextprotocol/sdk/types.js"
 import { Effect, Schema } from "effect"
@@ -37,7 +38,7 @@ import {
 import { readInputAttachments } from "./task-attachments.ts"
 import { taskPrivacy } from "./task-privacy.ts"
 import { createMcpBuildNotice } from "./mcp-build-notice.ts"
-import { createMcpHostDiagnostics } from "./mcp-host-diagnostics.ts"
+import { recordMcpHostDiagnostics } from "./mcp-host-diagnostics.ts"
 
 // MCP SDK hosts renew a waiting tool call's timeout when its progress token receives a heartbeat.
 export const reportWaitProgress = <A>(
@@ -73,7 +74,9 @@ export const runMcp = async (configuration: TaskUpdateConfiguration): Promise<vo
   const server = new McpServer({ name: "cohall", version })
   const serve = async () => {
     const disconnected = once(process.stdin, "end")
-    await server.connect(createMcpHostDiagnostics(server.server))
+    const transport = new StdioServerTransport()
+    recordMcpHostDiagnostics(server.server, transport)
+    await server.connect(transport)
     await disconnected
     await server.close()
   }

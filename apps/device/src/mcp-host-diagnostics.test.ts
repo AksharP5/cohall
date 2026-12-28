@@ -19,7 +19,8 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 import { expect, it, vi } from "vitest"
-import { checkMcp, readMcpHostDiagnostics } from "./mcp-diagnostics.ts"
+import { checkMcp } from "./mcp-diagnostics.ts"
+import { readMcpHostDiagnostics } from "./mcp-host-diagnostics.ts"
 
 const entrypoint = fileURLToPath(new URL("../../../bin/cohall.js", import.meta.url))
 const token = "private-test-credential-never-record"

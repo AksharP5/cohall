@@ -36,5 +36,3 @@ export const checkMcp = async (
     await client.close()
   }
 }
-
-export { readMcpHostDiagnostics } from "./mcp-host-diagnostics.ts"
