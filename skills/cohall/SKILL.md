@@ -181,6 +181,8 @@ it is stopped in its own app.
 - `cohall thread <thread-id>` shows recent prompts and results. Check `truncated` for
   missing history. It does not include `--context`.
 - Run `cohall doctor` for connection problems. Check the relay address first.
+  If the device ID and worker credential differ, check for overrides from a
+  different pairing. Never print either value.
   After upgrades, compare `version`, `relay_version` and `device_version` when present.
   Retry outages without replacing credentials. For MCP, call `list_devices` from
   the actual host. The `mcp` self-test alone cannot confirm that connection.

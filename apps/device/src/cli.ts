@@ -605,15 +605,22 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
           ),
       checkWorkspaces(configuration),
     ])
-    const { relayWarning, clientAuthentication, deviceCredentialWarning } = relay
+    const { relayWarning, clientAuthentication, boundDeviceId } = relay
     const { workspaces, missingWorkspaces, warning: workspaceWarning } = workspaceConfiguration
     const deviceId = process.env.COHALL_DEVICE_ID ?? configuration?.deviceId
+    const mismatched = boundDeviceId !== undefined && boundDeviceId !== deviceId
+    const deviceCredentialWarning = mismatched
+      ? "The worker credential and device ID do not match. Check COHALL_DEVICE_ID and COHALL_DEVICE_TOKEN against the original pairing."
+      : relay.deviceCredentialWarning
+    // A null device means this pairing has never registered. Only a missing field needs a fallback.
     const currentDevice =
-      relay.device?.id === deviceId
-        ? relay.device
-        : clientAuthentication.status === "ok"
-          ? clientAuthentication.devices.find((device) => device.id === deviceId)
-          : undefined
+      mismatched || !hasDeviceCredential
+        ? undefined
+        : relay.device !== undefined
+          ? relay.device
+          : clientAuthentication.status === "ok"
+            ? clientAuthentication.devices.find((device) => device.id === deviceId)
+            : undefined
     const versionWarning = deviceVersionWarning(version, currentDevice?.version)
     const warnings = [
       ...(relayWarning === undefined ? [] : [relayWarning]),

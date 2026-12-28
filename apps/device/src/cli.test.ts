@@ -338,6 +338,45 @@ it.each(
   },
 )
 
+it.each(["registered", "new", "older relay"] as const)(
+  "does not report another worker as healthy with a %s device credential",
+  async (state) => {
+    const directory = await temporary()
+    const bound = "22222222-2222-4222-8222-222222222222"
+    vi.stubEnv("COHALL_DEVICE_TOKEN", "test-device-token")
+    vi.stubEnv("COHALL_DEVICE_ID", taskId)
+    vi.stubEnv("COHALL_DEVICE_WORKSPACES_JSON", JSON.stringify([directory]))
+    const diagnostics = await import("./mcp-diagnostics.ts")
+    vi.spyOn(diagnostics, "checkMcp").mockResolvedValue({ status: "ok", tool_count: 1 })
+    const worker = { id: taskId, name: "worker", version: "0.14.5", status: "online" }
+    vi.stubGlobal(
+      "fetch",
+      vi.fn<typeof globalThis.fetch>(async (input) => {
+        const url = String(input)
+        if (url.endsWith("/api/health")) return Response.json({ ok: true, version: "0.16.5" })
+        if (url.endsWith("/api/device/credential"))
+          return Response.json({
+            ok: true,
+            ...(state === "new" ? { deviceId: bound } : {}),
+            device: state === "registered" ? { ...worker, id: bound } : null,
+          })
+        return Response.json({ devices: [worker] })
+      }),
+    )
+    const output = vi.spyOn(console, "log").mockImplementation(() => undefined)
+    await runCli("doctor", [])
+    const report = String(output.mock.lastCall?.[0])
+    expect(JSON.parse(report)).toMatchObject({
+      device_status: "unknown",
+      warnings: expect.arrayContaining([
+        expect.stringContaining(state === "older relay" ? "not registered" : "COHALL_DEVICE_ID"),
+      ]),
+    })
+    expect(report).not.toContain("device_version")
+    for (const value of [bound, taskId, "test-device-token"]) expect(report).not.toContain(value)
+  },
+)
+
 it("warns when the relay cannot verify the credential of an online device", async () => {
   const directory = await temporary()
   vi.stubEnv("COHALL_DEVICE_TOKEN", "test-device-token")

@@ -223,6 +223,7 @@ server's error text. Redact relay addresses, paths and device names before shari
 | -------------------------------------------- | ----------------------------------------------------------------------------------------- |
 | The relay is unreachable                     | `curl <relay-address>/api/health`. A login page or a redirect means a proxy is in the way |
 | Could not verify the device credential       | Retry when the relay responds. Pair again only if the relay rejects the credential        |
+| Worker credential and device ID do not match | Use the ID and credential from the same pairing. Check service environment overrides      |
 | A worker is offline                          | Check the service with the commands [above](#check-it)                                    |
 | "does not advertise the codex provider"      | Choose a provider listed in the error or check `cohall devices`                           |
 | A provider reports an authentication error   | Sign in to it on that machine                                                             |
