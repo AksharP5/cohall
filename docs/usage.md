@@ -23,13 +23,14 @@ cohall send @macbook \
   For new coding tasks, Cohall first considers
   connected workers with room, including the sender's own computer. Mentions of
   Xcode or a browser help choose among them. To require a particular computer,
-  name it. Ties go to the shortest coding queue. Each worker can have 100
-  unfinished tasks, including bot requests and tasks waiting for an answer.
+  name it. Ties between connected workers go to the shortest coding queue.
+  Each worker can have 100 unfinished tasks, including bot requests and
+  tasks waiting for an answer.
   If no connected match has room, Cohall queues the task on a matching offline
   worker with room. If every matching queue is full, the relay rejects the task.
-- New coding tasks use `codex`. Follow-ups use the thread's last provider. If that
-  provider is missing, Cohall lists the available choices. Pass `--provider claude-code`
-  or `--provider opencode` to switch.
+- New coding tasks use `codex`. Follow-ups reuse the provider of the latest
+  top-level coding task in that thread. Pass
+  `--provider claude-code` or `--provider opencode` to switch.
 - `--workspace` takes an absolute path on the worker. Automatic routing requires
   a root listed in `cohall devices` or a path inside it. If none matches, Cohall
   creates no task. For a symlink outside the advertised roots, name the worker
@@ -45,8 +46,10 @@ Use [attachments](#send-and-receive-files) for binary data.
 
 ## Wait, or come back later
 
-`send` and `delegate` wait up to 15 minutes. Change that with `--timeout <seconds>`, up to 24
-hours. When the wait ends, the task keeps running.
+The default wait for `send`, `delegate` and `wait` is 15 minutes. Use
+`--timeout <seconds>` to wait from 5 seconds to 24 hours. A timeout ends
+the wait and leaves the task in place. Resume with `cohall wait <task-id>`,
+or set a [deadline](#stop-work) when sending to limit the task itself.
 
 To send work and move on:
 
@@ -61,10 +64,11 @@ If `hasMore` is true, run `cohall inbox --after <nextCursor>` with the value
 from that page. Reading another page leaves earlier entries untouched.
 On older relays without `nextCursor`, handle earlier entries and check again.
 
-- `status` shows the full result. Run `cohall inbox ack <task-id>` after handling
-  a finished task. This clears the entry and leaves the task and files on the relay.
-- `cohall wait <task-id>` resumes waiting. The CLI and MCP wait up to two seconds
-  to clear a finished result from your inbox. If you get `inbox_warning`, keep
+- `status` shows the full result without changing the inbox. After handling
+  a finished task, run `cohall inbox ack <task-id>`. This clears the entry
+  and leaves the task and files on the relay.
+- When a wait returns a finished result, the CLI and MCP spend up to two seconds
+  clearing it from your inbox. If you get `inbox_warning`, keep
   the result and check `cohall inbox`. If the entry remains, acknowledge it
   with `cohall inbox ack <task-id>`.
 - For `needs_input`, [answer the question](#answer-a-question) or cancel the task.
@@ -73,35 +77,39 @@ If the target is offline, the task waits on the relay until it reconnects.
 
 ## Follow up
 
-Every result includes a `thread_id`. Pass it back to continue the same provider session
-on the same computer:
+Pass the `thread_id` from a result to continue the conversation.
 
 ```bash
 cohall delegate --thread <thread-id> --prompt 'Now fix it and run the tests.'
 ```
 
-For coding tasks, Cohall first tries the computer that last ran that provider in the
-thread. It keeps the follow-up there even if another computer is idle or the prompt
-mentions tools like Xcode or Chrome. The worker still needs to match the workspace,
-provider, file and deadline requirements. When you switch to a provider the
-thread hasn't used, Cohall chooses a worker as it would for a new task.
+For a coding follow-up, Cohall prefers the last computer selected for that
+provider in the thread. It must still match the workspace, provider, files
+and deadline. If the worker no longer matches or the provider is new to this
+thread, Cohall uses the usual routing rules.
 
-If the previous worker is offline, the follow-up queues there unless a connected
-match has room. In that case, choose with `--target`. Name the original computer
-to wait for it to reconnect.
+- If that worker is offline and a connected match has room, Cohall returns
+  an error asking you to choose. Use `--target @macbook` to queue on the
+  original computer or name another one to start a separate session.
+- If no connected match has room, the task queues on the original worker.
+  A full queue there causes an error. Cohall also respects an explicit
+  `--target` even when another worker is idle.
+
 Switching computers or providers can start a new session. Use
 `cohall thread <thread-id>` to read up to 20 recent messages and 20 task records.
 The newest message appears in full even when it exceeds the usual 256 KiB
 message budget. If `truncated` is true, Cohall left out older messages or tasks.
 Use `cohall status <task-id>` for a specific result.
 
-OpenCode resumes a session only in the workspace where it started. When a session is
-gone, the task starts a new one and says so in its result.
+OpenCode resumes only sessions it can find in the original workspace.
+If Cohall detects a missing provider session, it starts a new one and
+includes a notice in the result.
 
 ## Answer a question
 
-A worker that is missing something essential can stop and ask. The task becomes
-`needs_input`, and the question appears in the command's output and in your inbox:
+A worker that needs a decision can stop and ask. The task becomes
+`needs_input`. Use `input_request.id` from `cohall status <task-id>` or
+`inputRequest.id` from `cohall inbox` as the question ID.
 
 ```bash
 cohall answer <task-id> --request-id <question-id> --message 'Use main.'
@@ -145,11 +153,12 @@ download the original.
 cohall cancel <task-id>
 ```
 
-A task that may be running shows `cancelling` until its worker confirms that it stopped.
-An offline worker confirms when it reconnects. Cancelling a task also cancels the work it
-delegated.
+A task that may be running shows `cancelling` until its worker confirms the
+cancellation. An offline worker confirms when it reconnects. Cancelling a task
+also cancels the work it delegated. For a [named bot](#named-bots), you may
+still need to stop the bot in its own app.
 
-To stop work at a fixed time, set a deadline when you send it:
+To give the task a time limit, set a UTC deadline when you send it.
 
 ```bash
 cohall delegate --target @server --deadline 2030-01-01T18:00:00Z --prompt '...'
@@ -160,26 +169,30 @@ The deadline includes time spent queued or waiting for an answer. Work past it f
 
 ## Retry safely
 
-Cohall already retries through relay and network outages of about 15 seconds without
-creating a second task. For scripts that must survive longer outages, choose the ID
-yourself:
+Cohall retries submissions during brief outages (about 15 seconds). For a
+script, save a UUID v4 before submitting so you can recover a lost response.
+Set `device_id` to the full ID from `cohall devices`.
 
 ```bash
-cohall delegate --target @<device-id> \
-  --request-id 11111111-1111-4111-8111-111111111111 \
+request_id=$(node -p 'crypto.randomUUID()')
+cohall delegate --target "@$device_id" \
+  --request-id "$request_id" \
   --prompt 'Inspect deployment 184.' --no-wait
 ```
 
-Use a new UUID v4 for each piece of work. Repeating the command with the same client
-credential returns the original task. Changing the input under a used ID fails.
+Retry only the `cohall delegate` command with the same ID, input and client
+credential to recover the original task. Changing the input under a used ID
+fails. For a thread follow-up with a request ID, name the target or provider.
+For a named bot, use the full target from `cohall bots`.
 If the relay has pruned the task, the retry fails too. Check whether the work
 finished before you send it under a new ID.
 
 ## Delegate from a delegated task
 
-A worker's agent can delegate again. Cohall links the new task to its parent, so it
-shares the thread, the deadline, and cancellation. Named bots pass `--thread` and
-`--parent` themselves, using the IDs in the message they receive.
+A worker with client access can delegate again. The new task shares its
+parent's thread, cannot extend the parent's deadline and is cancelled with
+the parent. A named bot passes `--thread` and `--parent` itself, using the
+IDs in the message it receives.
 
 ## Named bots
 
@@ -216,14 +229,18 @@ cohall versions            # which version each computer runs
 cohall usage               # task counts by computer, status, and provider
 ```
 
-Use `--interval 10` to refresh every ten seconds. If the list fills the terminal,
-press `n` or `p` to change pages, Home or End to jump to the first or last page,
-and `q` to quit. Ctrl-C always exits. The watch pins offline computers with
+Use `--interval 10` to refresh every ten seconds (range 1 to 300). When the list
+fills an interactive terminal, use `n` or `p`, the left and right arrows, or
+Page Down and Page Up. Home and End jump to the first and last page. Press
+`q` to exit a paged watch. Ctrl-C exits even on a single page.
+
+The watch pins offline computers with
 unfinished work, unanswered questions and cancellations at the top. If too many
 need attention, the rest come first in the pages below.
 
-Pipe `cohall devices --watch` to another command for one JSON snapshot of all
-visible computers. If a watch exceeds 2 MiB, [update the relay and CLI](upgrade.md).
+Pipe `cohall devices --watch` to another command for one JSON snapshot of
+every computer you can access, across all pages. If a watch exceeds 2 MiB,
+[update the relay and CLI](upgrade.md).
 On updated relays, `cohall bots` and MCP `list_bots` fetch only computers with
 bots or gateway warnings. For a quick status check, `cohall versions` skips
 workspaces, capabilities and bot lists.
@@ -245,17 +262,23 @@ computer along with its credentials. Cancel its unfinished tasks first.
 
 ## Limits
 
-| What                                  | Limit                                        |
-| ------------------------------------- | -------------------------------------------- |
-| Unfinished tasks per computer         | 100                                          |
-| Finished tasks the relay keeps        | 1,000, set by `COHALL_HISTORY_TASK_LIMIT`    |
-| Age of finished tasks                 | No limit unless `COHALL_HISTORY_DAYS` is set |
-| Prompt or context from file or stdin  | 128 KiB each, UTF-8                          |
-| Prompt, context, and answers together | 1 MiB                                        |
-| Coding agent result                   | 128 KiB                                      |
-| Named bot result                      | 131,072 UTF-16 code units                    |
-| Questions per task                    | 10, up to 4 KiB each                         |
-| Attached files                        | 2 in and 2 out, 256 KiB each                 |
+| What                                      | Limit                                                 |
+| ----------------------------------------- | ----------------------------------------------------- |
+| Unfinished tasks per computer             | 100                                                   |
+| Finished tasks the relay keeps            | 1,000, set by `COHALL_HISTORY_TASK_LIMIT`             |
+| Age of finished tasks                     | No limit unless `COHALL_HISTORY_DAYS` is set          |
+| Prompt or context from file or stdin      | 128 KiB each, UTF-8                                   |
+| Prompt or context via MCP or CLI argument | 131,072 UTF-16 code units each                        |
+| Task sent to the worker                   | 1 MiB including JSON, questions, answers and metadata |
+| Coding agent result                       | 128 KiB                                               |
+| Named bot result                          | 131,072 UTF-16 code units                             |
+| Questions per task                        | 10, up to 4 KiB per question or answer                |
+| Progress note                             | 1 KiB                                                 |
+| Attached files                            | 2 in and 2 out, 256 KiB each                          |
+
+The 1 MiB transfer limit includes JSON escaping. Input files travel separately.
+For long prompts, prefer a file or stdin. Your OS may limit command arguments
+further.
 
 When the relay removes an old task, its files and any unread inbox entry go with it.
 See [retention and exceptions](security.md#how-long-does-history-last) before lowering either limit.

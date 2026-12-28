@@ -47,8 +47,9 @@ On the machine you are adding:
 cohall init --relay https://your-relay.example
 ```
 
-`init` asks for the name, workspace, providers, and token, then saves the configuration
-and installs the Cohall skill. You can pass any answer as an option:
+In a terminal, `init` asks for a workspace, device name, providers and pairing
+token. It saves the configuration and installs missing copies of the Cohall
+skill. To skip the prompts except for the token, supply the other settings.
 
 ```bash
 cohall init --relay https://your-relay.example \
@@ -116,8 +117,9 @@ unset owner_token
 
 ### When credentials expire
 
-A credential expires after 90 days without use. Using it renews it. If one expires,
-pair that machine again.
+Client and worker credentials expire after 90 days without use. Using one
+renews that credential. Pair again if it expires. The relay owner's token
+has no automatic expiry.
 
 ## Providers
 
@@ -151,8 +153,11 @@ The `grok-bot` provider delivers messages to [named bots](usage.md#named-bots).
 
 ## Configuration
 
-`cohall config` shows the settings without tokens, and `cohall configure` changes them.
-Restart the worker afterwards. The file is at:
+`cohall config` shows the **saved** settings without tokens. Run `cohall doctor`
+in the worker's environment to check its connection and provider selection.
+Change the file with `cohall configure`, then restart the worker.
+
+### Default configuration paths
 
 - Linux: `${XDG_CONFIG_HOME:-~/.config}/cohall/config.json`
 - macOS: `~/Library/Application Support/Cohall/config.json`
@@ -164,7 +169,8 @@ the same relay, use [`cohall relay use`](services.md#move-a-relay) to keep your 
 
 ### Environment variables
 
-These override the file.
+Set these in the environment of the process that needs them. They override
+the saved settings.
 
 | Variable                        | Purpose                                            |
 | ------------------------------- | -------------------------------------------------- |
@@ -192,7 +198,7 @@ These configure the relay:
 | `COHALL_DATA_DIR`                        | Database and owner token                                                                               |
 | `COHALL_RELAY_KEY_DIR`                   | Absolute path to a private directory for managed [relay keys](security.md#manage-the-key)              |
 | `COHALL_RELAY_KEY_FILE`                  | Absolute path to an existing private relay key supplied by the operator                                |
-| `COHALL_TOKEN`                           | Owner token, at least 32 characters. The relay creates one if unset                                    |
+| `COHALL_TOKEN`                           | Owner token, at least 32 characters and at most 512 UTF-8 bytes. Let the relay create one by default   |
 | `COHALL_HISTORY_TASK_LIMIT`              | 100 to 100,000 finished tasks and upgrades each. Default 1,000. Use `unlimited` for tasks only         |
 | `COHALL_HISTORY_DAYS`                    | [Expire finished tasks](security.md#how-long-does-history-last) after 1 to 36,500 days. Off by default |
 
@@ -209,5 +215,6 @@ and saves it in `owner-token`. Keep that file and the database on
 - macOS: `~/Library/Application Support/Cohall/relay`
 - Windows: `%LOCALAPPDATA%\Cohall`
 
-Cohall sets `COHALL_THREAD_ID`, `COHALL_TASK_ID`, and `COHALL_TASK_RUN_ID` for the agents
-it starts, so work they delegate stays linked to its parent.
+Cohall sets `COHALL_PROVIDER`, `COHALL_THREAD_ID`, `COHALL_TASK_ID` and, when
+available, `COHALL_TASK_RUN_ID` for the coding agents it starts. These identify
+the provider, parent task and current turn. Leave them unset in normal shells.

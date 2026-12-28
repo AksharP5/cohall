@@ -2,7 +2,7 @@
 
 Cohall lets coding agents delegate tasks between your computers. From your laptop,
 ask a Mac to build an iOS app or a server to run tests against its Docker services.
-The answer comes back to the same conversation.
+Your agent can wait for the answer or pick it up later from the inbox.
 
 It works with Codex, Claude Code, OpenCode, and any other agent that can run a command
 or connect to an MCP server. You host it yourself.
@@ -64,7 +64,8 @@ Set up Cohall on this device. Follow https://github.com/AksharP5/cohall/blob/mai
 
 Use Node.js 24 or newer. On each worker, sign in to Codex, Claude Code, or OpenCode.
 [Computers that only send work](docs/install.md#a-machine-that-only-sends-work) need
-no provider. Install Cohall on each machine:
+no provider. Install the [npm package](https://www.npmjs.com/package/@akshar5/cohall)
+on each machine.
 
 ```bash
 npm install --global @akshar5/cohall
@@ -107,18 +108,21 @@ On the relay machine, create a single-use pairing token. It expires in ten minut
 cohall pair --label "MacBook"
 ```
 
-Use `--worker-only` for a machine that just takes work. Use `--restricted` to
-limit a client to its own tasks or [choose specific workers](docs/security.md#choose-access-when-pairing).
+Keep `pairing_token` private. Use `--worker-only` for a machine that just takes
+work. Use `--restricted` to limit a client to its own tasks or
+[choose specific workers](docs/security.md#choose-access-when-pairing).
 
-On the computer you are adding, run this with your relay's address and the folder that
-holds your projects. It asks which providers may take work, then for the token:
+On the computer you are adding, use the relay address it can reach and an
+existing project folder. Choose providers when prompted, then paste the token.
 
 ```bash
 cohall init --relay https://your-relay.example --name macbook --workspace "$HOME/dev" --service
 ```
 
-This pairs the computer, installs missing skills, and starts a worker that runs at
-login. On a Linux server, run `loginctl enable-linger "$USER"` for startup at boot.
+This pairs the computer, installs missing skills and starts a worker at login.
+For a foreground trial, omit `--service` and run `cohall device` after pairing.
+On a Linux server with systemd, run `loginctl enable-linger "$USER"` to start
+the service at boot.
 To accept work on the relay machine too, pair your regular account with
 `--relay http://127.0.0.1:8787` if the relay listens on that address.
 
@@ -146,14 +150,14 @@ before pairing again.
 | `cohall send @server --no-wait "..."` | Send work and return at once                     |
 | `cohall inbox`                        | Show finished work and questions waiting for you |
 | `cohall status <task-id>`             | Show a task's state and full result              |
-| `cohall answer <task-id> ...`         | Answer a question from a worker                  |
 | `cohall cancel <task-id>`             | Stop a task                                      |
 | `cohall trace <task-id> --follow`     | Watch a task as it runs                          |
 | `cohall devices --watch`              | Watch queues and page through computers          |
 | `cohall doctor`                       | Check the setup and explain what is wrong        |
 | `cohall upgrade`                      | Upgrade Cohall and restart its services          |
 
-`cohall --help` lists every command.
+If a task says `needs_input`, [answer the question](docs/usage.md#answer-a-question)
+and wait on the same task. Run `cohall --help` for the command list.
 
 ## Before you rely on it
 
@@ -167,18 +171,12 @@ before pairing again.
 
 ## Documentation
 
-- [Using Cohall](docs/usage.md): follow-ups, questions, files, deadlines, named bots, and
-  managing devices
-- [Installation and configuration](docs/install.md): pairing, providers, and settings
-- [Security and privacy](docs/security.md) covers who can read tasks, how long they
-  stay on the relay and [what encryption protects](docs/security.md#what-does-encryption-protect).
-- [Agent integrations](docs/integrations.md): the skill, and MCP for Codex, Claude Code,
-  and OpenCode
-- [Running as a service](docs/services.md): autostart, hosting and moving a relay, and
-  troubleshooting
-- [Upgrading](docs/upgrade.md): one computer or all of them, and rolling back
-- [Muse](docs/muse.md): send work from a hosted Muse sandbox, and receive it
-- [Grok Bot](docs/grok-bot.md) covers sending work and checking whether the host can receive it.
-- [Contributing](CONTRIBUTING.md)
+- [Install and configure providers](docs/install.md) or [set up the skill and MCP](docs/integrations.md)
+- [Send work, follow up and manage devices](docs/usage.md)
+- [Control access, history and encryption](docs/security.md)
+- [Run a service](docs/services.md), [move a relay](docs/services.md#move-a-relay) or [troubleshoot](docs/services.md#troubleshooting)
+- [Upgrade or roll back](docs/upgrade.md)
+- Connect [Muse](docs/muse.md) or [Grok Bot](docs/grok-bot.md)
+- [Contribute](CONTRIBUTING.md) or [publish a release](docs/releasing.md)
 
 Cohall is licensed under the [MIT License](LICENSE).
