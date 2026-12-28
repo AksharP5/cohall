@@ -142,7 +142,7 @@ const responseBytes = async (
   return bytes
 }
 
-const jsonBody = async (
+export const readJsonResponse = async (
   response: Response,
   operation: string,
   maxBytes = maxJsonResponseBytes,
@@ -175,7 +175,7 @@ const responseMessage = async (
   url: string,
   credential: string | undefined,
 ): Promise<string> => {
-  const json = await jsonBody(response, operation).catch(() => undefined)
+  const json = await readJsonResponse(response, operation).catch(() => undefined)
   const decoded = Schema.decodeUnknownOption(ErrorResponse)(json)
   if (
     response.status === 404 &&
@@ -272,7 +272,9 @@ const jsonRequest = <S extends Schema.Top & { readonly DecodingServices: never }
   init: RelayRequestInit,
   maxBytes = maxJsonResponseBytes,
 ): Effect.Effect<S["Type"], RelayClientError> =>
-  fetchBody(operation, url, init, (response) => jsonBody(response, operation, maxBytes)).pipe(
+  fetchBody(operation, url, init, (response) =>
+    readJsonResponse(response, operation, maxBytes),
+  ).pipe(
     Effect.flatMap((json) =>
       Schema.decodeUnknownEffect(schema)(json).pipe(
         Effect.mapError((cause) => new RelayDecodeError({ operation, message: String(cause) })),

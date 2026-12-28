@@ -371,26 +371,30 @@ it("warns when the relay cannot verify the credential of an online device", asyn
   expect(report).not.toContain("pair this device again")
 })
 
-it.each(["<html>Sign in</html>", '{"ok":false,"version":"0.13.0"}', '{"version":"0.13.0"}'])(
-  "skips authenticated checks when HTTP 200 contains %s",
-  async (body) => {
-    await temporary()
-    vi.stubEnv("COHALL_DEVICE_TOKEN", "device-token")
-    const diagnostics = await import("./mcp-diagnostics.ts")
-    vi.spyOn(diagnostics, "checkMcp").mockResolvedValue({ status: "ok", tool_count: 1 })
-    const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(new Response(body))
-    vi.stubGlobal("fetch", fetch)
-    const output = vi.spyOn(console, "log").mockImplementation(() => undefined)
+it.each([
+  ["a login page", "<html>Sign in</html>"],
+  ["an unhealthy relay", '{"ok":false,"version":"0.13.0"}'],
+  ["no ok flag", '{"version":"0.13.0"}'],
+  ["invalid UTF-8", Buffer.from('{"ok":true,"version":"0.13.0","note":"\xff"}', "latin1")],
+  ["too much data", '{"ok":true,"version":"0.13.0"}' + " ".repeat(2 * 1024 * 1024)],
+] as const)("skips authenticated checks when HTTP 200 contains %s", async (_, body) => {
+  await temporary()
+  vi.stubEnv("COHALL_DEVICE_TOKEN", "device-token")
+  const diagnostics = await import("./mcp-diagnostics.ts")
+  vi.spyOn(diagnostics, "checkMcp").mockResolvedValue({ status: "ok", tool_count: 1 })
+  const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(new Response(body))
+  vi.stubGlobal("fetch", fetch)
+  const output = vi.spyOn(console, "log").mockImplementation(() => undefined)
 
-    await runCli("doctor", [])
-    expect(JSON.parse(String(output.mock.lastCall?.[0]))).toMatchObject({
-      relay: "unreachable",
-      client_authentication: { status: "not checked" },
-      warnings: expect.arrayContaining([expect.stringContaining("Invalid Cohall health response")]),
-    })
-    expect(fetch).toHaveBeenCalledTimes(1)
-  },
-)
+  await runCli("doctor", [])
+  expect(JSON.parse(String(output.mock.lastCall?.[0]))).toMatchObject({
+    relay: "unreachable",
+    client_authentication: { status: "not checked" },
+    warnings: expect.arrayContaining([expect.stringContaining("Invalid Cohall health response")]),
+  })
+  expect(fetch).toHaveBeenCalledTimes(1)
+  expect(new Headers(fetch.mock.calls[0]?.[1]?.headers).has("authorization")).toBe(false)
+})
 
 it("checks the workspace roots the worker will actually use", async () => {
   const directory = await temporary()
