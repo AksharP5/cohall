@@ -74,8 +74,9 @@ shell history and logs. Use a hidden terminal prompt, stdin or a private token f
 2. Choose existing workspace roots and installed providers for a worker.
    Confirm provider login on this machine, and check that the provider's own permission
    settings suit unattended work. Limit the selection with `--providers codex`,
-   `claude-code`, or `opencode`; `auto` enables every detected provider. Grok Bot
-   computers normally only send work, so pair them as clients with the [Grok Bot guide](https://github.com/AksharP5/cohall/blob/main/docs/grok-bot.md).
+   `claude-code`, or `opencode`. Use `auto` for all detected providers. For Grok Bot,
+   [check gateway access](https://github.com/AksharP5/cohall/blob/main/docs/grok-bot.md)
+   before setting up a receiving worker.
    Hosted Muse sandboxes have [their own guide](https://github.com/AksharP5/cohall/blob/main/docs/muse.md).
 3. Run `cohall init` with the confirmed address.
 
@@ -118,7 +119,8 @@ shell history and logs. Use a hidden terminal prompt, stdin or a private token f
    The `mcp` field in `doctor` checks only the server. `mcp_host` records recent
    connections. If that record is unavailable, the tools can still work.
 3. From the requesting client, run a harmless delegation to the intended
-   worker, using its target from `cohall devices` and an advertised provider:
+   worker, using its target from `cohall devices` and an advertised provider.
+   On a client-only machine, choose a worker it can access.
 
    ```bash
    cohall delegate --target @workstation --provider codex --timeout 60 \
@@ -127,9 +129,8 @@ shell history and logs. Use a hidden terminal prompt, stdin or a private token f
 
    Require a completed result containing `cohall-ready`. Provider detection
    alone does not prove authentication or execution works. For a named bot,
-   use its target from `cohall bots`.
+   use its target from `cohall bots` and omit `--provider codex`.
 
-4. Report the relay host/address, this machine's role, selected providers and
-   workspaces, autostart state, integration used, and checks that passed.
-   Identify any remaining login, permission, or connectivity step. Include no
-   tokens or private task content.
+4. Report this machine's role, selected providers, autostart state, integration
+   and checks that passed. Identify any remaining login, permission or
+   connectivity step. Omit tokens, private addresses, paths and task content.

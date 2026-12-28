@@ -719,6 +719,7 @@ describe("bot delegation", () => {
         expect(failure.message.includes("Grok Bot gateway unavailable on grokbot")).toBe(
           unavailable,
         )
+        expect(failure.message.includes("cohall doctor")).toBe(unavailable)
       }
     },
   )

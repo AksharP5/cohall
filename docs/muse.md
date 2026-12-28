@@ -27,7 +27,7 @@ This [restricted client](security.md#choose-access-when-pairing) sees its own
 tasks and can use all workers. Add `--allow-device <id>` for each worker it
 should reach to narrow that list. Revoke its session if you lose access to the sandbox.
 
-On the relay machine:
+As the [relay owner](services.md#linux-relay), create a token.
 
 ```bash
 cohall pair --client-only --restricted --label "Muse"
@@ -70,18 +70,22 @@ same `COHALL_CONFIG` and proxy variables. See [MCP](integrations.md#mcp).
 
 ## Send work to Muse
 
-Cohall does not include a Muse adapter. You need a local HTTP service in the sandbox that
-passes each prompt to Muse. Cohall's worker calls it like this:
+You need to supply a local HTTP service in the sandbox that passes each prompt
+to Muse. The worker sends JSON to these endpoints.
 
-| Request                            | Body                               | Response                                                                                      |
-| ---------------------------------- | ---------------------------------- | --------------------------------------------------------------------------------------------- |
-| `POST /api/listAgents`             | `{}`                               | `[{ "id": "...", "name": "...", "description": "..." }]`                                      |
-| `POST /api/sendPrompt`             | `agentId`, `prompt`, `clientNonce` | `{ "accepted": true }`                                                                        |
-| `POST /api/promptAcceptanceStatus` | `agentId`, `clientNonce`           | `{ "outcome": "not-found" }`, or `{ "outcome": "found", "record": { "status": "accepted" } }` |
+| Request                            | Body                                                                  | Response                                                                                      |
+| ---------------------------------- | --------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| `POST /api/listAgents`             | `{}`                                                                  | `[{ "id": "...", "name": "...", "description": "..." }]`                                      |
+| `POST /api/sendPrompt`             | `agentId`, `prompt`, `clientNonce`, `directAddressedAcceptance: true` | `{ "accepted": true }`                                                                        |
+| `POST /api/promptAcceptanceStatus` | `agentId`, `clientNonce`, `accountSlot: "host"`                       | `{ "outcome": "not-found" }`, or `{ "outcome": "found", "record": { "status": "accepted" } }` |
 
-`status` is `accepted`, `pending`, or `rejected`. Remember each `clientNonce`, because
-Cohall uses it to avoid sending a prompt twice after a restart. Requests carry
-`Authorization: Bearer <token>`.
+Store each `clientNonce` across restarts and accept each prompt once.
+Cohall checks the nonce before delivery. Return `not-found` only for a new
+nonce. For a known nonce, return `found` with status `accepted`, `pending` or
+`rejected`. If the record was lost and acceptance is uncertain, return
+`{ "outcome": "unknown-durability" }`. On the pre-delivery check this fails
+the task without resending. Require `Authorization: Bearer <token>` on every
+request.
 
 Listen on loopback only, and write the port and token to a private file:
 
@@ -89,8 +93,13 @@ Listen on loopback only, and write the port and token to a private file:
 { "port": 4567, "token": "a-long-random-value" }
 ```
 
-Then pair the sandbox as a worker, with a token from `cohall pair` without
-`--client-only`, and start it:
+Collect the old client's results first. Have the relay owner issue a new token.
+
+- To send and receive, use `cohall pair --restricted --label "Muse worker"`
+  and repeat any `--allow-device` limits.
+- To receive only, use `cohall pair --worker-only --label "Muse worker"`.
+
+Put the new token in a private file and start the worker.
 
 ```bash
 cohall join --relay https://your-relay.example --name muse-sandbox \
@@ -99,8 +108,9 @@ cohall configure --grok-gateway /absolute/private/path/gateway.json
 cohall device
 ```
 
-Muse should now appear in `cohall bots`. Give the device a different name from the bot, as
-above, or `@Muse` could mean either one.
+Check `cohall bots` from a client that can see the worker. Give the device a
+different name from the bot, or `@Muse` could mean either one. After verifying
+the new pairing, [revoke the old client session](security.md#choose-access-when-pairing).
 
 - Each prompt tells Muse to return its answer with `cohall reply`. Muse's shells need
   `cohall` on their `PATH`, the same `COHALL_CONFIG`, and write access to the
