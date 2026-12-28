@@ -45,12 +45,12 @@ for (const platform of ["linux", "linuxmusl", "darwin", "win32"]) {
     assert(files.has(path), `Missing packaged SQLite driver: ${path}`)
   }
 }
-// The skill and onboarding guide also link back to the guides on GitHub.
 const root = new URL(`${metadata.homepage.split("#")[0]}/blob/main/`)
 const guides = [...files].filter((file) => file.endsWith(".md") && file !== "CHANGELOG.md")
+const embedded = new Set(["docs/onboarding.md", "skills/cohall/SKILL.md"])
 const headings = new Map<string, Set<string>>()
 const links: Array<{ from: string; href: string }> = []
-for (const from of [...guides, "skills/cohall/SKILL.md"]) {
+for (const from of new Set([...guides, ...embedded])) {
   const slugger = new GithubSlugger()
   const ids = new Set<string>()
   Bun.markdown.render(await Bun.file(from).text(), {
@@ -70,11 +70,14 @@ for (const from of [...guides, "skills/cohall/SKILL.md"]) {
   headings.set(from, ids)
 }
 for (const { from, href } of links) {
+  const reason = `${from} links to ${href}`
+  const absolute = URL.canParse(href)
+  if (embedded.has(from))
+    assert(absolute || href.startsWith("#"), `${reason}. Use a full URL outside the checkout.`)
   const target = new URL(href, new URL(from, root))
   const inRepo = target.href.startsWith(root.href)
-  if (!inRepo && (URL.canParse(href) || href.startsWith("//"))) continue
+  if (!inRepo && (absolute || href.startsWith("//"))) continue
   const path = decodeURIComponent(target.pathname.slice(root.pathname.length))
-  const reason = `${from} links to ${href}`
   assert(
     inRepo && (path === from || files.has(path)),
     `${reason}, which is missing from the npm package`,
