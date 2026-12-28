@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.16.8](https://github.com/AksharP5/cohall/compare/v0.16.7...v0.16.8) (2026-12-28)
+
+
+### Bug Fixes
+
+* **cli:** reject damaged text before sending a task or reply ([#657](https://github.com/AksharP5/cohall/issues/657)) ([def4eef](https://github.com/AksharP5/cohall/commit/def4eef8fd46d36a8e41ad5c8e3bac0a04062b57))
+* **devices:** keep the live queue view working on large relays ([#660](https://github.com/AksharP5/cohall/issues/660)) ([edba077](https://github.com/AksharP5/cohall/commit/edba077de19643b64e14b59857e646a483ba9e01))
+* **providers:** keep malformed CLI output out of task history ([#659](https://github.com/AksharP5/cohall/issues/659)) ([b499cb6](https://github.com/AksharP5/cohall/commit/b499cb60bd4c575169a8c7c7c329b614d7d24a32))
+* **relay:** keep the newest message visible in long threads ([#654](https://github.com/AksharP5/cohall/issues/654)) ([8099a63](https://github.com/AksharP5/cohall/commit/8099a6305f76fa1e23a204465449c0c52d60080d))
+
+
+### Performance Improvements
+
+* **bot:** skip repeated task file reads while waiting for a reply ([#658](https://github.com/AksharP5/cohall/issues/658)) ([143e383](https://github.com/AksharP5/cohall/commit/143e3831bd06fb4218d5ec9026e2e4737fe8b522))
+* **bots:** skip computers with no bots or gateway warnings ([#656](https://github.com/AksharP5/cohall/issues/656)) ([87ceec4](https://github.com/AksharP5/cohall/commit/87ceec4d39e83c58c7cdb434776cc0520b1c15e5))
+
 ## [0.16.7](https://github.com/AksharP5/cohall/compare/v0.16.6...v0.16.7) (2026-12-28)
 
 - **Named targets.** The relay skips unrelated computers when the CLI or MCP looks up a name. In a test with 2,000 workers, ASCII names and one bot host, `cohall send @name` needed one discovery request instead of eight. Duplicate names still require a device ID.
