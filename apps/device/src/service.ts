@@ -1,7 +1,8 @@
 import { execFile, type ExecFileException } from "node:child_process"
 import { homedir } from "node:os"
 import { dirname, isAbsolute, join } from "node:path"
-import { configurationPath, writePrivateFile } from "./config.ts"
+import { configurationPath } from "./config.ts"
+import { writePrivateFile } from "./private-file.ts"
 import {
   isServiceActive,
   resolvePackageInstallation,

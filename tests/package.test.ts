@@ -74,6 +74,27 @@ it("prints the published npm package in each supported agent's launcher", async 
   ])
 })
 
+it("installs the bundled skill before pairing and replaces only the requested copy", async () => {
+  const home = await mkdtemp(join(tmpdir(), "cohall-skill-install-"))
+  const directory = join(home, ".agents", "skills", "cohall")
+  const path = join(directory, "SKILL.md")
+  try {
+    await mkdir(directory, { recursive: true })
+    await writeFile(path, "older copy")
+    const { stdout } = await execa(
+      process.execPath,
+      ["bin/cohall.js", "skill", "install", "agents", "--replace"],
+      {
+        env: { HOME: home, USERPROFILE: home, COHALL_CONFIG: join(home, "config.json") },
+      },
+    )
+    expect(JSON.parse(stdout)).toEqual({ installed: [path] })
+    expect(await readFile(path, "utf8")).toBe(await readFile("skills/cohall/SKILL.md", "utf8"))
+  } finally {
+    await rm(home, { recursive: true, force: true })
+  }
+})
+
 it("runs a provider fixture from the packed tarball without installing dependencies", async () => {
   const root = await realpath(await mkdtemp(join(tmpdir(), "cohall-packaged-execa-")))
   const packDirectory = join(root, "pack")

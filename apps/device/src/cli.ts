@@ -19,13 +19,9 @@ import {
   version,
 } from "@cohall/protocol"
 import { Effect, Schema } from "effect"
-import { lstatSync } from "node:fs"
-import { mkdir, open, readFile, stat, writeFile } from "node:fs/promises"
-import { homedir, hostname } from "node:os"
-import { join, resolve } from "node:path"
-import skill from "../../../skills/cohall/SKILL.md" with { type: "text" }
-import { isGuideCommand } from "./help.ts"
-import { printGuide } from "./guides.ts"
+import { open, stat, writeFile } from "node:fs/promises"
+import { hostname } from "node:os"
+import { resolve } from "node:path"
 import {
   StoredConfiguration,
   clientCredentialForRelay,
@@ -42,7 +38,6 @@ import {
   parseProviders,
   parseWorkspaces,
   readStoredConfiguration,
-  writePrivateFile,
 } from "./config.ts"
 import {
   acknowledgedTaskResult,
@@ -69,13 +64,15 @@ import {
 import { readInputAttachments } from "./task-attachments.ts"
 import { readBoundedFile } from "./bounded-file.ts"
 import { renderDeviceWatch, watchDevices } from "./device-watch.ts"
-import { allowOptions, option, parseArguments, values, type Arguments } from "./arguments.ts"
+import {
+  allowOptions,
+  noPositionals,
+  option,
+  parseArguments,
+  values,
+  type Arguments,
+} from "./arguments.ts"
 
-const noPositionals = (arguments_: Arguments, command: string): void => {
-  if (arguments_.positionals.length > 0) {
-    throw new Error(`${command} does not accept positional arguments`)
-  }
-}
 const identifier = (arguments_: Arguments, label: string): string => {
   const value = arguments_.positionals[0]
   if (value === undefined) {
@@ -206,67 +203,6 @@ const checkWorkspaces = async (configuration: StoredConfiguration | undefined) =
   }
 }
 
-const skillRoots = {
-  agents: [".agents"],
-  claude: [".claude"],
-  opencode: [".config", "opencode"],
-}
-
-const installSkill = async (target: string, mode: "init" | "install" | "replace") => {
-  const selected = Object.entries(skillRoots).filter(
-    ([name]) => target === "all" || name === target,
-  )
-  if (selected.length === 0) {
-    throw new Error("Skill target must be agents, claude, opencode, or all")
-  }
-  const installed: string[] = []
-  const skipped: Array<{ path: string; reason: string }> = []
-  const home = homedir()
-  for (const [name, root] of selected) {
-    const parts = [...root, "skills", "cohall"]
-    const directory = join(home, ...parts)
-    const path = join(directory, "SKILL.md")
-    try {
-      // A whole skill directory can be a link into a shared dotfiles repository.
-      const linked = parts.some((_, index) =>
-        lstatSync(join(home, ...parts.slice(0, index + 1)), {
-          throwIfNoEntry: false,
-        })?.isSymbolicLink(),
-      )
-      const file = linked ? undefined : lstatSync(path, { throwIfNoEntry: false })
-      if (linked || (file !== undefined && (!file.isFile() || file.nlink !== 1))) {
-        skipped.push({
-          path,
-          reason: "Linked or non-regular skill. Merge changes from `cohall skill` manually.",
-        })
-        continue
-      }
-      if (file === undefined) {
-        await mkdir(directory, { recursive: true })
-        await writeFile(path, skill, { flag: "wx", mode: 0o600 })
-      } else if (
-        file.size !== Buffer.byteLength(skill) ||
-        (await readFile(path, "utf8")) !== skill
-      ) {
-        if (mode !== "replace") {
-          skipped.push({
-            path,
-            reason: `Existing skill differs. Compare with \`cohall skill\` before running \`cohall skill install ${name} --replace\`.`,
-          })
-          continue
-        }
-        await writePrivateFile(path, skill)
-      }
-      installed.push(path)
-    } catch (cause) {
-      // Pairing already succeeded. A read-only agent directory must not prevent service setup.
-      if (mode !== "init" || !(cause instanceof Error)) throw cause
-      skipped.push({ path, reason: cause.message })
-    }
-  }
-  return { installed, ...(skipped.length > 0 ? { skipped_skills: skipped } : {}) }
-}
-
 // Commands that act through the stored client credential, which loads before they run.
 const clientCommands = new Set([
   "answer",
@@ -286,26 +222,6 @@ const clientCommands = new Set([
 
 export const runCli = async (command: string, raw: ReadonlyArray<string>): Promise<void> => {
   const arguments_ = parseArguments(raw)
-
-  if (isGuideCommand(command)) {
-    if (command === "skill" && arguments_.positionals.length > 0) {
-      allowOptions(arguments_, ["replace"])
-      if (arguments_.positionals[0] !== "install" || arguments_.positionals.length > 2) {
-        throw new Error("Usage: cohall skill install [agents|claude|opencode|all] [--replace]")
-      }
-      print(
-        await installSkill(
-          arguments_.positionals[1] ?? "all",
-          arguments_.options.has("replace") ? "replace" : "install",
-        ),
-      )
-      return
-    }
-    allowOptions(arguments_, [])
-    noPositionals(arguments_, command)
-    printGuide(command)
-    return
-  }
 
   if (command === "reply") {
     allowOptions(arguments_, ["message", "message-file", "error", "question", "run-id"])
@@ -398,6 +314,7 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
             ],
           }))
         : await joinRelay({ ...setup, readToken: async () => input.token, clientOnly }, profile)
+      const { installSkill } = await import("./install-skill.ts")
       const { installed, ...skillWarnings } = await installSkill("all", "init")
       const service = arguments_.options.has("service")
         ? await import("./service.ts").then(({ installDeviceService }) => installDeviceService())

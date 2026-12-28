@@ -7,9 +7,13 @@ Your agent can reach Cohall in two ways:
 - **The MCP server** gives it native tools. Use it if your agent cannot run commands, or
   if you prefer tools.
 
-Pair the machine [first](install.md#pair-a-machine). Both use its saved configuration.
+[Pair the machine](install.md#pair-a-machine) before sending work. Both options use
+its saved configuration.
 
 ## Skill
+
+Run `cohall skill` to read the bundled instructions. You can read and install
+them offline, even before pairing.
 
 ```bash
 cohall skill install all
