@@ -171,6 +171,44 @@ it("does not quote credential fragments from bad headers or malformed pairing re
   await expect(Effect.runPromise(fromFile.authSessions())).resolves.toEqual([])
 })
 
+it("keeps echoed credentials out of relay errors, including pairing and HTTP reason phrases", async () => {
+  const authorizations: Array<string | undefined> = []
+  const server = createServer(async (request, response) => {
+    const header = request.headers.authorization
+    authorizations.push(header)
+    if (request.url === "/api/auth/pair") {
+      let body = ""
+      for await (const chunk of request) body += chunk
+      response.writeHead(401).end(JSON.stringify({ error: `Rejected ${body}` }))
+      return
+    }
+    if (request.url === "/api/operations") {
+      response.writeHead(502, `Upstream failed for ${header}`).end()
+      return
+    }
+    response.writeHead(403).end(JSON.stringify({ error: `Access denied for ${header}` }))
+  })
+  onTestFinished(() => {
+    server.close()
+  })
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve))
+  const { port } = server.address() as AddressInfo
+  const baseUrl = `http://127.0.0.1:${port}`
+  const client = make({ baseUrl, token: "private-value\n" })
+  await expect(Effect.runPromise(client.devices())).rejects.toMatchObject({
+    status: 403,
+    message: "Relay returned HTTP 403",
+  })
+  await expect(Effect.runPromise(client.operations())).rejects.toMatchObject({
+    status: 502,
+    message: "Relay returned HTTP 502",
+  })
+  await expect(
+    Effect.runPromise(exchangePairing(baseUrl, { token: "pairing-secret" })),
+  ).rejects.toMatchObject({ status: 401, message: "Relay returned HTTP 401" })
+  expect(authorizations).toEqual(["Bearer private-value", "Bearer private-value", undefined])
+})
+
 it("reports a redirect as a relay configuration error", async () => {
   const requests: Array<string | undefined> = []
   const server = createServer((request, response) => {

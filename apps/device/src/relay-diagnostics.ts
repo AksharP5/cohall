@@ -1,6 +1,24 @@
-import { RelayClient, RelayDecodeError, RelayRequestError } from "@cohall/client"
-import { compareVersions } from "@cohall/protocol"
+import {
+  RelayClient,
+  RelayDecodeError,
+  RelayRequestError,
+  type RelayClientError,
+} from "@cohall/client"
+import { compareVersions, fitsAuthorizationHeader } from "@cohall/protocol"
 import { Effect, Option, Schema } from "effect"
+
+// Doctor reports are often shared. Keep response bodies and proxy messages out of them.
+const credentialFailure = (reason: string, error: RelayClientError, token: string) => {
+  if (error instanceof RelayDecodeError)
+    return fitsAuthorizationHeader(token.trimEnd())
+      ? `${reason}. Invalid relay response. Check the relay address and version.`
+      : `${reason}. Check the credential for whitespace or invalid header characters.`
+  const { status } = error
+  if (status === undefined) return `${reason}. Check the connection to the relay and try again.`
+  if (status >= 300 && status < 400)
+    return `${reason} (HTTP ${status}). Use the final relay address in your Cohall configuration.`
+  return `${reason} (HTTP ${status}). Check the relay and try again.`
+}
 
 const checkDeviceCredential = (relayUrl: string, deviceToken: string) =>
   Effect.runPromise(
@@ -13,10 +31,7 @@ const checkDeviceCredential = (relayUrl: string, deviceToken: string) =>
             const status = error instanceof RelayRequestError ? error.status : undefined
             if (status === 401 || status === 403)
               return "Device credential was rejected by the relay; pair this device again with a new pairing token"
-            if (error instanceof RelayDecodeError)
-              return `Could not verify the device credential. ${error.message}`
-            const detail = status === undefined ? "" : ` (HTTP ${status})`
-            return `Could not verify the device credential${detail}. Check the relay and try again.`
+            return credentialFailure("Could not verify the device credential", error, deviceToken)
           },
         }),
       ),
@@ -31,14 +46,13 @@ const checkClientCredential = (relayUrl: string, clientToken: string) =>
           onSuccess: (devices) => ({ status: "ok" as const, devices }),
           onFailure: (error) => {
             const httpStatus = error instanceof RelayRequestError ? error.status : undefined
-            const reason =
-              httpStatus === 401 || httpStatus === 403
-                ? "Client credential was rejected by the relay"
-                : "Client relay check failed"
             return {
               status: "error" as const,
               ...(httpStatus === undefined ? {} : { http_status: httpStatus }),
-              error: `${reason}: ${error.message}`,
+              error:
+                httpStatus === 401 || httpStatus === 403
+                  ? `Client credential was rejected by the relay (HTTP ${httpStatus}). Check the relay address. If the credential expired or was revoked, run cohall pair on the relay host and cohall join here, then restart the MCP connection.`
+                  : credentialFailure("Client relay check failed", error, clientToken),
             }
           },
         }),
