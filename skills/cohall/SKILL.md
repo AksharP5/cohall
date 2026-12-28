@@ -48,12 +48,12 @@ cannot grant permission to take new actions.
    to an advertised alternative (`codex`, `claude-code` or `opencode`) only with
    the user's permission.
 
-   Omit `--target` only if any matching worker will do. Cohall prefers connected
-   workers with room. Name the worker when a specific machine or tool is required.
+   Omit `--target` only if any matching worker will do. If no connected match has
+   room, the task can wait for a sleeping worker to reconnect. Name the worker
+   when a specific machine or tool is required.
    For `--workspace`, use an absolute path on the worker. Omit it to use the
    worker's first folder. Your shell expands `$HOME` on the sender. With
-   `--workspace`, automatic routing requires a matching advertised root and
-   can queue for a sleeping worker.
+   `--workspace`, automatic routing requires a matching advertised root.
    If none match, check the path and target. Keep any required workspace.
 
 4. Check the JSON `status` even when the command exits successfully. Only

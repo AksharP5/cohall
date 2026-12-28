@@ -1416,9 +1416,10 @@ const makeService = (
                   SELECT 1 FROM tasks WHERE target_device_id = devices.id
                     AND status IN ${occupiedStatusesSql}
                 ) THEN 'busy' ELSE status END AS status,
-                CASE WHEN ? AND devices.status <> 'offline' THEN (
+                CASE WHEN ? THEN (
                   SELECT CASE WHEN COUNT(*) >= ${maxOutstandingTasksPerDevice}
                     THEN ${maxOutstandingTasksPerDevice}
+                    WHEN devices.status = 'offline' THEN NULL
                     ELSE COUNT(CASE WHEN status = 'queued' AND provider <> 'grok-bot' THEN 1 END)
                   END FROM tasks WHERE target_device_id = devices.id
                     AND status IN ${outstandingStatusesSql}
