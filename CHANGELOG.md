@@ -1,5 +1,26 @@
 # Changelog
 
+## [0.16.6](https://github.com/AksharP5/cohall/compare/v0.16.5...v0.16.6) (2026-12-28)
+
+
+### Bug Fixes
+
+* **client:** return finished results when the inbox update stalls ([#635](https://github.com/AksharP5/cohall/issues/635)) ([a064197](https://github.com/AksharP5/cohall/commit/a0641977555deb97552f692d399066b6085792b4))
+* **doctor:** flag a device ID that does not match the worker credential ([#638](https://github.com/AksharP5/cohall/issues/638)) ([cbd2562](https://github.com/AksharP5/cohall/commit/cbd256254bc3005046e327f02b54d09047dc4a46))
+* **mcp:** point agents to their inbox when an acknowledgement fails ([#646](https://github.com/AksharP5/cohall/issues/646)) ([5ebcbd0](https://github.com/AksharP5/cohall/commit/5ebcbd0e39468b8555765576e357da5790050d27))
+* **relay:** check queue capacity when a thread switches providers ([#647](https://github.com/AksharP5/cohall/issues/647)) ([4ad3a8b](https://github.com/AksharP5/cohall/commit/4ad3a8b3c951376f47bf4a6c03ed9bfcec2541d2))
+* **relay:** check the worker ID before changing relay addresses ([#640](https://github.com/AksharP5/cohall/issues/640)) ([a3c6bf2](https://github.com/AksharP5/cohall/commit/a3c6bf264180e9ed14f530f76638cf10f4c92143))
+* **relay:** keep follow-ups on the worker with the provider session ([#634](https://github.com/AksharP5/cohall/issues/634)) ([1613a84](https://github.com/AksharP5/cohall/commit/1613a84af8cc1edcf8ebb2a2464b47b888a52284))
+* **relay:** prefer available workers over sleeping capability matches ([#642](https://github.com/AksharP5/cohall/issues/642)) ([b2edb4a](https://github.com/AksharP5/cohall/commit/b2edb4aa853adfa9a6279211c1959220aa215afc))
+* **relay:** queue on a sleeping match when connected workers are full ([#645](https://github.com/AksharP5/cohall/issues/645)) ([1953251](https://github.com/AksharP5/cohall/commit/195325172c4fca751687e814394be86182a5593a))
+* **relay:** use available workers when the preferred queue is full ([#637](https://github.com/AksharP5/cohall/issues/637)) ([6348494](https://github.com/AksharP5/cohall/commit/63484940f2541f02344658a7004dbc0e4b84cf66))
+
+
+### Performance Improvements
+
+* **client:** verify access without downloading the entire device list ([#639](https://github.com/AksharP5/cohall/issues/639)) ([14b959b](https://github.com/AksharP5/cohall/commit/14b959b1000051455355a32ab8453fe37a29aac5))
+* **doctor:** avoid fetching the first device page twice on older relays ([#641](https://github.com/AksharP5/cohall/issues/641)) ([0764b41](https://github.com/AksharP5/cohall/commit/0764b418d9fbab5167399244988481191a09ea5f))
+
 ## [0.16.5](https://github.com/AksharP5/cohall/compare/v0.16.4...v0.16.5) (2026-12-28)
 
 - **Faster discovery.** `cohall devices` and `cohall bots` fetch larger pages. Listing 500 devices took two requests instead of 32 in a local test. The CLI also reuses the relay connection when it looks up a device and sends a task.
