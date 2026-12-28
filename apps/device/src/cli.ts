@@ -19,6 +19,7 @@ import {
   version,
 } from "@cohall/protocol"
 import { Effect, Schema } from "effect"
+import { isUtf8 } from "node:buffer"
 import { open, stat, writeFile } from "node:fs/promises"
 import { hostname } from "node:os"
 import { resolve } from "node:path"
@@ -87,23 +88,26 @@ const identifier = (arguments_: Arguments, label: string): string => {
 const print = (value: unknown): void => console.log(JSON.stringify(value, null, 2))
 const printLine = (value: unknown): void => console.log(JSON.stringify(value))
 
-const readTextFile = async (
-  path: string,
-  limit: number,
-  exceeded: string,
-  label = "File",
-): Promise<string> => {
+const inputText = (bytes: Buffer, label: string): string => {
+  if (!isUtf8(bytes)) throw new Error(`${label} must contain valid UTF-8 text`)
+  return bytes.toString("utf8")
+}
+
+const inputTooLarge = (label: string, limit: number) =>
+  new Error(`${label} exceeds ${limit < 1024 ? `${limit} bytes` : `${limit / 1024} KiB`}`)
+
+const readTextFile = async (path: string, limit: number, label: string): Promise<string> => {
   const metadata = await stat(path).catch((cause: unknown) => {
     if (cause instanceof Error && "code" in cause && cause.code === "ENOENT")
       throw new Error(`${label} does not exist: ${path}`)
     throw cause
   })
-  if (metadata.size > limit) throw new Error(exceeded)
+  if (metadata.size > limit) throw inputTooLarge(label, limit)
   const file = await open(path, "r")
   try {
     const data = await readBoundedFile(file, limit)
-    if (data.length > limit) throw new Error(exceeded)
-    return data.toString("utf8")
+    if (data.length > limit) throw inputTooLarge(label, limit)
+    return inputText(data, label)
   } finally {
     await file.close()
   }
@@ -124,7 +128,7 @@ const readInput = async (
       ? direct === "-"
         ? await readStdin(byteLimit, name)
         : direct
-      : await readTextFile(path, byteLimit, `${name} file exceeds ${byteLimit / 1024} KiB`)
+      : await readTextFile(path, byteLimit, `${name} file`)
   if (result !== undefined && result.length > 131_072) {
     throw new Error(`${name} exceeds 131072 characters`)
   }
@@ -137,12 +141,10 @@ const readStdin = async (limit: number, label: string): Promise<string> => {
   for await (const chunk of process.stdin) {
     const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
     size += bytes.byteLength
-    if (size > limit) {
-      throw new Error(`${label} exceeds ${limit < 1024 ? `${limit} bytes` : `${limit / 1024} KiB`}`)
-    }
+    if (size > limit) throw inputTooLarge(label, limit)
     chunks.push(bytes)
   }
-  return Buffer.concat(chunks, size).toString("utf8")
+  return inputText(Buffer.concat(chunks, size), `${label} on stdin`)
 }
 
 const timeout = (arguments_: Arguments): number => {
@@ -156,8 +158,7 @@ const timeout = (arguments_: Arguments): number => {
 const canPrompt = (): boolean => process.stdin.isTTY === true && process.stderr.isTTY === true
 
 const readPairingToken = async (path: string | undefined): Promise<string> => {
-  if (path !== undefined)
-    return readTextFile(path, 512, "Pairing token file exceeds 512 bytes", "Pairing token file")
+  if (path !== undefined) return readTextFile(path, 512, "Pairing token file")
   if (!canPrompt()) return readStdin(512, "Pairing token")
   const prompter = terminalPrompter()
   return prompter.secret("Pairing token").finally(() => prompter.close())

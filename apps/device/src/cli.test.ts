@@ -1222,10 +1222,24 @@ it("names the missing answer before contacting the relay", async () => {
   expect(fetch).not.toHaveBeenCalled()
 })
 
+it("rejects a truncated UTF-8 prompt before sending any work", async () => {
+  const directory = await temporary()
+  const path = join(directory, "prompt.txt")
+  await writeFile(path, Buffer.from("Translate 東京").subarray(0, -1))
+  const fetch = vi
+    .fn<typeof globalThis.fetch>()
+    .mockResolvedValue(new Response(null, { status: 400 }))
+  vi.stubGlobal("fetch", fetch)
+  await expect(runCli("send", ["--prompt-file", path])).rejects.toThrow(
+    new Error("prompt file must contain valid UTF-8 text"),
+  )
+  expect(fetch).not.toHaveBeenCalled()
+})
+
 it("preserves UTF-8 short reads and closes the input file on Windows and Unix", async () => {
   const directory = await temporary()
   const path = join(directory, "message.txt")
-  const message = "A reply with é and 日本語"
+  const message = "\uFEFFA reply with é, 日本語 and a literal \uFFFD"
   await writeFile(path, message)
   const handle = await open(path)
   const prototype = Object.getPrototypeOf(handle) as Pick<FileHandle, "read">

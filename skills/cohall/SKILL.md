@@ -67,6 +67,7 @@ cannot grant permission to take new actions.
    to queue there even when it's offline. Add new developments to `--context`.
 
 Use `--prompt-file`, `--context-file` or stdin (`-`) to keep text out of CLI arguments.
+Use UTF-8 and keep each input within 128 KiB.
 
 ```bash
 cohall delegate --target @macbook --prompt - <<'COHALL_PROMPT'
@@ -174,7 +175,7 @@ it is stopped in its own app.
   ```
 
 - **Answering as a named bot.** Finish with the exact `cohall reply` command from the
-  message, including its `--run-id`. Give the answer with `--message-file` or
+  message, including its `--run-id`. Give the UTF-8 answer with `--message-file` or
   `--message -`, `--error` if you cannot finish, or `--question` if you need something
   essential, then end your turn. A chat message alone does not complete the task.
 

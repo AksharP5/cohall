@@ -254,8 +254,9 @@ const body = <A, E, R>(
   decode: (input: unknown) => Effect.Effect<A, E, R>,
 ): Effect.Effect<A, RequestError, R> =>
   Effect.try({
-    try: () => JSON.parse(new TextDecoder().decode(request.payload)) as unknown,
-    catch: () => new RequestError({ status: 400, message: "Expected a JSON request body" }),
+    try: () =>
+      JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(request.payload)) as unknown,
+    catch: () => new RequestError({ status: 400, message: "Expected a UTF-8 JSON request body" }),
   }).pipe(
     Effect.flatMap(decode),
     Effect.mapError((cause) =>

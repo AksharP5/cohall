@@ -46,7 +46,7 @@ it("rejects duplicate credentials and limits pairing requests by UTF-8 bytes", a
   })
   expect(status).toBe(401)
 
-  const post = (body: string) =>
+  const post = (body: BodyInit) =>
     fetch(`${baseUrl}/api/auth/pairings`, {
       method: "POST",
       headers: { authorization: `Bearer ${token}` },
@@ -60,6 +60,8 @@ it("rejects duplicate credentials and limits pairing requests by UTF-8 bytes", a
   const invite = Schema.decodeUnknownSync(PairingCredential)(await pairing.json())
   const { credentials } = await Effect.runPromise(exchangePairing(baseUrl, { token: invite.token }))
   expect(credentials[0]?.session.label).toBe("Zürich")
+  const malformed = Buffer.from('{"label":"Zürich","roles":["client"]}', "latin1")
+  expect((await post(malformed)).status).toBe(400)
   expect((await post("{")).status).toBe(400)
   expect((await post("ü".repeat(131_073))).status).toBe(413)
 })
