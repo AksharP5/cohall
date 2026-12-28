@@ -1189,6 +1189,28 @@ it("bounds outstanding work, serial assignment, and thread context", async () =>
   expect(new TextEncoder().encode(JSON.stringify(context)).byteLength).toBeLessThan(1_100_000)
 })
 
+it("shows the latest message even when its JSON alone exceeds the usual history budget", () => {
+  const { store } = openTestRelay()
+  const device = testDevice()
+  const run = Effect.runSync
+  run(store.upsertDevice(device))
+  const prompt = "界".repeat(90_000)
+  const task = run(store.createDelegation({ prompt }, device.id, "owner"))
+  const pending = run(store.threadHistory(task.threadId))
+  expect(pending.messages).toHaveLength(1)
+  expect(pending.messages[0]?.content).toBe(prompt)
+  expect(pending.truncated).toBe(false)
+
+  const { work } = run(store.assignTask(task.id))
+  run(store.acceptTask(task.id, device.id, work.runId))
+  const result = '"'.repeat(131_072)
+  run(store.finishTask(task.id, device.id, result))
+  const finished = run(store.threadHistory(task.threadId))
+  expect(finished.messages).toHaveLength(1)
+  expect(finished.messages[0]?.content).toBe(result)
+  expect(finished.truncated).toBe(true)
+})
+
 it("keeps the newest messages and tasks within their separate UTF-8 limits", () => {
   const { store } = openTestRelay()
   const device = testDevice()

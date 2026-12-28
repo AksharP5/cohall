@@ -650,16 +650,19 @@ const providerName = (provider: Provider): string => {
 
 const recentWithin = <Row, A>(
   newestFirst: Iterable<Row>,
-  byteBudget: number,
+  kind: "tasks" | "messages",
   decodeRow: (row: Row) => A,
 ) => {
+  const byteBudget = kind === "tasks" ? 768 * 1024 : 256 * 1024
   const items: Array<A> = []
   let bytes = 0
   for (const row of newestFirst) {
-    if (items.length === 20) return { items, truncated: true }
+    if (items.length === 20 || bytes >= byteBudget) return { items, truncated: true }
     const item = decodeRow(row)
     bytes += Buffer.byteLength(JSON.stringify(item))
-    if (bytes > byteBudget) return { items, truncated: true }
+    // Even fully escaped, one message plus the task budget fits the client's 2 MiB limit.
+    if (bytes > byteBudget && (kind === "tasks" || items.length > 0))
+      return { items, truncated: true }
     items.unshift(item)
   }
   return { items, truncated: false }
@@ -2381,7 +2384,7 @@ const makeService = (
     decodeRow: (row: Row) => A,
     requester?: AuthSessionId,
   ) => {
-    const tasks = recentWithin(taskRows, 768 * 1024, decodeRow)
+    const tasks = recentWithin(taskRows, "tasks", decodeRow)
     const messages = recentWithin(
       db
         .query<MessageRow>(
@@ -2390,7 +2393,7 @@ const makeService = (
            ORDER BY created_at DESC, rowid DESC`,
         )
         .iterate(threadId, ...(requester === undefined ? [] : [requester])),
-      256 * 1024,
+      "messages",
       messageFromRow,
     )
     return {

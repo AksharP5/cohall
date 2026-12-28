@@ -89,7 +89,10 @@ If the previous worker is offline, the follow-up queues there unless a connected
 match has room. In that case, choose with `--target`. Name the original computer
 to wait for it to reconnect.
 Switching computers or providers can start a new session. Use
-`cohall thread <thread-id>` to read recent messages.
+`cohall thread <thread-id>` to read up to 20 recent messages and 20 task records.
+The newest message appears in full even when it exceeds the usual 256 KiB
+message budget. If `truncated` is true, Cohall left out older messages or tasks.
+Use `cohall status <task-id>` for a specific result.
 
 OpenCode resumes a session only in the workspace where it started. When a session is
 gone, the task starts a new one and says so in its result.
