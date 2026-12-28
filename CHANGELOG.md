@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.16.9](https://github.com/AksharP5/cohall/compare/v0.16.8...v0.16.9) (2026-12-28)
+
+- **Device queues.** `cohall devices --watch` now fits the terminal and keeps offline workers with unfinished work, pending questions and cancellations at the top as space allows. Use `n` and `p` to turn pages or `q` to quit a paged watch. Piped output still includes every worker you can access.
+- **Page speed.** The watch reuses its layout until the next refresh or resize. In an 80×24 Linux terminal with 5,000 simulated workers, median page changes took 0.11 ms, down from 2.44 ms in the first paging implementation. With 30 workers the difference was small.
+- **Named bots.** An unavailable gateway can leave old names in the list. Cohall now warns you to check `cohall doctor` on the worker before sending.
+- **Agent setup.** `cohall integrations` now prints the OpenCode setup command. The quickstart, agent skill and service guides explain pairing permissions, which account to use, how follow-ups choose a worker and what to do after a timeout.
+- **Backups.** The recovery guide clarifies that converting a plaintext relay leaves earlier backups readable. Protect those copies separately and check that a fresh backup reports `encrypted: true`.
+
+[Upgrade Cohall](https://github.com/AksharP5/cohall/blob/v0.16.9/docs/upgrade.md) and restart running MCP servers. No configuration changes are required for 0.16.8 users. If you customized the skill, compare it with `cohall skill` before replacing it.
+
 ## [0.16.8](https://github.com/AksharP5/cohall/compare/v0.16.7...v0.16.8) (2026-12-28)
 
 - **Threads.** `cohall thread` and MCP now show the latest message even when a long multilingual answer or heavily escaped prompt fills the history preview.
