@@ -367,7 +367,7 @@ const RoutingDevice = Device.mapFields(
     "workspaces",
   ]),
 )
-export type RoutingDevice = typeof RoutingDevice.Type
+export type RoutingDevice = typeof RoutingDevice.Type & { readonly atCapacity?: boolean }
 const decodeRoutingDevice = Schema.decodeUnknownSync(RoutingDevice)
 
 const routingFields = (row: RoutingRow) => ({
@@ -1375,7 +1375,7 @@ const makeService = (
       return row === null ? undefined : routingDevice(row, botId)
     })
 
-  // Bots run separately but count toward the same device limit. Rank full queues last in a tie.
+  // Bots run separately but count toward the same device limit.
   // After a restart all workers are offline, so keep the most recently seen first.
   const routingDevices = (input: CreateTaskInput, targets?: ClientScope["targets"]) =>
     persist("RelayStore.routingDevices", () => {
@@ -1399,25 +1399,30 @@ const makeService = (
           .map((row) => routingDevice(row, input.botId))
       const balanceQueues = input.threadId === undefined || input.parentTaskId !== undefined
       return db
-        .query<RoutingRow, [number, ...string[], number]>(
+        .query<RoutingRow & { readonly queue_depth: number | null }, [number, number, ...string[]]>(
           `SELECT ${routingColumns}, ${noRoster},
                 CASE WHEN status = 'online' AND EXISTS (
                   SELECT 1 FROM tasks WHERE target_device_id = devices.id
                     AND status IN ${occupiedStatusesSql}
-                ) THEN 'busy' ELSE status END AS status
+                ) THEN 'busy' ELSE status END AS status,
+                CASE WHEN ? AND devices.status <> 'offline' THEN (
+                  SELECT CASE WHEN COUNT(*) >= ${maxOutstandingTasksPerDevice}
+                    THEN ${maxOutstandingTasksPerDevice}
+                    ELSE COUNT(CASE WHEN status = 'queued' AND provider <> 'grok-bot' THEN 1 END)
+                  END FROM tasks WHERE target_device_id = devices.id
+                    AND status IN ${outstandingStatusesSql}
+                ) END AS queue_depth
            FROM devices WHERE forgotten_at IS NULL ${filter.sql}
            ORDER BY CASE WHEN devices.status = 'offline' THEN last_seen_at END DESC,
-             CASE WHEN ? AND devices.status <> 'offline' THEN (
-               SELECT CASE WHEN COUNT(*) >= ${maxOutstandingTasksPerDevice}
-                 THEN ${maxOutstandingTasksPerDevice}
-                 ELSE COUNT(CASE WHEN status = 'queued' AND provider <> 'grok-bot' THEN 1 END)
-               END FROM tasks WHERE target_device_id = devices.id
-                 AND status IN ${outstandingStatusesSql}
-             ) END,
-             name COLLATE NOCASE, id`,
+             queue_depth, name COLLATE NOCASE, id`,
         )
-        .all(Number(input.workspace !== undefined), ...filter.parameters, Number(balanceQueues))
-        .map((row) => decodeRoutingDevice(routingFields(row)))
+        .all(Number(input.workspace !== undefined), Number(balanceQueues), ...filter.parameters)
+        .map((row): RoutingDevice => {
+          const device = decodeRoutingDevice(routingFields(row))
+          return row.queue_depth === maxOutstandingTasksPerDevice
+            ? { ...device, atCapacity: true }
+            : device
+        })
     })
 
   const deviceVersion = (id: DeviceId) =>

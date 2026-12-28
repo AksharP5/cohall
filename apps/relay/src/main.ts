@@ -514,10 +514,13 @@ export const resolveDelegation = (
       })
     }
     const scoreDevice = deviceScorer(input, sourceDeviceId)
+    const hasRoom = candidates.some(
+      (device) => !device.atCapacity && device.status !== "offline" && !blocked.has(device.id),
+    )
     let selected: RoutingDevice | undefined
     let highestScore = -Infinity
     for (const device of candidates) {
-      if (blocked.has(device.id)) continue
+      if (blocked.has(device.id) || (hasRoom && device.atCapacity)) continue
       const score = scoreDevice(device)
       if (score > highestScore) {
         highestScore = score
