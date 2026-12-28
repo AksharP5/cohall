@@ -244,6 +244,18 @@ it("spreads new work across tied busy workers without counting separate bot queu
   expect(targets).toEqual([first.id, second.id, first.id, second.id])
 })
 
+it("keeps a worker at its device-wide limit from winning a coding queue tie", () => {
+  const { runtime, store } = openTestRelay()
+  const run = Effect.runSync
+  const available = device("a")
+  const full = device("b")
+  for (const worker of [available, full]) run(store.upsertDevice({ ...worker, status: "busy" }))
+  run(store.createDelegation({ prompt: "Next build" }, available.id, "owner"))
+  for (let i = 0; i < 100; i++)
+    run(store.createDelegation({ prompt: "Research", botId }, full.id, "owner"))
+  expect(runtime.runSync(resolveDelegation({ prompt: "Test" })).targetDeviceId).toBe(available.id)
+})
+
 it.each(["windows", "linux"] as const)(
   "uses %s path components across generated workspace roots",
   (platform) => {
