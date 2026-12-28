@@ -147,13 +147,22 @@ registerHooks({
     )
     const nodeArgs = ["--import", pathToFileURL(hookPath).href, entrypoint]
 
-    const program = `let input = ""
+    const attachment = join(root, "input.txt")
+    await writeFile(attachment, "round trip")
+    const program = `const { copyFileSync } = require("node:fs")
+const { join } = require("node:path")
+let input = ""
 process.stdin.setEncoding("utf8")
 process.stdin.on("data", (chunk) => input += chunk)
-process.stdin.on("end", () => console.log(JSON.stringify({
-  type: "item.completed",
-  item: { type: "agent_message", text: "packaged:" + input.includes("smoke-check") }
-})))
+process.stdin.on("end", () => {
+  const source = input.match(/^Input directory: (.+)$/m)[1]
+  const output = input.match(/^Output directory: (.+)$/m)[1]
+  copyFileSync(join(source, "input.txt"), join(output, "result.txt"))
+  console.log(JSON.stringify({
+    type: "item.completed",
+    item: { type: "agent_message", text: "packaged:" + input.includes("smoke-check") }
+  }))
+})
 `
     if (process.platform === "win32") {
       await writeFile(join(providers, "provider.cjs"), program)
@@ -262,6 +271,8 @@ process.stdin.on("end", () => console.log(JSON.stringify({
         "codex",
         "--workspace",
         workspace,
+        "--attach",
+        attachment,
         "--timeout",
         "15",
         "--prompt",
@@ -276,10 +287,22 @@ process.stdin.on("end", () => console.log(JSON.stringify({
         },
       },
     )
-    expect(JSON.parse(stdout)).toMatchObject({
+    const task = z
+      .object({
+        task_id: z.uuid(),
+        status: z.string(),
+        result: z.string(),
+      })
+      .parse(JSON.parse(stdout))
+    expect(task).toMatchObject({
       status: "completed",
       result: "packaged:true",
     })
+    const file = await fetch(`${relayUrl}/api/tasks/${task.task_id}/attachments/result.txt`, {
+      headers: { authorization: `Bearer ${clientToken}` },
+    })
+    expect(file.status).toBe(200)
+    expect(await file.text()).toBe("round trip")
   } finally {
     for (const { child, exited } of children.reverse()) {
       if (child.exitCode === null && child.signalCode === null) {

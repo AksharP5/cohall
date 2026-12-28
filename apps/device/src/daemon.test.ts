@@ -36,6 +36,7 @@ import {
   performDeviceOperation,
   runDaemon,
 } from "./daemon.ts"
+import { matchesOpenFile } from "./file-identity.ts"
 import type { UpgradeOptions, UpgradeResult } from "./upgrade.ts"
 import * as Upgrades from "./upgrade.ts"
 import * as Grok from "./grok-bot.ts"
@@ -216,6 +217,28 @@ describe("device relay connection", () => {
       await Filesystem.rm(directory, { recursive: true, force: true })
     }
   })
+
+  it.runIf(process.platform === "win32")(
+    "rechecks a Windows workspace when the path omits its volume ID",
+    async () => {
+      const root = await Filesystem.mkdtemp(join(tmpdir(), "cohall-workspace-volume-"))
+      const path = join(root, "workspace")
+      await Filesystem.mkdir(path)
+      const handle = await Filesystem.open(path)
+      try {
+        const opened = await handle.stat()
+        const entry = await Filesystem.stat(path)
+        entry.dev = 0 // Node 24.1 on Windows Server 2025
+        expect(await matchesOpenFile(path, entry, opened)).toBe(true)
+        await Filesystem.rename(path, join(root, "original"))
+        await Filesystem.mkdir(path)
+        expect(await matchesOpenFile(path, entry, opened)).toBe(false)
+      } finally {
+        await handle.close()
+        await Filesystem.rm(root, { recursive: true, force: true })
+      }
+    },
+  )
 
   it.skipIf(process.platform === "win32")(
     "rejects an intermediate workspace parent replaced between resolution and opening",

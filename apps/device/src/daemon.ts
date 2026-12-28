@@ -30,6 +30,7 @@ import { discoverGrokBots, runGrokBot } from "./grok-bot.ts"
 import { cleanupBotReply, cleanupExpiredBotReplies } from "./bot-replies.ts"
 import { upgrade } from "./upgrade.ts"
 import { prepareTaskFiles, type TaskFiles } from "./task-attachments.ts"
+import { matchesOpenFile } from "./file-identity.ts"
 import { taskPrivacy } from "./task-privacy.ts"
 
 const maxQueuedRelayMessages = 8
@@ -233,7 +234,7 @@ export const openAllowedWorkspace = async (
       const currentPath = await allowedWorkspace(configuration, cwd)
       if (operatingSystem !== "linux") {
         const currentPathIdentity = await stat(currentPath)
-        if (currentPathIdentity.dev !== identity.dev || currentPathIdentity.ino !== identity.ino) {
+        if (!(await matchesOpenFile(currentPath, currentPathIdentity, identity))) {
           throw new Error(`Workspace ${path} changed before provider startup`)
         }
       }
