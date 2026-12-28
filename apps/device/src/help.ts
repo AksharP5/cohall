@@ -1,6 +1,8 @@
 const help = `Cohall connects agents running on your own devices.
 
 Usage:
+  cohall --help
+  cohall --version
   cohall onboard
   cohall init [--relay url] [--name name] [--workspace path] [--providers list]
               [--client-only | --service] [--token-file <path>]
@@ -30,7 +32,8 @@ Usage:
   cohall attachments <task-id>
   cohall download <task-id> <name> --output path [--direction input|output]
   cohall cancel <task-id>
-  cohall reply <task-id> [--run-id uuid] --message-file path | --message text | --message - | --error text | --question text
+  cohall reply <task-id> [--run-id uuid]
+               (--message-file path | --message text|- | --error text | --question text)
   cohall thread <thread-id>
   cohall pair [--label name] [--client-only | --worker-only]
               [--restricted] [--allow-device <device-id> ...]
@@ -56,9 +59,11 @@ Usage:
   cohall skill [install [agents|claude|opencode|all] [--replace]]
   cohall integrations
 
+Send options: -t --target, -p --prompt, -c --context, -T --thread, -w --workspace.
+Use --timeout for the wait and --deadline for the task.
 Coding providers: codex (default), claude-code, opencode.
-Follow-ups reuse the thread's provider. For grok-bot, select a target from cohall bots.
-Configuration is stored per user; environment variables override it.`
+Use --thread to follow up. Select named bots from cohall bots.
+Configuration is stored per user. Environment variables override it.`
 
 export const printHelp = (): void => console.log(help)
 
