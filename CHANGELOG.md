@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.16.3](https://github.com/AksharP5/cohall/compare/v0.16.2...v0.16.3) (2026-12-28)
+
+
+### Bug Fixes
+
+* **cli:** show the running relay version in cohall doctor ([#619](https://github.com/AksharP5/cohall/issues/619)) ([b781248](https://github.com/AksharP5/cohall/commit/b7812480630e50f5afdc7887607d601a99123d3d))
+* **device:** restart Cohall services launched through Node on Linux ([#617](https://github.com/AksharP5/cohall/issues/617)) ([2e86b1f](https://github.com/AksharP5/cohall/commit/2e86b1f706e581b4726feafa41f2ba777a06ee58))
+
 ## [0.16.2](https://github.com/AksharP5/cohall/compare/v0.16.1...v0.16.2) (2026-12-28)
 
 [Back up the relay](https://github.com/AksharP5/cohall/blob/v0.16.2/docs/security.md#back-up-and-restore) and upgrade its host first. The first restart builds new indexes and can take longer on large databases. No configuration changes are required.
