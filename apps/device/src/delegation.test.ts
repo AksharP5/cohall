@@ -602,6 +602,27 @@ it("clears only terminal results and preserves them for every acknowledgement ou
   }
 })
 
+it("returns the finished result and stops waiting for a stalled inbox update", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+  try {
+    const stopped = vi.fn<() => void>()
+    const relay = {
+      ...client(),
+      acknowledgeCompletion: () => Effect.never.pipe(Effect.ensuring(Effect.sync(stopped))),
+    }
+    const finished = acknowledgedTaskResult(relay, { ...task, result: "Ready" })
+    await vi.advanceTimersByTimeAsync(2_000)
+    expect(stopped).toHaveBeenCalledOnce()
+    await expect(finished).resolves.toMatchObject({
+      status: "completed",
+      result: "Ready",
+      inbox_warning: expect.stringContaining("cohall inbox"),
+    })
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
 it("does not acknowledge a result after its requester cancelled", async () => {
   const controller = new AbortController()
   controller.abort(new Error("Requester cancelled"))

@@ -85,8 +85,9 @@ cohall status <task-id>
 
 - A timeout ends the wait. The task can still be pending. Resume with
   `cohall wait <task-id> --timeout 1800`.
-- `wait` clears a finished task from your inbox unless it returns `inbox_warning`.
-  After reading a finished result with `status`, run `cohall inbox ack <task-id>`.
+- `wait` clears a finished task from your inbox. If it returns `inbox_warning`,
+  keep the result and check `cohall inbox`. Use `cohall inbox ack <task-id>` for
+  entries still listed after handling the result with `wait` or `status`.
 - To read past pending questions, run `cohall inbox --after <nextCursor>` or pass
   `nextCursor` as `after` to MCP `completion_inbox`. Repeat until `hasMore` is false.
   On older relays without a cursor, handle earlier entries and check again.
