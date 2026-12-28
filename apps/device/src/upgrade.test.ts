@@ -72,15 +72,22 @@ const temporaryDirectory = async (): Promise<string> => {
   return path
 }
 
-const trustedTemporaryDirectory = async (): Promise<string> => {
-  // A test runner can put HOME under a world-writable directory such as /tmp.
-  let parent = await realpath(homedir())
-  for (let path = parent; dirname(path) !== path; path = dirname(path)) {
-    if (((await stat(path)).mode & 0o002) !== 0) {
-      parent = await realpath(".")
-      break
-    }
+const fixtureParent = async (directory: string) => {
+  const parent = await realpath(directory)
+  for (let path = parent; ; path = dirname(path)) {
+    if (((await stat(path)).mode & 0o002) !== 0) return undefined
+    if (dirname(path) === path) return parent
   }
+}
+
+const trustedTemporaryDirectory = async (): Promise<string> => {
+  // Test runners can put both HOME and the checkout under /tmp.
+  const parent =
+    (await fixtureParent(homedir())) ??
+    (await fixtureParent(".")) ??
+    (await fixtureParent(userInfo().homedir))
+  if (!parent)
+    throw new Error("Upgrade tests need a home or checkout outside world-writable directories")
   const path = await mkdtemp(join(parent, ".cohall-upgrade-"))
   temporaryDirectories.push(path)
   return path
