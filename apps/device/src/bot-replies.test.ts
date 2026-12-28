@@ -168,6 +168,7 @@ describe("local bot replies", () => {
     await expect(
       Reflect.apply(writeBotReply, undefined, [task.id, { result: "result", error: "error" }]),
     ).rejects.toThrow("Provide a result")
+    await writeBotReply(task.id, { result: "Saved" })
     const path = join(records, `${task.id}.pending.json`)
     const pending = JSON.parse(await readFile(path, "utf8"))
     await writeFile(
@@ -175,6 +176,7 @@ describe("local bot replies", () => {
       JSON.stringify({ ...pending, taskId: "44444444-4444-4444-8444-444444444444" }),
     )
     await expect(readBotReply(task.id)).rejects.toThrow("Invalid local bot reply manifest")
+    await expect(prepareBotReply(task)).rejects.toThrow("Invalid local bot reply manifest")
   })
 
   it("isolates configuration directories and removes only the exact task records", async () => {
