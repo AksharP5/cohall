@@ -204,6 +204,12 @@ export const runDeviceWatch = async (
 
   const keyPress = (_text: string, key: Key) => {
     if (key.ctrl && (key.name === "c" || key.name === "d")) return stop()
+    if (key.ctrl && key.name === "z" && process.platform !== "win32") {
+      stdin.setRawMode(wasRaw)
+      process.kill(process.pid, "SIGTSTP")
+      stdin.setRawMode(true)
+      return draw()
+    }
     if (key.ctrl || key.meta) return
     if (key.name === "q") return stop()
     if (pages < 2) return
