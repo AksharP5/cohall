@@ -206,9 +206,12 @@ it.
 
 ## Manage your computers
 
-`cohall devices` and `cohall bots` fetch every page automatically. On updated relays,
-`cohall bots` and MCP `list_bots` fetch only computers with bots or gateway warnings.
-For a quick status check, `cohall versions` skips workspaces, capabilities and bot lists.
+`cohall devices`, `cohall devices --watch` and `cohall bots` fetch every page
+automatically. If a watch exceeds 2 MiB, [update the relay and CLI](upgrade.md).
+When you pipe the watch to another command it prints one JSON snapshot and exits.
+On updated relays, `cohall bots` and MCP `list_bots` fetch only computers with
+bots or gateway warnings. For a quick status check, `cohall versions` skips
+workspaces, capabilities and bot lists.
 
 ```bash
 cohall devices --watch     # live view of every computer and its queue

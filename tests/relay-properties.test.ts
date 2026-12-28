@@ -481,6 +481,23 @@ const liveRelay = async () => {
   return { store, database, url, token, post, directory }
 }
 
+it("keeps every device in order when the live overview exceeds one response", async () => {
+  const { store, database, url, token } = await liveRelay()
+  database.exec("PRAGMA synchronous = NORMAL")
+  const description = "测试站".repeat(170)
+  for (let i = 0; i < 1_300; i++) {
+    const device = testDevice({ name: i % 2 ? "worker" : "builder", description })
+    Effect.runSync(store.upsertDevice(device))
+  }
+  const client = RelayClient.make({ baseUrl: url, token })
+  const snapshot = await Effect.runPromise(client.deviceOverview())
+  expect(snapshot).toHaveLength(1_300)
+  const legacy = await fetch(url + "/api/devices/overview", {
+    headers: { authorization: "Bearer " + token },
+  })
+  expect(snapshot).toEqual(await legacy.json())
+})
+
 it("sends only the requested inventory fields and keeps cached bot targets when a gateway goes offline", async () => {
   const { store, database, url, token } = await liveRelay()
   const run = Effect.runSync

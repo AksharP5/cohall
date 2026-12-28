@@ -257,6 +257,9 @@ export const DeviceView = Schema.Literals(["full", "versions", "bots", "targets"
 export type DeviceView = typeof DeviceView.Type
 
 export const maxDevicePageDevices = 256
+// A watch snapshot omits capabilities, workspaces and bots. Keep thousands of
+// short rows in one refresh when they fit within the same byte budget.
+export const maxOverviewPageDevices = 8_192
 // Clients predating the limit parameter reject full and bot pages larger than 16.
 export const defaultDevicePageSize = (view: DeviceView) =>
   view === "full" || view === "bots" ? 16 : maxDevicePageDevices
@@ -265,9 +268,10 @@ export const devicePageSchema = <
   S extends Schema.Top & { readonly Type: { readonly id: DeviceId } },
 >(
   entry: S,
+  maxDevices = maxDevicePageDevices,
 ) =>
   Schema.Struct({
-    devices: boundedArray(entry, maxDevicePageDevices),
+    devices: boundedArray(entry, maxDevices),
     nextCursor: Schema.optionalKey(DeviceId),
   }).check(
     Schema.makeFilter((page) => {

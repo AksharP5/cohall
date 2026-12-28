@@ -79,7 +79,7 @@ it("reads compact device status without fetching full rosters and rejects unsupp
   try {
     const client = make({ baseUrl: "http://relay.test", token: "test" })
     expect(await Effect.runPromise(client.deviceOverview())).toEqual([overview])
-    expect(fetch.mock.calls[0]?.[0]).toBe("http://relay.test/api/devices/overview")
+    expect(fetch.mock.calls[0]?.[0]).toBe("http://relay.test/api/devices/overview?view=page")
     fetch.mockResolvedValue(Response.json({ error: "Route not found" }, { status: 404 }))
     await expect(Effect.runPromise(client.deviceOverview())).rejects.toThrow("upgrade the relay")
     expect(fetch).toHaveBeenCalledTimes(2)
