@@ -71,9 +71,15 @@ on the same computer:
 cohall delegate --thread <thread-id> --prompt 'Now fix it and run the tests.'
 ```
 
-If that computer is offline and another one could take the work, Cohall asks you to
-choose with `--target`. A different computer or provider starts a new session.
-`cohall thread <thread-id>` shows recent messages.
+For coding tasks, Cohall first tries the computer that last ran that provider in the
+thread. It keeps the follow-up there even if another computer is idle or the prompt
+mentions tools like Xcode or Chrome. The worker still needs to match the workspace,
+provider, file and deadline requirements.
+
+If that computer is offline and another one could take the work, choose with
+`--target`. Naming the original computer queues the follow-up until it reconnects.
+Switching computers or providers can start a new session. Use
+`cohall thread <thread-id>` to read recent messages.
 
 OpenCode resumes a session only in the workspace where it started. When a session is
 gone, the task starts a new one and says so in its result.

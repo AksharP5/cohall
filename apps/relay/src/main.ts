@@ -302,24 +302,19 @@ const advertisesWorkspace = (device: RoutingDevice, workspace: string): boolean 
   })
 }
 
-const deviceScorer = (
-  input: CreateTaskInput,
-  sourceDeviceId: DeviceIdType | undefined,
-  threadDeviceId: DeviceIdType | undefined,
-) => {
+const deviceScorer = (input: CreateTaskInput, sourceDeviceId: DeviceIdType | undefined) => {
   const prompt = `${input.prompt} ${input.context ?? ""}`.toLowerCase()
   const needsXcode = /\b(xcode|ios|macos|swiftui|app store)\b/.test(prompt)
   const needsBrowser =
     /\b(browser|chrome|youtube|twitter|logged[- ]?in|signed[- ]?in|x\.com)\b/.test(prompt)
   return (device: RoutingDevice): number => {
     return (
-      // Idle devices win ties. Capability and thread matches still outrank load.
+      // Idle devices win ties. Capability matches still outrank load.
       (device.status === "offline" ? 0 : device.status === "busy" ? 90 : 100) +
       (needsXcode && device.capabilities.some((capability) => capability.id === "xcode") ? 60 : 0) +
       (needsBrowser && device.capabilities.some((capability) => capability.id === "browser-session")
         ? 40
         : 0) +
-      (threadDeviceId === device.id ? 70 : 0) +
       (sourceDeviceId === device.id ? -5 : 0)
     )
   }
@@ -465,44 +460,60 @@ export const resolveDelegation = (
       }
       return { input: resolvedInput, targetDeviceId: target.id }
     }
-    const visible = yield* store
-      .routingDevices(input, allowed)
-      .pipe(Effect.mapError((cause) => new RequestError({ status: 500, message: cause.message })))
+    const lookup = (targets: typeof allowed) =>
+      store
+        .routingDevices(input, targets)
+        .pipe(Effect.mapError((cause) => new RequestError({ status: 500, message: cause.message })))
+    const matchesWorkspace = (device: RoutingDevice) =>
+      input.workspace === undefined || advertisesWorkspace(device, input.workspace)
+    const supportsProvider = (device: RoutingDevice) =>
+      device.providers.includes(provider) &&
+      (expiresAt === undefined ||
+        device.capabilities.some((capability) => capability.id === deadlineCapability(provider))) &&
+      (input.botId === undefined || device.bots?.some((bot) => bot.id === input.botId))
+    const supportsFiles = (device: RoutingDevice) =>
+      !hasAttachments ||
+      device.capabilities.some((capability) => capability.id === "task-attachments")
+
+    // Only the previous worker has the provider session. Prompt hints cannot move it.
+    if (
+      threadTurn !== undefined &&
+      (allowed === undefined || allowed.includes(threadTurn.deviceId))
+    ) {
+      const [previous] = yield* lookup([threadTurn.deviceId])
+      const eligible = (device: RoutingDevice) =>
+        matchesWorkspace(device) && supportsProvider(device) && supportsFiles(device)
+      if (previous !== undefined && eligible(previous)) {
+        if (previous.status === "offline") {
+          const alternatives = yield* lookup(allowed)
+          if (alternatives.some((device) => device.status !== "offline" && eligible(device)))
+            return yield* new RequestError({
+              status: 409,
+              message: `This thread ran on ${previous.name}, which is offline. Pass --target @${previous.name} to queue the follow-up for it, or target another device to start a new session without the thread's history`,
+            })
+        }
+        return { input: resolvedInput, targetDeviceId: previous.id }
+      }
+    }
+    const visible = yield* lookup(allowed)
     if (visible.length === 0)
       return yield* new RequestError({ status: 409, message: "No Cohall devices are registered" })
-    const workspace = input.workspace
-    const devices =
-      workspace === undefined
-        ? visible
-        : visible.filter((device) => advertisesWorkspace(device, workspace))
+    const devices = input.workspace === undefined ? visible : visible.filter(matchesWorkspace)
     if (devices.length === 0)
       return yield* new RequestError({
         status: 409,
         message:
           "No worker advertises this workspace. Use an absolute path under a root from cohall devices, or name the worker with --target for a symlink.",
       })
-    const providerDevices = devices.filter(
-      (device) =>
-        device.providers.includes(provider) &&
-        (expiresAt === undefined ||
-          device.capabilities.some(
-            (capability) => capability.id === deadlineCapability(provider),
-          )) &&
-        (input.botId === undefined || device.bots?.some((bot) => bot.id === input.botId)),
-    )
-    const candidates = hasAttachments
-      ? providerDevices.filter((device) =>
-          device.capabilities.some((capability) => capability.id === "task-attachments"),
-        )
-      : providerDevices
+    const providerDevices = devices.filter(supportsProvider)
+    const candidates = hasAttachments ? providerDevices.filter(supportsFiles) : providerDevices
     if (input.botId !== undefined && candidates.length > 1) {
       return yield* new RequestError({
         status: 409,
         message: `Bot ${input.botId} is advertised by more than one device; select a device`,
       })
     }
-    const threadDeviceId = threadTurn?.deviceId
-    const scoreDevice = deviceScorer(input, sourceDeviceId, threadDeviceId)
+    const scoreDevice = deviceScorer(input, sourceDeviceId)
     let selected: RoutingDevice | undefined
     let highestScore = -Infinity
     for (const device of candidates) {
@@ -532,14 +543,6 @@ export const resolveDelegation = (
               : expiresAt !== undefined
                 ? `No Cohall device advertising the ${provider} provider supports task deadlines${deadlineSource}; upgrade a Cohall worker`
                 : `No Cohall device advertises bot ${input.botId}; refresh the bot list`,
-      })
-    }
-    // Another device would start a fresh provider session without the thread's history.
-    const threadDevice = candidates.find((device) => device.id === threadDeviceId)
-    if (threadDevice?.status === "offline" && threadDevice.id !== selected.id) {
-      return yield* new RequestError({
-        status: 409,
-        message: `This thread ran on ${threadDevice.name}, which is offline. Pass --target @${threadDevice.name} to queue the follow-up for it, or target another device to start a new session without the thread's history`,
       })
     }
     return { input: resolvedInput, targetDeviceId: selected.id }
