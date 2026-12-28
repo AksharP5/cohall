@@ -2,10 +2,10 @@
 
 ## [0.16.10](https://github.com/AksharP5/cohall/compare/v0.16.9...v0.16.10) (2026-12-28)
 
+- **Relay backups.** The startup warning and `cohall relay status` now explain that `cohall relay encrypt` leaves existing backups unchanged. Protect older plaintext copies separately. They still contain task history and the owner token. After conversion, make a new backup and check for `"encrypted": true`.
+- **First install.** Some package managers select an older version. Run `cohall --version` before starting a relay. The README and agent setup guide now explain why encrypted storage requires 0.15.0 or newer. Verify `"storage": "encrypted"` with `cohall relay status` on the host.
 
-### Bug Fixes
-
-* **relay:** clarify that conversion leaves plaintext backups unchanged ([#675](https://github.com/AksharP5/cohall/issues/675)) ([19c73f9](https://github.com/AksharP5/cohall/commit/19c73f9dc433c667415e020be089edd746caa918))
+[Upgrade instructions](https://github.com/AksharP5/cohall/blob/v0.16.10/docs/upgrade.md). No settings need to change. [Converting an existing plaintext relay](https://github.com/AksharP5/cohall/blob/v0.16.10/docs/security.md#encrypt-an-existing-relay) is a separate step.
 
 ## [0.16.9](https://github.com/AksharP5/cohall/compare/v0.16.8...v0.16.9) (2026-12-28)
 
