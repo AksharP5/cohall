@@ -189,7 +189,7 @@ it("records real initialization, discovery, received calls and shutdown without 
   })
 })
 
-it.concurrent.each([1, 5, 6])(
+it.concurrent.each([1, 5, 6, 12])(
   "continues serving tools across %i consecutive record replacement failures",
   async (failures) => {
     const directory = await mkdtemp(join(tmpdir(), "cohall-mcp-storage-fault-"))
@@ -226,7 +226,7 @@ syncBuiltinESMExports();`,
         )
         await client.callTool({ name: "list_devices", arguments: {} })
         // Polling the open file can keep blocking its replacement on Windows.
-        await vi.waitFor(() => expect(stderr()).toContain("record replaced"), { timeout: 5_000 })
+        await vi.waitFor(() => expect(stderr()).toContain("record replaced"), { timeout: 8_000 })
         expect((await readMcpHostDiagnostics(configPath)).sessions[0]?.tools_call_count).toBe(1)
         if (failures < 6) {
           expect(stderr()).not.toContain("Cohall MCP host diagnostics are unavailable")
