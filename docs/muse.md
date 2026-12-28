@@ -84,8 +84,11 @@ Cohall checks the nonce before delivery. Return `not-found` only for a new
 nonce. For a known nonce, return `found` with status `accepted`, `pending` or
 `rejected`. If the record was lost and acceptance is uncertain, return
 `{ "outcome": "unknown-durability" }`. On the pre-delivery check this fails
-the task without resending. Require `Authorization: Bearer <token>` on every
-request.
+the task without resending.
+
+Require `Authorization: Bearer <token>` on every request. Once you've accepted
+a prompt, return success. Cohall treats a `sendPrompt` 4xx response as a
+refusal, except for 408, 409 and 429.
 
 Listen on loopback only, and write the port and token to a private file:
 
@@ -123,7 +126,7 @@ the new pairing, [revoke the old client session](security.md#choose-access-when-
 
 ## Upgrade the worker
 
-From the relay owner's machine:
+As the [relay owner](services.md#linux-relay), check versions and request the upgrade.
 
 ```bash
 cohall versions

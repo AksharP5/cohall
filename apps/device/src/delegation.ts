@@ -92,7 +92,7 @@ export const gatewayWarnings = (devices: ReadonlyArray<DeviceTarget>): ReadonlyA
     .filter((device) => device.botsUnavailable === true)
     .map(
       (device) =>
-        `Grok Bot gateway unavailable on ${device.name}. Listed bots may be out of date. Run cohall doctor on that computer before sending.`,
+        `Grok Bot gateway unavailable on ${device.name}. Listed bots may be out of date. Run cohall doctor on that computer before sending`,
     )
 
 const matchingBots = (devices: ReadonlyArray<DeviceTarget>, name: string) => {
