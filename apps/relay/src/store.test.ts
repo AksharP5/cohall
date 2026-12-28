@@ -766,7 +766,9 @@ it("reads queue depth and pending assignments without loading task bodies", asyn
     queries.mockRestore()
     if (!list || !pending) throw new Error("Expected device and queue lookups")
     for (const plan of [queryPlan(database, list), queryPlan(database, pending, device, device)]) {
-      expect(plan.find((step) => step.startsWith("SEARCH tasks"))).toContain("USING COVERING INDEX")
+      const lookups = plan.filter((step) => step.startsWith("SEARCH tasks"))
+      expect(lookups.length).toBeGreaterThan(0)
+      for (const step of lookups) expect(step).toContain("USING COVERING INDEX")
     }
   } finally {
     await runtime.dispose()

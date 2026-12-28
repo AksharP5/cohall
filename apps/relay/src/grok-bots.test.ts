@@ -262,7 +262,7 @@ it("adds bot discovery and task columns without changing CLI sessions or history
       DROP INDEX tasks_requester_created;
       DROP INDEX tasks_requester_root_provider;
       DROP INDEX tasks_requester_membership;
-      DROP INDEX tasks_occupied_slots;
+      DROP INDEX tasks_occupied_by_status;
       DROP INDEX tasks_pending_dispatch;
       ALTER TABLE devices DROP COLUMN bots_json;
       ALTER TABLE devices DROP COLUMN bots_unavailable;

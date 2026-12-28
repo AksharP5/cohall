@@ -3762,8 +3762,9 @@ const migrate = (db: Database): Effect.Effect<void, PersistenceError> =>
     if (!taskColumns.some((column) => column.name === "bot_id")) {
       db.exec("ALTER TABLE tasks ADD COLUMN bot_id TEXT")
     }
-    db.exec(`CREATE INDEX IF NOT EXISTS tasks_occupied_slots
-        ON tasks(target_device_id, ${slotColumn}) WHERE status IN ${occupiedStatusesSql}`)
+    db.exec(`CREATE INDEX IF NOT EXISTS tasks_occupied_by_status
+        ON tasks(target_device_id, status, ${slotColumn}) WHERE status IN ${occupiedStatusesSql};
+      DROP INDEX IF EXISTS tasks_occupied_slots`)
     if (!taskColumns.some((column) => column.name === "requester_id")) {
       db.exec("ALTER TABLE tasks ADD COLUMN requester_id TEXT")
     }
