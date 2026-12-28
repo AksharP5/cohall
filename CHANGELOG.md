@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.16.7](https://github.com/AksharP5/cohall/compare/v0.16.6...v0.16.7) (2026-12-28)
+
+
+### Bug Fixes
+
+* **upgrade:** resolve latest once when a restart is pending ([#652](https://github.com/AksharP5/cohall/issues/652)) ([8caa618](https://github.com/AksharP5/cohall/commit/8caa61857a2e5a793c27f04c95909b3745d384ac))
+
+
+### Performance Improvements
+
+* **doctor:** skip loading the MCP SDK without a client credential ([#649](https://github.com/AksharP5/cohall/issues/649)) ([a8e4998](https://github.com/AksharP5/cohall/commit/a8e499849002871532f0071a9f9471db5ce0fef4))
+* **relay:** skip unrelated workers when sending to a named target ([#653](https://github.com/AksharP5/cohall/issues/653)) ([a89144c](https://github.com/AksharP5/cohall/commit/a89144cdb45e04655a059e4dc85fe98c2387ac39))
+
 ## [0.16.6](https://github.com/AksharP5/cohall/compare/v0.16.5...v0.16.6) (2026-12-28)
 
 - **Follow-ups.** Cohall keeps a coding thread on the last worker used by that provider if it still meets the task’s requirements. Mentioning Xcode or a browser no longer moves the conversation. Use `--target` to choose a computer.
