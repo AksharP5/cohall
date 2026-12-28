@@ -1,4 +1,15 @@
-import { chmod, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises"
+import {
+  chmod,
+  chown,
+  mkdir,
+  mkdtemp,
+  readFile,
+  realpath,
+  rm,
+  stat,
+  symlink,
+  writeFile,
+} from "node:fs/promises"
 import { execFileSync } from "node:child_process"
 import { once } from "node:events"
 import { createServer } from "node:http"
@@ -62,7 +73,15 @@ const temporaryDirectory = async (): Promise<string> => {
 }
 
 const trustedTemporaryDirectory = async (): Promise<string> => {
-  const path = await mkdtemp(join(await realpath(homedir()), ".cohall-upgrade-"))
+  // A test runner can put HOME under a world-writable directory such as /tmp.
+  let parent = await realpath(homedir())
+  for (let path = parent; dirname(path) !== path; path = dirname(path)) {
+    if (((await stat(path)).mode & 0o002) !== 0) {
+      parent = await realpath(".")
+      break
+    }
+  }
+  const path = await mkdtemp(join(parent, ".cohall-upgrade-"))
   temporaryDirectories.push(path)
   return path
 }
@@ -721,14 +740,28 @@ describe("latest upgrades", () => {
     )
     const userConfig = join(root, "user-npmrc")
     await writeFile(userConfig, "")
-    vi.stubEnv("npm_config_userconfig", userConfig)
-    vi.stubEnv("npm_config_cache", join(root, "cache"))
-    vi.stubEnv("npm_config_update_notifier", "false")
+    // npx exports its own globalconfig, overriding the test installation's etc/npmrc.
+    const env = {
+      ...Object.fromEntries(
+        Object.entries(process.env).filter(([key]) => !/^npm_config_/i.test(key)),
+      ),
+      npm_config_userconfig: userConfig,
+      npm_config_cache: join(root, "cache"),
+      npm_config_update_notifier: "false",
+      npm_config_fetch_retries: "0",
+      NO_PROXY: "127.0.0.1",
+      no_proxy: "127.0.0.1",
+    }
     const runner: CommandRunner = {
       run: async (command, arguments_) => {
         if (command !== "npm") return { exitCode: 3, stdout: "", stderr: "" }
         if (arguments_[0] !== "view") throw new Error("This test must never install a package")
-        const result = await execa(command, arguments_, { reject: false })
+        const result = await execa(command, arguments_, {
+          cwd: root,
+          env,
+          extendEnv: false,
+          reject: false,
+        })
         return { exitCode: result.exitCode ?? 1, stdout: result.stdout, stderr: result.stderr }
       },
     }
@@ -1223,7 +1256,7 @@ describe("package installation", () => {
       const commands = join(root, "commands")
       const launcher = join(root, "snap")
       await mkdir(dirname(entrypoint), { recursive: true })
-      await mkdir(commands)
+      await mkdir(commands, { mode: 0o700 })
       await writeFile(entrypoint, "")
       await npmGlobalCommand(entrypoint)
       await writeFile(metadata, JSON.stringify({ name: packageName, version: "1.2.2" }))
@@ -1278,14 +1311,21 @@ esac
   )
 
   it.skipIf(process.platform === "win32")(
-    "rejects executables beneath writable directories",
-    async () => {
-      const root = await temporaryDirectory()
-      const executable = join(root, "npm")
-      await writeFile(executable, "#!/bin/sh\nexit 0\n")
-      await chmod(root, 0o777)
-      await chmod(executable, 0o755)
-      await expect(trustedExecutable(executable)).rejects.toThrow("group- or world-writable")
+    "rejects a package manager in a directory writable by a secondary group",
+    async ({ skip }) => {
+      const { uid, gid } = userInfo()
+      // Linux user services can report unmapped host groups as 65534.
+      const secondary = process.getgroups?.().find((group) => group !== gid && group !== 65_534)
+      if (secondary === undefined) return skip("No mapped secondary group")
+      const directory = join(await temporaryDirectory(), "bin")
+      const executable = join(directory, "npm")
+      await mkdir(directory)
+      await writeFile(executable, "#!/bin/sh\nexit 0\n", { mode: 0o755 })
+      await chown(directory, uid, secondary)
+      await chmod(directory, 0o775)
+      await expect(trustedExecutable(executable)).rejects.toThrow(
+        `group- or world-writable path ${directory}`,
+      )
     },
   )
 
@@ -1296,6 +1336,9 @@ esac
       const root = await trustedTemporaryDirectory()
       const executable = join(root, "npm")
       await writeFile(executable, "#!/bin/sh\nexit 0\n")
+      const { uid, gid } = userInfo()
+      await chown(root, uid, gid)
+      await chown(executable, uid, gid)
       await chmod(root, 0o775)
       await chmod(executable, 0o775)
 
