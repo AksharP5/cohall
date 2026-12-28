@@ -16,8 +16,11 @@ cohall send @macbook \
   --context 'It failed after local checks passed. I need the root cause and the evidence.'
 ```
 
-- `--target` is a name or ID from `cohall devices`. Without it, Cohall chooses among
-  workers that support the request. For new coding tasks, Cohall first considers
+- `--target` accepts a device name, hostname or ID. Names and hostnames ignore case.
+  If more than one device or bot matches, use the ID from `cohall devices` or the
+  full target from `cohall bots`. A device ID skips the name lookup.
+- Without a target, Cohall chooses among workers that support the request.
+  For new coding tasks, Cohall first considers
   connected workers with room, including the sender's own computer. Mentions of
   Xcode or a browser help choose among them. To require a particular computer,
   name it. Ties go to the shortest coding queue. Each worker can have 100

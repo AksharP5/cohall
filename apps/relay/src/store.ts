@@ -1538,8 +1538,24 @@ const makeService = (
   ) =>
     persist("RelayStore.listDevicePage", () => {
       const filter = deviceFilter(targets)
-      const range = `FROM devices WHERE forgotten_at IS NULL AND id > ? ${filter.sql} ORDER BY id LIMIT ?`
-      const parameters = [after ?? "", ...filter.parameters, limit + 1]
+      const visible = `FROM devices WHERE forgotten_at IS NULL AND id > ? ${filter.sql}`
+      // SQLite NOCASE only folds ASCII. Leave non-ASCII names, bot hosts and
+      // unavailable gateways to the client's matching and diagnostics.
+      const name = view === "targets" ? target?.toLowerCase() : undefined
+      const matches =
+        name === undefined
+          ? ""
+          : `AND (bots_json IS NOT NULL OR bots_unavailable = 1
+                  OR name = ? COLLATE NOCASE OR hostname = ? COLLATE NOCASE
+                  OR length(name) <> length(CAST(name AS BLOB))
+                  OR length(hostname) <> length(CAST(hostname AS BLOB)))`
+      const range = `${visible} ${matches} ORDER BY id LIMIT ?`
+      const parameters = [
+        after ?? "",
+        ...filter.parameters,
+        ...(name === undefined ? [] : [name, name]),
+        limit + 1,
+      ]
       if (view === "versions") {
         const rows = db.query(`SELECT id, name, status, version ${range}`).iterate(...parameters)
         return readDevicePage(rows, limit, decodeDeviceVersion)
@@ -1566,7 +1582,7 @@ const makeService = (
           }
         }
         const hints = [...candidates]
-        return readDevicePage(rows, limit, (row) => {
+        const page = readDevicePage(rows, limit, (row) => {
           const host = decodeBotHost(row)
           const { roster, aliases } = targetRoster(host.id, row)
           if (!roster.bots || candidates.size === 0) return { ...host, ...roster }
@@ -1576,6 +1592,12 @@ const makeService = (
           )
           return { ...host, ...roster, bots }
         })
+        if (target === undefined || after !== undefined || page.devices.length > 0) return page
+        // Existing clients use an empty list to mean no devices are registered.
+        const first = db
+          .query(`SELECT id, name, hostname, status ${visible} ORDER BY id LIMIT 1`)
+          .get("", ...filter.parameters)
+        return first === null ? page : { devices: [decodeBotHost(first)] }
       }
       const columns =
         view === "health"
