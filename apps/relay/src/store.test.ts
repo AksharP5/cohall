@@ -5,7 +5,9 @@ import {
   BotId,
   Device,
   DeviceId,
+  makeAuthSessionId,
   makeDeviceId,
+  makeThreadId,
   version,
   maxAttachmentBytes,
   maxDevicePageResponseBytes,
@@ -206,6 +208,30 @@ it("prunes history without scanning retained task and message bodies", async () 
   }
 })
 
+it("looks up a restricted follow-up without reading turns from other providers or clients", async () => {
+  const database = new Database(":memory:")
+  const runtime = ManagedRuntime.make(RelayStore.layerFromDatabase(database))
+  try {
+    const store = runtime.runSync(RelayStore.Service)
+    const lookup = [makeThreadId(), "opencode", makeAuthSessionId()] as const
+    const queries = vi.spyOn(database, "query")
+    Effect.runSync(store.threadTurn(...lookup))
+    const sql = queries.mock.calls[0]?.[0]
+    queries.mockRestore()
+    if (!sql) throw new Error("Expected a thread lookup")
+    const plan = database
+      .query<{ readonly detail: string }>(`EXPLAIN QUERY PLAN ${sql}`)
+      .all(...lookup)
+      .map((row) => row.detail)
+    for (const field of ["requester_id", "thread_id", "provider"]) {
+      expect(plan).toContainEqual(expect.stringContaining(`${field}=?`))
+    }
+  } finally {
+    await runtime.dispose()
+    database.close()
+  }
+})
+
 it("preserves submission order when queued tasks and thread messages share a timestamp", async () => {
   const { store } = openTestRelay()
   vi.useFakeTimers({ toFake: ["Date"] })
@@ -217,17 +243,23 @@ it("preserves submission order when queued tasks and thread messages share a tim
   try {
     const device = testDevice({ name: "ordered-worker", status: "offline" })
     await Effect.runPromise(store.upsertDevice(device))
+    const invite = await Effect.runPromise(
+      store.createPairing({ label: "CI", roles: ["client"], scope: { tasks: "own" } }),
+    )
+    const client = (await Effect.runPromise(store.exchangePairing(invite.token))).credentials[0]
+      ?.session
+    if (!client) throw new Error("Missing client session")
     const first = await Effect.runPromise(
       store.createDelegation({ prompt: "First" }, device.id, "owner"),
     )
     const tasks = [first]
-    for (let index = 1; index < 22; index += 1) {
+    for (let index = 1; index < 25; index += 1) {
       tasks.push(
         await Effect.runPromise(
           store.createDelegation(
             { prompt: `Follow-up ${index}`, threadId: first.threadId },
             device.id,
-            "owner",
+            index === 1 || index === 3 ? client : "owner",
           ),
         ),
       )
@@ -241,6 +273,15 @@ it("preserves submission order when queued tasks and thread messages share a tim
       tasks.slice(-20).map((task) => task.prompt),
     )
     expect(context.truncated).toBe(true)
+
+    const history = await Effect.runPromise(store.threadHistory(first.threadId, client.id))
+    expect(history.thread.title).toBe("Follow-up 1")
+    expect(history.tasks.map((task) => task.id)).toEqual([tasks[1]?.id, tasks[3]?.id])
+    expect(history.messages.map((message) => message.content)).toEqual([
+      "Follow-up 1",
+      "Follow-up 3",
+    ])
+    expect(history.truncated).toBe(false)
   } finally {
     ids.mockRestore()
     vi.useRealTimers()
