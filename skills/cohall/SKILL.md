@@ -11,9 +11,11 @@ Keep the returned `task_id` to check it or wait again.
 ## Before sending
 
 The relay and full clients can read tasks, even with encryption at rest.
-Keep work local if it must stay private from them. For storage questions, run
-`cohall relay status` on the host with the service's settings. New relays encrypt
-history and backups. [Converting a plaintext relay](https://github.com/AksharP5/cohall/blob/main/docs/security.md#encrypt-an-existing-relay)
+Keep work local if it must stay private from them. For storage questions, check
+the relay's version on the host. Releases before 0.15.0 store history in plaintext.
+On newer versions, check `storage` with `cohall relay status` using the service's
+settings. Upgrading alone doesn't encrypt an existing database.
+[Converting a plaintext relay](https://github.com/AksharP5/cohall/blob/main/docs/security.md#encrypt-an-existing-relay)
 leaves earlier backups readable, including the owner token. Make a fresh backup
 after conversion. Check `encrypted` on each backup. If false, keep the copy on
 private encrypted storage. Have the owner save the relay key file separately.

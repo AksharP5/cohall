@@ -69,8 +69,8 @@ restricted credentials.
 ## What stays on disk?
 
 The relay saves queued work for sleeping computers and results for clients that
-reconnect later. **New relays encrypt the database automatically.** Existing
-plaintext databases stay readable across an upgrade. Run `cohall relay status`
+reconnect later. **Cohall 0.15.0 and later encrypt new databases automatically.**
+Existing plaintext databases stay plaintext across an upgrade. Run `cohall relay status`
 as the relay user to [check or convert yours](#encrypt-an-existing-relay).
 
 On Linux, if `COHALL_DATA_DIR` is unset and the default directory has no
