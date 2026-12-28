@@ -193,7 +193,8 @@ working until stopped in its own app.
   different pairing. Never print either value.
   After upgrades, compare `version`, `relay_version` and `device_version` when present.
   Retry outages without replacing credentials. For MCP, call `list_devices` from
-  the actual host. The `mcp` self-test alone cannot confirm that connection.
+  the client host. A worker-only host offers just `task_progress` and
+  `task_request_input`. Its `mcp` self-test reports `not configured` by design.
 
 If work did not run, tell the user why. Omit credentials, private paths, relay
 addresses and unrelated details from error reports.

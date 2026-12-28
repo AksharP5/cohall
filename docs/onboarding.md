@@ -104,9 +104,9 @@ shell history and logs. Use a hidden terminal prompt, stdin or a private token f
    `--service` to `init`. A client-only installation needs no service.
 5. Use the CLI and installed skill in a harness that can run commands. If the
    owner prefers MCP, run `cohall integrations` and follow the entry for the
-   actual harness in [agent integrations](https://github.com/AksharP5/cohall/blob/main/docs/integrations.md). Configure exactly
-   one Cohall server for that configuration, restart or reconnect the harness,
-   and ask it to call `list_devices`. Installing a skill does not configure MCP.
+   actual harness in [agent integrations](https://github.com/AksharP5/cohall/blob/main/docs/integrations.md).
+   Configure one Cohall server and reconnect the harness. Installing a skill
+   does not configure MCP.
 
 ## Verify before calling setup complete
 
@@ -115,7 +115,8 @@ shell history and logs. Use a hidden terminal prompt, stdin or a private token f
    worker-only pairing, expect `not configured` for `client_authentication` and `mcp`.
    Run `cohall doctor --all` from a client. Check that the worker is online or
    busy with the intended providers and workspaces.
-2. For MCP, call `list_devices` from the actual agent host and verify the reply.
+2. For MCP, call `list_devices` from the actual client host. On a worker-only
+   host, verify that it lists `task_progress` and `task_request_input` instead.
    The `mcp` field in `doctor` checks only the server. `mcp_host` records recent
    connections. If that record is unavailable, the tools can still work.
 3. From the requesting client, run a harmless delegation to the intended

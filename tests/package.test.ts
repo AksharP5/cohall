@@ -44,6 +44,7 @@ it("prints the published npm package in each supported agent's launcher", async 
     .object({
       cli_skill: z.string(),
       claude_mcp: z.string(),
+      opencode_mcp_add: z.string(),
       codex_mcp: z.string(),
       stdio_config: z.object({ command: z.string(), args: z.array(z.string()) }),
       opencode_mcp: z.object({ command: z.array(z.string()) }),
@@ -52,6 +53,14 @@ it("prints the published npm package in each supported agent's launcher", async 
   const mcp = ["npx", "-y", metadata.name, "mcp"]
   expect([configs.stdio_config.command, ...configs.stdio_config.args]).toEqual(mcp)
   expect(configs.opencode_mcp.command).toEqual(mcp)
+  expect(configs.opencode_mcp_add.split(" ")).toEqual([
+    "opencode",
+    "mcp",
+    "add",
+    "cohall",
+    "--",
+    ...mcp,
+  ])
   expect(configs.claude_mcp).toContain(mcp.join(" "))
   expect(configs.codex_mcp).toContain(`args = ["-y", "${metadata.name}", "mcp"]`)
   expect(configs.cli_skill.split(" ")).toEqual([

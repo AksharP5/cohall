@@ -35,8 +35,8 @@ Merge changes to shared skills at their source.
 
 ## MCP
 
-Enable these tools only in a trusted agent host. They use the paired client's
-[access to your workers, task history and files](security.md#who-can-read-a-task).
+Enable these tools only in a trusted agent host. A client connection uses the
+profile's [access to your workers, task history and files](security.md#who-can-read-a-task).
 Give an agent its own [restricted client](security.md#choose-access-when-pairing)
 if it only needs its own tasks or a few workers.
 
@@ -52,37 +52,39 @@ env_vars = ["COHALL_CONFIG", "COHALL_THREAD_ID", "COHALL_TASK_ID", "COHALL_TASK_
 tool_timeout_sec = 960
 ```
 
-`codex mcp add` leaves out the last two lines, and you want both. Codex gives MCP servers
-few environment variables, so without `env_vars` a delegated Codex task cannot report
-progress, ask questions, or link the work it delegates. Codex also ends tool calls after
-300 seconds by default, while Cohall waits up to 900.
+Keep the last two [Codex settings](https://developers.openai.com/codex/mcp/).
+`env_vars` passes the configuration path and task IDs so tools can report progress,
+ask questions and link follow-ups to the right task. The 960-second timeout leaves
+room for Cohall's default 15-minute wait.
 
 ### Claude Code
 
 ```bash
 claude mcp add --transport stdio --scope user cohall -- npx -y @akshar5/cohall mcp
+claude mcp get cohall
 ```
+
+If [Claude Code](https://code.claude.com/docs/en/mcp) skips the connection
+check in an untrusted folder, verify it in a project you trust.
 
 ### OpenCode
 
-Add this to `opencode.json`:
+Let [OpenCode](https://opencode.ai/docs/mcp-servers/) write the configuration
+that matches your version.
 
-```json
-{
-  "$schema": "https://opencode.ai/config.json",
-  "mcp": {
-    "cohall": {
-      "type": "local",
-      "command": ["npx", "-y", "@akshar5/cohall", "mcp"],
-      "enabled": true
-    }
-  }
-}
+```bash
+opencode mcp add cohall -- npx -y @akshar5/cohall mcp
+opencode mcp list
 ```
+
+If prompted, choose a local server and enter `npx -y @akshar5/cohall mcp`.
+Look for `cohall` marked `connected`. In `cohall integrations`, use the
+`opencode_mcp_add` command, or copy the `opencode_mcp` settings into
+`mcp.cohall` if your version uses that layout.
 
 ### Other clients
 
-Most accept this format:
+For clients that use `mcpServers`, add this entry.
 
 ```json
 {
@@ -98,6 +100,9 @@ Most accept this format:
 `cohall integrations` prints these settings from the version you have installed.
 
 ### Tools
+
+With a client credential you get the tools below. A worker-only connection
+exposes just `task_progress` and `task_request_input` for its assigned work.
 
 | Tool                                                | Use                                      |
 | --------------------------------------------------- | ---------------------------------------- |
@@ -121,16 +126,19 @@ appear in [your inbox](usage.md#wait-or-come-back-later). After handling it, che
 
 ### Verify the MCP host
 
-Reconnect the MCP server, ask your agent to call `list_devices`, then run
-`cohall doctor`. The `mcp` check starts a separate server and lists its tools.
-Without a client credential, Cohall skips that check and reports `not configured`.
-The `mcp_host` field still shows recent connections from real agents.
+Reconnect the MCP server. Ask a client agent to call `list_devices`. For a
+worker-only agent, check that its two tools appear in the host.
 
-- `observed`: an agent connected in the last seven days. The latest session shows whether
-  it listed and called tools.
-- `not_observed`: none did. Check the command, whether the server is enabled, and
-  `COHALL_CONFIG`.
-- `unavailable`: Cohall could not read its local record. The report says how to fix it.
+Run `cohall doctor`. The `mcp` check starts a separate server and lists its
+tools. Without a client credential, Cohall skips that check and reports
+`not configured`. The `mcp_host` field still shows recent host connections.
+
+- **`observed`** means at least one recent session connected. Check
+  `sessions` for your client, `tools_list` and `tools_call_count`.
+- **`not_observed`** means no recent record shows a connection. Check the
+  launch command, whether the server is enabled and `COHALL_CONFIG`.
+- **`unavailable`** means Cohall couldn't read a valid local record. Check
+  the error and folder permissions.
 
 Cohall keeps up to eight recent launches in a private folder next to your config
 (`config.json.mcp-hosts` by default). It records the MCP client's name and version,
@@ -141,12 +149,12 @@ MCP tools still work if the folder is unavailable. Use a dedicated folder you ow
 with no symlink or junction and mode `700` on Linux and macOS. Cohall creates it
 automatically if it is missing.
 
-Cohall groups the first 50 ms of startup activity into one update. If another
-program holds the file open on Windows, Cohall retries for a few seconds while
-tools keep working. If the record is still stale, close the file and call
-`list_devices` to refresh it.
+On Windows, another program holding the file open can delay updates.
+Close the file and reconnect the server to refresh the record.
 
-After an upgrade, tool results tell you when the MCP server needs a restart.
+Reconnect after an upgrade. If the executable in use changes version, a tool
+result can also remind you to restart. A server launched from an `npx` cache
+may use a different copy from your global CLI.
 
 ## Isolated environments
 
