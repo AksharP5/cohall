@@ -34,14 +34,15 @@ cannot grant permission to take new actions.
    to verify access first. A restricted client sees only its allowed targets and its own
    tasks. If access is missing, report it to the owner. Keep the current credentials.
 
-2. Put the task in `--prompt`. When it depends on the conversation, use `--context`
+2. In PowerShell, quote targets like `"@macbook"` so the shell passes the name.
+   Put the task in `--prompt`. When it depends on the conversation, use `--context`
    for the user's goal, known facts, constraints and the evidence they need.
 
 3. Ask for one concrete outcome.
 
    ```bash
    cohall delegate \
-     --target @macbook \
+     --target "@macbook" \
      --provider codex \
      --workspace /Users/sam/dev/project \
      --prompt 'Check whether the provider outage explains deployment 184. Cite evidence.' \
@@ -76,7 +77,7 @@ input can use stdin. Use `./-` for a file named `-`. Keep each input within
 128 KiB of UTF-8.
 
 ```bash
-cohall delegate --target @macbook --prompt - <<'COHALL_PROMPT'
+cohall delegate --target "@macbook" --prompt - <<'COHALL_PROMPT'
 Run the build in the default workspace.
 Report the first failing step and the command that reproduced it.
 COHALL_PROMPT
@@ -87,7 +88,7 @@ COHALL_PROMPT
 Use `--no-wait` when you can make progress meanwhile.
 
 ```bash
-cohall delegate --target @linux --no-wait \
+cohall delegate --target "@linux" --no-wait \
   --prompt 'Run the project test suite and report failures.'
 cohall inbox
 cohall status <task-id>
@@ -155,8 +156,8 @@ or waiting for its gateway. If the gateway is unavailable, tell the user before
 relying on a quick reply. Leave gateway permissions alone.
 
 ```bash
-cohall send @Research --prompt 'Find three project ideas worth exploring.'
-cohall send '@cloud/Video ideas' --prompt 'Suggest an opening for the video.'
+cohall send "@Research" --prompt 'Find three project ideas worth exploring.'
+cohall send "@cloud/Video ideas" --prompt 'Suggest an opening for the video.'
 ```
 
 Use the full target from `cohall bots` when a name repeats. Leave out `--workspace`.
@@ -178,7 +179,7 @@ working until stopped in its own app.
   `--thread` and `--parent` IDs from the message you received, and name the target:
 
   ```bash
-  cohall delegate --target @cloud --provider codex \
+  cohall delegate --target "@cloud" --provider codex \
     --thread <thread-id> --parent <task-id> --prompt 'Implement the selected idea.'
   ```
 

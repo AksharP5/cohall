@@ -72,7 +72,7 @@ cohall doctor
 Choose a worker from `cohall devices` that advertises the requested provider.
 
 ```bash
-cohall delegate --target @workstation --prompt 'Run the test suite and report failures.'
+cohall delegate --target "@workstation" --prompt 'Run the test suite and report failures.'
 ```
 
 If the Bot's computer pauses before the result arrives, find it later with

@@ -422,7 +422,7 @@ it("keeps follow-ups on the thread's device even when the prompt suggests anothe
   await Effect.runPromise(store.upsertDevice({ ...original, status: "offline" }))
   await expect(runtime.runPromise(resolveDelegation(followUp))).rejects.toMatchObject({
     status: 409,
-    message: expect.stringContaining("Pass --target @b-original"),
+    message: expect.stringContaining(`Pass --target ${original.id}`),
   })
   expect(
     await runtime.runPromise(resolveDelegation({ ...followUp, targetDeviceId: other.id })),

@@ -5,12 +5,13 @@ using `result`. The CLI can exit successfully after reporting a failed task.
 
 ## Send work
 
-`cohall send @macbook` is short for `cohall delegate --target @macbook`. Both take
-the same options.
+`cohall send "@macbook"` is short for `cohall delegate --target macbook`. Both
+take the same options. In PowerShell, quote targets that start with `@`.
+Otherwise the shell can drop the name and let Cohall choose another worker.
 
 ```bash
 cohall devices
-cohall send @macbook \
+cohall send "@macbook" \
   --workspace /Users/sam/dev/project \
   --prompt 'Find out why deployment 184 failed.' \
   --context 'It failed after local checks passed. I need the root cause and the evidence.'
@@ -59,7 +60,9 @@ git diff --stat | cohall delegate 'Summarize these changes.' --context-file -
 `--prompt -`, `--prompt-file -`, `--context -` and `--context-file -` all read stdin.
 Use `--prompt-file ./-` for a file named `-`. To send a literal dash, run
 `cohall send "@macbook" "--" -`. Keep the quotes around `"--"` in PowerShell.
-Text must be UTF-8. Use [attachments](#send-and-receive-files) for binary data.
+Text must be UTF-8. Windows PowerShell 5.1 can change non-ASCII characters in
+a pipe. Use `--prompt-file task.txt` to read the UTF-8 file directly.
+Use [attachments](#send-and-receive-files) for binary data.
 
 ## Wait, or come back later
 
@@ -71,7 +74,7 @@ or set a [deadline](#stop-work) when sending to limit the task itself.
 To send work and move on:
 
 ```bash
-cohall delegate --target @server --no-wait --prompt 'Run the full test suite.'
+cohall delegate --target "@server" --no-wait --prompt 'Run the full test suite.'
 cohall inbox
 cohall status <task-id>
 ```
@@ -118,8 +121,9 @@ and deadline. If the worker no longer matches or the provider is new to this
 thread, Cohall uses the usual routing rules.
 
 - If that worker is offline and a connected match has room, Cohall returns
-  an error asking you to choose. Use `--target @macbook` to queue on the
-  original computer or name another one to start a separate session.
+  an error asking you to choose. Copy the `--target` option and device ID
+  from the error to queue on the original computer, or name another one to
+  start a separate session.
 - Otherwise, Cohall sends the follow-up to the original worker. If its queue
   is full, the request fails even if another worker is idle.
 
@@ -168,7 +172,7 @@ Attach up to two regular files, each between 1 byte and 256 KiB. Use the file
 itself if you have a symbolic link.
 
 ```bash
-cohall delegate --target @macbook --attach ./screenshot.png \
+cohall delegate --target "@macbook" --attach ./screenshot.png \
   --prompt 'Inspect the screenshot and return a short report file.'
 cohall attachments <task-id>
 cohall download <task-id> report.txt --direction output --output ./report.txt
@@ -197,7 +201,7 @@ still need to stop the bot in its own app.
 To give the task a time limit, set a UTC deadline when you send it.
 
 ```bash
-cohall delegate --target @server --deadline 2030-01-01T18:00:00Z --prompt '...'
+cohall delegate --target "@server" --deadline 2030-01-01T18:00:00Z --prompt '...'
 ```
 
 The deadline includes time spent queued or waiting for an answer. Work past it fails with
@@ -238,7 +242,7 @@ Send to one by name.
 
 ```bash
 cohall bots
-cohall send @Research 'Find three useful projects to build this week.'
+cohall send "@Research" 'Find three useful projects to build this week.'
 cohall send --thread <thread-id> 'Expand the second idea.'
 ```
 

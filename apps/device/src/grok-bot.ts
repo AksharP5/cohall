@@ -211,7 +211,7 @@ const taskPrompt = (task: Task, command: string, supportsClarification: boolean)
     `This request came through Cohall. Thread: ${task.threadId}. Task: ${task.id}.`,
     taskPrivacy,
     `You may use your own tools and delegate work to another Cohall device when the request calls for it. Discover devices with: ${command} devices`,
-    `Delegation example: ${command} delegate --thread ${task.threadId} --parent ${task.id} --target @device --provider codex --prompt 'Concrete task' --context 'Relevant context'`,
+    `Delegation example: ${command} delegate --thread ${task.threadId} --parent ${task.id} --target "@device" --provider codex --prompt 'Concrete task' --context 'Relevant context'`,
     "When finished, hand the final answer back to Cohall so it reaches the requesting device. Write it to a UTF-8 file on this computer, then run:",
     `${reply} --message-file /absolute/path/to/your-answer.txt`,
     `Alternatively pipe your answer into: ${reply} --message -`,

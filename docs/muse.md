@@ -55,7 +55,7 @@ pair again.
 Sandboxes often end long commands, so queue the work and collect it later:
 
 ```bash
-cohall delegate --target @workstation --no-wait \
+cohall delegate --target "@workstation" --no-wait \
   --prompt-file task.txt --context-file context.txt
 cohall inbox
 cohall status <task-id>
