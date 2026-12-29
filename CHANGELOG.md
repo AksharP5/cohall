@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.16.13](https://github.com/AksharP5/cohall/compare/v0.16.12...v0.16.13) (2026-12-29)
+
+- **Health checks.** `cohall doctor --all` now tells you why a check failed. The top-level `warnings` list counts visible computers affected by each problem, including an unavailable bot gateway. Look in `devices[].warnings` for the details. Scripts that read only the top-level list may now see warnings that previously appeared only under individual devices.
+- **Empty device lists.** The watch, health check and task commands now say when your client can’t see any devices. A worker may still need to connect for the first time, or your access may be restricted. [Check the worker and your pairing](https://github.com/AksharP5/cohall/blob/v0.16.13/docs/usage.md#manage-your-computers).
+
+[Update the CLI and relay](https://github.com/AksharP5/cohall/blob/v0.16.13/docs/upgrade.md) for consistent messages. Permissions, task routing and exit codes are unchanged.
+
 ## [0.16.12](https://github.com/AksharP5/cohall/compare/v0.16.11...v0.16.12) (2026-12-29)
 
 - **Live device list.** `cohall devices --watch` now checks whether the list changed before downloading it again. With 500 simulated workers, an unchanged refresh dropped from about 27 KB to 281 bytes of response data. The relay still checks access on every request. Piped JSON includes fresh heartbeat times, and lists that require multiple responses still refresh in full.
