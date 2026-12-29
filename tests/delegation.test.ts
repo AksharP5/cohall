@@ -608,6 +608,8 @@ printf '%s\n' '{"type":"text","sessionID":"44444444-4444-4444-8444-444444444444"
       resultPreview: completed.result,
     })
     expect((await Effect.runPromise(owner.inbox())).items).toEqual([])
+    expect((await Effect.runPromise(client.getTaskStatus(completed.id))).inboxPending).toBe(true)
+    expect((await Effect.runPromise(owner.getTaskStatus(completed.id))).inboxPending).toBe(false)
     const cliInbox: unknown = JSON.parse(await cli("inbox"))
     expect(cliInbox).toMatchObject({
       items: expect.arrayContaining([expect.objectContaining({ id: queued.task_id })]),
@@ -625,6 +627,7 @@ printf '%s\n' '{"type":"text","sessionID":"44444444-4444-4444-8444-444444444444"
     })
     await cli("inbox", "ack", completed.id)
     expect((await Effect.runPromise(client.inbox())).items).toEqual([])
+    expect((await Effect.runPromise(client.getTaskStatus(completed.id))).inboxPending).toBe(false)
     const rawTrace: unknown = JSON.parse(await cli("trace", queued.task_id))
     const trace = Schema.decodeUnknownSync(TaskTrace)(rawTrace)
     expect(trace.events.map((event) => event.kind)).toEqual([

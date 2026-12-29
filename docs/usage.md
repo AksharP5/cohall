@@ -100,11 +100,11 @@ On older relays without `nextCursor`, handle earlier entries and check again.
   a finished task, run `cohall inbox ack <task-id>`. This prints the entry
   with its previews and clears it from your inbox. The relay keeps the task
   and files.
-- When a wait receives a finished result, the CLI and MCP spend up to two
-  seconds clearing the entry. Updated relays confirm this automatic step
-  with just the task ID and status. If you get `inbox_warning`, keep the
-  result and check `cohall inbox`. If the entry remains, acknowledge it
-  with `cohall inbox ack <task-id>`.
+- When a wait returns a finished result, the CLI and MCP spend up to two
+  seconds clearing your inbox entry. They skip this step when the relay
+  confirms the result is no longer in your inbox or another client requested it.
+  If you get `inbox_warning`, keep the result and check `cohall inbox`.
+  If the entry remains, run `cohall inbox ack <task-id>`.
 - For `needs_input`, [answer the question](#answer-a-question) or cancel the task.
 
 If the target is offline, the task waits on the relay until it reconnects.

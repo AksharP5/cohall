@@ -218,7 +218,8 @@ export const acknowledgedTaskResult = async (
 ): Promise<TaskResult> => {
   signal?.throwIfAborted()
   const result = taskResult(task)
-  if (!isTerminalTask(task)) return result
+  // Older relays omit inboxPending and still need the receipt.
+  if (!isTerminalTask(task) || task.inboxPending === false) return result
   // Allow a brief retry without holding a finished answer through a full relay outage.
   const warning = await Effect.runPromise(
     client.markCompletionSeen(task.id).pipe(Effect.timeoutOption("2 seconds")),

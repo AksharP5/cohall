@@ -2300,7 +2300,7 @@ it("keeps progress writes independent of result waiters and wakes them for a que
     run(store.requestTaskInput(task.id, device.id, input))
     run(store.finishTask(task.id, device.id, "Paused", undefined, undefined, runId))
     expect((await waiting)._tag).toBe("Some")
-    expect(run(store.getTaskStatus(task.id)).status).toBe("needs_input")
+    expect(run(store.getTaskStatus(task.id, "owner")).status).toBe("needs_input")
   } finally {
     query.mockRestore()
     controller.abort()

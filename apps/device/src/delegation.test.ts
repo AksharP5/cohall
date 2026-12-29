@@ -603,6 +603,16 @@ it("clears only terminal results and preserves them for every acknowledgement ou
   }
 })
 
+it("returns a result outside the caller's inbox without sending a receipt", async () => {
+  const markCompletionSeen = vi.fn(() => Effect.void)
+  const result = await acknowledgedTaskResult(
+    { ...client(), markCompletionSeen },
+    { ...task, inboxPending: false },
+  )
+  expect(result).toEqual(taskResult(task))
+  expect(markCompletionSeen).not.toHaveBeenCalled()
+})
+
 it("returns the finished result and stops waiting for a stalled inbox update", async () => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
   try {
