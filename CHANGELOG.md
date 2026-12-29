@@ -2,18 +2,12 @@
 
 ## [0.16.17](https://github.com/AksharP5/cohall/compare/v0.16.16...v0.16.17) (2026-12-29)
 
+- **Command help.** Run `cohall send --help` or `cohall help send` for the syntax, options and an example. Nested commands work too, including `cohall relay backup --help`. Use `cohall --help` for the full list.
+- **Device watch.** In `cohall devices --watch`, workers with queued or running tasks now appear above idle workers. Offline workers with unfinished work, open questions and cancellations still come first. When the relay confirms the list is unchanged, the terminal reuses the pages and updates the clock and queue ages. Piped JSON still includes every worker you can see.
+- **Upgrade progress.** When npm or pnpm reports a missing download (HTTP 404), `cohall upgrade` shows the version and retry delay in your terminal. These notices are off for remote upgrades, agent tasks and redirected output.
+- **Worker check-ins.** The relay still verifies every heartbeat. It normally records credential renewals once a minute. Five idle test workers sent 20 heartbeats over four rounds. The relay wrote five renewals, down from 20. Use `cohall devices` for each worker's latest contact and `cohall sessions` for credential expiry.
 
-### Bug Fixes
-
-* **cli:** keep the requested command visible on one help screen ([#705](https://github.com/AksharP5/cohall/issues/705)) ([d0d09c6](https://github.com/AksharP5/cohall/commit/d0d09c6c635c8d7023ee7cc52a0bab8798115996))
-* **cli:** show queued and active work before idle workers ([#709](https://github.com/AksharP5/cohall/issues/709)) ([455cdea](https://github.com/AksharP5/cohall/commit/455cdea8f7268fed42d2a561445bb0f45c6a62d8))
-* **cli:** show when a delayed upgrade download will retry ([#707](https://github.com/AksharP5/cohall/issues/707)) ([3a1498a](https://github.com/AksharP5/cohall/commit/3a1498a391b576d8019bacd26c15e34420b6a7e8))
-
-
-### Performance Improvements
-
-* **cli:** reuse device pages when the watch list is unchanged ([#710](https://github.com/AksharP5/cohall/issues/710)) ([063d533](https://github.com/AksharP5/cohall/commit/063d533e6e08d3424ccfa7632feb9bb2a75d6197))
-* **relay:** cut credential writes on idle workers by 75% ([#708](https://github.com/AksharP5/cohall/issues/708)) ([400d8df](https://github.com/AksharP5/cohall/commit/400d8dfe646824e6201fa60c5c78d161f8f32d2c))
+[Upgrade the CLI and relay](https://github.com/AksharP5/cohall/blob/v0.16.17/docs/upgrade.md). Existing workers can stay paired.
 
 ## [0.16.16](https://github.com/AksharP5/cohall/compare/v0.16.15...v0.16.16) (2026-12-29)
 
