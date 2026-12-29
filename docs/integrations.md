@@ -117,6 +117,10 @@ exposes just `task_progress` and `task_request_input` for its assigned work.
 | `list_task_attachments`, `download_task_attachment` | Get files                                |
 | `task_progress`, `task_request_input`               | Used by the worker during a task         |
 
+In `list_bots`, `status` describes the worker. A [bot](usage.md#named-bots)
+with `gateway_unavailable: true` may be out of date even on an online worker.
+Check the tool's warnings even if the list is empty.
+
 If your client stops waiting after the relay accepts a task, the task keeps running.
 Check `completion_inbox` for results and questions. Pass `nextCursor` as `after` to
 read the next page. Use an entry's `id` as `task_id` in `task_status` for the full result.

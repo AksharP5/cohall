@@ -151,9 +151,10 @@ path. Use `--direction input` for the original.
 
 ## Message named bots
 
-Run `cohall bots` for targets and gateway warnings. A listed bot can be offline
-or waiting for its gateway. If the gateway is unavailable, tell the user before
-relying on a quick reply. Leave gateway permissions alone.
+Run `cohall bots` and check stderr even if the list is empty. A bot marked
+`gateway_unavailable: true` comes from the last known list. Warn the user if
+the worker is offline or its gateway is unavailable. Leave gateway permissions
+alone.
 
 ```bash
 cohall send "@Research" --prompt 'Find three project ideas worth exploring.'

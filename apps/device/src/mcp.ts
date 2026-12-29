@@ -181,7 +181,7 @@ export const runMcp = async (configuration: TaskUpdateConfiguration): Promise<vo
     {
       title: "List Cohall bots",
       description:
-        "List named Grok Bots on paired devices, their host availability, and unambiguous targets for delegate. Bot names can also be used when unique.",
+        "List named Grok Bots and exact targets for delegate. Status describes the worker. gateway_unavailable marks a cached entry during a gateway outage. Use a name only when unique.",
     },
     async ({ signal }) => {
       const devices = await Effect.runPromise(client.botHosts(), { signal })
