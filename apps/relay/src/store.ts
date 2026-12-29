@@ -537,8 +537,9 @@ const taskFromRow = (db: Database, row: TaskRow): Effect.Effect<Task, Persistenc
 const textPrefix = (limit: number) => {
   const prefix = new RegExp(`^.{0,${limit}}`, "su")
   return {
+    // SQLite can return NULL for an empty blob. Preserve the distinction between "" and NULL.
     sql: (column: "prompt" | "result" | "error") =>
-      `CAST(substr(CAST(${column} AS BLOB), 1, ${4 * limit}) AS TEXT)`,
+      `COALESCE(CAST(substr(CAST(${column} AS BLOB), 1, ${4 * limit}) AS TEXT), ${column})`,
     read: (text: string) => (text.length <= limit ? text : (prefix.exec(text)?.[0] ?? "")),
   }
 }

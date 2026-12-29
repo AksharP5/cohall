@@ -992,6 +992,20 @@ it("keeps completion inboxes private to each client and retains acknowledgements
   expect((await Effect.runPromise(recovered.inboxFor(secondClient))).items[0]?.id).toBe(failed.id)
 })
 
+it("distinguishes an empty completion from an absent result in inbox previews", async () => {
+  const { store } = openTestRelay()
+  const device = testDevice()
+  await Effect.runPromise(store.upsertDevice(device))
+  const task = await Effect.runPromise(
+    store.createDelegation({ prompt: "No output expected" }, device.id, "owner"),
+  )
+  await Effect.runPromise(store.finishTask(task.id, device.id, ""))
+  const entry = (await Effect.runPromise(store.inboxFor("owner"))).items[0]
+  expect(entry?.resultPreview).toBe("")
+  expect(entry?.errorPreview).toBeUndefined()
+  expect(await Effect.runPromise(store.acknowledgeCompletion(task.id, "owner"))).toEqual(entry)
+})
+
 it("keeps NUL-separated text in inbox previews and counts whole Unicode characters", async () => {
   const { store } = openTestRelay()
   const device = testDevice()
