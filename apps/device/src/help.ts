@@ -89,9 +89,13 @@ Use --no-wait to get a task ID, then run cohall wait <task-id>.
 Coding providers: codex (default), claude-code, opencode.
 Use --thread to follow up. Select named bots from cohall bots.`
 
+const configurationHint = "Configuration is stored per user. Environment variables override it."
+
 const tips: Partial<Record<(typeof usages)[number][0], string>> = {
   init: "Run cohall onboard for setup instructions. Keep the pairing token private.",
   join: "Use the hidden prompt, stdin or --token-file for the one-time pairing token.",
+  config: configurationHint,
+  configure: configurationHint,
   device: "Start this worker in the foreground. Use cohall doctor to check setup.",
   devices: "Watch refreshes every 5 seconds by default. Pipe it for one JSON snapshot.",
   send: `cohall send "@macbook" "Run the tests."\n\n${sendHints}`,
@@ -108,7 +112,8 @@ each worker they may use. Neither flag works with --worker-only.`,
   revoke: "Use cohall sessions to find the session ID to revoke.",
   upgrade: "Preview changes with --dry-run. Use cohall versions to check workers.",
   "upgrades abandon": "Marks the operation as failed. An installer already running can finish.",
-  "relay encrypt": "Back up the relay, let tasks finish and stop the relay before converting.",
+  "relay encrypt": `Back up the relay, let tasks finish and stop the relay before converting.
+Afterwards, save the recovery key separately from your backups.`,
   "relay backup":
     "Save the recovery key separately for an encrypted backup.\nA plaintext backup includes readable task history and credentials.",
   "relay restore": "Set COHALL_DATA_DIR to a new directory before restoring.",
@@ -123,7 +128,7 @@ export const commandHelp = (command: string, args: ReadonlyArray<string>) => {
   const [first, second] = args
   let topic: string
   if (command === "help" || helpFlag(command)) {
-    topic = args.join(" ")
+    topic = helpFlag(first) ? "" : args.join(" ")
   } else if (
     args.length === 1 &&
     (helpFlag(first) || (first === "help" && command !== "delegate" && command !== "send"))
@@ -151,7 +156,8 @@ Usage:
 ${lines}
 
 ${sendHints}
-Configuration is stored per user. Environment variables override it.`
+${configurationHint}
+For one command, try cohall send --help or cohall help send.`
   const tip = tips[primary[0]]
   return `Usage:\n${lines}${tip ? "\n\n" + tip : ""}\n\nRun cohall --help for all commands.`
 }

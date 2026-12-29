@@ -53,12 +53,16 @@ process.on("exit", () => {
   }
 })
 
-it.each(["delegate", "send"])("treats help as a positional prompt for %s", async (command) => {
+it.each([
+  ["delegate", "help"],
+  ["send", "help"],
+  ["send", "--prompt", "--help"],
+])("accepts a literal help prompt in %s %s", async (...args) => {
   const directory = await mkdtemp(join(tmpdir(), "cohall-cli-prompt-"))
   try {
     const entrypoint = fileURLToPath(new URL("../bin/cohall.js", import.meta.url))
     await expect(
-      execute(process.execPath, [entrypoint, command, "help"], {
+      execute(process.execPath, [entrypoint, ...args], {
         env: {
           PATH: process.env.PATH ?? "",
           COHALL_CONFIG: join(directory, "absent.json"),
@@ -135,7 +139,7 @@ it("prints version, help, guides and local relay status without the client runti
       const shown = usage?.match(/--[a-z-]+/g) ?? []
       for (const option of options) expect(shown, command).toContain(option)
     }
-    for (const args of [[], ["help"], ["-h"]]) {
+    for (const args of [[], ["help"], ["-h"], ["help", "--help"]]) {
       const result = await execute(process.execPath, [entrypoint, ...args])
       expect(result.stdout).toBe(help.stdout)
     }
