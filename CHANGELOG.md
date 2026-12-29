@@ -2,15 +2,10 @@
 
 ## [0.16.12](https://github.com/AksharP5/cohall/compare/v0.16.11...v0.16.12) (2026-12-29)
 
+- **Live device list.** `cohall devices --watch` now checks whether the list changed before downloading it again. With 500 simulated workers, an unchanged refresh dropped from about 27 KB to 281 bytes of response data. The relay still checks access on every request. Piped JSON includes fresh heartbeat times, and lists that require multiple responses still refresh in full.
+- **Inbox previews.** `cohall inbox` and `cohall inbox ack` now show text after a NUL separator, such as the second filename in `git diff -z` output. The fix also applies to thread titles for restricted clients. The stored prompts and results were intact.
 
-### Bug Fixes
-
-* **relay:** preserve NUL-separated filenames in inbox previews ([#681](https://github.com/AksharP5/cohall/issues/681)) ([01b9234](https://github.com/AksharP5/cohall/commit/01b9234ce70ebf11ee146b3b47f0fd2c3d327235))
-
-
-### Performance Improvements
-
-* **cli:** skip unchanged device lists during interactive watches ([#683](https://github.com/AksharP5/cohall/issues/683)) ([4cdd2ca](https://github.com/AksharP5/cohall/commit/4cdd2ca8c895edfa6edf08f3050cccf24b316d88))
+[Update the relay and CLI](https://github.com/AksharP5/cohall/blob/v0.16.12/docs/upgrade.md) to use both fixes. No configuration changes are required.
 
 ## [0.16.11](https://github.com/AksharP5/cohall/compare/v0.16.10...v0.16.11) (2026-12-29)
 
