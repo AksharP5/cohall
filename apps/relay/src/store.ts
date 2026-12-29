@@ -387,6 +387,16 @@ const RoutingDevice = RoutingProfile.mapFields(({ capabilities, workspaces, ...f
 export type RoutingDevice = typeof RoutingDevice.Type & { readonly atCapacity?: boolean }
 const decodeRoutingDevice = Schema.decodeUnknownSync(RoutingDevice)
 
+export const advertisesXcode = (device: RoutingDevice) =>
+  device.capabilities.some(({ id }) => id === "xcode")
+export const advertisesBrowser = (device: RoutingDevice) =>
+  device.capabilities.some(({ id }) => id === "browser-session")
+export interface AdvertisedTools {
+  readonly xcode: boolean
+  readonly browser: boolean
+}
+export type RoutingMatch = (device: RoutingDevice, tools?: AdvertisedTools) => boolean
+
 const routingOrder = {
   all: {
     filter: "",
@@ -1432,13 +1442,16 @@ const makeService = (
       return row === null ? undefined : routingDevice(row, botId)
     })
 
+  // A registration or connection change can introduce a tool into either group.
+  const routingTools = new Map<RoutingAvailability, AdvertisedTools>()
+
   // Bots run separately but count toward the same device limit.
   // After a restart all workers are offline, so keep the most recently seen first.
   const routingDevices = (
     input: CreateTaskInput,
     targets?: ClientScope["targets"],
     availability: RoutingAvailability = "all",
-    bestMatch?: (device: RoutingDevice) => boolean,
+    bestMatch?: RoutingMatch,
   ) =>
     persist("RelayStore.routingDevices", (): ReadonlyArray<RoutingDevice> => {
       const filter = deviceFilter(targets)
@@ -1484,9 +1497,10 @@ const makeService = (
       // A perfect match with an empty queue wins in index order. Group the rest
       // by queue depth so SQLite needn't sort every worker before returning one.
       const queues: RoutingDevice[][] = []
+      const tools = targets === undefined ? routingTools.get(availability) : undefined
       for (const row of rows) {
         const device = decodeRoutingDevice(routingFields(row))
-        if (!row.queue_depth && bestMatch?.(device)) return [device]
+        if (!row.queue_depth && bestMatch?.(device, tools)) return [device]
         const depth = availability === "connected" ? (row.queue_depth ?? 0) : 0
         const queue = (queues[depth] ??= [])
         queue.push(
@@ -1495,7 +1509,15 @@ const makeService = (
             : device,
         )
       }
-      return queues.flat()
+      const devices = queues.flat()
+      // Only a complete, unrestricted scan can rule out a tool for the whole group.
+      if (tools === undefined && targets === undefined && availability !== "all") {
+        routingTools.set(availability, {
+          xcode: devices.some(advertisesXcode),
+          browser: devices.some(advertisesBrowser),
+        })
+      }
+      return devices
     })
 
   const deviceVersion = (id: DeviceId) =>
@@ -2070,6 +2092,7 @@ const makeService = (
         ).run("Target device was forgotten by the relay owner", timestamp, timestamp, deviceId)
         pruneTerminalOperations()
         db.query("UPDATE devices SET forgotten_at = ? WHERE id = ?").run(timestamp, deviceId)
+        routingTools.clear()
         targetRosters.delete(deviceId)
         db.query(
           "UPDATE auth_sessions SET revoked_at = ? WHERE bound_device_id = ? AND revoked_at IS NULL",
@@ -2107,6 +2130,7 @@ const makeService = (
       db.transaction(() => {
         const timestamp = now()
         db.query("UPDATE devices SET status = 'offline' WHERE status <> 'offline'").run()
+        routingTools.clear()
         requeueInterruptedTasks(timestamp, "Relay restarted before the task completed")
         db.query(
           "UPDATE device_operations SET status = 'queued', updated_at = ? WHERE status IN ('assigned', 'running')",
@@ -2168,6 +2192,7 @@ const makeService = (
           skipOlderUpgrades(device)
         }
         const known = device.providers.includes("grok-bot") ? previous : null
+        routingTools.clear()
         targetRosters.delete(device.id)
         db.query(
           `INSERT INTO devices (
@@ -2229,6 +2254,7 @@ const makeService = (
             return heartbeat
           }
         }
+        routingTools.clear()
         if (bots !== undefined) targetRosters.delete(deviceId)
         return db
           .query(

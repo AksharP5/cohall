@@ -104,6 +104,7 @@ it("uses prompt hints among connected workers before queuing on a sleeping one",
   })
   const input = { prompt: "Why does the iOS browser test fail?" }
   Effect.runSync(store.upsertDevice(builder))
+  expect(runtime.runSync(resolveDelegation(input)).targetDeviceId).toBe(builder.id)
   Effect.runSync(store.upsertDevice(studio))
   expect(runtime.runSync(resolveDelegation(input)).targetDeviceId).toBe(studio.id)
 
@@ -192,6 +193,28 @@ const restrictedClient = (store: RelayStore.Interface, worker: Device) => {
   if (!client) throw new Error("Missing restricted client")
   return client
 }
+
+it("keeps tool preferences across a limited search, a disconnection and a reconnect", () => {
+  const { runtime, store } = openTestRelay()
+  const builder = testDevice({ name: "builder" })
+  const studio = testDevice({
+    name: "studio",
+    capabilities: [{ id: "browser-session", label: "Browser" }],
+  })
+  for (const worker of [builder, studio]) Effect.runSync(store.upsertDevice(worker))
+  const client = restrictedClient(store, builder)
+  const input = { prompt: "Check in a browser" }
+  const target = () => runtime.runSync(resolveDelegation(input)).targetDeviceId
+  expect(runtime.runSync(resolveDelegation(input, undefined, client)).targetDeviceId).toBe(
+    builder.id,
+  )
+  expect(target()).toBe(studio.id)
+
+  Effect.runSync(store.markDeviceOffline(studio.id))
+  expect(target()).toBe(builder.id)
+  Effect.runSync(store.heartbeat(studio.id, "online"))
+  expect(target()).toBe(studio.id)
+})
 
 it("offers only visible coding providers without switching a new task away from Codex", () => {
   const { runtime, store } = openTestRelay()
