@@ -100,7 +100,7 @@ export const layoutDeviceWatch = (
   const showAge = columns >= 58
   const showVersion = columns >= 67
   const compact = rows < (stacked ? 10 : 7)
-  const capacity = Math.max(1, rows - (compact ? 3 : 6))
+  const capacity = Math.max(1, rows - (compact ? 2 : 6))
   const { ordered, pinned, starts } = paginateDevices(
     update.devices,
     localVersion,
@@ -172,7 +172,8 @@ export const layoutDeviceWatch = (
         if (showVersion) help += ` * differs from CLI ${localVersion}.`
         lines.push(line(help))
       }
-      return { text: lines.join("\n") + "\n", page }
+      // A newline on the bottom row would scroll the heading out of view.
+      return { text: lines.join("\n") + (lines.length < rows ? "\n" : ""), page }
     },
   }
 }
@@ -212,6 +213,7 @@ export const runDeviceWatch = async (
   const wasRaw = stdin.isRaw
   const wasFlowing = stdin.readableFlowing === true
   let listening = false
+  let needsNewline = false
   let latest: DeviceWatchUpdate | undefined
   let page = 0
   let view: ReturnType<typeof layoutDeviceWatch> | undefined
@@ -254,6 +256,7 @@ export const runDeviceWatch = async (
     if (!view) return
     const frame = view.render(page)
     page = frame.page
+    needsNewline = !frame.text.endsWith("\n")
     stdout.write(`\u001b[H\u001b[2J${frame.text}`)
   }
   const resume = () => {
@@ -277,6 +280,7 @@ export const runDeviceWatch = async (
       if (!controller.signal.aborted) throw cause
     })
   } finally {
+    if (needsNewline) stdout.write("\n")
     stdout.off("resize", layout)
     process.off("SIGINT", stop)
     process.off("SIGTERM", stop)

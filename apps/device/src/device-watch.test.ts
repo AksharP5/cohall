@@ -99,8 +99,14 @@ it("keeps all four job counts and the worker ID visible in narrow panes", () => 
   }
   const others = Array.from({ length: 8 }, () => ({ ...device, id: makeDeviceId() }))
   const update = { devices: [...others, stranded], updatedAt: time }
-  for (const columns of [24, 39, 40, 50, 51]) {
-    const view = layoutDeviceWatch(update, "0.12.0", { columns, rows: 12 })
+  for (const [columns, rows] of [
+    [24, 12],
+    [39, 6],
+    [40, 12],
+    [50, 12],
+    [51, 12],
+  ] as const) {
+    const view = layoutDeviceWatch(update, "0.12.0", { columns, rows })
     const seen = new Set<string>()
     for (let page = 0; page < view.pages; page++) {
       const { text } = view.render(page)
@@ -108,7 +114,7 @@ it("keeps all four job counts and the worker ID visible in narrow panes", () => 
       expect(text).toContain(stranded.id.slice(0, 8))
       expect(text).toContain("offline")
       const lines = text.split("\n")
-      expect(lines.length).toBeLessThanOrEqual(12)
+      expect(lines.length).toBeLessThanOrEqual(rows)
       for (const line of lines) expect(line.length).toBeLessThanOrEqual(columns)
       for (const worker of others) if (text.includes(worker.id.slice(0, 8))) seen.add(worker.id)
     }
