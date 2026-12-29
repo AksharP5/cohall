@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.16.17](https://github.com/AksharP5/cohall/compare/v0.16.16...v0.16.17) (2026-12-29)
+
+- **Command help.** Run `cohall send --help` or `cohall help send` for the syntax, options and an example. Nested commands work too, including `cohall relay backup --help`. Use `cohall --help` for the full list.
+- **Device watch.** In `cohall devices --watch`, workers with queued or running tasks now appear above idle workers. Offline workers with unfinished work, open questions and cancellations still come first. When the relay confirms the list is unchanged, the terminal reuses the pages and updates the clock and queue ages. Piped JSON still includes every worker you can see.
+- **Upgrade progress.** When npm or pnpm reports a missing download (HTTP 404), `cohall upgrade` shows the version and retry delay in your terminal. These notices are off for remote upgrades, agent tasks and redirected output.
+- **Worker check-ins.** The relay still verifies every heartbeat. It normally records credential renewals once a minute. Five idle test workers sent 20 heartbeats over four rounds. The relay wrote five renewals, down from 20. Use `cohall devices` for each worker's latest contact and `cohall sessions` for credential expiry.
+
+[Upgrade the CLI and relay](https://github.com/AksharP5/cohall/blob/v0.16.17/docs/upgrade.md). Existing workers can stay paired.
+
 ## [0.16.16](https://github.com/AksharP5/cohall/compare/v0.16.15...v0.16.16) (2026-12-29)
 
 - **Resume a wait.** In a terminal, `cohall send` and `cohall delegate` show `cohall wait <task-id>` when they start waiting. Press Ctrl-C and run it later to get the result without resending. Piped and redirected output stays unchanged.
