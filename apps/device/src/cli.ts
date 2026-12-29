@@ -394,9 +394,7 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
       const { relay } = await client(loadOwnerConfiguration)
       const restart = !arguments_.options.has("no-restart")
       if (arguments_.options.has("dry-run")) {
-        const devices = await Effect.runPromise(
-          deviceId === undefined ? relay.deviceVersions() : relay.previewDeviceUpgrade(deviceId),
-        )
+        const devices = await Effect.runPromise(relay.previewDeviceUpgrade(deviceId))
         assertDeviceOperationSupport(devices)
         print({
           dry_run: true,

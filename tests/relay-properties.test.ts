@@ -694,6 +694,10 @@ it("sends only the requested inventory fields and keeps cached bot targets when 
   expect(await page("versions")).toMatchObject({ nextCursor: expected[255] })
   expect(await page("versions&large=1")).not.toHaveProperty("nextCursor")
   expect(await page("versions&large=1&limit=1")).toMatchObject({ nextCursor: expected[0] })
+  await expect(Effect.runPromise(client.previewDeviceUpgrade())).rejects.toMatchObject({
+    status: 409,
+    message: expect.stringContaining("--device"),
+  })
   for (const view of ["full", "bots"]) {
     // Old clients reject more than 16 devices, even if the page is small.
     expect(await page(view)).toMatchObject({ nextCursor: expected[15] })

@@ -296,6 +296,7 @@ export const DevicePage = devicePageSchema(Device)
 export interface DevicePage extends Schema.Schema.Type<typeof DevicePage> {}
 
 const minimumDeviceOperationVersion = "0.5.0"
+export const maxUpgradeDevices = 256
 
 const minimumDeviceVersion = parseVersion(minimumDeviceOperationVersion)
 export const supportsDeviceOperations = (candidate: string): boolean => {
@@ -315,8 +316,10 @@ export const assertDeviceOperationSupport = (
   if (devices.length === 0) {
     throw new Error("No Cohall devices are registered")
   }
-  if (devices.length > 256) {
-    throw new Error("All-device operations support at most 256 registered devices")
+  if (devices.length > maxUpgradeDevices) {
+    throw new Error(
+      `All-device operations support at most ${maxUpgradeDevices} registered devices. Run cohall versions, then cohall upgrade --device <device-id> for each worker.`,
+    )
   }
   const unsupported = devices.filter((device) => !supportsDeviceOperations(device.version))
   if (unsupported.length === 0) {

@@ -61,6 +61,7 @@ import {
   defaultDevicePageSize,
   maxDevicePageResponseBytes,
   maxOverviewPageDevices,
+  maxUpgradeDevices,
   maxTaskAttachments,
   maxTaskClarifications,
   taskDeadlinePassed,
@@ -1822,15 +1823,26 @@ const makeService = (
   })
 
   const upgradeTargets = (deviceId?: DeviceId) => {
-    const select = "SELECT id, name, version, status FROM devices WHERE forgotten_at IS NULL"
-    const devices = (
-      deviceId === undefined
-        ? db.query(`${select} ORDER BY name COLLATE NOCASE, id`).all()
-        : db.query(`${select} AND id = ?`).all(deviceId)
-    ).map((row) => decodeDeviceVersion(row))
-    if (deviceId !== undefined && devices.length === 0)
-      throw new Error(`Unknown device ${deviceId}`)
+    const selection =
+      deviceId === undefined ? `ORDER BY id LIMIT ${maxUpgradeDevices + 1}` : "AND id = ?"
+    const rows = db
+      .query<Pick<DeviceRow, "id" | "name" | "version" | "status"> & { upgrading: number }>(
+        `SELECT selected.*, EXISTS (
+           SELECT 1 FROM device_operations
+           WHERE target_device_id = selected.id AND status IN ('assigned', 'running')
+         ) AS upgrading
+         FROM (
+           SELECT id, name, version, status FROM devices
+           WHERE forgotten_at IS NULL ${selection}
+         ) AS selected
+         ORDER BY name COLLATE NOCASE, id`,
+      )
+      .all(...(deviceId === undefined ? [] : [deviceId]))
+    if (deviceId !== undefined && rows.length === 0) throw new Error(`Unknown device ${deviceId}`)
+    const devices = rows.map((row) => decodeDeviceVersion(row))
     assertDeviceOperationSupport(devices)
+    const active = rows.find((row) => row.upgrading)
+    if (active) throw new Error(`${active.name} already has an upgrade operation in progress`)
     return devices
   }
 
@@ -1843,15 +1855,6 @@ const makeService = (
       db.transaction(() => {
         const devices = upgradeTargets(deviceId)
         for (const device of devices) {
-          const outstanding = db
-            .query<{ readonly count: number }, [string]>(
-              `SELECT COUNT(*) AS count FROM device_operations
-                 WHERE target_device_id = ? AND status IN ('assigned', 'running')`,
-            )
-            .get(device.id)
-          if ((outstanding?.count ?? 0) > 0) {
-            throw new Error(`${device.name} already has an upgrade operation in progress`)
-          }
           db.query(
             `UPDATE device_operations SET status = 'failed', error = ?, updated_at = ?, completed_at = ?
                WHERE target_device_id = ? AND status = 'queued'`,
@@ -3841,7 +3844,7 @@ const makeService = (
       terminal(taskId, deviceId, "cancelled", undefined, undefined, undefined, undefined, runId),
     requestCancellation,
     requeueTasksFor,
-    previewDeviceUpgrade: (id: DeviceId) =>
+    previewDeviceUpgrade: (id?: DeviceId) =>
       persist("RelayStore.previewDeviceUpgrade", () => upgradeTargets(id)),
     createUpgradeOperations,
     listOperations,

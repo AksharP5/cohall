@@ -987,6 +987,20 @@ it("looks up an upgrade in the recent list only when the relay lacks the lookup 
   )
 })
 
+it("uses version pages for an all-device preview on older relays", async ({ onTestFinished }) => {
+  const { id, name, status, version } = pageDevice(1, "Laptop")
+  const device = { id, name, status, version }
+  const { client, requests } = await relayAnswering(onTestFinished, [
+    [404, { error: "Route not found" }],
+    [200, { devices: [device] }],
+  ])
+  await expect(Effect.runPromise(client.previewDeviceUpgrade())).resolves.toEqual([device])
+  expect(requests).toEqual([
+    "GET /api/operations/upgrades",
+    "GET /api/devices/page?view=versions&large=1",
+  ])
+})
+
 it("reads consecutive device pages over one relay connection", async ({ onTestFinished }) => {
   const first = pageDevice(1, "Alpha")
   const second = pageDevice(2, "Beta")

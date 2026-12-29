@@ -62,11 +62,22 @@ it("explains which legacy devices block an all-device upgrade and resumes work a
       }),
     )
 
+    await expect(Effect.runPromise(client.previewDeviceUpgrade())).resolves.toMatchObject([
+      { id: device.id, version },
+    ])
     const [operation] = await Effect.runPromise(
       client.createUpgradeOperations({ target: "latest", restart: true }),
     )
     if (operation === undefined) throw new Error("Expected an upgrade operation")
     expect(operation.status).toBe("assigned")
+    for (const target of [undefined, device.id]) {
+      await expect(Effect.runPromise(client.previewDeviceUpgrade(target))).rejects.toMatchObject({
+        status: 409,
+        message: expect.stringContaining(
+          "legacy-worker already has an upgrade operation in progress",
+        ),
+      })
+    }
     expect(await Effect.runPromise(client.getOperation(operation.id))).toEqual(operation)
     const task = await Effect.runPromise(
       client.createTask({ targetDeviceId: device.id, prompt: "Run after the upgrade" }),

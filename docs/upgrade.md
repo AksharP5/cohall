@@ -81,8 +81,15 @@ cohall upgrades
 cohall versions
 ```
 
-Use `--device <device-id>` instead of `--all` for one machine. Offline machines upgrade
-when they reconnect. Busy workers finish their work first.
+`--all` supports up to 256 registered workers, including offline ones. For one
+worker or a larger group, use `cohall upgrade --device <device-id>` for each
+worker. Copy the IDs from `cohall versions`. Remote upgrades require Cohall
+0.5.0 or newer on each selected worker.
+
+With the CLI and relay on 0.16.18 or newer, `--dry-run` checks for an upgrade
+already assigned or running on any selected worker. The preview leaves the
+queue unchanged. A new request replaces a queued upgrade. Offline workers
+upgrade when they reconnect. Busy workers finish their work first.
 
 `cohall upgrades` lists every unfinished request and the latest 50 completed or failed
 requests, ordered by request time. A worker that was offline for a while can drop
