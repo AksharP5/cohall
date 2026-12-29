@@ -1,6 +1,6 @@
 import { Effect } from "effect"
 import { afterEach, expect, it, vi } from "vitest"
-import { openTestRelay } from "./test-fixtures.ts"
+import { openTestRelay, testDevice } from "./test-fixtures.ts"
 
 afterEach(() => vi.useRealTimers())
 
@@ -104,6 +104,33 @@ it("renews a polling credential at most once a minute", () => {
     lastSeenAt: "2029-12-31T20:00:00.000Z",
     expiresAt: new Date(Date.parse("2029-12-31T20:00:00.000Z") + lifetime).toISOString(),
   })
+})
+
+it("keeps a watch current across heartbeats until the worker changes status", () => {
+  vi.useFakeTimers({ toFake: ["Date"] })
+  vi.setSystemTime("2030-01-01T00:00:00.000Z")
+  const { store } = openTestRelay()
+  const run = Effect.runSync
+  const { session } = pair(store).device
+  if (!session.deviceId) throw new Error("Expected a paired worker")
+  run(store.upsertDevice(testDevice({ id: session.deviceId })))
+  const online = run(store.overviewRevision)
+
+  vi.setSystemTime("2030-01-01T00:00:15.000Z")
+  run(store.renewAuthSession(session.id))
+  run(store.heartbeat(session.deviceId, "online"))
+  expect(run(store.overviewRevision)).toBe(online)
+  expect(run(store.deviceOverview())[0]?.lastSeenAt).toBe("2030-01-01T00:00:15.000Z")
+
+  run(store.heartbeat(session.deviceId, "busy"))
+  expect(run(store.overviewRevision)).not.toBe(online)
+  expect(run(store.deviceOverview())[0]?.status).toBe("busy")
+
+  run(store.revokeAuthSession(session.id))
+  const revoked = run(store.overviewRevision)
+  expect(run(store.renewAuthSession(session.id))).toBeUndefined()
+  run(store.markDeviceOffline(session.deviceId))
+  expect(run(store.overviewRevision)).not.toBe(revoked)
 })
 
 it("leaves last-seen and expiry intact for wrong-role and revoked credentials of either role", () => {

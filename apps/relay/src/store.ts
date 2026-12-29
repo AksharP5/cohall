@@ -1494,6 +1494,9 @@ const makeService = (
     return yield* Effect.forEach(rows, deviceFromRow)
   })
 
+  // Subtract only successful timestamp writes. Counting a missed update could hide the next change.
+  let timestampUpdates = 0
+
   const deviceOverview = (
     targets?: ClientScope["targets"],
     page?: { readonly after: DeviceId | undefined },
@@ -2184,6 +2187,15 @@ const makeService = (
     const timestamp = now()
     const result = yield* persist("RelayStore.updateDeviceStatus", () =>
       db.withoutSync(() => {
+        if (bots === undefined && status !== "offline") {
+          const heartbeat = db
+            .query("UPDATE devices SET last_seen_at = ? WHERE id = ? AND status = ?")
+            .run(timestamp, deviceId, status)
+          if (heartbeat.changes === 1) {
+            timestampUpdates++
+            return heartbeat
+          }
+        }
         if (bots !== undefined) targetRosters.delete(deviceId)
         return db
           .query(
@@ -3516,15 +3528,17 @@ const makeService = (
     const timestamp = now()
     const expiresAt = new Date(Date.parse(timestamp) + sessionLifetimeMs).toISOString()
     const row = yield* persist("RelayStore.renewAuthSession", () =>
-      db.withoutSync(() =>
-        db
+      db.withoutSync(() => {
+        const updated = db
           .query<AuthSessionRow, [string, string, string, string]>(
             `UPDATE auth_sessions SET last_seen_at = ?, expires_at = ?
              WHERE id = ? AND revoked_at IS NULL AND expires_at > ?
              RETURNING *`,
           )
-          .get(timestamp, expiresAt, sessionId, timestamp),
-      ),
+          .get(timestamp, expiresAt, sessionId, timestamp)
+        if (updated !== null) timestampUpdates++
+        return updated
+      }),
     )
     return row === null ? undefined : yield* authSessionFromRow(row)
   })
@@ -3620,9 +3634,9 @@ const makeService = (
       () =>
         db
           .query<{ revision: string }>(
-            "SELECT total_changes() || ':' || data_version AS revision FROM pragma_data_version",
+            "SELECT (total_changes() - ?) || ':' || data_version AS revision FROM pragma_data_version",
           )
-          .get()?.revision,
+          .get(timestampUpdates)?.revision,
     ),
     listDevicePage,
     usage,
