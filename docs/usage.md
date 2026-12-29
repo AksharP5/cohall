@@ -3,6 +3,10 @@
 Most commands print JSON. In scripts, check for `"status": "completed"` before
 using `result`. The CLI can exit successfully after reporting a failed task.
 
+Run `cohall --help` for the full list. For one command, try `cohall help send`,
+`cohall send --help` or `cohall relay backup --help`. Both `cohall send help` and
+`cohall delegate help` send the word `help` as a prompt.
+
 ## Send work
 
 `cohall send "@macbook"` is short for `cohall delegate --target macbook`. Both

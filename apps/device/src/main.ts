@@ -1,27 +1,18 @@
 #!/usr/bin/env node
 
 import { version } from "@cohall/protocol/version"
-import { isGuideCommand, printHelp } from "./help.ts"
+import { commandHelp, isGuideCommand } from "./help.ts"
 
 const main = async (): Promise<void> => {
-  const command = process.argv[2]
-  if (command === undefined || command === "help" || command === "--help" || command === "-h") {
-    printHelp()
-    return
-  }
+  const command = process.argv[2] ?? "help"
   if (command === "--version" || command === "version") {
     console.log(version)
     return
   }
   const commandArguments = process.argv.slice(3)
-  const [firstArgument] = commandArguments
-  if (
-    commandArguments.length === 1 &&
-    (firstArgument === "--help" ||
-      firstArgument === "-h" ||
-      (firstArgument === "help" && command !== "delegate" && command !== "send"))
-  ) {
-    printHelp()
+  const help = commandHelp(command, commandArguments)
+  if (help !== undefined) {
+    console.log(help)
     return
   }
   if (isGuideCommand(command)) {

@@ -135,10 +135,21 @@ it("prints version, help, guides and local relay status without the client runti
       const shown = usage?.match(/--[a-z-]+/g) ?? []
       for (const option of options) expect(shown, command).toContain(option)
     }
-    for (const args of [[], ["help"], ["-h"], ["device", "--help"], ["mcp", "help"]]) {
+    for (const args of [[], ["help"], ["-h"]]) {
       const result = await execute(process.execPath, [entrypoint, ...args])
       expect(result.stdout).toBe(help.stdout)
     }
+    const send = await execute(process.execPath, [entrypoint, "send", "--help"])
+    expect(send.stdout).toContain("cohall send")
+    expect(send.stdout).toContain("--prompt-file")
+    expect(send.stdout).not.toContain("cohall relay")
+    const topic = await execute(process.execPath, [entrypoint, "help", "send"])
+    expect(topic.stdout).toBe(send.stdout)
+    const mcp = await execute(process.execPath, [entrypoint, "mcp", "help"])
+    expect(mcp.stdout).toContain("cohall mcp")
+    const backup = await execute(process.execPath, [entrypoint, "relay", "backup", "-h"])
+    expect(backup.stdout).toContain("cohall relay backup <directory> [--plaintext]")
+    expect(backup.stdout).not.toContain("cohall relay restore")
   } finally {
     await rm(directory, { recursive: true, force: true })
   }
