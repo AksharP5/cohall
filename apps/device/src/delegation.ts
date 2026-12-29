@@ -222,7 +222,7 @@ export const acknowledgedTaskResult = async (
   if (!isTerminalTask(task)) return result
   // Allow a brief retry without holding a finished answer through a full relay outage.
   const warning = await Effect.runPromise(
-    client.acknowledgeCompletion(task.id).pipe(Effect.timeoutOption("2 seconds")),
+    client.markCompletionSeen(task.id).pipe(Effect.timeoutOption("2 seconds")),
     { signal },
   )
     .then((ack) => (ack._tag === "None" ? "The inbox update timed out." : undefined))

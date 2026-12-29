@@ -117,12 +117,14 @@ exposes just `task_progress` and `task_request_input` for its assigned work.
 | `list_task_attachments`, `download_task_attachment` | Get files                                |
 | `task_progress`, `task_request_input`               | Used by the worker during a task         |
 
-If your client stops waiting after the relay accepts a task, the task keeps running. Check
-`completion_inbox` for its result. Pass `nextCursor` as `after` to read the next page.
+If your client stops waiting after the relay accepts a task, the task keeps running.
+Check `completion_inbox` for results and questions. Pass `nextCursor` as `after` to
+read the next page. Use an entry's `id` as `task_id` in `task_status` for the full result.
 
 If `delegate` or `wait_task` returns `inbox_warning`, keep the result. The task may still
 appear in [your inbox](usage.md#wait-or-come-back-later). After handling it, check
-`completion_inbox`. If it's still there, call `acknowledge_completion` with its `task_id`.
+`completion_inbox`. If the entry remains, pass its `id` as `task_id` to
+`acknowledge_completion`. This clears the entry and returns it with previews.
 
 ### Verify the MCP host
 

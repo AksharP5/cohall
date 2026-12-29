@@ -8,7 +8,6 @@ import {
   TaskId,
   TaskRequestId,
   TaskStatus,
-  TaskInboxItem,
   TaskTrace,
   ThreadContext,
   ThreadId,
@@ -570,16 +569,9 @@ it("clears only terminal results and preserves them for every acknowledgement ou
     for (const response of [200, 404, 503]) {
       const relay = {
         ...client(),
-        acknowledgeCompletion: vi.fn(() =>
+        markCompletionSeen: vi.fn(() =>
           response === 200
-            ? Effect.succeed(
-                TaskInboxItem.make({
-                  ...task,
-                  status: "completed",
-                  completedAt: timestamp,
-                  promptPreview: task.prompt,
-                }),
-              )
+            ? Effect.void
             : Effect.fail(
                 new RelayRequestError({
                   operation: "ack",
@@ -591,7 +583,7 @@ it("clears only terminal results and preserves them for every acknowledgement ou
       }
       const result = await acknowledgedTaskResult(relay, current)
       const terminal = ["completed", "failed", "cancelled"].includes(status)
-      expect(relay.acknowledgeCompletion).toHaveBeenCalledTimes(terminal ? 1 : 0)
+      expect(relay.markCompletionSeen).toHaveBeenCalledTimes(terminal ? 1 : 0)
       expect(result).toEqual({
         ...taskResult(current),
         ...(terminal && response === 503
@@ -608,7 +600,7 @@ it("returns the finished result and stops waiting for a stalled inbox update", a
     const stopped = vi.fn<() => void>()
     const relay = {
       ...client(),
-      acknowledgeCompletion: () => Effect.never.pipe(Effect.ensuring(Effect.sync(stopped))),
+      markCompletionSeen: () => Effect.never.pipe(Effect.ensuring(Effect.sync(stopped))),
     }
     const finished = acknowledgedTaskResult(relay, { ...task, result: "Ready" })
     await vi.advanceTimersByTimeAsync(2_000)
@@ -630,7 +622,7 @@ it("does not acknowledge a result after its requester cancelled", async () => {
   controller.abort(new Error("Requester cancelled"))
   const relay = {
     ...client(),
-    acknowledgeCompletion: vi.fn(() =>
+    markCompletionSeen: vi.fn(() =>
       Effect.fail(
         new RelayRequestError({ operation: "ack", message: "Unexpected acknowledgement" }),
       ),
@@ -639,7 +631,7 @@ it("does not acknowledge a result after its requester cancelled", async () => {
   await expect(acknowledgedTaskResult(relay, task, controller.signal)).rejects.toBe(
     controller.signal.reason,
   )
-  expect(relay.acknowledgeCompletion).not.toHaveBeenCalled()
+  expect(relay.markCompletionSeen).not.toHaveBeenCalled()
 })
 
 it("rejects requester cancellation during inbox acknowledgement instead of returning a warning", async () => {
@@ -647,7 +639,7 @@ it("rejects requester cancellation during inbox acknowledgement instead of retur
   const started = Promise.withResolvers<void>()
   const relay = {
     ...client(),
-    acknowledgeCompletion: vi.fn(() =>
+    markCompletionSeen: vi.fn(() =>
       Effect.gen(function* () {
         started.resolve()
         return yield* Effect.never

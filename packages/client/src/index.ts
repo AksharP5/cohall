@@ -18,6 +18,7 @@ import {
   ErrorResponse,
   ExchangePairingInput,
   fitsAuthorizationHeader,
+  isTerminalTask,
   PairingCredential,
   PairingResult,
   Task,
@@ -91,6 +92,9 @@ type Result<A> = Effect.Effect<A, RelayClientError>
 const normalizeBaseUrl = (url: string): string => url.replace(/\/+$/, "")
 
 const DeviceWithoutBots = Device.mapFields(Struct.omit(["bots"]))
+const completionReceipt = TaskInboxItem.mapFields(Struct.pick(["id", "status"])).check(
+  Schema.makeFilter(isTerminalTask),
+)
 
 type NamedDevice = Pick<Device, "id" | "name">
 type Page<D extends NamedDevice> = ReturnType<typeof devicePageSchema<Schema.Decoder<D>>>["Type"]
@@ -343,6 +347,19 @@ const makeClient = <Reply extends typeof Task | typeof TaskSnapshot>(
         headers: { "content-type": "application/json", ...init?.headers },
       },
       maxBytes,
+    )
+
+  const acknowledge = <S extends typeof TaskInboxItem | typeof completionReceipt>(
+    taskId: TaskId,
+    schema: S,
+  ) =>
+    rideOutOutage(
+      request(
+        "RelayClient.acknowledgeCompletion",
+        `/api/inbox/${encodeURIComponent(taskId)}/ack${schema === completionReceipt ? "?view=receipt" : ""}`,
+        schema,
+        { method: "POST" },
+      ),
     )
 
   const listDevices = <D extends NamedDevice>(
@@ -630,14 +647,10 @@ const makeClient = <Reply extends typeof Task | typeof TaskSnapshot>(
       return rideOutOutage(request("RelayClient.inbox", `/api/inbox${query}`, TaskInbox))
     },
     acknowledgeCompletion: (taskId: TaskId): Result<TaskInboxItem> =>
-      rideOutOutage(
-        request(
-          "RelayClient.acknowledgeCompletion",
-          `/api/inbox/${encodeURIComponent(taskId)}/ack`,
-          TaskInboxItem,
-          { method: "POST" },
-        ),
-      ),
+      acknowledge(taskId, TaskInboxItem),
+    // Older relays return the full inbox item, which also contains the receipt fields.
+    markCompletionSeen: (taskId: TaskId): Result<void> =>
+      acknowledge(taskId, completionReceipt).pipe(Effect.asVoid),
     traceTask: (
       taskId: TaskId,
       follow?: { readonly waitSeconds: number; readonly after?: string },

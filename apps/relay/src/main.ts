@@ -1361,9 +1361,9 @@ export const runRelay = async (): Promise<void> => {
       }
       const acknowledge = url.pathname.match(/^\/api\/inbox\/([^/]+)\/ack$/)
       if (request.method === "POST" && acknowledge?.[1] !== undefined) {
-        return json(
-          yield* store.acknowledgeCompletion(yield* pathId(TaskId, acknowledge[1]), principal),
-        )
+        const id = yield* pathId(TaskId, acknowledge[1])
+        const view = url.searchParams.get("view") === "receipt" ? "receipt" : "item"
+        return json(yield* store.acknowledgeCompletion(id, principal, view))
       }
       const attachments = url.pathname.match(/^\/api\/tasks\/([^/]+)\/attachments$/)
       if (request.method === "GET" && attachments?.[1] !== undefined) {

@@ -156,6 +156,7 @@ it("keeps a client's task history, files, mutations and routing scoped across a 
     expect((await http(limited.token, `tasks/${foreign.id}/${action}`, {})).status).toBe(404)
   }
   await expect(run(client.acknowledgeCompletion(foreign.id))).rejects.toMatchObject({ status: 404 })
+  await expect(run(client.markCompletionSeen(foreign.id))).rejects.toMatchObject({ status: 404 })
   await expect(run(client.threadContext(foreign.threadId))).rejects.toMatchObject({ status: 404 })
   await expect(
     run(client.createTask({ prompt: "other", parentTaskId: foreign.id })),

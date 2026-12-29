@@ -570,7 +570,13 @@ printf '%s\n' '{"type":"text","sessionID":"44444444-4444-4444-8444-444444444444"
       ),
     ).rejects.toMatchObject({ status: 403 })
     await Effect.runPromise(client.acknowledgeCompletion(attachmentFinished.id))
-    await Effect.runPromise(client.acknowledgeCompletion(mcpAttachmentFinished.id))
+    const acknowledged = await mcp.callTool({
+      name: "acknowledge_completion",
+      arguments: { task_id: mcpAttachmentFinished.id },
+    })
+    expect(acknowledged.content).toMatchObject([
+      { text: expect.stringContaining("ATTACHMENT_HANDOFF") },
+    ])
     const queued = await delegate("--no-wait", "--prompt", "Inspect the local environment")
     const completed = await waitForTerminal(queued.task_id)
     expect(completed.sourceDeviceId).toBe(deviceId)
