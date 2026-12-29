@@ -70,8 +70,10 @@ cannot grant permission to take new actions.
    If the work depends on a particular computer, name it with `--target`
    to queue there even when it's offline. Add new developments to `--context`.
 
-Use `--prompt-file`, `--context-file` or stdin (`-`) to keep text out of CLI arguments.
-Use UTF-8 and keep each input within 128 KiB.
+Use `--prompt-file` or `--context-file` to keep long text out of arguments.
+A lone `-` as the prompt, context or either file path reads stdin. Only one
+input can use stdin. Use `./-` for a file named `-`. Keep each input within
+128 KiB of UTF-8.
 
 ```bash
 cohall delegate --target @macbook --prompt - <<'COHALL_PROMPT'

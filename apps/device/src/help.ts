@@ -16,12 +16,12 @@ Usage:
   cohall devices [--watch [--interval seconds]]
   cohall progress [task-id] --message <note>
   cohall request-input [task-id] --question <text> [--run-id uuid]
-  cohall answer <task-id> --request-id uuid (--message <text|-> | --message-file <path>)
+  cohall answer <task-id> --request-id uuid (--message <text|-> | --message-file <path|->)
   cohall bots
-  cohall send [@device-or-bot] [prompt] [delegate options]
-  cohall delegate [prompt | --prompt text|- | --prompt-file path]
+  cohall send [@device-or-bot] [prompt|-] [delegate options]
+  cohall delegate [prompt|- | --prompt text|- | --prompt-file path|-]
                   [--target @device-or-bot] [--provider provider]
-                  [--context text|- | --context-file path]
+                  [--context text|- | --context-file path|-]
                   [--thread uuid] [--parent task-id] [--workspace path]
                   [--attach path] [--request-id uuid] [--timeout seconds] [--deadline UTC-timestamp] [--no-wait]
   cohall status <task-id>
@@ -33,7 +33,7 @@ Usage:
   cohall download <task-id> <name> --output path [--direction input|output]
   cohall cancel <task-id>
   cohall reply <task-id> [--run-id uuid]
-               (--message-file path | --message text|- | --error text | --question text)
+               (--message-file path|- | --message text|- | --error text | --question text)
   cohall thread <thread-id>
   cohall pair [--label name] [--client-only | --worker-only]
               [--restricted] [--allow-device <device-id> ...]
@@ -60,6 +60,8 @@ Usage:
   cohall integrations
 
 Send options: -t --target, -p --prompt, -c --context, -T --thread, -w --workspace.
+Use - for stdin in one prompt, context or reply. Use ./- for a file named -.
+To send a literal dash, run cohall send "@worker" "--" -.
 Use --timeout for the wait and --deadline for the task.
 Coding providers: codex (default), claude-code, opencode.
 Use --thread to follow up. Select named bots from cohall bots.

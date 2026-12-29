@@ -1224,6 +1224,61 @@ it("names the missing answer before contacting the relay", async () => {
   expect(fetch).not.toHaveBeenCalled()
 })
 
+it("reads a single UTF-8 stream for prompts, context and answers and preserves -- literals", async () => {
+  await temporary()
+  const text = "Review 東京\n--provider codex\n"
+  const bytes = Buffer.from(text)
+  const stdin = vi
+    .spyOn(process.stdin, Symbol.asyncIterator)
+    .mockImplementation(async function* () {
+      yield bytes.subarray(0, 8)
+      yield bytes.subarray(8)
+      return undefined
+    })
+  const fetch = vi.fn<typeof globalThis.fetch>(async () =>
+    Response.json({ error: "Submitted" }, { status: 400 }),
+  )
+  vi.stubGlobal("fetch", fetch)
+  const submit = async (command: string, args: string[]) => {
+    await expect(runCli(command, args)).rejects.toThrow("Submitted")
+    return JSON.parse(String(fetch.mock.lastCall?.[1]?.body))
+  }
+  const target = [`@${taskId}`, "--no-wait"]
+  expect(await submit("send", [...target, "-"])).toMatchObject({
+    prompt: text,
+    targetDeviceId: taskId,
+  })
+  expect(await submit("delegate", ["--prompt-file=-"])).toMatchObject({ prompt: text })
+  expect(await submit("send", [...target, "Review", "--context-file", "-"])).toMatchObject({
+    prompt: "Review",
+    context: text,
+  })
+  expect(await submit("answer", [taskId, "--request-id", taskId, "--message-file", "-"])).toEqual({
+    requestId: taskId,
+    answer: text,
+  })
+  expect(await submit("send", [...target, "--", "-"])).toMatchObject({ prompt: "-" })
+  expect(stdin).toHaveBeenCalledTimes(4)
+})
+
+it("rejects conflicting or invalid arguments before consuming a pipe", async () => {
+  await temporary()
+  const stdin = vi.spyOn(process.stdin, Symbol.asyncIterator).mockImplementation(() => {
+    throw new Error("Unexpected read")
+  })
+  await expect(runCli("send", ["-", "--context-file", "-"])).rejects.toThrow("stdin")
+  await expect(runCli("delegate", ["--prompt-file", "-", "-c", "-"])).rejects.toThrow("stdin")
+  await expect(runCli("send", ["hello", "--prompt", "-"])).rejects.toThrow("positional prompt")
+  await expect(runCli("delegate", ["-", "--context", "a", "--context-file", "b"])).rejects.toThrow(
+    "--context-file",
+  )
+  await expect(runCli("send", ["-", "--provider", "unknown"])).rejects.toThrow()
+  await expect(
+    runCli("answer", [taskId, "--request-id", "invalid", "--message", "-"]),
+  ).rejects.toThrow()
+  expect(stdin).not.toHaveBeenCalled()
+})
+
 it("rejects a truncated UTF-8 prompt before sending any work", async () => {
   const directory = await temporary()
   const path = join(directory, "prompt.txt")

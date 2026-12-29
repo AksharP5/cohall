@@ -71,11 +71,15 @@ const isKnownOption = (argument: string): boolean => {
   return argument.startsWith("-") && (valueOptions.has(name) || flagOptions.has(name))
 }
 
-export const parseArguments = (values: ReadonlyArray<string>): Arguments => {
+export const parseArguments = (values: ReadonlyArray<string>, command?: string): Arguments => {
   const options = new Map<string, ReadonlyArray<string> | true>()
   const positionals: Array<string> = []
   for (let index = 0; index < values.length; index += 1) {
-    const argument = values[index]
+    // Option values and everything after -- are consumed separately.
+    const argument =
+      values[index] === "-" && (command === "send" || command === "delegate")
+        ? "--prompt=-"
+        : values[index]
     if (argument === undefined) {
       break
     }
