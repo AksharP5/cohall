@@ -635,8 +635,9 @@ const taskTraceEventFromRow = (
     ...(row.detail === null ? {} : { detail: row.detail }),
   })
 
-const rolesFromRow = (row: AuthSessionRow): ReadonlyArray<ConnectionRoleName> =>
-  Schema.decodeUnknownSync(Schema.Array(ConnectionRole))(JSON.parse(row.roles_json))
+const decodeRoles = Schema.decodeUnknownSync(Schema.Array(ConnectionRole))
+const rolesFromRow = (row: Pick<AuthSessionRow, "roles_json">) =>
+  decodeRoles(JSON.parse(row.roles_json))
 
 const decodeStoredSession = Schema.decodeUnknownEffect(
   Schema.Struct({
@@ -3541,9 +3542,7 @@ const makeService = (
         ) {
           return undefined
         }
-        const roles = new Set(
-          Schema.decodeUnknownSync(Schema.Array(ConnectionRole))(JSON.parse(pairing.roles_json)),
-        )
+        const roles = new Set(rolesFromRow(pairing))
         // Older clients omit the mode and receive all the roles on the invitation.
         if (mode === "worker" && !roles.has("device")) {
           return new InvalidPairingError({
@@ -3614,10 +3613,7 @@ const makeService = (
     return PairingResult.make({ credentials })
   })
 
-  /** Renew only sessions belonging to an already authenticated connection. */
-  const renewAuthSession = Effect.fn("RelayStore.renewAuthSession")(function* (
-    sessionId: AuthSessionId,
-  ) {
+  const extendSession = Effect.fn("RelayStore.extendSession")(function* (sessionId: AuthSessionId) {
     const timestamp = now()
     const expiresAt = new Date(Date.parse(timestamp) + sessionLifetimeMs).toISOString()
     const row = yield* persist("RelayStore.renewAuthSession", () =>
@@ -3637,6 +3633,36 @@ const makeService = (
     return row === undefined ? undefined : yield* authSessionFromRow(row)
   })
 
+  const renewIfDue = (session: AuthSessionRow, checkedAt: Timestamp) => {
+    // Polls and heartbeats check every time. Only the timestamp write can wait.
+    const checkedMs = Date.parse(checkedAt)
+    const lastSeenAgeMs = checkedMs - Date.parse(session.last_seen_at)
+    if (
+      lastSeenAgeMs >= 0 &&
+      lastSeenAgeMs < sessionRenewalIntervalMs &&
+      Date.parse(session.expires_at) - checkedMs > sessionLifetimeMs - sessionRenewalIntervalMs
+    ) {
+      return authSessionFromRow(session)
+    }
+    return extendSession(AuthSessionId.make(session.id))
+  }
+
+  /** Renew only sessions belonging to an already authenticated connection. */
+  const renewAuthSession = Effect.fn("RelayStore.renewAuthSession")(function* (
+    sessionId: AuthSessionId,
+  ) {
+    const timestamp = now()
+    const row = yield* persist("RelayStore.renewAuthSession", () =>
+      db
+        .query<AuthSessionRow, [string, string]>(
+          "SELECT * FROM auth_sessions WHERE id = ? AND revoked_at IS NULL AND expires_at > ?",
+        )
+        .get(sessionId, timestamp),
+    )
+    if (row === null) return undefined
+    return yield* renewIfDue(row, timestamp)
+  })
+
   const authenticateSession = Effect.fn("RelayStore.authenticateSession")(function* (
     token: string,
     role: ConnectionRoleName,
@@ -3653,17 +3679,7 @@ const makeService = (
     if (row === null || !rolesFromRow(row).includes(role)) {
       return undefined
     }
-    const nowMs = Date.parse(timestamp)
-    const lastSeenAgeMs = nowMs - Date.parse(row.last_seen_at)
-    // Clients poll every second, and each renewal is a synchronous disk write on the relay.
-    if (
-      lastSeenAgeMs >= 0 &&
-      lastSeenAgeMs < sessionRenewalIntervalMs &&
-      Date.parse(row.expires_at) - nowMs > sessionLifetimeMs - sessionRenewalIntervalMs
-    ) {
-      return yield* authSessionFromRow(row)
-    }
-    return yield* renewAuthSession(AuthSessionId.make(row.id))
+    return yield* renewIfDue(row, timestamp)
   })
 
   const listAuthSessions = Effect.fn("RelayStore.listAuthSessions")(function* (): Effect.fn.Return<

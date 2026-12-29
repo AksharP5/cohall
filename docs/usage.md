@@ -334,9 +334,13 @@ cohall configure --description 'iOS builds and simulator testing'
 cohall service install
 ```
 
-The relay owner can remove access. `cohall sessions` lists credentials and
-`cohall revoke <session-id>` ends one. `cohall forget <device-id>` removes an offline
-computer along with its credentials. Cancel its unfinished tasks first.
+The relay owner can list credentials with `cohall sessions`. Its `lastSeenAt`
+shows when the relay last [renewed the credential](install.md#when-credentials-expire).
+For the worker's current status and most recent contact, use `cohall devices`.
+
+`cohall revoke <session-id>` ends one session. `cohall forget <device-id>`
+removes an offline computer along with its credentials. Cancel its unfinished
+tasks first.
 
 ## Limits
 
