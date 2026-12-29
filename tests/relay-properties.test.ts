@@ -577,10 +577,13 @@ it("rechecks access and visible work before confirming an unchanged terminal wat
   // Queue from a second database connection, then cancel through the running relay.
   const task = run(store.createDelegation({ prompt: "Queued work" }, allowed.id, "owner"))
   const queued = await get(token, validator(full))
-  expect(await queued.json()).toHaveProperty(
+  const updated = await queued.json()
+  expect(updated).toHaveProperty(
     "devices",
     expect.arrayContaining([expect.objectContaining({ id: allowed.id, queued: 1 })]),
   )
+  const secondTerminal = await get(token, validator(full))
+  expect(await secondTerminal.json()).toEqual(updated)
   const changed = await get(credential.token, etag)
   expect(await changed.json()).toMatchObject({ devices: [{ id: allowed.id, queued: 1 }] })
   const cancelled = await post(`/api/tasks/${task.id}/cancel`, {})
