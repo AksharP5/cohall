@@ -265,9 +265,14 @@ If an older installation rejects a snapshot over 2 MiB,
 The relay can compress large device pages with gzip. Response size limits
 apply to the uncompressed JSON.
 
-`cohall doctor --all` counts affected computers by problem in `warnings`.
-Check `devices[].warnings` for the details. One computer can have several
-problems. The report only covers computers your client can see.
+`cohall doctor --all` checks only computers your client can see. Its `warnings`
+list counts the computers affected by each problem. One computer can have
+several problems. See `devices[].warnings` for details.
+
+If no devices are visible, check that a worker has
+[joined the relay](install.md#pair-a-machine) and connected at least once.
+Then check the client's [pairing permissions](security.md#choose-access-when-pairing).
+Workers stay on the list when they go offline.
 
 On updated relays, `cohall bots` and MCP `list_bots` fetch only computers with
 bots or gateway warnings. For a quick status check, `cohall versions` skips

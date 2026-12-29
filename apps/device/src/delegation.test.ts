@@ -101,6 +101,15 @@ const delegate = (
   config = configuration,
 ) => Effect.runPromise(createDelegation(relay, config, options))
 
+it("reports an empty client view before submitting a named task", async () => {
+  const relay = client([])
+  await expect(delegate(relay, { target: "@build", prompt: "Check" })).rejects.toMatchObject({
+    message: "No Cohall devices are visible to this client",
+    devices: [],
+  })
+  expect(relay.createTask).not.toHaveBeenCalled()
+})
+
 it.each(["initial lookup", "poll"] as const)(
   "times out and interrupts an unfinished %s",
   async (phase) => {
