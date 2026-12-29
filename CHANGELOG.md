@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.16.18](https://github.com/AksharP5/cohall/compare/v0.16.17...v0.16.18) (2026-12-29)
+
+- **Check one upgrade.** As the relay owner, run `cohall upgrades <operation-id>` with the ID printed by `cohall upgrade`. You can look up any retained request, including ones outside the 50 most recent results. Check `cohall versions` to confirm the worker has restarted.
+- **Preview remote upgrades.** With the CLI and relay updated, `cohall upgrade --all --dry-run` and `cohall upgrade --device <device-id> --dry-run` report a conflict if a selected worker already has an upgrade assigned or running. A preview leaves the queue alone. The existing limit for `--all` is 256 registered workers, including offline ones.
+- **Fewer requests for large lists.** With both sides updated, `cohall versions` reads up to 2,048 workers per request. A test with 5,000 workers took three requests, down from 20.
+- **Read a result again.** When the relay confirms there is nothing in your inbox to clear, `cohall wait` and MCP’s `wait_task` skip the inbox update. This also applies when you retry `delegate` with the same request ID.
+
+[Upgrade the CLI and relay](https://github.com/AksharP5/cohall/blob/v0.16.18/docs/upgrade.md). Existing workers can stay paired.
+
 ## [0.16.17](https://github.com/AksharP5/cohall/compare/v0.16.16...v0.16.17) (2026-12-29)
 
 - **Command help.** Run `cohall send --help` or `cohall help send` for the syntax, options and an example. Nested commands work too, including `cohall relay backup --help`. Use `cohall --help` for the full list.
