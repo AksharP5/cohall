@@ -81,6 +81,10 @@ On older relays without `nextCursor`, handle earlier entries and check again.
 
 If the target is offline, the task waits on the relay until it reconnects.
 
+If a task fails with `Codex did not confirm completion`, the worker received
+no answer or the turn ended early. Check the target workspace before retrying.
+Codex may already have changed files.
+
 ## Follow up
 
 Pass the `thread_id` from a result to continue the conversation.
@@ -113,7 +117,8 @@ Use `cohall status <task-id>` for a specific result.
 
 OpenCode resumes only sessions it can find in the original workspace.
 If Cohall detects a missing provider session, it starts a new one and
-includes a notice in the result.
+includes a notice in the result. For Codex, this automatic retry only applies
+when the missing-session error arrives before Codex writes anything to stdout.
 
 ## Answer a question
 

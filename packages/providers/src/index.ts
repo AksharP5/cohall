@@ -11,7 +11,6 @@ import {
   captureText,
   claudeFailureMessage,
   decodeProviderText,
-  exitStatus,
   failureMessage,
   maxResultBytes,
   maxStderrBytes,
@@ -423,8 +422,8 @@ const runOnce = (options: RunOptions): Effect.Effect<RunResult, ProviderError> =
           exitCode === 1 &&
           output._tag === "Success" &&
           typeof output.value !== "string" &&
-          (output.value.recovered === "finished" ||
-            (output.value.recovered === "text" && stderr.text.trim() === ""))
+          (output.value?.recovered === "finished" ||
+            (output.value?.recovered === "text" && stderr.text.trim() === ""))
         if ((exitCode !== 0 && !recovered) || input._tag === "Failure") {
           // Claude Code's JSON explains the failure; its stderr holds an internal error code.
           const claudeMessage =
@@ -436,15 +435,30 @@ const runOnce = (options: RunOptions): Effect.Effect<RunResult, ProviderError> =
           if (!diagnostic.text.trim() && io._tag === "Failure") {
             diagnostic = { text: messageOf(io.error), truncated: false }
           }
+          // A missing Codex session fails before any events. Later errors can quote the
+          // same diagnostic after tools have already run.
+          const sessionMissing =
+            options.sessionId !== undefined &&
+            exitCode !== undefined &&
+            exitCode !== 0 &&
+            (options.provider !== "codex" || !child.stdout.readableDidRead) &&
+            (claudeMessage !== undefined || !diagnostic.truncated) &&
+            missingSession(options.provider, claudeMessage ?? diagnostic.text, options.sessionId)
           throw new ProviderRunError({
             provider: options.provider,
             message:
               claudeMessage?.slice(0, 16_384) ??
               failureMessage(executables[options.provider], diagnostic, exitCode),
             ...(exitCode === undefined ? {} : { exitCode }),
+            ...(sessionMissing ? { sessionMissing } : {}),
           })
         }
         if (output._tag === "Failure") throw output.error
+        // Wait for exit and stderr before reporting an incomplete Codex stream.
+        if (output.value === undefined)
+          throw new MissingProviderResult(
+            "Codex did not confirm completion. Check the workspace before retrying.",
+          )
         const result =
           typeof output.value === "string"
             ? parseClaude(output.value, options.sessionId)
@@ -578,18 +592,7 @@ export const run = (options: RunOptions): Effect.Effect<RunResult, ProviderError
       resume
         ? runOnce(options).pipe(
             Effect.catchIf(
-              (error) =>
-                error._tag === "CohallProvider.RunError" &&
-                // A structured turn failure can quote the same text after work has started.
-                error.exitCode !== undefined &&
-                missingSession(
-                  options.provider,
-                  error.message.replace(
-                    `\n${exitStatus(executables[options.provider], error.exitCode)}`,
-                    "",
-                  ),
-                  sessionId,
-                ),
+              (error) => error._tag === "CohallProvider.RunError" && error.sessionMissing === true,
               () => startOver,
             ),
           )

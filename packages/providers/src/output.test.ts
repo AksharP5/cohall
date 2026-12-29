@@ -90,6 +90,17 @@ it("Codex preserves the last answer across empty messages, retries, and UTF-8 pi
     { seed: 374 },
   ))
 
+it("does not mistake Codex progress or a previous answer for a finished turn", async () => {
+  const start = { type: "turn.started" }
+  const done = { type: "turn.completed" }
+  const message = { type: "item.completed", item: { type: "agent_message", text: "Checking" } }
+  const command = { type: "item.completed", item: { type: "command_execution" } }
+  await expect(readOutput("codex", events([start, message, command], 23))).resolves.toBeUndefined()
+  await expect(
+    readOutput("codex", events([start, message, done, start, command, done], 23)),
+  ).resolves.toEqual({ result: "Codex completed the task without a text response." })
+})
+
 it("OpenCode replaces part updates without reordering the surviving answer", () =>
   FastCheck.assert(
     FastCheck.asyncProperty(
