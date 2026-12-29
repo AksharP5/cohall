@@ -99,7 +99,8 @@ export const layoutDeviceWatch = (
   const stacked = columns < 40
   const showAge = columns >= 58
   const showVersion = columns >= 67
-  const compact = rows < (stacked ? 10 : 7)
+  // The full header and footer must leave room for a pinned worker and a paged one.
+  const compact = rows < 10
   const capacity = Math.max(1, rows - (compact ? 2 : 6))
   const { ordered, pinned, starts } = paginateDevices(
     update.devices,

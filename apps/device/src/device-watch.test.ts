@@ -87,10 +87,11 @@ it("keeps identically named devices distinguishable", () => {
   for (const target of devices) expect(output).toContain(target.id.slice(0, 8))
 })
 
-it("keeps all four job counts and the worker ID visible in narrow panes", () => {
+it("keeps all four job counts and the worker ID visible in small panes", () => {
   const stranded = {
     ...device,
     name: "build",
+    description: "Android builds",
     status: "offline" as const,
     queued: 92,
     active: 3,
@@ -105,6 +106,8 @@ it("keeps all four job counts and the worker ID visible in narrow panes", () => 
     [40, 12],
     [50, 12],
     [51, 12],
+    [80, 7],
+    [80, 9],
   ] as const) {
     const view = layoutDeviceWatch(update, "0.12.0", { columns, rows })
     const seen = new Set<string>()
