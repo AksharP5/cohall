@@ -87,6 +87,54 @@ it("keeps identically named devices distinguishable", () => {
   for (const target of devices) expect(output).toContain(target.id.slice(0, 8))
 })
 
+it("keeps all four job counts and the worker ID visible in small panes", () => {
+  const stranded = {
+    ...device,
+    name: "build",
+    description: "Android builds",
+    status: "offline" as const,
+    queued: 92,
+    active: 3,
+    needsInput: 4,
+    cancelling: 1,
+  }
+  const others = Array.from({ length: 8 }, () => ({ ...device, id: makeDeviceId() }))
+  const update = { devices: [...others, stranded], updatedAt: time }
+  for (const [columns, rows] of [
+    [24, 12],
+    [39, 6],
+    [40, 12],
+    [50, 12],
+    [51, 12],
+    [80, 7],
+    [80, 9],
+  ] as const) {
+    const view = layoutDeviceWatch(update, "0.12.0", { columns, rows })
+    const seen = new Set<string>()
+    for (let page = 0; page < view.pages; page++) {
+      const { text } = view.render(page)
+      expect(text).toMatch(/build.*92 +3 +4 +1/)
+      expect(text).toContain(stranded.id.slice(0, 8))
+      expect(text).toContain("offline")
+      const lines = text.split("\n")
+      expect(lines.length).toBeLessThanOrEqual(rows)
+      for (const line of lines) expect(line.length).toBeLessThanOrEqual(columns)
+      for (const worker of others) if (text.includes(worker.id.slice(0, 8))) seen.add(worker.id)
+    }
+    expect(seen.size).toBe(others.length)
+  }
+})
+
+it("fits a full queue in the short columns and a mismatched version at 67 columns", () => {
+  const devices = [{ ...device, version: "0.15.11", queued: 100 }]
+  const update = { devices, updatedAt: time }
+  const small = layoutDeviceWatch(update, "0.16.10", { columns: 24 }).render()
+  expect(small.text).toMatch(/100 +0 +0 +0/)
+  const wider = layoutDeviceWatch(update, "0.16.10", { columns: 67 }).render()
+  expect(wider.text).toContain("Version\n")
+  expect(wider.text).toContain("*0.15.11\n")
+})
+
 it("keeps IDs aligned after wide or combining characters without splitting a name", () => {
   const devices = [
     { ...device, name: "Cafe\u0301" },
