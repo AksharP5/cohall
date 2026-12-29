@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.16.16](https://github.com/AksharP5/cohall/compare/v0.16.15...v0.16.16) (2026-12-29)
+
+- **Resume a wait.** In a terminal, `cohall send` and `cohall delegate` show `cohall wait <task-id>` when they start waiting. Press Ctrl-C and run it later to get the result without resending. Piped and redirected output stays unchanged.
+- **Bot availability.** During a reported gateway outage, `cohall bots` and MCP `list_bots` mark cached entries with `"gateway_unavailable": true`. The `status` field describes the worker. Check warnings even if the list is empty.
+- **Named targets.** With 500 workers each advertising a bot called Design, looking up `@worker-499/Design` transferred 363 bytes of response data, down from 78,528. Asking for Design alone still returned all matches.
+- **Automatic routing.** The relay can skip repeated searches when no worker advertises Xcode or a browser. With 5,000 sleeping test workers and no Xcode, median time to queue another Xcode request fell from 29 ms to 1.9 ms. Starting the CLI and queuing an iOS task took 92 ms, down from 117 ms. With five workers the difference was small.
+- **Workspace matching.** The relay resolves the requested Unix path once per automatic task. It still requires a matching workspace and uses Windows path rules for Windows workers.
+
+[Upgrade the relay](https://github.com/AksharP5/cohall/blob/v0.16.16/docs/upgrade.md) for faster routing. Upgrade the CLI and restart the Cohall MCP server for the new output.
+
 ## [0.16.15](https://github.com/AksharP5/cohall/compare/v0.16.14...v0.16.15) (2026-12-29)
 
 - **Codex tasks.** If Codex starts a turn and exits without finishing it, Cohall reports failure. To avoid repeating work, Cohall only retries a missing session before Codex writes to stdout.
