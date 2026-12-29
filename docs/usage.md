@@ -22,14 +22,20 @@ cohall send @macbook \
 - Without a target, Cohall chooses among workers that support the request.
   For new coding tasks, Cohall first considers
   connected workers with room, including the sender's own computer. Mentions of
-  Xcode or a browser favor workers with those capabilities. To break ties,
-  Cohall prefers idle workers, then computers other than the sender, then the
-  shortest coding queue. To require a particular computer, name it.
+  Xcode or a browser in the prompt or context favor workers that advertise
+  those tools. To break ties, Cohall prefers idle workers, then computers
+  other than the sender, then the shortest coding queue. To require a
+  particular computer, name it.
   Each worker can have 100 unfinished tasks, including bot requests and
   tasks waiting for an answer.
   If no connected match has room, Cohall queues the task on a matching offline
   worker with room. For a tie between offline workers, it prefers the one it
   heard from most recently. If every matching queue is full, the relay rejects the task.
+- Treat tool listings as hints. Workers look for the `xcodebuild` and `docker`
+  commands. They assume a browser on macOS and look for Chrome or Chromium
+  commands elsewhere. Cohall doesn't check browser sign-in, the active Xcode
+  installation or access to a Docker daemon. If access matters, ask the worker
+  to verify it before starting the task.
 - New coding tasks use `codex`. Coding follow-ups reuse the provider of the
   latest top-level coding task in that thread. Pass `--provider claude-code`
   or `--provider opencode` to switch.

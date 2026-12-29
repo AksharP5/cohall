@@ -151,7 +151,7 @@ before pairing again.
 
 | Command                               | What it does                                     |
 | ------------------------------------- | ------------------------------------------------ |
-| `cohall devices`                      | List your computers and what they can do         |
+| `cohall devices`                      | List computers, providers and workspaces         |
 | `cohall send @server "..."`           | Send work and wait for the result                |
 | `cohall send @server --no-wait "..."` | Send work and return at once                     |
 | `cohall inbox`                        | Show finished work and questions waiting for you |

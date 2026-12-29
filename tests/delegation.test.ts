@@ -305,6 +305,7 @@ printf '%s\n' '{"type":"text","sessionID":"44444444-4444-4444-8444-444444444444"
 `,
     )
     await Promise.all(["codex", "claude", "opencode"].map((name) => chmod(join(bin, name), 0o755)))
+    await writeFile(join(bin, "chromium"), "#!/bin/sh\nexit 1\n", { mode: 0o755 })
 
     const ownerToken = "integration-owner-token".padEnd(64, "0")
     const skill = await runCohall(["skill"])
@@ -416,6 +417,8 @@ printf '%s\n' '{"type":"text","sessionID":"44444444-4444-4444-8444-444444444444"
     )
     const advertised = known.find((value) => value.id === deviceId)
     expect(advertised?.providers).toEqual(["codex", "claude-code", "opencode"])
+    const browser = advertised?.capabilities.find(({ id }) => id === "browser-session")
+    expect(browser?.label).toContain("sign-in unverified")
 
     const cliEnvironment = {
       ...process.env,

@@ -117,18 +117,23 @@ const capabilities = (providers: ReadonlyArray<Provider>): Device["capabilities"
       detail: "Stops waiting for a bot's reply; the bot itself may keep working",
     })
   }
+  const mac = platform() === "darwin"
   if (
+    mac ||
     Providers.findExecutable("google-chrome") !== undefined ||
-    Providers.findExecutable("chromium") !== undefined ||
-    platform() === "darwin"
+    Providers.findExecutable("chromium") !== undefined
   ) {
-    values.push({ id: "browser-session", label: "Signed-in browser" })
+    values.push({
+      id: "browser-session",
+      label: "Browser (sign-in unverified)",
+      detail: mac ? "Assumed on macOS" : "Chrome or Chromium command found",
+    })
   }
   if (Providers.findExecutable("xcodebuild") !== undefined) {
-    values.push({ id: "xcode", label: "Xcode" })
+    values.push({ id: "xcode", label: "xcodebuild command found" })
   }
   if (Providers.findExecutable("docker") !== undefined) {
-    values.push({ id: "docker", label: "Docker" })
+    values.push({ id: "docker", label: "Docker CLI found" })
   }
   return values
 }
