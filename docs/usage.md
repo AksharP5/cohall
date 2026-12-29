@@ -233,9 +233,13 @@ cohall delegate --target "@$device_id" \
 ```
 
 Retry only the `cohall delegate` command with the same ID, input and client
-credential to recover the original task. If a script must survive a restart,
-save the ID before submitting. Changing the input under a used ID
-fails. For a thread follow-up with a request ID, name the target or provider.
+credential to recover the original task. If you omit `--no-wait`, the retry
+also collects the result. Like `cohall wait`, it skips the inbox update when
+the relay confirms you already cleared the entry.
+
+If a script must survive a restart, save the ID before submitting. Changing
+the input under a used ID fails. For a thread follow-up with a request ID,
+name the target or provider.
 For a named bot, use the full target from `cohall bots`.
 If the relay has pruned the task, the retry fails too. Check whether the work
 finished before you send it under a new ID.

@@ -171,12 +171,18 @@ const devicePage = (page: unknown): RelayResponse => ({ ...json(page), compressi
 // Heartbeats change lastSeenAt even when the terminal would show the same list.
 const watchFields = Object.keys(DeviceOverview.fields).filter((key) => key !== "lastSeenAt")
 
-const taskResponse = (url: URL, task: Task, status = 200): RelayResponse => {
+const taskResponse = (
+  url: URL,
+  task: Task,
+  status = 200,
+  inboxPending?: boolean,
+): RelayResponse => {
   if (url.searchParams.get("view") !== "status") return json(task, status)
   const { clarifications, ...fields } = task
   return json(
     TaskSnapshot.make({
       ...fields,
+      ...(inboxPending === undefined ? {} : { inboxPending }),
       ...(task.status === "needs_input" && clarifications
         ? { clarifications: clarifications.slice(-1) }
         : {}),
@@ -1391,10 +1397,10 @@ export const runRelay = async (): Promise<void> => {
         const existing = yield* store.findDelegation(requestedInput, principal)
         if (existing !== undefined) {
           const task =
-            existing.status === "queued"
-              ? yield* Effect.tryPromise(() => dispatch(existing))
-              : existing
-          return taskResponse(url, task)
+            existing.task.status === "queued"
+              ? yield* Effect.tryPromise(() => dispatch(existing.task))
+              : existing.task
+          return taskResponse(url, task, 200, existing.inboxPending)
         }
         if (restricted !== undefined) yield* store.checkDelegation(requestedInput, restricted)
         const { input, targetDeviceId: target } = yield* resolveDelegation(

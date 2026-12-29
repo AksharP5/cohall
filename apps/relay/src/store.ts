@@ -583,6 +583,11 @@ const inboxResponse = textPrefix(512)
 const requesterIdFor = (principal: AuthSession | "owner") =>
   principal === "owner" ? "owner" : principal.id
 
+type InboxState = Pick<TaskRow, "requester_id" | "completion_seen_at">
+
+const inboxPending = (row: InboxState, principal: AuthSession | "owner") =>
+  row.requester_id === requesterIdFor(principal) && row.completion_seen_at === null
+
 const inboxItemFromRow = (row: InboxRow): Effect.Effect<TaskInboxItem, PersistenceError> =>
   decode("RelayStore.decodeInboxItem", TaskInboxItem, {
     id: row.id,
@@ -873,7 +878,9 @@ const makeService = (
           ? cause
           : operationError("RelayStore.findDelegation")(cause),
     })
-    return row === null ? undefined : yield* taskFromRow(db, row)
+    if (row === null) return
+    const task = yield* taskFromRow(db, row)
+    return { task, inboxPending: isTerminalTask(task) ? inboxPending(row, principal) : undefined }
   })
   const recordTaskTraceEvent = (
     taskId: TaskId,
@@ -1117,21 +1124,21 @@ const makeService = (
   ) {
     const row = yield* persist("RelayStore.getTaskStatus", () =>
       db
-        .query<TaskSnapshotRow & { readonly inbox_pending: number }, [string, string]>(
+        .query<TaskSnapshotRow & InboxState, [string]>(
           `SELECT id, thread_id, provider, bot_id, status, target_device_id, expires_at,
                 result, error, progress_note, progress_at,
-                (requester_id IS ? AND completion_seen_at IS NULL) AS inbox_pending,
+                requester_id, completion_seen_at,
                 CASE WHEN status = 'needs_input' THEN json_array(json_extract(clarifications_json, '$[#-1]')) END AS clarifications_json
            FROM tasks WHERE id = ?`,
         )
-        .get(requesterIdFor(principal), taskId),
+        .get(taskId),
     )
     if (row === null) return yield* unknownTask(taskId)
     const task = yield* decode("RelayStore.decodeTaskStatus", TaskSnapshot, {
       ...taskCoreFields(row),
       ...(row.result === null ? {} : { result: row.result }),
     })
-    return isTerminalTask(task) ? { ...task, inboxPending: row.inbox_pending === 1 } : task
+    return isTerminalTask(task) ? { ...task, inboxPending: inboxPending(row, principal) } : task
   })
 
   // Older relays could prune a link in the chain. UNION also bounds cycles.
