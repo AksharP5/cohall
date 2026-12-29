@@ -417,7 +417,10 @@ it.each([
     })
     expect(pages).toEqual(
       needsList
-        ? [{ view: "versions" }, { view: "versions", after: first.id }]
+        ? [
+            { view: "versions", large: "1" },
+            { view: "versions", large: "1", after: first.id },
+          ]
         : [{ view: "versions", limit: "1" }],
     )
   },
