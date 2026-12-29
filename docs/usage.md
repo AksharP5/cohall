@@ -247,8 +247,11 @@ cancellations at the top. If too many need attention, the rest come first
 in the pages below.
 
 Pipe `cohall devices --watch` to another command for one JSON snapshot of
-every computer you can access, across all pages. If a watch exceeds 2 MiB,
-[update the relay and CLI](upgrade.md).
+every computer you can access, across all pages. If an older installation
+rejects a snapshot over 2 MiB, [update the relay and CLI](upgrade.md).
+The relay can compress large device pages with gzip. Response size limits
+apply to the uncompressed JSON.
+
 On updated relays, `cohall bots` and MCP `list_bots` fetch only computers with
 bots or gateway warnings. For a quick status check, `cohall versions` skips
 workspaces, capabilities and bot lists.
