@@ -44,6 +44,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import type { ListenOptions } from "node:net"
 import { platform } from "node:os"
 import { posix, win32 } from "node:path"
+import { constants, gzip } from "node:zlib"
 import { WebSocketServer, type RawData } from "ws"
 import { loadEnvironmentConfiguration, type RelayConfiguration } from "./config.ts"
 import { Hub, sendSocketEvent, settleProbe, type ConnectionSocket } from "./hub.ts"
@@ -148,12 +149,15 @@ export const relayListenOptions = (
 interface RelayResponse {
   readonly status: number
   readonly body: string | Uint8Array
+  readonly compressible?: boolean
 }
 
 const json = (value: unknown, status = 200): RelayResponse => ({
   status,
   body: JSON.stringify(value),
 })
+
+const devicePage = (page: unknown): RelayResponse => ({ ...json(page), compressible: true })
 
 const taskResponse = (url: URL, task: Task, status = 200): RelayResponse => {
   if (url.searchParams.get("view") !== "status") return json(task, status)
@@ -219,7 +223,10 @@ const readRequest = async (request: IncomingMessage) => {
 
 type RelayRequest = Awaited<ReturnType<typeof readRequest>>
 
-const sendResponse = (target: ServerResponse, { status, body }: RelayResponse): void => {
+const sendResponse = (
+  target: ServerResponse,
+  { status, body, compressible }: RelayResponse,
+): void => {
   target.statusCode = status
   target.setHeader("cache-control", "no-store")
   target.setHeader("x-content-type-options", "nosniff")
@@ -227,7 +234,27 @@ const sendResponse = (target: ServerResponse, { status, body }: RelayResponse): 
     "content-type",
     typeof body === "string" ? "application/json" : "application/octet-stream",
   )
-  target.end(body)
+  // Extra headers alone can trigger a costly HTTP parser compilation in short-lived Node clients.
+  const size = compressible ? Buffer.byteLength(body) : 0
+  if (size < 64 * 1024) {
+    target.end(body)
+    return
+  }
+  target.setHeader("vary", "Accept-Encoding")
+  const accepted = target.req.headers["accept-encoding"]
+  if (!accepted?.split(",").some((item) => item.trim().toLowerCase() === "gzip")) {
+    target.end(body)
+    return
+  }
+  gzip(body, { level: constants.Z_BEST_SPEED }, (error, compressed) => {
+    if (target.destroyed) return
+    if (error || compressed.length >= size) {
+      target.end(body)
+      return
+    }
+    target.setHeader("content-encoding", "gzip")
+    target.end(compressed)
+  })
 }
 
 const socketText = (message: RawData): string => {
@@ -1198,7 +1225,7 @@ export const runRelay = async (): Promise<void> => {
       if (url.pathname === "/api/devices/overview" && request.method === "GET") {
         if (url.searchParams.get("view") === "page") {
           const after = url.searchParams.get("after")
-          return json(
+          return devicePage(
             yield* store.deviceOverview(targets, {
               after: after === null ? undefined : yield* pathId(DeviceId, after),
             }),
@@ -1223,7 +1250,7 @@ export const runRelay = async (): Promise<void> => {
           })
         const hint = Schema.decodeUnknownOption(DeviceTargetHint)(request.headers["cohall-target"])
         const bots = url.searchParams.get("bots")
-        return json(
+        return devicePage(
           yield* store.listDevicePage(
             after === null ? undefined : yield* pathId(DeviceId, after),
             view,

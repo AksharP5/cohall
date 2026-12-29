@@ -481,6 +481,33 @@ const liveRelay = async () => {
   return { store, database, url, token, post, directory }
 }
 
+it("compresses large device pages for gzip clients without changing their JSON", async () => {
+  const { store, url, token } = await liveRelay()
+  const get = (path: string, encoding: string) =>
+    fetch(url + path, {
+      headers: { authorization: "Bearer " + token, "accept-encoding": encoding },
+    })
+  for (let i = 0; i < 64; i++) {
+    Effect.runSync(store.upsertDevice(testDevice({ description: "测试站".repeat(120) })))
+  }
+  const small = await get("/api/devices/page?limit=8", "gzip")
+  expect(small.headers.has("content-encoding")).toBe(false)
+  expect(small.headers.has("vary")).toBe(false)
+  expect(await small.json()).toHaveProperty("devices.length", 8)
+
+  for (const path of ["/api/devices/page?limit=64", "/api/devices/overview?view=page"]) {
+    const plain = await get(path, "deflate, gzip;q=0")
+    expect(plain.headers.has("content-encoding")).toBe(false)
+    const zipped = await get(path, "deflate, GZip")
+    expect(zipped.status).toBe(200)
+    expect(zipped.headers.get("vary")).toBe("Accept-Encoding")
+    expect(zipped.headers.get("content-encoding")).toBe("gzip")
+    expect(zipped.headers.get("content-type")).toBe("application/json")
+    expect(zipped.headers.get("cache-control")).toBe("no-store")
+    expect(await zipped.text()).toBe(await plain.text())
+  }
+})
+
 it("keeps every device in order when the live overview exceeds one response", async () => {
   const { store, database, url, token } = await liveRelay()
   database.exec("PRAGMA synchronous = NORMAL")
