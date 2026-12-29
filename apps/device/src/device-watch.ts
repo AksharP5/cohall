@@ -184,7 +184,7 @@ export const watchDevices = Effect.fn("Cohall.watchDevices")(function* (
   intervalSeconds: number,
   onUpdate: (update: DeviceWatchUpdate) => void,
 ) {
-  yield* client.deviceOverview().pipe(
+  yield* client.deviceOverview("watch").pipe(
     Effect.matchEffect({
       onSuccess: (devices) => Effect.sync(() => onUpdate({ devices, updatedAt: Date.now() })),
       onFailure: (cause) =>

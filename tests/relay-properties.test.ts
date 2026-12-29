@@ -532,6 +532,47 @@ it("compresses large device pages for gzip clients without changing their JSON",
   }
 })
 
+it("rechecks access and visible work before confirming an unchanged terminal watch", async () => {
+  const { store, url, token } = await liveRelay()
+  const run = Effect.runSync
+  const allowed = testDevice({ status: "offline" })
+  const hidden = testDevice()
+  run(store.upsertDevice(allowed))
+  run(store.upsertDevice(hidden))
+  const invite = run(
+    store.createPairing({
+      label: "Watch",
+      roles: ["client"],
+      scope: { tasks: "own", targets: [allowed.id] },
+    }),
+  )
+  const [credential] = run(store.exchangePairing(invite.token)).credentials
+  if (!credential) throw new Error("Expected a client token")
+  const get = (key: string, etag?: string) =>
+    fetch(url + "/api/devices/overview?view=page&watch=1", {
+      headers: { authorization: "Bearer " + key, ...(etag ? { "if-none-match": etag } : {}) },
+    })
+  const first = await get(credential.token)
+  const etag = first.headers.get("etag")
+  if (!etag) throw new Error("Expected a watch validator")
+  expect(await first.json()).toMatchObject({ devices: [{ id: allowed.id, queued: 0 }] })
+  run(store.markDeviceOffline(hidden.id))
+  run(store.markDeviceOffline(allowed.id))
+  const same = await get(credential.token, etag)
+  expect(same.status).toBe(304)
+  expect(same.headers.get("etag")).toBe(etag)
+  expect(same.headers.get("vary")).toBe(first.headers.get("vary"))
+  expect(same.headers.get("cache-control")).toBe("no-store")
+  expect(await (await get(token, etag)).json()).toHaveProperty("devices.length", 2)
+  run(store.createDelegation({ prompt: "Queued work" }, allowed.id, "owner"))
+  const changed = await get(credential.token, etag)
+  expect(await changed.json()).toMatchObject({ devices: [{ id: allowed.id, queued: 1 }] })
+  run(store.revokeAuthSession(credential.session.id))
+  const denied = await get(credential.token, changed.headers.get("etag") ?? undefined)
+  expect(denied.status).toBe(401)
+  await denied.body?.cancel()
+})
+
 it("keeps every device in order when the live overview exceeds one response", async () => {
   const { store, database, url, token } = await liveRelay()
   database.exec("PRAGMA synchronous = NORMAL")
@@ -547,6 +588,12 @@ it("keeps every device in order when the live overview exceeds one response", as
     headers: { authorization: "Bearer " + token },
   })
   expect(snapshot).toEqual(await legacy.json())
+  const watch = client.deviceOverview("watch")
+  expect(await Effect.runPromise(watch)).toEqual(snapshot)
+  const worker = snapshot.reduce((a, b) => (a.id > b.id ? a : b))
+  Effect.runSync(store.markDeviceOffline(worker.id))
+  const next = await Effect.runPromise(watch)
+  expect(next.find((device) => device.id === worker.id)?.status).toBe("offline")
 })
 
 it("sends only the requested inventory fields and keeps cached bot targets when a gateway goes offline", async () => {

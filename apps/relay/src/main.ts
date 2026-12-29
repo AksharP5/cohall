@@ -4,6 +4,7 @@ import {
   AttachmentDirection,
   Device,
   DeviceId,
+  DeviceOverview,
   DeviceTargetHint,
   DeviceView,
   InboxCursor,
@@ -38,7 +39,7 @@ import {
   type TaskId as TaskIdType,
 } from "@cohall/protocol"
 import { Effect, ManagedRuntime, Schema, Schedule } from "effect"
-import { createHash, timingSafeEqual } from "node:crypto"
+import { createHash, hash, timingSafeEqual } from "node:crypto"
 import { access, chmod } from "node:fs/promises"
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http"
 import type { ListenOptions } from "node:net"
@@ -150,6 +151,7 @@ interface RelayResponse {
   readonly status: number
   readonly body: string | Uint8Array
   readonly compressible?: boolean
+  readonly etag?: string
 }
 
 const json = (value: unknown, status = 200): RelayResponse => ({
@@ -158,6 +160,9 @@ const json = (value: unknown, status = 200): RelayResponse => ({
 })
 
 const devicePage = (page: unknown): RelayResponse => ({ ...json(page), compressible: true })
+
+// Heartbeats change lastSeenAt even when the terminal would show the same list.
+const watchFields = Object.keys(DeviceOverview.fields).filter((key) => key !== "lastSeenAt")
 
 const taskResponse = (url: URL, task: Task, status = 200): RelayResponse => {
   if (url.searchParams.get("view") !== "status") return json(task, status)
@@ -225,10 +230,11 @@ type RelayRequest = Awaited<ReturnType<typeof readRequest>>
 
 const sendResponse = (
   target: ServerResponse,
-  { status, body, compressible }: RelayResponse,
+  { status, body, compressible, etag }: RelayResponse,
   stopping: AbortSignal,
 ): void => {
   target.statusCode = status
+  if (etag !== undefined) target.setHeader("etag", etag)
   target.setHeader("cache-control", "no-store")
   target.setHeader("x-content-type-options", "nosniff")
   target.setHeader(
@@ -240,10 +246,11 @@ const sendResponse = (
     if (stopping.aborted) target.setHeader("connection", "close")
     target.end(payload)
   }
-  // Extra headers alone can trigger a costly HTTP parser compilation in short-lived Node clients.
   const size = compressible ? Buffer.byteLength(body) : 0
-  if (size < 64 * 1024) return end()
-  target.setHeader("vary", "Accept-Encoding")
+  const largePage = size >= 64 * 1024
+  // Keep Vary on both the snapshot and its 304. Avoid extra headers on small one-shot reads.
+  if (largePage || etag !== undefined) target.setHeader("vary", "Accept-Encoding")
+  if (!largePage) return end()
   const accepted = target.req.headers["accept-encoding"]
   if (!accepted?.split(",").some((item) => item.trim().toLowerCase() === "gzip")) return end()
   gzip(body, { level: constants.Z_BEST_SPEED }, (error, compressed) => {
@@ -1222,11 +1229,22 @@ export const runRelay = async (): Promise<void> => {
       if (url.pathname === "/api/devices/overview" && request.method === "GET") {
         if (url.searchParams.get("view") === "page") {
           const after = url.searchParams.get("after")
-          return devicePage(
-            yield* store.deviceOverview(targets, {
-              after: after === null ? undefined : yield* pathId(DeviceId, after),
-            }),
-          )
+          const page = yield* store.deviceOverview(targets, {
+            after: after === null ? undefined : yield* pathId(DeviceId, after),
+          })
+          // A cursor only describes part of the list. Never reuse it for a complete watch.
+          if (
+            url.searchParams.get("watch") === "1" &&
+            after === null &&
+            "devices" in page &&
+            !page.nextCursor
+          ) {
+            const digest = hash("sha256", JSON.stringify(page.devices, watchFields), "base64url")
+            const etag = `W/"${digest}"`
+            if (request.headers["if-none-match"] === etag) return { status: 304, body: "", etag }
+            return { ...devicePage(page), etag }
+          }
+          return devicePage(page)
         }
         return json(yield* store.deviceOverview(targets))
       }
