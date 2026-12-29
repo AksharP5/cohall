@@ -61,6 +61,9 @@ cohall status <task-id>
 ```
 
 The inbox shows up to 20 finished tasks and open questions, oldest first.
+Each entry previews up to 160 characters of the prompt and 512 of the result
+or error.
+
 If `hasMore` is true, run `cohall inbox --after <nextCursor>` with the value
 from that page. Reading another page leaves earlier entries untouched.
 On older relays without `nextCursor`, handle earlier entries and check again.

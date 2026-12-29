@@ -533,6 +533,20 @@ const taskFromRow = (db: Database, row: TaskRow): Effect.Effect<Task, Persistenc
     ),
   )
 
+// SQLite's text substr stops at NUL. Bound the read in UTF-8 bytes, then count code points.
+const textPrefix = (limit: number) => {
+  const prefix = new RegExp(`^.{0,${limit}}`, "su")
+  return {
+    sql: (column: "prompt" | "result" | "error") =>
+      `CAST(substr(CAST(${column} AS BLOB), 1, ${4 * limit}) AS TEXT)`,
+    read: (text: string) => (text.length <= limit ? text : (prefix.exec(text)?.[0] ?? "")),
+  }
+}
+
+const threadTitle = textPrefix(72)
+const inboxPrompt = textPrefix(160)
+const inboxResponse = textPrefix(512)
+
 const inboxItemFromRow = (row: InboxRow): Effect.Effect<TaskInboxItem, PersistenceError> =>
   decode("RelayStore.decodeInboxItem", TaskInboxItem, {
     id: row.id,
@@ -541,13 +555,15 @@ const inboxItemFromRow = (row: InboxRow): Effect.Effect<TaskInboxItem, Persisten
     provider: row.provider,
     ...(row.bot_id === null ? {} : { botId: row.bot_id }),
     status: row.status,
-    promptPreview: row.prompt_preview,
+    promptPreview: inboxPrompt.read(row.prompt_preview),
     ...(row.completed_at === null ? {} : { completedAt: row.completed_at }),
     ...(row.input_request_json === null
       ? {}
       : { inputRequest: JSON.parse(row.input_request_json) as unknown }),
-    ...(row.result_preview === null ? {} : { resultPreview: row.result_preview }),
-    ...(row.error_preview === null ? {} : { errorPreview: row.error_preview }),
+    ...(row.result_preview === null
+      ? {}
+      : { resultPreview: inboxResponse.read(row.result_preview) }),
+    ...(row.error_preview === null ? {} : { errorPreview: inboxResponse.read(row.error_preview) }),
   })
 
 const operationFromRow = (
@@ -861,8 +877,7 @@ const makeService = (
       AND parent.status NOT IN ${terminalStatusesSql}
     )`
 
-  // SQLite text substr stops at NUL. Read enough UTF-8 bytes for the 72-character title.
-  const promptPrefix = "CAST(substr(CAST(prompt AS BLOB), 1, 288) AS TEXT)"
+  const promptPrefix = threadTitle.sql("prompt")
   const removeHistory = (selection: string, ...parameters: Array<string | number>) => {
     const pruned = db
       .query<{ readonly id: string; readonly thread_id: string; readonly prefix: string }>(
@@ -979,9 +994,9 @@ const makeService = (
     db.query<TaskRow, [string]>("SELECT * FROM tasks WHERE id = ?").get(taskId)
 
   const inboxColumns = `id, thread_id, target_device_id, provider, bot_id, status,
-    substr(prompt, 1, 160) AS prompt_preview,
-    substr(result, 1, 512) AS result_preview,
-    substr(error, 1, 512) AS error_preview,
+    ${inboxPrompt.sql("prompt")} AS prompt_preview,
+    ${inboxResponse.sql("result")} AS result_preview,
+    ${inboxResponse.sql("error")} AS error_preview,
     CASE WHEN status = 'needs_input' THEN NULL ELSE COALESCE(completed_at, updated_at) END AS completed_at,
     CASE WHEN status = 'needs_input' THEN json_extract(clarifications_json, '$[#-1]') END AS input_request_json`
 
@@ -2367,9 +2382,9 @@ const makeService = (
       if (requester === undefined)
         return db.query<ThreadRow, [string]>("SELECT * FROM threads WHERE id = ?").get(threadId)
       // A shared thread's title and timestamps can come from another client's prompt.
-      return db
+      const first = db
         .query<ThreadRow>(
-          `SELECT thread_id AS id, COALESCE(NULLIF(substr(prompt, 1, 72), ''), 'Task') AS title,
+          `SELECT thread_id AS id, ${promptPrefix} AS title,
                 created_at, NULL AS default_device_id,
                 (SELECT MAX(updated_at) FROM tasks
                  WHERE thread_id = first.thread_id AND requester_id = first.requester_id) AS updated_at
@@ -2377,6 +2392,7 @@ const makeService = (
            ORDER BY created_at, rowid LIMIT 1`,
         )
         .get(threadId, requester)
+      return first === null ? null : { ...first, title: threadTitle.read(first.title) || "Task" }
     })
     if (threadRow === null) {
       return yield* Effect.fail(
