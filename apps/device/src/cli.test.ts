@@ -826,6 +826,43 @@ it("rejects invalid numeric waits before submitting either task command", async 
   )
 })
 
+it("prints the wait command before polling an accepted task in a terminal", async ({
+  onTestFinished,
+}) => {
+  await temporary()
+  for (const stream of [process.stdout, process.stderr]) {
+    const descriptor = Object.getOwnPropertyDescriptor(stream, "isTTY")
+    Object.defineProperty(stream, "isTTY", { configurable: true, value: true })
+    onTestFinished(() => {
+      if (descriptor) Object.defineProperty(stream, "isTTY", descriptor)
+      else Reflect.deleteProperty(stream, "isTTY")
+    })
+  }
+  const hint = vi.spyOn(console, "error").mockImplementation(() => undefined)
+  const output = vi.spyOn(console, "log").mockImplementation(() => undefined)
+  const queued = {
+    id: taskId,
+    threadId: crypto.randomUUID(),
+    targetDeviceId: crypto.randomUUID(),
+    provider: "codex",
+    status: "queued",
+  }
+  const poll = vi.fn(async () => Response.json({ error: "Wait interrupted" }, { status: 400 }))
+  vi.stubGlobal(
+    "fetch",
+    vi
+      .fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(Response.json(queued))
+      .mockImplementation(poll),
+  )
+  await expect(runCli("send", [`@${queued.targetDeviceId}`, "Inspect"])).rejects.toThrow(
+    "Wait interrupted",
+  )
+  expect(hint).toHaveBeenCalledWith(expect.stringContaining(`cohall wait ${taskId}`))
+  expect(hint).toHaveBeenCalledBefore(poll)
+  expect(output).not.toHaveBeenCalled()
+})
+
 it("requires a value before the positional argument separator", async () => {
   await expect(runCli("delegate", ["--prompt", "--", "literal"])).rejects.toThrow(
     "--prompt requires a value",
