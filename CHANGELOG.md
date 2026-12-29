@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.16.12](https://github.com/AksharP5/cohall/compare/v0.16.11...v0.16.12) (2026-12-29)
+
+
+### Bug Fixes
+
+* **relay:** preserve NUL-separated filenames in inbox previews ([#681](https://github.com/AksharP5/cohall/issues/681)) ([01b9234](https://github.com/AksharP5/cohall/commit/01b9234ce70ebf11ee146b3b47f0fd2c3d327235))
+
+
+### Performance Improvements
+
+* **cli:** skip unchanged device lists during interactive watches ([#683](https://github.com/AksharP5/cohall/issues/683)) ([4cdd2ca](https://github.com/AksharP5/cohall/commit/4cdd2ca8c895edfa6edf08f3050cccf24b316d88))
+
 ## [0.16.11](https://github.com/AksharP5/cohall/compare/v0.16.10...v0.16.11) (2026-12-29)
 
 - **Device lists.** The relay can gzip large device pages. In a test with 500 simulated workers, `cohall devices` transferred 59 KB of response data, down from 372 KB. At 5 Mbps, the median watch refresh took 68 ms, down from 230 ms. A single piped watch on the same machine took about 60 ms longer over local HTTP with Node 24. Pages below 64 KiB stay uncompressed.
