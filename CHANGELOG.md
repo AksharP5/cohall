@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.16.14](https://github.com/AksharP5/cohall/compare/v0.16.13...v0.16.14) (2026-12-29)
+
+
+### Performance Improvements
+
+* **relay:** skip device list scans on routine heartbeats ([#689](https://github.com/AksharP5/cohall/issues/689)) ([da4b03e](https://github.com/AksharP5/cohall/commit/da4b03e631caa27ce16ccdae04f9be72e056c1a5))
+* **relay:** skip rebuilding unchanged device lists during live watches ([#687](https://github.com/AksharP5/cohall/issues/687)) ([a75d1fa](https://github.com/AksharP5/cohall/commit/a75d1fa654e13a7cf4e9c4331b2a2e07e76d50db))
+
 ## [0.16.13](https://github.com/AksharP5/cohall/compare/v0.16.12...v0.16.13) (2026-12-29)
 
 - **Health checks.** `cohall doctor --all` now tells you why a check failed. The top-level `warnings` list counts visible computers affected by each problem, including an unavailable bot gateway. Look in `devices[].warnings` for the details. Scripts that read only the top-level list may now see warnings that previously appeared only under individual devices.
