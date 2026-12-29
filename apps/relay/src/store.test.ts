@@ -883,6 +883,35 @@ it.each(["codex", "claude-code", "opencode"] as const)(
   },
 )
 
+it("reports a failed encrypted session commit without hiding the next disconnect", async () => {
+  const database = await temporaryStore()
+  const store = await database.open()
+  const run = Effect.runSync
+  const ticket = run(store.createPairing({ label: "Worker", roles: ["device"] }))
+  const [worker] = run(store.exchangePairing(ticket.token)).credentials
+  if (!worker?.session.deviceId) throw new Error("Expected a paired worker")
+  run(store.upsertDevice(testDevice({ id: worker.session.deviceId })))
+
+  // Fail at commit, after SQLite has produced the UPDATE ... RETURNING row.
+  const setup = new Database(database.path)
+  try {
+    expect(setup.encrypted).toBe(true)
+    setup.exec(`
+      UPDATE auth_sessions SET last_seen_at = '2000-01-01T00:00:00.000Z';
+      CREATE UNIQUE INDEX seen ON auth_sessions(last_seen_at);
+      CREATE TABLE pinned (seen TEXT REFERENCES auth_sessions(last_seen_at) DEFERRABLE INITIALLY DEFERRED);
+      INSERT INTO pinned SELECT last_seen_at FROM auth_sessions;
+    `)
+  } finally {
+    setup.close()
+  }
+
+  const online = run(store.overviewRevision)
+  expect.soft(() => run(store.renewAuthSession(worker.session.id))).toThrow(/FOREIGN KEY/)
+  run(store.markDeviceOffline(worker.session.deviceId))
+  expect(run(store.overviewRevision)).not.toBe(online)
+})
+
 it.each([
   ["client", "device"],
   ["device", "client"],
