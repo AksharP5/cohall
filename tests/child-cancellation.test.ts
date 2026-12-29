@@ -53,34 +53,34 @@ it("stops delegated child work when its parent task is cancelled", async () => {
     const { relay: server, baseUrl } = await startRelay(directory, token)
     relay = server
     const client = RelayClient.make({ baseUrl, token })
-    const events: Array<SocketEvent> = []
     const connection = new WebSocket(`${baseUrl.replace("http", "ws")}/ws/device`)
     socket = connection
     const send = (event: SocketEvent) => connection.send(JSON.stringify(event))
-    connection.on("message", (data) => {
-      const event = Schema.decodeUnknownSync(SocketEvent)(JSON.parse(data.toString()))
-      events.push(event)
-      if (event._tag === "Connected") send({ _tag: "DeviceHello", device: childWorker })
-      if (event._tag === "TaskAssigned")
-        send({
-          _tag: "TaskAccepted",
-          taskId: event.task.id,
-          ...(event.task.runId && { runId: event.task.runId }),
-        })
-    })
+    const receive = async () => {
+      const [data] = await once(connection, "message", { signal: AbortSignal.timeout(5_000) })
+      return Schema.decodeUnknownSync(SocketEvent)(JSON.parse(String(data)))
+    }
     await once(connection, "open")
+    const connected = receive()
     send({ _tag: "Authenticate", token })
+    expect((await connected)._tag).toBe("Connected")
+
+    const assignment = receive()
+    send({ _tag: "DeviceHello", device: childWorker })
+    const event = await assignment
+    if (event._tag !== "TaskAssigned") throw new Error(`Expected assignment, got ${event._tag}`)
+    expect(event.task.id).toBe(child.id)
+    send({
+      _tag: "TaskAccepted",
+      taskId: event.task.id,
+      ...(event.task.runId && { runId: event.task.runId }),
+    })
     await vi.waitFor(async () => {
       expect((await Effect.runPromise(client.getTask(child.id))).status).toBe("running")
     })
 
-    await Effect.runPromise(client.cancelTask(parent.id))
-
-    await vi.waitFor(() =>
-      expect(events).toContainEqual(
-        expect.objectContaining({ _tag: "CancelTask", taskId: child.id }),
-      ),
-    )
+    const [cancel] = await Promise.all([receive(), Effect.runPromise(client.cancelTask(parent.id))])
+    expect(cancel).toMatchObject({ _tag: "CancelTask", taskId: child.id })
     expect((await Effect.runPromise(client.getTask(child.id))).status).toBe("cancelling")
     expect((await Effect.runPromise(client.getTask(grandchild.id))).status).toBe("cancelled")
     await expect(
