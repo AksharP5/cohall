@@ -130,10 +130,11 @@ describe("headless Cohall", () => {
       lastSeenAt: timestamp,
     })
     const requests: Array<CreateTaskInput> = []
+    let botsUnavailable = false
     const server = createHttpServer(async (request, response) => {
       response.setHeader("content-type", "application/json")
       if (request.url === "/api/devices") {
-        response.end(JSON.stringify([device]))
+        response.end(JSON.stringify([{ ...device, botsUnavailable }]))
         return
       }
       if (request.url !== "/api/tasks?view=status" || request.method !== "POST") {
@@ -239,6 +240,22 @@ describe("headless Cohall", () => {
       expect(
         tools.find((tool) => tool.name === "delegate")?.inputSchema.properties?.provider,
       ).not.toHaveProperty("default")
+
+      botsUnavailable = true
+      const { stdout, stderr } = await executeFile("node", ["bin/cohall.js", "bots"], {
+        cwd: root,
+        env: environment,
+      })
+      const cached: unknown = JSON.parse(stdout)
+      expect(cached).toMatchObject([
+        { id: "research-id", status: "online", gateway_unavailable: true },
+        { id: "writer-id", status: "online", gateway_unavailable: true },
+      ])
+      const warning = expect.stringContaining("gateway unavailable on cloud")
+      expect(stderr).toEqual(warning)
+      expect(await mcp.callTool({ name: "list_bots" })).toMatchObject({
+        content: [{ text: JSON.stringify(cached) }, { text: warning }],
+      })
     } finally {
       await mcp.close()
       await new Promise<void>((resolve, reject) =>

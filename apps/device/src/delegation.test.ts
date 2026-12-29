@@ -684,14 +684,6 @@ describe("bot delegation", () => {
     ])
   })
 
-  it("marks every cached bot when an online worker loses its gateway", () => {
-    const bots = listBots([{ ...device, botsUnavailable: true }])
-    expect(bots).toMatchObject([
-      { id: "research-id", status: "online", gateway_unavailable: true },
-      { id: "writer-id", status: "online", gateway_unavailable: true },
-    ])
-  })
-
   it("infers the bot provider by name, qualified name, or stable ID", async () => {
     const relay = client()
     for (const target of ["@research", "@cloud/Research", `@${device.id}/research-id`]) {
