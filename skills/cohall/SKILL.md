@@ -85,7 +85,8 @@ COHALL_PROMPT
 
 ## Queue work
 
-Use `--no-wait` when you can make progress meanwhile.
+Use `--no-wait` to get the task ID immediately and keep working. Only an
+interactive terminal shows the wait command before the result arrives.
 
 ```bash
 cohall delegate --target "@linux" --no-wait \
