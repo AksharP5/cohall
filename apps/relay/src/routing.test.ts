@@ -140,6 +140,8 @@ it.each([
   { platform: "windows", root: "C:\\Dev\\", workspace: "c:/dev/project", matches: true },
   { platform: "linux", root: "/", workspace: "/dev/project", matches: true },
   { platform: "linux", root: "/dev/", workspace: "/dev/project", matches: true },
+  { platform: "darwin", root: "/tmp/../work//app", workspace: "/work/app/.", matches: true },
+  { platform: "linux", root: "dev", workspace: "/dev/project", matches: false },
   { platform: "linux", root: "/dev", workspace: "project", matches: false },
   { platform: "linux", root: "/dev", workspace: "/dev/..cache", matches: true },
   { platform: "linux", root: "/dev", workspace: "/dev/../other", matches: false },
