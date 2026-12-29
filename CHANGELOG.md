@@ -2,19 +2,13 @@
 
 ## [0.16.16](https://github.com/AksharP5/cohall/compare/v0.16.15...v0.16.16) (2026-12-29)
 
+- **Resume a wait.** In a terminal, `cohall send` and `cohall delegate` show `cohall wait <task-id>` when they start waiting. Press Ctrl-C and run it later to get the result without resending. Piped and redirected output stays unchanged.
+- **Bot availability.** During a reported gateway outage, `cohall bots` and MCP `list_bots` mark cached entries with `"gateway_unavailable": true`. The `status` field describes the worker. Check warnings even if the list is empty.
+- **Named targets.** With 500 workers each advertising a bot called Design, looking up `@worker-499/Design` transferred 363 bytes of response data, down from 78,528. Asking for Design alone still returned all matches.
+- **Automatic routing.** The relay can skip repeated searches when no worker advertises Xcode or a browser. With 5,000 sleeping test workers and no Xcode, median time to queue another Xcode request fell from 29 ms to 1.9 ms. Starting the CLI and queuing an iOS task took 92 ms, down from 117 ms. With five workers the difference was small.
+- **Workspace matching.** The relay resolves the requested Unix path once per automatic task. It still requires a matching workspace and uses Windows path rules for Windows workers.
 
-### Bug Fixes
-
-* **cli:** flag cached bot listings when a worker loses its gateway ([#701](https://github.com/AksharP5/cohall/issues/701)) ([ae72816](https://github.com/AksharP5/cohall/commit/ae7281673050082a01161218381dd239c57b641c))
-* **cli:** show how to resume a task before waiting for its result ([#702](https://github.com/AksharP5/cohall/issues/702)) ([f45ee56](https://github.com/AksharP5/cohall/commit/f45ee5684919a28f54f3ff2409acb3c56caa6b93))
-
-
-### Performance Improvements
-
-* **relay:** keep tool availability when a worker switches between busy and idle ([#703](https://github.com/AksharP5/cohall/issues/703)) ([f624c21](https://github.com/AksharP5/cohall/commit/f624c21907880139725e4080ef97f50d0c2bf978))
-* **relay:** resolve the requested workspace once per task on Unix workers ([#704](https://github.com/AksharP5/cohall/issues/704)) ([e4b47fb](https://github.com/AksharP5/cohall/commit/e4b47fba0d7b971718860f77ea1883f10f249bf2))
-* **relay:** send fewer unrelated workers when resolving a target by name ([#700](https://github.com/AksharP5/cohall/issues/700)) ([8440992](https://github.com/AksharP5/cohall/commit/8440992539c3698ed5a9bfbf8324ba286a727a18))
-* **relay:** skip repeated searches for tools no worker advertises ([#698](https://github.com/AksharP5/cohall/issues/698)) ([a29e79e](https://github.com/AksharP5/cohall/commit/a29e79e1d643f70ef1c1b059e6aa652fd526cc94))
+[Upgrade the relay](https://github.com/AksharP5/cohall/blob/v0.16.16/docs/upgrade.md) for faster routing. Upgrade the CLI and restart the Cohall MCP server for the new output.
 
 ## [0.16.15](https://github.com/AksharP5/cohall/compare/v0.16.14...v0.16.15) (2026-12-29)
 
