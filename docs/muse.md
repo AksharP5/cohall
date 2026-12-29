@@ -131,10 +131,13 @@ As the [relay owner](services.md#linux-relay), check versions and request the up
 ```bash
 cohall versions
 cohall upgrade --device <device-id>
-cohall upgrades
+cohall upgrades <operation-id>
 ```
 
-This goes straight to the worker, without a prompt to Muse. The worker must run from the
-global installation above, not from `npx`. Restart it through the sandbox's scheduler
-afterwards, then check `cohall versions`. If the scheduler relaunches a worker that exits
-cleanly, you can [automate this step](upgrade.md#custom-worker-supervisors).
+Use the [operation ID from the upgrade request](upgrade.md#all-machines).
+The upgrade goes straight to the worker, without a prompt to Muse. Run the
+worker from the global installation above so it can update its own copy.
+
+After the install, restart the worker through the sandbox's scheduler and check
+`cohall versions`. If the scheduler relaunches a worker that exits cleanly,
+you can [automate this step](upgrade.md#custom-worker-supervisors).

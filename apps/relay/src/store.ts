@@ -3845,6 +3845,7 @@ const makeService = (
       persist("RelayStore.previewDeviceUpgrade", () => upgradeTargets(id)),
     createUpgradeOperations,
     listOperations,
+    getOperation,
     abandonOperation,
     pendingOperationsFor,
     assignOperation,

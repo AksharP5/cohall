@@ -5,6 +5,7 @@ import {
   type CreatePairingInput,
   type CreateTaskInput,
   makeDeviceId,
+  makeOperationId,
   SocketEvent,
 } from "../packages/protocol/src/index.ts"
 import { Effect, Schema } from "effect"
@@ -136,6 +137,9 @@ it("keeps a client's task history, files, mutations and routing scoped across a 
   }
   for (const route of ["auth/sessions", "operations"])
     expect((await http(limited.token, route)).status).toBe(403)
+  await expect(run(full.relay.getOperation(makeOperationId()))).rejects.toMatchObject({
+    status: 403,
+  })
   for (const invalid of [
     { roles: ["device"], scope },
     { roles: ["client"], scope: { tasks: "own", targets: [] } },

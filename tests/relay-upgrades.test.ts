@@ -67,12 +67,16 @@ it("explains which legacy devices block an all-device upgrade and resumes work a
     )
     if (operation === undefined) throw new Error("Expected an upgrade operation")
     expect(operation.status).toBe("assigned")
+    expect(await Effect.runPromise(client.getOperation(operation.id))).toEqual(operation)
     const task = await Effect.runPromise(
       client.createTask({ targetDeviceId: device.id, prompt: "Run after the upgrade" }),
     )
     expect(task.status).toBe("queued")
 
     expect(await Effect.runPromise(client.abandonOperation(operation.id))).toMatchObject({
+      status: "failed",
+    })
+    expect(await Effect.runPromise(client.getOperation(operation.id))).toMatchObject({
       status: "failed",
     })
     await vi.waitFor(() =>

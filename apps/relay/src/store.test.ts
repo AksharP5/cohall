@@ -1917,7 +1917,7 @@ it("keeps every unfinished upgrade visible when the fleet exceeds the history li
   const { store } = openTestRelay()
   const run = Effect.runSync
   for (let i = 0; i < 52; i++) run(store.upsertDevice(testDevice({ status: "offline" })))
-  run(store.createUpgradeOperations({ target: "0.12.8", restart: true }))
+  const replaced = run(store.createUpgradeOperations({ target: "0.12.8", restart: true }))
   const pending = run(store.createUpgradeOperations({ target: "0.12.9", restart: true }))
   const [assigned, running] = pending
   if (!assigned || !running) throw new Error("Expected two upgrade operations")
@@ -1927,6 +1927,9 @@ it("keeps every unfinished upgrade visible when the fleet exceeds the history li
 
   const listed = run(store.listOperations())
   expect(listed.filter((item) => item.status === "failed")).toHaveLength(50)
+  const older = replaced.find(({ id }) => !listed.some((item) => item.id === id))
+  if (!older) throw new Error("Expected a request outside the recent list")
+  expect(run(store.getOperation(older.id))).toMatchObject({ id: older.id, status: "failed" })
   expect(new Set(listed.filter((item) => item.status !== "failed").map((item) => item.id))).toEqual(
     new Set(pending.map((item) => item.id)),
   )

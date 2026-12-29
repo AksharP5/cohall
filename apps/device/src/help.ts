@@ -63,7 +63,7 @@ const usages = [
   ["versions"],
   ["usage"],
   ["upgrade", "[--device <device-id> | --all] [--to version|latest]", "[--no-restart] [--dry-run]"],
-  ["upgrades"],
+  ["upgrades", "[operation-id]"],
   ["upgrades abandon", "<operation-id>"],
   ["service install"],
   ["device"],
@@ -111,6 +111,8 @@ each worker they may use. Neither flag works with --worker-only.`,
   forget: "Remove an offline worker and revoke its credentials. Cancel its tasks first.",
   revoke: "Use cohall sessions to find the session ID to revoke.",
   upgrade: "Preview changes with --dry-run. Use cohall versions to check workers.",
+  upgrades: `Relay owners can look up a request by its ID from cohall upgrade.
+After it completes, check the running worker with cohall versions.`,
   "upgrades abandon": "Marks the operation as failed. An installer already running can finish.",
   "relay encrypt": `Back up the relay, let tasks finish and stop the relay before converting.
 Afterwards, save the recovery key separately from your backups.`,

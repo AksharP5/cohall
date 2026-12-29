@@ -414,7 +414,10 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
         requested_version: normalizedTarget,
         restart,
         operations,
-        next: "Run `cohall upgrades` to inspect progress.",
+        next:
+          operations.length === 1 && operations[0]
+            ? `Run \`cohall upgrades ${operations[0].id}\` to inspect progress.`
+            : "Run `cohall upgrades` to inspect progress.",
       })
       return
     }
@@ -438,18 +441,17 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
   if (command === "upgrades") {
     allowOptions(arguments_, [])
     const { relay } = await client(loadOwnerConfiguration)
-    if (arguments_.positionals.length > 0) {
-      if (arguments_.positionals.length !== 2 || arguments_.positionals[0] !== "abandon") {
-        throw new Error("Usage: cohall upgrades [abandon <operation-id>]")
-      }
-      print(
-        await Effect.runPromise(
-          relay.abandonOperation(Schema.decodeUnknownSync(OperationId)(arguments_.positionals[1])),
-        ),
-      )
+    const [first, second] = arguments_.positionals
+    if (first === undefined) {
+      print(await Effect.runPromise(relay.operations()))
       return
     }
-    print(await Effect.runPromise(relay.operations()))
+    const abandon = first === "abandon"
+    if (arguments_.positionals.length !== (abandon ? 2 : 1)) {
+      throw new Error("Usage: cohall upgrades [<operation-id> | abandon <operation-id>]")
+    }
+    const id = Schema.decodeUnknownSync(OperationId)(abandon ? second : first)
+    print(await Effect.runPromise(abandon ? relay.abandonOperation(id) : relay.getOperation(id)))
     return
   }
 
