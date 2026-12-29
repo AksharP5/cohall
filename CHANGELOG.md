@@ -2,19 +2,14 @@
 
 ## [0.16.15](https://github.com/AksharP5/cohall/compare/v0.16.14...v0.16.15) (2026-12-29)
 
+- **Codex tasks.** If Codex starts a turn and exits without finishing it, Cohall reports failure. To avoid repeating work, Cohall only retries a missing session before Codex writes to stdout.
+- **Automatic routing.** The relay can stop searching when it finds the best available worker. With 5,000 sleeping workers and a suitable first match, median time to queue a task fell from 143 ms to 10 ms in a local test. With five connected workers the difference was small.
+- **Thread titles.** Clients now show up to 72 Unicode characters from the first prompt, including in older threads. When that task expires, the next retained prompt supplies the automatic title.
+- **Piped input.** Use `cohall send "@worker" -` or `cohall delegate -`. The text flags `--prompt-file -`, `--context-file -` and `--message-file -` now read stdin. **If your script reads a file named `-`, use `./-` instead.**
+- **PowerShell.** Quote targets like `"@worker"` so PowerShell passes the name to Cohall. The offline follow-up hint now uses the original device ID.
+- **Tool availability.** Device listings distinguish finding a browser, Docker CLI or Xcode command from verifying access.
 
-### Bug Fixes
-
-* **cli:** keep worker targets intact in PowerShell examples and retry hints ([#697](https://github.com/AksharP5/cohall/issues/697)) ([1d7cfe5](https://github.com/AksharP5/cohall/commit/1d7cfe500617090096e37d94f4bd2927cf7ca0db))
-* **cli:** read piped text consistently and reject conflicting inputs before waiting ([#696](https://github.com/AksharP5/cohall/issues/696)) ([5a54239](https://github.com/AksharP5/cohall/commit/5a5423997a7fc2852c1ddd8eb04af8074ef47d36))
-* **codex:** avoid false completions and duplicate turns after an interrupted run ([#690](https://github.com/AksharP5/cohall/issues/690)) ([d7b3fb3](https://github.com/AksharP5/cohall/commit/d7b3fb3c1f8c77c963de48ccabb2ec65a0dcf53e))
-* **device:** distinguish tool detection from verified access ([#694](https://github.com/AksharP5/cohall/issues/694)) ([fd33dcc](https://github.com/AksharP5/cohall/commit/fd33dccd2aa6775eb9f29962eb5b3fb37e7fd688))
-* **relay:** keep Unicode thread titles intact across clients and history cleanup ([#692](https://github.com/AksharP5/cohall/issues/692)) ([ac0f1ba](https://github.com/AksharP5/cohall/commit/ac0f1badc7725d04d0d3cb7fc6a2ff138e9c6d38))
-
-
-### Performance Improvements
-
-* **relay:** stop scanning workers once the best match is known ([#693](https://github.com/AksharP5/cohall/issues/693)) ([30465d4](https://github.com/AksharP5/cohall/commit/30465d4641ea71678c0df53f50b37b4d24b02d76))
+[Upgrade the relay, clients and workers](https://github.com/AksharP5/cohall/blob/v0.16.15/docs/upgrade.md) to pick up all changes.
 
 ## [0.16.14](https://github.com/AksharP5/cohall/compare/v0.16.13...v0.16.14) (2026-12-29)
 
