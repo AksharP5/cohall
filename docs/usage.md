@@ -115,6 +115,9 @@ The newest message appears in full even when it exceeds the usual 256 KiB
 message budget. If `truncated` is true, Cohall left out older messages or tasks.
 Use `cohall status <task-id>` for a specific result.
 
+By default, new thread titles use up to 72 Unicode code points from the start
+of the prompt. A restricted client sees a title from its own first retained prompt.
+
 OpenCode resumes only sessions it can find in the original workspace.
 If Cohall detects a missing provider session, it starts a new one and
 includes a notice in the result. For Codex, this automatic retry only applies

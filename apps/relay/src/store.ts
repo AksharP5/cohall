@@ -544,7 +544,8 @@ const textPrefix = (limit: number) => {
   }
 }
 
-const threadTitle = textPrefix(72)
+const threadTitleLimit = 72
+const threadTitle = textPrefix(threadTitleLimit)
 const inboxPrompt = textPrefix(160)
 const inboxResponse = textPrefix(512)
 
@@ -903,10 +904,12 @@ const makeService = (
            ORDER BY created_at, rowid LIMIT 1`,
           )
           .get(task.thread_id)
-        db.query("UPDATE threads SET title = ? WHERE id = ? AND title = ?").run(
-          next?.prefix.slice(0, 72) ?? "Earlier task removed",
+        db.query("UPDATE threads SET title = ? WHERE id = ? AND title IN (?, ?)").run(
+          next === null ? "Earlier task removed" : threadTitle.read(next.prefix),
           task.thread_id,
-          task.prefix.slice(0, 72),
+          threadTitle.read(task.prefix),
+          // Older relays clipped titles at 72 UTF-16 code units.
+          task.prefix.slice(0, threadTitleLimit),
         )
       }
     }
@@ -2277,7 +2280,7 @@ const makeService = (
             input.threadId === undefined
               ? Thread.make({
                   id: threadId,
-                  title: input.title ?? input.prompt.slice(0, 72),
+                  title: input.title ?? threadTitle.read(input.prompt),
                   createdAt: timestamp,
                   updatedAt: timestamp,
                 })

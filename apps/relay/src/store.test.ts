@@ -1428,20 +1428,49 @@ it("removes a thread with its last pruned task and keeps threads with retained t
         return yield* store.finishTask(task.id, device.id, `Answer to ${input.prompt}`)
       }),
     )
-  const continued = await finish({ prompt: "First turn" })
+  const first = "a".repeat(71) + "𐐀"
+  const second = "𠮷".repeat(72)
+  const continued = await finish({ prompt: first + " more" })
+  expect((await Effect.runPromise(store.threadContext(continued.threadId))).thread.title).toBe(
+    first,
+  )
   const abandoned = await finish({ prompt: "Single turn" })
-  await finish({ prompt: "Second turn", threadId: continued.threadId })
+  await finish({ prompt: second + " more", threadId: continued.threadId })
   await finish({ prompt: "Unrelated" })
 
   await expect(Effect.runPromise(store.threadContext(abandoned.threadId))).rejects.toMatchObject({
     message: `Unknown thread ${abandoned.threadId}`,
   })
   const context = await Effect.runPromise(store.threadContext(continued.threadId))
-  expect(context.thread.title).toBe("Second turn")
+  expect(context.thread.title).toBe(second)
   expect(context.messages.map((message) => message.content)).toEqual([
-    "Second turn",
-    "Answer to Second turn",
+    second + " more",
+    `Answer to ${second} more`,
   ])
+})
+
+it("replaces a title cut through a surrogate pair by an older relay when its prompt expires", async () => {
+  const database = await temporaryStore(1)
+  const store = await database.open()
+  const run = Effect.runSync
+  const device = testDevice()
+  run(store.upsertDevice(device))
+  const prefix = "x".repeat(71)
+  const first = run(store.createDelegation({ prompt: prefix + "𐐀" }, device.id, "owner"))
+  run(store.finishTask(first.id, device.id, "Done"))
+  const connection = new Database(database.path)
+  try {
+    connection
+      .query("UPDATE threads SET title = ? WHERE id = ?")
+      .run(prefix + "\ufffd", first.threadId)
+  } finally {
+    connection.close()
+  }
+  const next = run(
+    store.createDelegation({ prompt: "Next", threadId: first.threadId }, device.id, "owner"),
+  )
+  run(store.finishTask(next.id, device.id, "Done"))
+  expect(run(store.threadHistory(first.threadId)).thread.title).toBe("Next")
 })
 
 it("expires finished tasks by completion time, retaining active work and used request IDs", () => {
