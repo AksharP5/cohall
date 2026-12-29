@@ -85,7 +85,8 @@ COHALL_PROMPT
 
 ## Queue work
 
-Use `--no-wait` when you can make progress meanwhile.
+Use `--no-wait` to get the task ID immediately and keep working. Only an
+interactive terminal shows the wait command before the result arrives.
 
 ```bash
 cohall delegate --target "@linux" --no-wait \
@@ -94,8 +95,8 @@ cohall inbox
 cohall status <task-id>
 ```
 
-- A timeout ends the wait. The task can still be pending. Resume with
-  `cohall wait <task-id> --timeout 1800`.
+- Ctrl-C or a timeout ends the wait. The task can still be pending. Use
+  `cohall wait <task-id> --timeout 1800` to resume without resending.
 - `wait` and `wait_task` clear finished entries. `status` and `task_status` leave them
   in place. If you get `inbox_warning`, keep the result and don't resend the task.
   After handling the result, check `cohall inbox` and use `cohall inbox ack <task-id>`

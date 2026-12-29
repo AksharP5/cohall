@@ -15,6 +15,7 @@ import {
   TaskRunId,
   ThreadId,
   assertDeviceOperationSupport,
+  isSettledTask,
   makeDeviceId,
   version,
 } from "@cohall/protocol"
@@ -959,14 +960,17 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
         ...(await readTaskInput(arguments_, positionals)),
       }),
     )
-    const completed = arguments_.options.has("no-wait")
-      ? task
-      : await Effect.runPromise(waitForTask(relay, task, waitSeconds))
-    print(
-      arguments_.options.has("no-wait")
-        ? taskResult(completed)
-        : await acknowledgedTaskResult(relay, completed),
-    )
+    if (arguments_.options.has("no-wait")) {
+      print(taskResult(task))
+      return
+    }
+    if (process.stdout.isTTY && process.stderr.isTTY && !isSettledTask(task)) {
+      console.error(
+        `Task accepted. Ctrl-C stops waiting without cancelling the task.\nResume with cohall wait ${task.id}`,
+      )
+    }
+    const completed = await Effect.runPromise(waitForTask(relay, task, waitSeconds))
+    print(await acknowledgedTaskResult(relay, completed))
     return
   }
   if (command === "inbox") {

@@ -157,6 +157,7 @@ before pairing again.
 | `cohall send "@server" --no-wait "..."` | Send work and return at once                     |
 | `cohall inbox`                          | Show finished work and questions waiting for you |
 | `cohall status <task-id>`               | Show a task's state and full result              |
+| `cohall wait <task-id>`                 | Resume waiting after Ctrl-C or a timeout         |
 | `cohall cancel <task-id>`               | Stop a task                                      |
 | `cohall trace <task-id> --follow`       | Watch a task as it runs                          |
 | `cohall devices --watch`                | Watch queues and page through computers          |
