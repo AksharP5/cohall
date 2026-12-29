@@ -419,16 +419,17 @@ it("keeps ambiguous names and hostnames across filtered target pages", () => {
   // JavaScript lowercases the Kelvin sign to ASCII k.
   const byHost = testDevice({ id: orderedDeviceId(4), hostname: "\u212AIT" })
   for (const device of [
-    testDevice({ id: orderedDeviceId(1) }),
+    testDevice({ id: orderedDeviceId(1), providers: ["grok-bot"], bots: [] }),
     byName,
-    testDevice({ id: orderedDeviceId(3) }),
+    testDevice({ id: orderedDeviceId(3), name: "Montréal" }),
     byHost,
   ])
     run(store.upsertDevice(device))
 
-  const options = { target: "\u212Ait", limit: 1 }
+  const options = { target: "\u212Ait", limit: 2 }
   const first = run(store.listDevicePage(undefined, "targets", options))
-  expect(first.nextCursor).toBe(byName.id)
+  expect(first.devices[0]?.id).toBe(byName.id)
+  expect(first.nextCursor).toBe(first.devices.at(-1)?.id)
   const last = run(store.listDevicePage(first.nextCursor, "targets", options))
   expect(last.devices.map(({ id }) => id)).toEqual([byHost.id])
   expect(last.nextCursor).toBeUndefined()
