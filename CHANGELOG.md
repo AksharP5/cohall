@@ -2,11 +2,12 @@
 
 ## [0.16.14](https://github.com/AksharP5/cohall/compare/v0.16.13...v0.16.14) (2026-12-29)
 
+- **Faster `cohall devices --watch` refreshes.** If you watch all workers and the list fits in one response, the relay can skip rebuilding it after routine heartbeats. Each refresh still checks access and picks up status and queue changes. Piped JSON still includes the latest heartbeat times.
+- **More reliable session renewal.** If an encrypted relay can’t save a renewal, it now reports a storage error. Previously it could report success before the write finished.
 
-### Performance Improvements
+In a local test with 5,000 registered workers, 500 simulated workers connected and sent heartbeats every 15 seconds. Four terminals refreshed every second. Median time from request to redraw fell from 61 ms on 0.16.13 to 5.2 ms. The difference was small with five workers.
 
-* **relay:** skip device list scans on routine heartbeats ([#689](https://github.com/AksharP5/cohall/issues/689)) ([da4b03e](https://github.com/AksharP5/cohall/commit/da4b03e631caa27ce16ccdae04f9be72e056c1a5))
-* **relay:** skip rebuilding unchanged device lists during live watches ([#687](https://github.com/AksharP5/cohall/issues/687)) ([a75d1fa](https://github.com/AksharP5/cohall/commit/a75d1fa654e13a7cf4e9c4331b2a2e07e76d50db))
+[Upgrade the relay](https://github.com/AksharP5/cohall/blob/v0.16.14/docs/upgrade.md) to get the watch improvement with clients on 0.16.12 or newer.
 
 ## [0.16.13](https://github.com/AksharP5/cohall/compare/v0.16.12...v0.16.13) (2026-12-29)
 
