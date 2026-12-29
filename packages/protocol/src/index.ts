@@ -8,6 +8,8 @@ export const maxSocketPayloadBytes = 1024 * 1024
 export const maxAuthTokenBytes = 512
 export const maxAttachmentBytes = 256 * 1024
 export const maxTaskAttachments = 2
+export const maxDeviceCapabilities = 64
+export const maxDeviceWorkspaces = 64
 export const maxProgressNoteBytes = 1024
 export const maxErrorMessageLength = 2048
 
@@ -203,8 +205,8 @@ export const Device = Schema.Struct({
   bots: Schema.optionalKey(boundedArray(Bot, 256)),
   // The device could not read its Grok Bot gateway, so an empty roster does not mean it has no bots.
   botsUnavailable: Schema.optionalKey(Schema.Boolean),
-  capabilities: boundedArray(Capability, 64),
-  workspaces: boundedArray(Workspace, 64),
+  capabilities: boundedArray(Capability, maxDeviceCapabilities),
+  workspaces: boundedArray(Workspace, maxDeviceWorkspaces),
   version: bounded(32),
   lastSeenAt: Timestamp,
   connectedAt: Schema.optionalKey(Timestamp),

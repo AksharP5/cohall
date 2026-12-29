@@ -55,6 +55,8 @@ import {
   makeTaskId,
   makeThreadId,
   maxAttachmentBytes,
+  maxDeviceCapabilities,
+  maxDeviceWorkspaces,
   maxSocketPayloadBytes,
   defaultDevicePageSize,
   maxDevicePageResponseBytes,
@@ -357,7 +359,7 @@ const messageFromRow = (row: MessageRow): Message =>
     ...(row.device_id === null ? {} : { deviceId: row.device_id }),
   })
 
-const RoutingDevice = Device.mapFields(
+const RoutingProfile = Device.mapFields(
   Struct.pick([
     "id",
     "name",
@@ -369,6 +371,19 @@ const RoutingDevice = Device.mapFields(
     "workspaces",
   ]),
 )
+const decodeRoutingProfile = Schema.decodeUnknownSync(RoutingProfile)
+
+// When a hint has no match we can visit the entire fleet. Skip labels and
+// descriptions that never contribute to a routing decision.
+const RoutingDevice = RoutingProfile.mapFields(({ capabilities, workspaces, ...fields }) => ({
+  ...fields,
+  capabilities: Schema.Array(capabilities.value.mapFields(Struct.pick(["id"]))).check(
+    Schema.isMaxLength(maxDeviceCapabilities),
+  ),
+  workspaces: Schema.Array(workspaces.value.mapFields(Struct.pick(["path"]))).check(
+    Schema.isMaxLength(maxDeviceWorkspaces),
+  ),
+}))
 export type RoutingDevice = typeof RoutingDevice.Type & { readonly atCapacity?: boolean }
 const decodeRoutingDevice = Schema.decodeUnknownSync(RoutingDevice)
 
@@ -1396,8 +1411,8 @@ const makeService = (
     CASE WHEN ? THEN workspaces_json ELSE '[]' END AS workspaces_json`
   const noRoster = "NULL AS bots_json, NULL AS bots_unavailable"
 
-  const routingDevice = (row: RoutingRow, botId?: BotId): RoutingDevice => {
-    const device = decodeRoutingDevice(routingFields(row))
+  const routingDevice = (row: RoutingRow, botId?: BotId) => {
+    const device = decodeRoutingProfile(routingFields(row))
     if (botId === undefined) return device
     const { bots } = targetRoster(device.id, row).roster
     return bots === undefined ? device : { ...device, bots }
