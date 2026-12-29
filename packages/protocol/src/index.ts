@@ -260,6 +260,9 @@ export const DeviceView = Schema.Literals(["full", "versions", "bots", "targets"
 export type DeviceView = typeof DeviceView.Type
 
 export const maxDevicePageDevices = 256
+// Version rows have just four fields. Bound the work per request even when
+// thousands of them would fit in the response.
+export const maxVersionPageDevices = 2_048
 // A watch snapshot omits capabilities, workspaces and bots. Keep thousands of
 // short rows in one refresh when they fit within the same byte budget.
 export const maxOverviewPageDevices = 8_192

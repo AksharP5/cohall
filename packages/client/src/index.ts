@@ -39,6 +39,7 @@ import {
   makeTaskRequestId,
   maxDevicePageDevices,
   maxOverviewPageDevices,
+  maxVersionPageDevices,
   ThreadContext,
   ThreadHistory,
   UsageSummary,
@@ -380,11 +381,17 @@ const makeClient = <Reply extends typeof Task | typeof TaskSnapshot>(
       readonly probe?: boolean
     },
   ) => {
-    const schema = devicePageSchema(entry)
+    const largeVersions = view === "versions" && !options?.probe
+    const schema = devicePageSchema(
+      entry,
+      largeVersions ? maxVersionPageDevices : maxDevicePageDevices,
+    )
     const devicePage = (after?: DeviceId) => {
       const params = new URLSearchParams()
       if (view !== "full") params.set("view", view)
       if (options?.probe) params.set("limit", "1")
+      // Older relays ignore this flag but reject explicit limits above 256.
+      else if (largeVersions) params.set("large", "1")
       else if (defaultDevicePageSize(view) < maxDevicePageDevices)
         params.set("limit", String(maxDevicePageDevices))
       if (options?.bots) params.set("bots", options.bots)

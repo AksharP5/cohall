@@ -342,7 +342,8 @@ Workers stay on the list when they go offline.
 
 On updated relays, `cohall bots` and MCP `list_bots` fetch only computers with
 bots or gateway warnings. For a quick status check, `cohall versions` skips
-workspaces, capabilities and bot lists.
+workspaces, capabilities and bot lists. With an updated CLI and relay, it
+fetches up to 2,048 workers per request.
 
 Workers report `busy` while running tasks or upgrades, including when they
 reconnect mid-task. They return to `online` when the last job finishes.

@@ -12,6 +12,8 @@ import {
   SocketEvent,
   maxSocketPayloadBytes,
   maxDevicePageDevices,
+  maxVersionPageDevices,
+  defaultDevicePageSize,
   maxAuthTokenBytes,
   maxAttachmentBytes,
   maxErrorMessageLength,
@@ -1305,13 +1307,17 @@ export const runRelay = async (): Promise<void> => {
           })
         const hint = Schema.decodeUnknownOption(DeviceTargetHint)(request.headers["cohall-target"])
         const bots = url.searchParams.get("bots")
+        const pageSize =
+          view === "versions" && url.searchParams.get("large") === "1"
+            ? maxVersionPageDevices
+            : defaultDevicePageSize(view)
         return devicePage(
           yield* store.listDevicePage(
             after === null ? undefined : yield* pathId(DeviceId, after),
             view,
             {
               ...(bots === "omit" || bots === "only" ? { bots } : {}),
-              ...(limit === undefined ? {} : { limit }),
+              limit: limit ?? pageSize,
               targets,
               ...(hint._tag === "Some" ? { target: hint.value } : {}),
             },
