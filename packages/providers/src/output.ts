@@ -11,6 +11,7 @@ export class ProviderRunError extends Schema.TaggedError<ProviderRunError>()(
     provider: Provider,
     message: Schema.String,
     exitCode: Schema.optionalKey(Schema.Number),
+    sessionMissing: Schema.optionalKey(Schema.Literal(true)),
   },
 ) {}
 
@@ -90,7 +91,7 @@ export const captureText = async (
   }
 }
 
-export const exitStatus = (command: string, exitCode: number): string =>
+const exitStatus = (command: string, exitCode: number): string =>
   `${command} exited with status ${exitCode}`
 
 export const failureMessage = (
@@ -167,10 +168,14 @@ const forEachJsonEvent = async (
   }
 }
 
-const parseCodex = async (stdout: Readable, existingSession?: string): Promise<RunResult> => {
+const parseCodex = async (
+  stdout: Readable,
+  existingSession?: string,
+): Promise<RunResult | undefined> => {
   let result = ""
   let sessionId = existingSession
   let discardedEvent = false
+  let turn: "started" | "completed" | undefined
   await forEachJsonEvent(
     stdout,
     (event) => {
@@ -183,6 +188,11 @@ const parseCodex = async (stdout: Readable, existingSession?: string): Promise<R
       if (event.type === "thread.started") {
         sessionId = text(event.thread_id) || sessionId
       }
+      if (event.type === "turn.started") {
+        turn = "started"
+        result = ""
+      }
+      if (event.type === "turn.completed") turn = "completed"
       if (event.type !== "item.completed") {
         return
       }
@@ -202,6 +212,8 @@ const parseCodex = async (stdout: Readable, existingSession?: string): Promise<R
   if (discardedEvent) {
     throw new Error("Provider JSON event exceeded 1 MiB without a later text response")
   }
+  // Some streams only send the answer. Once a turn starts, a message can be just a progress note.
+  if (turn === "started" || (turn === undefined && !result)) return undefined
   return {
     result: result || "Codex completed the task without a text response.",
     ...(sessionId === undefined ? {} : { sessionId }),
@@ -421,7 +433,7 @@ export const readOutput = (
   provider: CliProvider,
   stdout: Readable,
   sessionId?: string,
-): Promise<ProviderOutput | string> => {
+): Promise<ProviderOutput | string | undefined> => {
   switch (provider) {
     case "codex":
       return parseCodex(stdout, sessionId)

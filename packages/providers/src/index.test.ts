@@ -79,6 +79,7 @@ const runIn = (
 ) => Effect.runPromise(run({ provider, threadId: "test", prompt: "test", cwd, ...options }))
 
 it.each([
+  ["codex", "", 0, "", "Codex did not confirm completion. Check the workspace before retrying."],
   ["claude-code", "", 1, "Not logged in.", "Not logged in.\nclaude exited with status 1"],
   ["claude-code", "not JSON", 1, "Not logged in.", "Not logged in.\nclaude exited with status 1"],
   [
@@ -424,24 +425,29 @@ it("preserves maximal whole-character prefixes for every UTF-8 width when announ
   }
 })
 
-it("does not retry a Codex turn that already started", async () => {
-  const message = "Tool failed: no rollout found for thread id gone"
-  const directory = await providerFixture(
-    "codex",
-    `
-    if (process.argv.includes("gone")) {
-      console.log(JSON.stringify({ type: "thread.started", thread_id: "gone" }))
-      console.log(JSON.stringify({ type: "turn.failed", error: { message: ${JSON.stringify(message)} } }))
-      process.exitCode = 1
-    } else {
-      console.log(JSON.stringify({ type: "item.completed", item: { type: "agent_message", text: "Ran again" } }))
-    }
-  `,
-  )
-  await expect(runIn("codex", directory, { sessionId: "gone" })).rejects.toMatchObject({
-    message,
-  })
-})
+it.each(["stderr", "turn.failed"])(
+  "does not rerun a started Codex turn when %s reports a missing session",
+  async (source) => {
+    const message = "Error: no rollout found for thread id gone"
+    const directory = await providerFixture(
+      "codex",
+      `
+      if (process.argv.includes("gone")) {
+        console.log(JSON.stringify({ type: "turn.started" }))
+        const message = ${JSON.stringify(message)}
+        if ("${source}" === "stderr") process.stderr.write(message)
+        else console.log(JSON.stringify({ type: "turn.failed", error: { message } }))
+        process.exitCode = 1
+      } else {
+        console.log(JSON.stringify({ type: "item.completed", item: { type: "agent_message", text: "Ran again" } }))
+      }
+    `,
+    )
+    await expect(runIn("codex", directory, { sessionId: "gone" })).rejects.toMatchObject({
+      message: source === "stderr" ? `${message}\ncodex exited with status 1` : message,
+    })
+  },
+)
 
 // A missing *different* session, or a tool quoting the diagnostic, must not rerun the task.
 it.each([
