@@ -2,11 +2,10 @@
 
 ## [0.16.13](https://github.com/AksharP5/cohall/compare/v0.16.12...v0.16.13) (2026-12-29)
 
+- **Health checks.** `cohall doctor --all` now tells you why a check failed. The top-level `warnings` list counts visible computers affected by each problem, including an unavailable bot gateway. Look in `devices[].warnings` for the details. Scripts that read only the top-level list may now see warnings that previously appeared only under individual devices.
+- **Empty device lists.** The watch, health check and task commands now say when your client can’t see any devices. A worker may still need to connect for the first time, or your access may be restricted. [Check the worker and your pairing](https://github.com/AksharP5/cohall/blob/v0.16.13/docs/usage.md#manage-your-computers).
 
-### Bug Fixes
-
-* **cli:** distinguish an empty device list from an empty relay ([#685](https://github.com/AksharP5/cohall/issues/685)) ([bc05143](https://github.com/AksharP5/cohall/commit/bc05143081e8cf8b9bf7cef70a415b936262709e))
-* **cli:** explain why the device health check failed ([#684](https://github.com/AksharP5/cohall/issues/684)) ([9e908e8](https://github.com/AksharP5/cohall/commit/9e908e8d40bf6c7692b50615203b705c99b61704))
+[Update the CLI and relay](https://github.com/AksharP5/cohall/blob/v0.16.13/docs/upgrade.md) for consistent messages. Permissions, task routing and exit codes are unchanged.
 
 ## [0.16.12](https://github.com/AksharP5/cohall/compare/v0.16.11...v0.16.12) (2026-12-29)
 
