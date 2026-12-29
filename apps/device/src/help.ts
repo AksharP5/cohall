@@ -110,7 +110,8 @@ const tips: Partial<Record<(typeof usages)[number][0], string>> = {
 each worker they may use. Neither flag works with --worker-only.`,
   forget: "Remove an offline worker and revoke its credentials. Cancel its tasks first.",
   revoke: "Use cohall sessions to find the session ID to revoke.",
-  upgrade: "Preview changes with --dry-run. Use cohall versions to check workers.",
+  upgrade: `Preview changes with --dry-run. Use cohall versions to find device IDs.
+--all includes offline workers. Use --device to update just one.`,
   upgrades: `Relay owners can look up a request by its ID from cohall upgrade.
 After it completes, check the running worker with cohall versions.`,
   "upgrades abandon": "Marks the operation as failed. An installer already running can finish.",

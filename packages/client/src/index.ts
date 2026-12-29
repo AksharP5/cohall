@@ -88,6 +88,9 @@ export class RelayDecodeError extends Schema.TaggedError<RelayDecodeError>()(
 
 export type RelayClientError = RelayRequestError | RelayDecodeError
 
+const routeMissing = (cause: RelayClientError) =>
+  cause instanceof RelayRequestError && cause.status === 404 && cause.message === "Route not found"
+
 type Result<A> = Effect.Effect<A, RelayClientError>
 
 const normalizeBaseUrl = (url: string): string => url.replace(/\/+$/, "")
@@ -455,12 +458,15 @@ const makeClient = <Reply extends typeof Task | typeof TaskSnapshot>(
     )
 
   // Older relays discard unknown body fields on the fleet route.
-  const deviceUpgradePath = (id: DeviceId) =>
-    `/api/operations/devices/${encodeURIComponent(id)}/upgrade`
+  const deviceUpgradePath = (id?: DeviceId) =>
+    id === undefined
+      ? "/api/operations/upgrades"
+      : `/api/operations/devices/${encodeURIComponent(id)}/upgrade`
 
   const operations = (): Result<ReadonlyArray<DeviceOperation>> =>
     request("RelayClient.operations", "/api/operations", Schema.Array(DeviceOperation))
 
+  const deviceVersions = listDevices("versions", DeviceVersion)
   const healthPages = listDevices("health", DeviceHealth)
 
   const deviceOverview = (mode?: "watch"): Result<ReadonlyArray<DeviceOverview>> => {
@@ -534,7 +540,7 @@ const makeClient = <Reply extends typeof Task | typeof TaskSnapshot>(
           () => listDevices("full", DeviceHealth)(),
         ),
       ),
-    deviceVersions: listDevices("versions", DeviceVersion),
+    deviceVersions,
     deviceTargets: (target?: string) => {
       const hint = Schema.encodeUnknownOption(DeviceTargetHint)(target)
       return listDevices(
@@ -783,19 +789,21 @@ const makeClient = <Reply extends typeof Task | typeof TaskSnapshot>(
         { method: "POST" },
       ),
     usage: (): Result<UsageSummary> => request("RelayClient.usage", "/api/usage", UsageSummary),
-    previewDeviceUpgrade: (id: DeviceId): Result<ReadonlyArray<DeviceVersion>> =>
-      request(
+    previewDeviceUpgrade: (id?: DeviceId): Result<ReadonlyArray<DeviceVersion>> => {
+      const preview = request(
         "RelayClient.previewDeviceUpgrade",
         deviceUpgradePath(id),
         Schema.Array(DeviceVersion),
-      ),
+      )
+      return id === undefined ? preview.pipe(Effect.catchIf(routeMissing, deviceVersions)) : preview
+    },
     createUpgradeOperations: (
       input: CreateUpgradeOperationsInput,
       deviceId?: DeviceId,
     ): Result<ReadonlyArray<DeviceOperation>> =>
       request(
         "RelayClient.createUpgradeOperations",
-        deviceId === undefined ? "/api/operations/upgrades" : deviceUpgradePath(deviceId),
+        deviceUpgradePath(deviceId),
         Schema.Array(DeviceOperation),
         { method: "POST", body: JSON.stringify(input) },
       ),
@@ -806,22 +814,17 @@ const makeClient = <Reply extends typeof Task | typeof TaskSnapshot>(
         `/api/operations/${encodeURIComponent(id)}`,
         DeviceOperation,
       ).pipe(
-        Effect.catchIf(
-          (cause) =>
-            cause instanceof RelayRequestError &&
-            cause.status === 404 &&
-            cause.message === "Route not found",
-          () =>
-            Effect.gen(function* () {
-              const match = (yield* operations()).find((item) => item.id === id)
-              if (match) return match
-              return yield* new RelayRequestError({
-                operation: "RelayClient.getOperation",
-                status: 404,
-                message:
-                  "Request missing from the recent list. Upgrade the relay to look up older requests.",
-              })
-            }),
+        Effect.catchIf(routeMissing, () =>
+          Effect.gen(function* () {
+            const match = (yield* operations()).find((item) => item.id === id)
+            if (match) return match
+            return yield* new RelayRequestError({
+              operation: "RelayClient.getOperation",
+              status: 404,
+              message:
+                "Request missing from the recent list. Upgrade the relay to look up older requests.",
+            })
+          }),
         ),
       ),
     abandonOperation: (operationId: OperationId): Result<DeviceOperation> =>

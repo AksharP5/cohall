@@ -1333,22 +1333,15 @@ export const runRelay = async (): Promise<void> => {
       if (url.pathname === "/api/operations" && request.method === "GET") {
         return json(yield* store.listOperations())
       }
-      const operationId = url.pathname.match(/^\/api\/operations\/([^/]+)$/)?.[1]
-      if (request.method === "GET" && operationId !== undefined) {
-        const id = yield* pathId(OperationId, operationId)
-        return json(yield* store.getOperation(id))
-      }
       const upgradeDevice = url.pathname.match(
         /^\/api\/operations\/devices\/([^/]+)\/upgrade$/,
       )?.[1]
-      if (upgradeDevice !== undefined && request.method === "GET") {
-        return json(yield* store.previewDeviceUpgrade(yield* pathId(DeviceId, upgradeDevice)))
-      }
       if (
-        request.method === "POST" &&
+        (request.method === "GET" || request.method === "POST") &&
         (upgradeDevice !== undefined || url.pathname === "/api/operations/upgrades")
       ) {
         const id = upgradeDevice === undefined ? undefined : yield* pathId(DeviceId, upgradeDevice)
+        if (request.method === "GET") return json(yield* store.previewDeviceUpgrade(id))
         const input = yield* body(request, decodeCreateUpgradeOperationsInput)
         const operations = yield* store.createUpgradeOperations(input, id)
         return json(
@@ -1357,6 +1350,11 @@ export const runRelay = async (): Promise<void> => {
           ),
           201,
         )
+      }
+      const operationId = url.pathname.match(/^\/api\/operations\/([^/]+)$/)?.[1]
+      if (request.method === "GET" && operationId !== undefined) {
+        const id = yield* pathId(OperationId, operationId)
+        return json(yield* store.getOperation(id))
       }
       const abandonOperation = url.pathname.match(/^\/api\/operations\/([^/]+)\/abandon$/)
       if (request.method === "POST" && abandonOperation?.[1] !== undefined) {
