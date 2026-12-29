@@ -2268,7 +2268,14 @@ const makeService = (
             return heartbeat
           }
         }
-        routingTools.clear()
+        // Switching between busy and idle keeps the worker in the connected group.
+        if (
+          status === "offline" ||
+          (routingTools.size > 0 &&
+            db.query("SELECT 1 FROM devices WHERE id = ? AND status = 'offline'").get(deviceId))
+        ) {
+          routingTools.clear()
+        }
         if (bots !== undefined) targetRosters.delete(deviceId)
         return db
           .query(

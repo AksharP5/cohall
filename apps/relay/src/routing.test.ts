@@ -113,6 +113,9 @@ it("uses prompt hints among connected workers before queuing on a sleeping one",
   expect(
     runtime.runSync(resolveDelegation({ ...input, targetDeviceId: studio.id })).targetDeviceId,
   ).toBe(studio.id)
+
+  Effect.runSync(store.heartbeat(studio.id, "busy", []))
+  expect(runtime.runSync(resolveDelegation(input)).targetDeviceId).toBe(studio.id)
 })
 
 it("prefers the worker that was connected until the relay restarted over one long offline", () => {
