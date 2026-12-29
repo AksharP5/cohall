@@ -166,7 +166,8 @@ before pairing again.
 | `cohall upgrade`                        | Upgrade Cohall and restart its services          |
 
 If a task says `needs_input`, [answer the question](docs/usage.md#answer-a-question)
-and wait on the same task. Run `cohall --help` for the command list.
+and wait on the same task. Run `cohall send --help` for options and an example,
+or `cohall --help` for the command list.
 
 ## Before you rely on it
 
