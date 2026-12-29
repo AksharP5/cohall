@@ -1058,12 +1058,14 @@ describe("package installation", () => {
     async (outcome) => {
       const { root, entrypoint, metadata } = await installation("1.2.3", "npm", "linux")
       const commands: string[] = []
+      const onDownloadRetry = vi.fn()
       vi.useFakeTimers({ toFake: ["setTimeout", "Date"] })
       try {
         const startedAt = Date.now()
         const operation = upgrade({
           currentVersion: "1.2.2",
           target: "1.2.4",
+          onDownloadRetry,
           restart: true,
           dryRun: false,
           platform: "linux",
@@ -1093,13 +1095,17 @@ describe("package installation", () => {
         })
         if (outcome === "denies access") {
           await expect(operation).rejects.toThrow("403 Forbidden")
+          expect(onDownloadRetry).not.toHaveBeenCalled()
           expect(commands).toHaveLength(1)
           return
         }
-        await vi.waitFor(() => expect(vi.getTimerCount()).toBe(1))
+        await vi.waitFor(() => expect(onDownloadRetry).toHaveBeenCalledWith("1.2.4", 5_000))
         await vi.runAllTimersAsync()
         expect(Date.now() - startedAt).toBeLessThanOrEqual(240_000)
         const download = "cache @akshar5/cohall@1.2.4"
+        expect(onDownloadRetry).toHaveBeenCalledTimes(
+          commands.filter((c) => c === download).length - 1,
+        )
         if (outcome === "recovers after three minutes") {
           await expect(operation).resolves.toMatchObject({ installed_version: "1.2.4" })
           expect(commands.at(-1)).toBe("install @akshar5/cohall@1.2.4")

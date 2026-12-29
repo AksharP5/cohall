@@ -16,6 +16,12 @@ original package manager. Use `--to <version>` to choose an exact release.
 Cohall can restart active services even when the package is already current.
 Add `--dry-run` to see the plan or `--no-restart` to restart them yourself.
 
+Sometimes a registry lists a new version before the download is ready.
+If npm or pnpm reports a missing archive (HTTP 404), Cohall retries the
+download before installing. In a local terminal, Cohall shows the version
+and delay before each retry. Remote upgrades, agent tasks and commands
+with stdout or stderr redirected skip these notices.
+
 If a restart was interrupted, run `cohall upgrade` again. Cohall can finish a
 pending restart for a running service even when the registry is unreachable.
 

@@ -6,13 +6,14 @@ import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { PassThrough } from "node:stream"
 import { promisify } from "node:util"
-import { afterEach, expect, it, vi } from "vitest"
+import { afterEach, expect, it, onTestFinished, vi } from "vitest"
 import { Effect } from "effect"
 import * as FastCheck from "fast-check"
 import * as z from "zod/v4"
 import { DeviceId } from "@cohall/protocol"
 import * as Providers from "@cohall/providers"
 import * as BotReplies from "./bot-replies.ts"
+import * as Upgrade from "./upgrade.ts"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { runCli } from "./cli.ts"
@@ -826,26 +827,51 @@ it("rejects invalid numeric waits before submitting either task command", async 
   )
 })
 
-it.for([
+const terminalOutput = (stdout: boolean, stderr: boolean) => {
+  for (const [stream, isTTY] of [
+    [process.stdout, stdout],
+    [process.stderr, stderr],
+  ] as const) {
+    const descriptor = Object.getOwnPropertyDescriptor(stream, "isTTY")
+    Object.defineProperty(stream, "isTTY", { configurable: true, value: isTTY })
+    onTestFinished(() => {
+      if (descriptor) Object.defineProperty(stream, "isTTY", descriptor)
+      else Reflect.deleteProperty(stream, "isTTY")
+    })
+  }
+  return vi.spyOn(console, "error").mockImplementation(() => undefined)
+}
+
+it.each([
+  { stdout: true, stderr: true, delegated: false, visible: true },
+  { stdout: false, stderr: true, delegated: false, visible: false },
+  { stdout: true, stderr: false, delegated: false, visible: false },
+  { stdout: true, stderr: true, delegated: true, visible: false },
+])(
+  "shows download retries only in a local terminal (stdout=$stdout, stderr=$stderr, delegated=$delegated)",
+  async ({ stdout, stderr, delegated, visible }) => {
+    vi.stubEnv("COHALL_PROVIDER", delegated ? "codex" : undefined)
+    const hint = terminalOutput(stdout, stderr)
+    vi.spyOn(Upgrade, "upgrade").mockImplementationOnce(async ({ onDownloadRetry }) => {
+      onDownloadRetry?.("1.2.4", 15_000)
+      throw new Error("Download interrupted")
+    })
+    await expect(runCli("upgrade", ["--to", "1.2.4"])).rejects.toThrow("Download interrupted")
+    if (visible) {
+      expect(hint).toHaveBeenCalledWith("Cohall 1.2.4 download unavailable. Retrying in 15s.")
+    } else expect(hint).not.toHaveBeenCalled()
+  },
+)
+
+it.each([
   { stdout: true, stderr: true },
   { stdout: false, stderr: true },
   { stdout: true, stderr: false },
 ])(
   "shows the wait command only in a terminal (stdout=$stdout, stderr=$stderr)",
-  async ({ stdout, stderr }, { onTestFinished }) => {
+  async ({ stdout, stderr }) => {
     await temporary()
-    for (const [stream, isTTY] of [
-      [process.stdout, stdout],
-      [process.stderr, stderr],
-    ] as const) {
-      const descriptor = Object.getOwnPropertyDescriptor(stream, "isTTY")
-      Object.defineProperty(stream, "isTTY", { configurable: true, value: isTTY })
-      onTestFinished(() => {
-        if (descriptor) Object.defineProperty(stream, "isTTY", descriptor)
-        else Reflect.deleteProperty(stream, "isTTY")
-      })
-    }
-    const hint = vi.spyOn(console, "error").mockImplementation(() => undefined)
+    const hint = terminalOutput(stdout, stderr)
     const output = vi.spyOn(console, "log").mockImplementation(() => undefined)
     const queued = {
       id: taskId,

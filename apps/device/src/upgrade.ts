@@ -91,6 +91,7 @@ export interface UpgradeOptions {
   readonly statePath?: string
   readonly delegated?: boolean
   readonly verifyEntrypoint?: boolean
+  readonly onDownloadRetry?: (version: string, delayMs: number) => void
   readonly runner?: CommandRunner
   readonly resolveExecutable?: (command: string) => Promise<string>
 }
@@ -447,6 +448,7 @@ const prefetchPackage = async (
   runner: CommandRunner,
   download: CommandInvocation,
   target: string,
+  onRetry: UpgradeOptions["onDownloadRetry"],
 ) => {
   const delays = [5_000, 15_000, 30_000, 45_000, 45_000, 45_000, 45_000]
   for (let attempt = 0; ; attempt++) {
@@ -456,6 +458,7 @@ const prefetchPackage = async (
     } catch (cause) {
       const delay = delays[attempt]
       if (delay === undefined || !missingTarball(cause, target)) throw cause
+      onRetry?.(target, delay)
       await new Promise((resolve) => setTimeout(resolve, delay))
     }
   }
@@ -1460,7 +1463,12 @@ export const upgrade = async (options: UpgradeOptions): Promise<UpgradeResult> =
     const download = packageDownloadCommand(installation, resolvedTarget)
     try {
       if (download !== undefined) {
-        await prefetchPackage(runner, { ...download, command: installExecutable }, resolvedTarget)
+        await prefetchPackage(
+          runner,
+          { ...download, command: installExecutable },
+          resolvedTarget,
+          options.onDownloadRetry,
+        )
         const installed = await installedVersion(installation.entrypoint).catch(() => undefined)
         if (installed !== nextVersion) {
           throw new Error(
