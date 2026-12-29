@@ -53,9 +53,13 @@ import { Hub, sendSocketEvent, settleProbe, type ConnectionSocket } from "./hub.
 import { plaintextRelayWarning } from "./storage.ts"
 import {
   RelayStore,
+  advertisesBrowser,
+  advertisesXcode,
+  type AdvertisedTools,
   type PendingTask,
   type RoutingAvailability,
   type RoutingDevice,
+  type RoutingMatch,
 } from "./store.ts"
 
 export type PendingTaskLoad<T> =
@@ -358,17 +362,15 @@ const deviceScorer = (input: CreateTaskInput, sourceDeviceId: DeviceIdType | und
   const xcodeBonus = needsXcode ? 60 : 0
   const browserBonus = needsBrowser ? 40 : 0
   const idle = 100
-  const maxBonus = xcodeBonus + browserBonus
   return {
-    max: { connected: idle + maxBonus, offline: maxBonus },
+    max: (state: "connected" | "offline", tools?: AdvertisedTools) =>
+      (state === "connected" ? idle : 0) +
+      (tools?.xcode === false ? 0 : xcodeBonus) +
+      (tools?.browser === false ? 0 : browserBonus),
     score: (device: RoutingDevice) =>
       (device.status === "offline" ? 0 : device.status === "busy" ? 90 : idle) +
-      (needsXcode && device.capabilities.some((capability) => capability.id === "xcode")
-        ? xcodeBonus
-        : 0) +
-      (needsBrowser && device.capabilities.some((capability) => capability.id === "browser-session")
-        ? browserBonus
-        : 0) -
+      (needsXcode && advertisesXcode(device) ? xcodeBonus : 0) +
+      (needsBrowser && advertisesBrowser(device) ? browserBonus : 0) -
       (sourceDeviceId === device.id ? 5 : 0),
   }
 }
@@ -516,7 +518,7 @@ export const resolveDelegation = (
     const lookup = (
       targets: typeof allowed,
       availability?: RoutingAvailability,
-      bestMatch?: (device: RoutingDevice) => boolean,
+      bestMatch?: RoutingMatch,
     ) =>
       store
         .routingDevices(input, targets, availability, bestMatch)
@@ -558,7 +560,11 @@ export const resolveDelegation = (
     // can take the job. Bot IDs must still be unique across all visible hosts.
     const { score: scoreDevice, max } = deviceScorer(input, sourceDeviceId)
     const ranked = (state: "connected" | "offline") =>
-      lookup(allowed, state, (device) => scoreDevice(device) === max[state] && canAccept(device))
+      lookup(
+        allowed,
+        state,
+        (device, tools) => scoreDevice(device) === max(state, tools) && canAccept(device),
+      )
     let visible = input.botId === undefined ? yield* ranked("connected") : yield* lookup(allowed)
     let hasRoom = visible.some(canAccept)
     if (!hasRoom && input.botId === undefined) {
