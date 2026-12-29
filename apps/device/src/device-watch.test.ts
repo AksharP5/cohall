@@ -178,6 +178,23 @@ it("keeps stranded work and unanswered questions on screen when paging and resiz
   expect(expanded.text.match(/worker-\d+/g)).toHaveLength(27)
 })
 
+it("shows connected queues and running tasks before idle workers without pinning them", () => {
+  const devices = [
+    ...Array.from({ length: 27 }, (_, i) => ({ ...device, name: `idle-${i}` })),
+    { ...device, name: "old version", version: "0.11.3" },
+    { ...device, name: "running", status: "busy" as const, active: 1 },
+    { ...device, name: "waiting", status: "busy" as const, active: 1, queued: 1 },
+  ]
+  const view = layoutDeviceWatch({ devices, updatedAt: time }, "0.12.0", { columns: 80, rows: 24 })
+  expect(view.render().text.match(/^(waiting|running|old version|idle-0)\b/gm)).toEqual([
+    "waiting",
+    "running",
+    "old version",
+    "idle-0",
+  ])
+  expect(view.render(1).text).not.toMatch(/^(waiting|running)\b/m)
+})
+
 it("lets the user reach every worker even when a screen is full of urgent work", () => {
   const devices = Array.from({ length: 6 }, (_, i) => ({
     ...device,

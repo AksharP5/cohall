@@ -290,8 +290,11 @@ or macOS shell with job control, Ctrl-Z suspends the watch. Run `fg` to resume.
 Changing pages uses the latest snapshot without contacting the relay. The
 watch pins offline computers with unfinished work, unanswered questions and
 cancellations at the top. If too many need attention, the rest come first
-in the pages below. Below ten rows, the watch drops the title and legend
-to make room for workers. In narrow terminals, `Q`, `Act`, `In` and `Cxl` show how
+in the pages below. Next come workers with queued tasks, then workers with
+active tasks. Among idle workers, version mismatches come first.
+
+Below ten rows, the watch drops the title and legend to make room for
+workers. In narrow terminals, `Q`, `Act`, `In` and `Cxl` show how
 many tasks are queued, active, waiting for input or cancelling. Widen the
 terminal to see the oldest queued task's wait time and each worker's version.
 
