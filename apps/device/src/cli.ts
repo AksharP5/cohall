@@ -112,23 +112,29 @@ const readTextFile = async (path: string, limit: number, label: string): Promise
   }
 }
 
-const readInput = async (
-  arguments_: Arguments,
-  name: "prompt" | "context" | "message",
-): Promise<string | undefined> => {
+const inputSource = (arguments_: Arguments, name: "prompt" | "context" | "message") => {
   const direct = option(arguments_, name)
   const path = option(arguments_, `${name}-file`)
-  const byteLimit = name === "message" ? 4 * 131_072 : 131_072
   if (direct !== undefined && path !== undefined) {
     throw new Error(`Use either --${name} or --${name}-file, not both`)
   }
+  if (direct === "-" || path === "-") return { name, kind: "stdin" } as const
+  if (path !== undefined) return { name, kind: "file", path } as const
+  if (direct !== undefined) return { name, kind: "text", text: direct } as const
+  return undefined
+}
+
+const readInput = async (source: ReturnType<typeof inputSource>) => {
+  if (source === undefined) return undefined
+  const { name } = source
+  const byteLimit = name === "message" ? 4 * 131_072 : 131_072
   const result =
-    path === undefined
-      ? direct === "-"
+    source.kind === "file"
+      ? await readTextFile(source.path, byteLimit, `${name} file`)
+      : source.kind === "stdin"
         ? await readStdin(byteLimit, name)
-        : direct
-      : await readTextFile(path, byteLimit, `${name} file`)
-  if (result !== undefined && result.length > 131_072) {
+        : source.text
+  if (result.length > 131_072) {
     throw new Error(`${name} exceeds 131072 characters`)
   }
   return result
@@ -144,6 +150,26 @@ const readStdin = async (limit: number, label: string): Promise<string> => {
     chunks.push(bytes)
   }
   return inputText(Buffer.concat(chunks, size), `${label} on stdin`)
+}
+
+const readTaskInput = async (arguments_: Arguments, positionals: ReadonlyArray<string>) => {
+  const promptSource = inputSource(arguments_, "prompt")
+  const contextSource = inputSource(arguments_, "context")
+  if (promptSource !== undefined && positionals.length > 0) {
+    throw new Error("Use a positional prompt, --prompt or --prompt-file only once")
+  }
+  if (promptSource?.kind === "stdin" && contextSource?.kind === "stdin") {
+    throw new Error("Only one of prompt and context may read from stdin")
+  }
+  const prompt = (await readInput(promptSource)) ?? positionals.join(" ")
+  if (prompt.trim().length === 0) throw new Error("A prompt is required")
+  const context = await readInput(contextSource)
+  const attachments = await readInputAttachments(values(arguments_, "attach"))
+  return {
+    prompt,
+    ...(context === undefined ? {} : { context }),
+    ...(attachments.length === 0 ? {} : { attachments }),
+  }
 }
 
 const timeout = (arguments_: Arguments): number => {
@@ -222,7 +248,7 @@ const clientCommands = new Set([
 ])
 
 export const runCli = async (command: string, raw: ReadonlyArray<string>): Promise<void> => {
-  const arguments_ = parseArguments(raw)
+  const arguments_ = parseArguments(raw, command)
 
   if (command === "reply") {
     allowOptions(arguments_, ["message", "message-file", "error", "question", "run-id"])
@@ -241,7 +267,7 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
     }
     const message =
       error === undefined && question === undefined
-        ? await readInput(arguments_, "message")
+        ? await readInput(inputSource(arguments_, "message"))
         : undefined
     if (error === undefined && question === undefined && message === undefined) {
       throw new Error("A bot reply requires --message, --message-file, --error, or --question")
@@ -842,13 +868,14 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
   if (command === "answer") {
     allowOptions(arguments_, ["request-id", "message", "message-file"])
     const id = Schema.decodeUnknownSync(TaskId)(identifier(arguments_, "task id"))
-    const requestId = option(arguments_, "request-id")
-    if (requestId === undefined)
+    const rawRequestId = option(arguments_, "request-id")
+    if (rawRequestId === undefined)
       throw new Error("--request-id is required; use the input request id from status or inbox")
-    const answer = await readInput(arguments_, "message")
-    if (answer === undefined) throw new Error("--message or --message-file is required")
-    const input = Schema.decodeUnknownSync(AnswerTaskInput)({ requestId, answer })
-    print(taskResult(await Effect.runPromise(relay.answerTaskInput(id, input))))
+    const requestId = Schema.decodeUnknownSync(AnswerTaskInput.fields.requestId)(rawRequestId)
+    const message = await readInput(inputSource(arguments_, "message"))
+    if (message === undefined) throw new Error("--message or --message-file is required")
+    const answer = Schema.decodeUnknownSync(AnswerTaskInput.fields.answer)(message)
+    print(taskResult(await Effect.runPromise(relay.answerTaskInput(id, { requestId, answer }))))
     return
   }
   if (command === "devices") {
@@ -904,23 +931,11 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
         : undefined
     const positionals =
       positionalTarget === undefined ? arguments_.positionals : arguments_.positionals.slice(1)
-    if (positionalTarget !== undefined && option(arguments_, "target") !== undefined) {
+    const explicitTarget = option(arguments_, "target")
+    if (positionalTarget !== undefined && explicitTarget !== undefined) {
       throw new Error("Use either a positional target or --target, not both")
     }
-    if (option(arguments_, "prompt") === "-" && option(arguments_, "context") === "-") {
-      throw new Error("Only one of --prompt and --context may read from stdin")
-    }
-    const suppliedPrompt = await readInput(arguments_, "prompt")
-    const prompt = suppliedPrompt ?? positionals.join(" ")
-    if (prompt.trim().length === 0) {
-      throw new Error("A prompt is required")
-    }
-    if (suppliedPrompt !== undefined && positionals.length > 0) {
-      throw new Error("Use either a positional prompt or --prompt, not both")
-    }
-    const context = await readInput(arguments_, "context")
-    const attachments = await readInputAttachments(values(arguments_, "attach"))
-    const target = positionalTarget ?? option(arguments_, "target")
+    const target = positionalTarget ?? explicitTarget
     const thread = option(arguments_, "thread")
     const provider = option(arguments_, "provider")
     const parent = option(arguments_, "parent")
@@ -928,22 +943,20 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
     const requestId = option(arguments_, "request-id")
     const task = await Effect.runPromise(
       createDelegation(relay, configuration, {
-        prompt,
         ...(requestId === undefined
           ? {}
           : { requestId: Schema.decodeUnknownSync(TaskRequestId)(requestId) }),
         ...(target === undefined ? {} : { target }),
-        ...(context === undefined ? {} : { context }),
         ...(thread === undefined ? {} : { threadId: Schema.decodeUnknownSync(ThreadId)(thread) }),
         ...(parent === undefined ? {} : { parentTaskId: Schema.decodeUnknownSync(TaskId)(parent) }),
         ...(workspace === undefined ? {} : { workspace }),
         ...(provider === undefined
           ? {}
           : { provider: Schema.decodeUnknownSync(Provider)(provider) }),
-        ...(attachments.length === 0 ? {} : { attachments }),
         ...(deadline === undefined
           ? {}
           : { expiresAt: Schema.decodeUnknownSync(TaskDeadline)(deadline) }),
+        ...(await readTaskInput(arguments_, positionals)),
       }),
     )
     const completed = arguments_.options.has("no-wait")

@@ -153,6 +153,7 @@ before pairing again.
 | ------------------------------------- | ------------------------------------------------ |
 | `cohall devices`                      | List computers, providers and workspaces         |
 | `cohall send @server "..."`           | Send work and wait for the result                |
+| `cohall send "@server" -`             | Read a UTF-8 prompt from stdin                   |
 | `cohall send @server --no-wait "..."` | Send work and return at once                     |
 | `cohall inbox`                        | Show finished work and questions waiting for you |
 | `cohall status <task-id>`             | Show a task's state and full result              |

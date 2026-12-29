@@ -48,9 +48,18 @@ cohall send @macbook \
   chat transcript. The relay [stores the context](security.md#what-stays-on-disk)
   even though `cohall thread` omits that field.
 
-For long text, use `--prompt-file` and `--context-file`, or `-` to read one of them from
-stdin. Save text as UTF-8. Cohall rejects invalid text before sending the task.
-Use [attachments](#send-and-receive-files) for binary data.
+For long text, use `--prompt-file task.txt` or `--context-file notes.txt`. To read
+from stdin, use a single `-` for either the prompt or the context.
+
+```bash
+cohall send "@macbook" - < task.txt
+git diff --stat | cohall delegate 'Summarize these changes.' --context-file -
+```
+
+`--prompt -`, `--prompt-file -`, `--context -` and `--context-file -` all read stdin.
+Use `--prompt-file ./-` for a file named `-`. To send a literal dash, run
+`cohall send "@macbook" "--" -`. Keep the quotes around `"--"` in PowerShell.
+Text must be UTF-8. Use [attachments](#send-and-receive-files) for binary data.
 
 ## Wait, or come back later
 
@@ -140,6 +149,8 @@ A worker that needs a decision can stop and ask. The task becomes
 cohall answer <task-id> --request-id <question-id> --message 'Use main.'
 cohall wait <task-id>
 ```
+
+For `answer` and `reply`, use `--message -` or `--message-file -` to read stdin.
 
 The same task then continues where it stopped. Only the client that sent the task, or the
 relay owner, can answer. If the reply gets lost, repeat the same command. It returns the
