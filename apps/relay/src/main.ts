@@ -226,6 +226,7 @@ type RelayRequest = Awaited<ReturnType<typeof readRequest>>
 const sendResponse = (
   target: ServerResponse,
   { status, body, compressible }: RelayResponse,
+  stopping: AbortSignal,
 ): void => {
   target.statusCode = status
   target.setHeader("cache-control", "no-store")
@@ -234,26 +235,22 @@ const sendResponse = (
     "content-type",
     typeof body === "string" ? "application/json" : "application/octet-stream",
   )
+  const end = (payload = body) => {
+    // Shutdown can start during compression. Don't leave an idle connection holding it up.
+    if (stopping.aborted) target.setHeader("connection", "close")
+    target.end(payload)
+  }
   // Extra headers alone can trigger a costly HTTP parser compilation in short-lived Node clients.
   const size = compressible ? Buffer.byteLength(body) : 0
-  if (size < 64 * 1024) {
-    target.end(body)
-    return
-  }
+  if (size < 64 * 1024) return end()
   target.setHeader("vary", "Accept-Encoding")
   const accepted = target.req.headers["accept-encoding"]
-  if (!accepted?.split(",").some((item) => item.trim().toLowerCase() === "gzip")) {
-    target.end(body)
-    return
-  }
+  if (!accepted?.split(",").some((item) => item.trim().toLowerCase() === "gzip")) return end()
   gzip(body, { level: constants.Z_BEST_SPEED }, (error, compressed) => {
     if (target.destroyed) return
-    if (error || compressed.length >= size) {
-      target.end(body)
-      return
-    }
+    if (error || compressed.length >= size) return end()
     target.setHeader("content-encoding", "gzip")
-    target.end(compressed)
+    end(compressed)
   })
 }
 
@@ -1648,9 +1645,7 @@ export const runRelay = async (): Promise<void> => {
       })
       .then((response) => {
         if (response === null || disconnected.signal.aborted) return
-        // An idle keep-alive connection would hold up shutdown.
-        if (stopping.signal.aborted) outgoing.setHeader("connection", "close")
-        return sendResponse(outgoing, response)
+        return sendResponse(outgoing, response, stopping.signal)
       })
       .catch((cause: unknown) =>
         sendResponse(
@@ -1659,6 +1654,7 @@ export const runRelay = async (): Promise<void> => {
             { error: cause instanceof Error ? cause.message : "Invalid request" },
             cause instanceof Error && cause.message.includes("Request body exceeded") ? 413 : 400,
           ),
+          stopping.signal,
         ),
       )
   })
