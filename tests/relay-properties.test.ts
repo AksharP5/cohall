@@ -481,6 +481,30 @@ const liveRelay = async () => {
   return { store, database, url, token, post, directory }
 }
 
+it("confirms an automatic inbox update without returning the prompt or result a second time", async () => {
+  const { store, post } = await liveRelay()
+  const run = Effect.runSync
+  const device = testDevice()
+  run(store.upsertDevice(device))
+  const task = run(store.createDelegation({ prompt: "Private prompt" }, device.id, "owner"))
+  const ack = `/api/inbox/${task.id}/ack`
+  const receipt = ack + "?view=receipt"
+  const early = await post(receipt, {})
+  expect(early.status).toBe(409)
+  await early.body?.cancel()
+  run(store.finishTask(task.id, device.id, "Private result"))
+  expect(run(store.inboxFor("owner")).items).toHaveLength(1)
+  const automatic = await post(receipt, {})
+  expect(await automatic.json()).toEqual({ id: task.id, status: "completed" })
+  expect(run(store.inboxFor("owner")).items).toEqual([])
+  const explicit = await post(ack, {})
+  expect(await explicit.json()).toMatchObject({
+    id: task.id,
+    promptPreview: "Private prompt",
+    resultPreview: "Private result",
+  })
+})
+
 it("compresses large device pages for gzip clients without changing their JSON", async () => {
   const { store, url, token } = await liveRelay()
   const get = (path: string, encoding: string) =>

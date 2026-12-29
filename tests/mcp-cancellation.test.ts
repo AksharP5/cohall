@@ -100,7 +100,7 @@ const withRelay = async (
       pending.resolve(outgoing)
       return
     }
-    if (request.url === `/api/inbox/${task.id}/ack`) {
+    if (request.url === `/api/inbox/${task.id}/ack?view=receipt`) {
       acknowledged = true
       return void json(outgoing, inboxItem())
     }

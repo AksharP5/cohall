@@ -1256,12 +1256,14 @@ const makeService = (
   const acknowledgeCompletion = Effect.fn("RelayStore.acknowledgeCompletion")(function* (
     taskId: TaskId,
     principal: AuthSession | "owner",
+    view: "item" | "receipt" = "item",
   ) {
     const requesterId = principal === "owner" ? "owner" : principal.id
+    const columns = view === "receipt" ? "status" : inboxColumns
     const row = yield* persist("RelayStore.acknowledgeCompletion.read", () =>
       db
-        .query<InboxRow, [string, string]>(
-          `SELECT ${inboxColumns} FROM tasks WHERE id = ? AND requester_id = ?`,
+        .query<InboxRow | Pick<InboxRow, "status">, [string, string]>(
+          `SELECT ${columns} FROM tasks WHERE id = ? AND requester_id = ?`,
         )
         .get(taskId, requesterId),
     )
@@ -1271,7 +1273,7 @@ const makeService = (
         message: `Unknown inbox task ${taskId}`,
       })
     }
-    if (!["completed", "failed", "cancelled"].includes(row.status)) {
+    if (row.status !== "completed" && row.status !== "failed" && row.status !== "cancelled") {
       return yield* new TaskInputError({
         status: 409,
         message:
@@ -1282,10 +1284,13 @@ const makeService = (
     }
     yield* persist("RelayStore.acknowledgeCompletion.write", () =>
       db
-        .query("UPDATE tasks SET completion_seen_at = COALESCE(completion_seen_at, ?) WHERE id = ?")
+        .query(
+          "UPDATE tasks SET completion_seen_at = ? WHERE id = ? AND completion_seen_at IS NULL",
+        )
         .run(now(), taskId),
     )
-    return yield* inboxItemFromRow(row)
+    if ("prompt_preview" in row) return yield* inboxItemFromRow(row)
+    return { id: taskId, status: row.status }
   })
 
   const deviceColumnsWithoutBots = `id, name, description, hostname, platform, architecture, status,
