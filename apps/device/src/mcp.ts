@@ -327,7 +327,8 @@ export const runMcp = async (configuration: TaskUpdateConfiguration): Promise<vo
     "acknowledge_completion",
     {
       title: "Acknowledge completed work",
-      description: "Clear the inbox entry. The task and its files remain on the relay.",
+      description:
+        "Pass a finished inbox entry's id as task_id. Clears the entry and returns it with previews. The task and its files remain on the relay.",
       inputSchema: { task_id: z.string().uuid() },
     },
     async ({ task_id }, { signal }) =>

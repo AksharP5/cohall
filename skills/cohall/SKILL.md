@@ -95,7 +95,8 @@ cohall status <task-id>
 - `wait` and `wait_task` clear finished entries. `status` and `task_status` leave them
   in place. If you get `inbox_warning`, keep the result and don't resend the task.
   After handling the result, check `cohall inbox` and use `cohall inbox ack <task-id>`
-  if it remains. In MCP, use `completion_inbox` and `acknowledge_completion`.
+  if it remains. In MCP, pass the `completion_inbox` entry's `id` as `task_id` to
+  `acknowledge_completion`. Both inbox tools return previews.
 - To read past pending questions, run `cohall inbox --after <nextCursor>` or pass
   `nextCursor` as `after` to MCP `completion_inbox`. Repeat until `hasMore` is false.
   On older relays without a cursor, handle earlier entries and check again.
