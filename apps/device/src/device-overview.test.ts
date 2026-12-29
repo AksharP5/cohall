@@ -23,13 +23,27 @@ describe("all-device summaries", () => {
     ).toMatchObject({ current: 1, different: 1 })
   })
 
-  it("reports offline, provider, and version problems per device", () => {
+  it("counts each problem once per affected device and keeps the details", () => {
     const result = allDeviceHealth(
-      [Device.make({ ...device, status: "offline", providers: [], version: "1.2.2" })],
+      [
+        Device.make({ ...device, status: "offline", providers: [], version: "1.2.2" }),
+        Device.make({
+          ...device,
+          id: DeviceId.make("22222222-2222-4222-8222-222222222222"),
+          name: "mac",
+          version: "1.2.1",
+          status: "busy",
+        }),
+      ],
       "1.2.3",
     )
 
-    expect(result).toMatchObject({ healthy: false, total: 1, offline: 1 })
+    expect(result).toMatchObject({ healthy: false, total: 2, online: 0, offline: 1, busy: 1 })
+    expect(result.warnings).toEqual([
+      "1 device offline",
+      "1 device without a provider executable",
+      "2 devices running a different Cohall version",
+    ])
     expect(result.devices[0]?.warnings).toEqual([
       "Device is offline",
       "No provider executable is available",
@@ -43,13 +57,14 @@ describe("all-device summaries", () => {
       "1.2.3",
     )
     expect(result.healthy).toBe(false)
+    expect(result.warnings).toEqual(["1 device with an unavailable Grok Bot gateway"])
     expect(result.devices[0]?.warnings).toEqual([expect.stringContaining("gateway unavailable")])
   })
 
-  it("does not call an empty installation healthy", () => {
+  it("does not assume an empty client view means the relay has no devices", () => {
     expect(allDeviceHealth([], "1.2.3")).toMatchObject({
       healthy: false,
-      warnings: ["No Cohall devices are registered"],
+      warnings: ["No Cohall devices are visible to this client"],
     })
   })
 
@@ -57,6 +72,7 @@ describe("all-device summaries", () => {
     const queue = { queued: 2, oldestQueuedAt: device.lastSeenAt }
     const summaries = allDeviceHealth([Device.make({ ...device, queue }), device], "1.2.3")
 
+    expect(summaries).toMatchObject({ healthy: true, online: 2, warnings: [] })
     expect(summaries.devices[0]).toHaveProperty("queue", queue)
     expect(summaries.devices[1]).not.toHaveProperty("queue")
   })

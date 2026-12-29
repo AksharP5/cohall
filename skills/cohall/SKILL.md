@@ -192,6 +192,8 @@ working until stopped in its own app.
   missing history. It does not include `--context`.
 - If a provider returned invalid JSON or UTF-8, check what it already did before
   retrying. It may have changed files before Cohall failed to read the answer.
+- When `cohall doctor --all` reports `healthy: false`, check `devices[].warnings`.
+  A restricted client can see an empty list even when other workers are online.
 - Run `cohall doctor` for connection problems. Check the relay address first.
   If the device ID and worker credential differ, check for overrides from a
   different pairing. Never print either value.
