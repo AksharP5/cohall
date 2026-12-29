@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.16.11](https://github.com/AksharP5/cohall/compare/v0.16.10...v0.16.11) (2026-12-29)
+
+- **Device lists.** The relay can gzip large device pages. In a test with 500 simulated workers, `cohall devices` transferred 59 KB of response data, down from 372 KB. At 5 Mbps, the median watch refresh took 68 ms, down from 230 ms. A single piped watch on the same machine took about 60 ms longer over local HTTP with Node 24. Pages below 64 KiB stay uncompressed.
+- **Small terminals.** `cohall devices --watch` keeps all four counts visible at 24 columns. Below ten rows it drops the title and legend to leave room for urgent work. Press `n` and `p` to turn pages. Piped JSON still includes every worker you can access.
+- **Inbox privacy.** After a wait delivers a result, the CLI and MCP now ask the relay to confirm the inbox update with just the task ID and status. Both ends need the update to skip the extra previews. Explicit `cohall inbox ack` and `acknowledge_completion` still return the entry with previews.
+
+[Upgrade the relay and clients](https://github.com/AksharP5/cohall/blob/v0.16.11/docs/upgrade.md) and restart running MCP servers. No configuration changes are required. If you customized the agent skill, compare it with `cohall skill` before replacing it.
+
 ## [0.16.10](https://github.com/AksharP5/cohall/compare/v0.16.9...v0.16.10) (2026-12-28)
 
 - **Relay backups.** The startup warning and `cohall relay status` now explain that `cohall relay encrypt` leaves existing backups unchanged. Protect older plaintext copies separately. They still contain task history and the owner token. After conversion, make a new backup and check for `"encrypted": true`.
