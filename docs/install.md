@@ -127,9 +127,11 @@ unset owner_token
 
 ### When credentials expire
 
-Client and worker credentials expire after 90 days without use. Using one
-renews that credential. Pair again if it expires. The relay owner's token
-has no automatic expiry.
+Client requests and worker heartbeats renew the credential they use for
+90 days. The relay checks it each time and normally records a renewal
+once a minute. Run `cohall sessions` on the relay host to see the exact
+expiry. Pair again if it expires. The relay owner's token has no automatic
+expiry.
 
 ## Providers
 
