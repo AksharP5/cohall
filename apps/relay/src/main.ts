@@ -27,6 +27,7 @@ import {
   decodeCreateUpgradeOperationsInput,
   decodeExchangePairingInput,
   decodeSocketEvent,
+  noVisibleDevicesError,
   now,
   isSettledTask,
   taskSlot,
@@ -545,7 +546,7 @@ export const resolveDelegation = (
       visible = [...offline, ...visible]
     }
     if (visible.length === 0)
-      return yield* new RequestError({ status: 409, message: "No Cohall devices are registered" })
+      return yield* new RequestError({ status: 409, message: noVisibleDevicesError })
     const devices = input.workspace === undefined ? visible : visible.filter(matchesWorkspace)
     if (devices.length === 0)
       return yield* new RequestError({

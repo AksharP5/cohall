@@ -90,6 +90,7 @@ export const Provider = Schema.Literals(["codex", "claude-code", "opencode", "gr
 export type Provider = typeof Provider.Type
 export const DeviceStatus = Schema.Literals(["online", "busy", "offline"])
 export type DeviceStatus = typeof DeviceStatus.Type
+export const noVisibleDevicesError = "No Cohall devices are visible to this client"
 export const TaskStatus = Schema.Literals([
   "queued",
   "assigned",

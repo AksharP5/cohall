@@ -41,9 +41,11 @@ it("puts stranded work and unanswered questions first and escapes terminal contr
   expect(output).toContain("*0.11.3")
   expect(output).not.toContain("\u001b")
   expect(output).toContain("iOS [2J worker")
-  expect(layoutDeviceWatch({ devices: [], updatedAt: time }, "0.12.0").render().text).toContain(
-    "No devices are registered",
-  )
+})
+
+it("fits the empty client view in a narrow terminal", () => {
+  const view = layoutDeviceWatch({ devices: [], updatedAt: time }, "0.12.0", { columns: 24 })
+  expect(view.render().text).toContain("No devices visible.")
 })
 
 it("refreshes on its cadence, recovers from a network error, and stops when interrupted", async () => {

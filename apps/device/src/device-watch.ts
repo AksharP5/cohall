@@ -138,7 +138,7 @@ export const layoutDeviceWatch = (
   const header = compact
     ? []
     : [line(shortTitle ? `Cohall devices ${time.slice(11, 19)}Z` : title), ""]
-  if (ordered.length === 0) header.push(line("No devices are registered."))
+  if (ordered.length === 0) header.push(line("No devices visible."))
   else if (rows >= 4) header.push(row())
   const addDevice = (lines: string[], device: DeviceOverview) => {
     lines.push(row(device))

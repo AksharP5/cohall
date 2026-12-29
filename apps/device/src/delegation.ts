@@ -23,6 +23,7 @@ import {
   terminalTaskStatuses,
   isSettledTask,
   isTerminalTask,
+  noVisibleDevicesError,
   type BotHost,
   type DeviceTarget,
   type CreateTaskInput,
@@ -127,10 +128,7 @@ const selectTarget = Effect.fn("Cohall.selectTarget")(function* (
 
   const devices = yield* client.deviceTargets(value).pipe(Effect.retry(outageRetry))
   if (devices.length === 0)
-    return yield* new DeviceSelectionError({
-      message: "No Cohall devices are registered",
-      devices: [],
-    })
+    return yield* new DeviceSelectionError({ message: noVisibleDevicesError, devices: [] })
 
   const normalized = value.toLowerCase()
   const deviceMatches = []

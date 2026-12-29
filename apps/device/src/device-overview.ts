@@ -1,4 +1,4 @@
-import type { DeviceHealth, DeviceVersion } from "@cohall/protocol"
+import { noVisibleDevicesError, type DeviceHealth, type DeviceVersion } from "@cohall/protocol"
 import { gatewayWarning } from "./delegation.ts"
 
 export const deviceVersions = (devices: ReadonlyArray<DeviceVersion>, localVersion: string) => ({
@@ -54,7 +54,7 @@ export const allDeviceHealth = (devices: ReadonlyArray<DeviceHealth>, localVersi
     issues,
     ([issue, count]) => `${count} ${count === 1 ? "device" : "devices"} ${issue}`,
   )
-  if (summaries.length === 0) warnings.push("No Cohall devices are visible to this client")
+  if (summaries.length === 0) warnings.push(noVisibleDevicesError)
   return {
     healthy: warnings.length === 0,
     total: devices.length,

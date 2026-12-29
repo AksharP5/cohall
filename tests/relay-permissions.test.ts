@@ -4,6 +4,7 @@ import { RelayClient, exchangePairing } from "../packages/client/src/index.ts"
 import {
   type CreatePairingInput,
   type CreateTaskInput,
+  makeDeviceId,
   SocketEvent,
 } from "../packages/protocol/src/index.ts"
 import { Effect, Schema } from "effect"
@@ -85,6 +86,21 @@ const fixture = async () => {
     },
   }
 }
+
+it("explains an empty routing scope without claiming the relay is empty", async () => {
+  const { worker, pair } = await fixture()
+  await worker("hidden")
+  const [limited] = await pair({
+    label: "limited",
+    roles: ["client"],
+    scope: { tasks: "own", targets: [makeDeviceId()] },
+  })
+  if (!limited) throw new Error("Missing client")
+  await expect(run(limited.relay.createTask({ prompt: "Check" }))).rejects.toMatchObject({
+    status: 409,
+    message: "No Cohall devices are visible to this client",
+  })
+})
 
 it("keeps a client's task history, files, mutations and routing scoped across a restart", async () => {
   const { worker, owner, pair, http, token, restart } = await fixture()

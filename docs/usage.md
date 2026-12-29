@@ -267,7 +267,9 @@ apply to the uncompressed JSON.
 
 `cohall doctor --all` counts affected computers by problem in `warnings`.
 Check `devices[].warnings` for the details. One computer can have several
-problems. The report only covers computers your client can see.
+problems. If the watch or a task says no devices are visible, check the
+client's [pairing permissions](security.md#choose-access-when-pairing).
+An offline worker still appears if your client has access to it.
 
 On updated relays, `cohall bots` and MCP `list_bots` fetch only computers with
 bots or gateway warnings. For a quick status check, `cohall versions` skips
