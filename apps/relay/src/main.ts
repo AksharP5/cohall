@@ -336,19 +336,23 @@ const providerHint = (devices: ReadonlyArray<RoutingDevice>): string => {
 }
 
 const workspaceMatcher = (workspace: string) => {
+  const unixPath = posix.isAbsolute(workspace) ? posix.resolve(workspace) : undefined
+  const isAbsoluteWindowsPath = win32.isAbsolute(workspace)
   // Ranking and error reporting can both need the same path comparison.
   const matches = new WeakMap<RoutingDevice, boolean>()
   return (device: RoutingDevice): boolean => {
     const known = matches.get(device)
     if (known !== undefined) return known
-    const paths = device.platform === "windows" ? win32 : posix
-    const found =
-      paths.isAbsolute(workspace) &&
-      device.workspaces.some(({ path }) => {
-        if (!paths.isAbsolute(path)) return false
-        const child = paths.relative(path, workspace)
-        return child !== ".." && !child.startsWith(`..${paths.sep}`) && !paths.isAbsolute(child)
-      })
+    const found = device.workspaces.some(({ path }) => {
+      if (device.platform === "windows") {
+        if (!isAbsoluteWindowsPath || !win32.isAbsolute(path)) return false
+        const child = win32.relative(path, workspace)
+        return child !== ".." && !child.startsWith("..\\") && !win32.isAbsolute(child)
+      }
+      if (unixPath === undefined || !posix.isAbsolute(path)) return false
+      const root = posix.resolve(path)
+      return root === "/" || unixPath === root || unixPath.startsWith(root + "/")
+    })
     matches.set(device, found)
     return found
   }
