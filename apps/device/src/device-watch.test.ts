@@ -87,6 +87,35 @@ it("keeps identically named devices distinguishable", () => {
   for (const target of devices) expect(output).toContain(target.id.slice(0, 8))
 })
 
+it("keeps all four job counts and the worker ID visible in narrow panes", () => {
+  const stranded = {
+    ...device,
+    name: "build",
+    status: "offline" as const,
+    queued: 92,
+    active: 3,
+    needsInput: 4,
+    cancelling: 1,
+  }
+  const others = Array.from({ length: 8 }, () => ({ ...device, id: makeDeviceId() }))
+  const update = { devices: [...others, stranded], updatedAt: time }
+  for (const columns of [24, 39, 40, 50, 51]) {
+    const view = layoutDeviceWatch(update, "0.12.0", { columns, rows: 12 })
+    const seen = new Set<string>()
+    for (let page = 0; page < view.pages; page++) {
+      const { text } = view.render(page)
+      expect(text).toMatch(/build.*92 +3 +4 +1/)
+      expect(text).toContain(stranded.id.slice(0, 8))
+      expect(text).toContain("offline")
+      const lines = text.split("\n")
+      expect(lines.length).toBeLessThanOrEqual(12)
+      for (const line of lines) expect(line.length).toBeLessThanOrEqual(columns)
+      for (const worker of others) if (text.includes(worker.id.slice(0, 8))) seen.add(worker.id)
+    }
+    expect(seen.size).toBe(others.length)
+  }
+})
+
 it("keeps IDs aligned after wide or combining characters without splitting a name", () => {
   const devices = [
     { ...device, name: "Cafe\u0301" },

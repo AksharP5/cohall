@@ -244,7 +244,9 @@ or macOS shell with job control, Ctrl-Z suspends the watch. Run `fg` to resume.
 Changing pages uses the latest snapshot without contacting the relay. The
 watch pins offline computers with unfinished work, unanswered questions and
 cancellations at the top. If too many need attention, the rest come first
-in the pages below.
+in the pages below. In narrow terminals, `Q`, `Act`, `In` and `Cxl` show how
+many tasks are queued, active, waiting for input or cancelling. Widen the
+terminal to see the oldest queued task's wait time and each worker's version.
 
 Pipe `cohall devices --watch` to another command for one JSON snapshot of
 every computer you can access, across all pages. If an older installation

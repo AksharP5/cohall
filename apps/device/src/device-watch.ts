@@ -51,6 +51,7 @@ const paginateDevices = (
   devices: ReadonlyArray<DeviceOverview>,
   version: string,
   capacity: number,
+  stacked: boolean,
 ) => {
   const ordered = [...devices].sort(
     (left, right) =>
@@ -58,10 +59,10 @@ const paginateDevices = (
       left.name.localeCompare(right.name) ||
       left.id.localeCompare(right.id),
   )
-  const lines = (device: DeviceOverview) => (capacity > 1 && device.description ? 2 : 1)
+  const lines = (device: DeviceOverview) =>
+    capacity > 1 && (stacked || device.description) ? 2 : 1
 
-  // Reserve enough space for the next worker and its description, even if every
-  // worker needs attention. Descriptions stay on the same page as their worker.
+  // Leave room for a whole two-line row, even when every worker needs attention.
   let pinned = 0
   let room = capacity
   for (const device of ordered) {
@@ -94,44 +95,54 @@ export const layoutDeviceWatch = (
     return { pages: 1, render: (page = 0) => ({ text, page }) }
   }
 
-  const compact = rows < 7
+  const narrow = columns < 51
+  const stacked = columns < 40
+  const showAge = columns >= 58
+  const showVersion = columns >= 67
+  const compact = rows < (stacked ? 10 : 7)
   const capacity = Math.max(1, rows - (compact ? 3 : 6))
-  const { ordered, pinned, starts } = paginateDevices(update.devices, localVersion, capacity)
+  const { ordered, pinned, starts } = paginateDevices(
+    update.devices,
+    localVersion,
+    capacity,
+    stacked,
+  )
   const pages = starts.length
-  const otherWidths = [8, 7, 5, 6, 5, 6, 6, 10]
-  const fixedWidth = otherWidths.reduce((sum, width) => sum + width + 1, 0)
-  const nameWidth = Math.max(8, Math.min(19, columns - fixedWidth))
-  const widths = [nameWidth, ...otherWidths]
-  const row = (values: ReadonlyArray<string | number>) => {
-    const text = values
-      .map((value, index) => cell(value, widths[index] ?? 10))
-      .join(" ")
-      .trimEnd()
-    return columns < fixedWidth + nameWidth ? line(text) : text
+  const fields: Array<
+    [label: string, width: number, read: (device: DeviceOverview) => string | number]
+  > = []
+  if (!stacked) fields.push(["ID", 8, (d) => d.id.slice(0, 8)], ["State", 7, (d) => d.status])
+  fields.push(
+    [narrow ? "Q" : "Queue", narrow ? 3 : 5, (d) => d.queued],
+    [narrow ? "Act" : "Active", narrow ? 3 : 6, (d) => d.active],
+    [narrow ? "In" : "Input", narrow ? 3 : 5, (d) => d.needsInput],
+    [narrow ? "Cxl" : "Cancel", narrow ? 3 : 6, (d) => d.cancelling],
+  )
+  if (showAge) fields.push(["Oldest", 6, (d) => age(d.oldestQueuedAt, update.updatedAt)])
+  if (showVersion)
+    fields.push(["Version", 10, (d) => `${d.version === localVersion ? "" : "*"}${d.version}`])
+  const fixedWidth = fields.reduce((sum, [, width]) => sum + width + 1, 0)
+  const nameWidth = Math.max(narrow ? 1 : 8, Math.min(19, columns - fixedWidth))
+  const row = (device?: DeviceOverview) => {
+    let text = cell(device?.name ?? "Device", nameWidth)
+    for (const [label, width, read] of fields)
+      text += " " + cell(device ? read(device) : label, width)
+    return columns < fixedWidth + nameWidth ? line(text) : text.trimEnd()
   }
+  const time = new Date(update.updatedAt).toISOString()
+  const title = `Cohall devices | ${time} | Ctrl-C to exit`
+  const shortTitle = title.length > columns
   const header = compact
     ? []
-    : [line(`Cohall devices | ${new Date(update.updatedAt).toISOString()} | Ctrl-C to exit`), ""]
+    : [line(shortTitle ? `Cohall devices ${time.slice(11, 19)}Z` : title), ""]
   if (ordered.length === 0) header.push(line("No devices are registered."))
-  else if (rows >= 4)
-    header.push(
-      row(["Device", "ID", "State", "Queue", "Active", "Input", "Cancel", "Oldest", "Version"]),
-    )
+  else if (rows >= 4) header.push(row())
   const addDevice = (lines: string[], device: DeviceOverview) => {
-    lines.push(
-      row([
-        device.name,
-        device.id.slice(0, 8),
-        device.status,
-        device.queued,
-        device.active,
-        device.needsInput,
-        device.cancelling,
-        age(device.oldestQueuedAt, update.updatedAt),
-        `${device.version === localVersion ? "" : "*"}${device.version}`,
-      ]),
-    )
-    if (device.description && capacity > 1 && columns > 2)
+    lines.push(row(device))
+    if (capacity <= 1 || columns <= 2) return
+    if (stacked)
+      lines.push(line(`  ${device.id.slice(0, 8)} ${device.status}  ${device.description ?? ""}`))
+    else if (device.description)
       lines.push(`  ${cell(device.description, Math.min(76, columns - 2)).trimEnd()}`)
   }
   for (const device of ordered.slice(0, pinned)) addDevice(header, device)
@@ -142,19 +153,23 @@ export const layoutDeviceWatch = (
       const lines = [...header]
       for (const device of ordered.slice(starts[page], starts[page + 1])) addDevice(lines, device)
       if (pages > 1 && rows >= 3) {
-        const controls = interactive
-          ? "n next  p previous  q quit"
-          : "Pipe output to see all devices"
-        lines.push(
-          line(`Page ${page + 1}/${pages} | ${controls}${pinned ? ` | ${pinned} pinned` : ""}`),
-        )
-      } else if (!compact) lines.push("")
-      if (!compact)
-        lines.push(
-          line(
-            `Input: waiting for an answer. Oldest: queued wait. * differs from CLI ${localVersion}.`,
-          ),
-        )
+        const controls = narrow ? "n/p q quit" : "n next  p previous  q quit"
+        const hint = interactive
+          ? controls
+          : narrow
+            ? "Pipe for all"
+            : "Pipe output to see all devices"
+        const pageInfo = `Page ${page + 1}/${pages} | ${hint}`
+        const pinnedInfo = ` | ${pinned} pinned`
+        const showPinned = pinned > 0 && pageInfo.length + pinnedInfo.length <= columns
+        lines.push(line(showPinned ? pageInfo + pinnedInfo : pageInfo))
+      } else if (!compact) lines.push(shortTitle ? line("Ctrl-C to exit") : "")
+      if (!compact) {
+        let help = narrow ? "In = input  Cxl = cancel" : "Input: waiting for an answer."
+        if (showAge) help += " Oldest: queued wait."
+        if (showVersion) help += ` * differs from CLI ${localVersion}.`
+        lines.push(line(help))
+      }
       return { text: lines.join("\n") + "\n", page }
     },
   }
