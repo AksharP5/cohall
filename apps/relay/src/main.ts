@@ -331,14 +331,23 @@ const providerHint = (devices: ReadonlyArray<RoutingDevice>): string => {
     : "Run cohall doctor on the worker to check installed providers."
 }
 
-const advertisesWorkspace = (device: RoutingDevice, workspace: string): boolean => {
-  const paths = device.platform === "windows" ? win32 : posix
-  if (!paths.isAbsolute(workspace)) return false
-  return device.workspaces.some(({ path }) => {
-    if (!paths.isAbsolute(path)) return false
-    const child = paths.relative(path, workspace)
-    return child !== ".." && !child.startsWith(`..${paths.sep}`) && !paths.isAbsolute(child)
-  })
+const workspaceMatcher = (workspace: string) => {
+  // Ranking and error reporting can both need the same path comparison.
+  const matches = new WeakMap<RoutingDevice, boolean>()
+  return (device: RoutingDevice): boolean => {
+    const known = matches.get(device)
+    if (known !== undefined) return known
+    const paths = device.platform === "windows" ? win32 : posix
+    const found =
+      paths.isAbsolute(workspace) &&
+      device.workspaces.some(({ path }) => {
+        if (!paths.isAbsolute(path)) return false
+        const child = paths.relative(path, workspace)
+        return child !== ".." && !child.startsWith(`..${paths.sep}`) && !paths.isAbsolute(child)
+      })
+    matches.set(device, found)
+    return found
+  }
 }
 
 const deviceScorer = (input: CreateTaskInput, sourceDeviceId: DeviceIdType | undefined) => {
@@ -346,16 +355,21 @@ const deviceScorer = (input: CreateTaskInput, sourceDeviceId: DeviceIdType | und
   const needsXcode = /\b(xcode|ios|macos|swiftui|app store)\b/.test(prompt)
   const needsBrowser =
     /\b(browser|chrome|youtube|twitter|logged[- ]?in|signed[- ]?in|x\.com)\b/.test(prompt)
-  return (device: RoutingDevice): number => {
-    return (
-      // Idle devices win ties. Capability matches still outrank load.
-      (device.status === "offline" ? 0 : device.status === "busy" ? 90 : 100) +
-      (needsXcode && device.capabilities.some((capability) => capability.id === "xcode") ? 60 : 0) +
-      (needsBrowser && device.capabilities.some((capability) => capability.id === "browser-session")
-        ? 40
+  const xcodeBonus = needsXcode ? 60 : 0
+  const browserBonus = needsBrowser ? 40 : 0
+  const idle = 100
+  const maxBonus = xcodeBonus + browserBonus
+  return {
+    max: { connected: idle + maxBonus, offline: maxBonus },
+    score: (device: RoutingDevice) =>
+      (device.status === "offline" ? 0 : device.status === "busy" ? 90 : idle) +
+      (needsXcode && device.capabilities.some((capability) => capability.id === "xcode")
+        ? xcodeBonus
         : 0) +
-      (sourceDeviceId === device.id ? -5 : 0)
-    )
+      (needsBrowser && device.capabilities.some((capability) => capability.id === "browser-session")
+        ? browserBonus
+        : 0) -
+      (sourceDeviceId === device.id ? 5 : 0),
   }
 }
 
@@ -499,17 +513,21 @@ export const resolveDelegation = (
       }
       return { input: resolvedInput, targetDeviceId: target.id }
     }
-    const lookup = (targets: typeof allowed, availability?: RoutingAvailability) =>
+    const lookup = (
+      targets: typeof allowed,
+      availability?: RoutingAvailability,
+      bestMatch?: (device: RoutingDevice) => boolean,
+    ) =>
       store
-        .routingDevices(input, targets, availability)
+        .routingDevices(input, targets, availability, bestMatch)
         .pipe(Effect.mapError((cause) => new RequestError({ status: 500, message: cause.message })))
-    const matchesWorkspace = (device: RoutingDevice) =>
-      input.workspace === undefined || advertisesWorkspace(device, input.workspace)
+    const matchesWorkspace =
+      input.workspace === undefined ? () => true : workspaceMatcher(input.workspace)
     const supportsProvider = (device: RoutingDevice) =>
       device.providers.includes(provider) &&
       (expiresAt === undefined ||
         device.capabilities.some((capability) => capability.id === deadlineCapability(provider))) &&
-      (input.botId === undefined || device.bots?.some((bot) => bot.id === input.botId))
+      (input.botId === undefined || device.bots?.some((bot) => bot.id === input.botId) === true)
     const supportsFiles = (device: RoutingDevice) =>
       !hasAttachments ||
       device.capabilities.some((capability) => capability.id === "task-attachments")
@@ -526,7 +544,7 @@ export const resolveDelegation = (
       const [previous] = yield* lookup([threadTurn.deviceId])
       if (previous !== undefined && eligible(previous)) {
         if (previous.status === "offline") {
-          const alternatives = yield* lookup(allowed, "connected")
+          const alternatives = yield* lookup(allowed, "connected", canAccept)
           if (alternatives.some(canAccept))
             return yield* new RequestError({
               status: 409,
@@ -538,10 +556,13 @@ export const resolveDelegation = (
     }
     // Only read sleeping workers' capabilities and workspaces when no connected worker
     // can take the job. Bot IDs must still be unique across all visible hosts.
-    let visible = yield* lookup(allowed, input.botId === undefined ? "connected" : "all")
+    const { score: scoreDevice, max } = deviceScorer(input, sourceDeviceId)
+    const ranked = (state: "connected" | "offline") =>
+      lookup(allowed, state, (device) => scoreDevice(device) === max[state] && canAccept(device))
+    let visible = input.botId === undefined ? yield* ranked("connected") : yield* lookup(allowed)
     let hasRoom = visible.some(canAccept)
     if (!hasRoom && input.botId === undefined) {
-      const offline = yield* lookup(allowed, "offline")
+      const offline = yield* ranked("offline")
       hasRoom = offline.some(canAccept)
       visible = [...offline, ...visible]
     }
@@ -562,7 +583,6 @@ export const resolveDelegation = (
         message: `Bot ${input.botId} is advertised by more than one device; select a device`,
       })
     }
-    const scoreDevice = deviceScorer(input, sourceDeviceId)
     let selected: RoutingDevice | undefined
     let highestScore = -Infinity
     for (const device of candidates) {

@@ -55,6 +55,8 @@ import {
   makeTaskId,
   makeThreadId,
   maxAttachmentBytes,
+  maxDeviceCapabilities,
+  maxDeviceWorkspaces,
   maxSocketPayloadBytes,
   defaultDevicePageSize,
   maxDevicePageResponseBytes,
@@ -357,7 +359,7 @@ const messageFromRow = (row: MessageRow): Message =>
     ...(row.device_id === null ? {} : { deviceId: row.device_id }),
   })
 
-const RoutingDevice = Device.mapFields(
+const RoutingProfile = Device.mapFields(
   Struct.pick([
     "id",
     "name",
@@ -369,15 +371,31 @@ const RoutingDevice = Device.mapFields(
     "workspaces",
   ]),
 )
+const decodeRoutingProfile = Schema.decodeUnknownSync(RoutingProfile)
+
+// When a hint has no match we can visit the entire fleet. Skip labels and
+// descriptions that never contribute to a routing decision.
+const RoutingDevice = RoutingProfile.mapFields(({ capabilities, workspaces, ...fields }) => ({
+  ...fields,
+  capabilities: Schema.Array(capabilities.value.mapFields(Struct.pick(["id"]))).check(
+    Schema.isMaxLength(maxDeviceCapabilities),
+  ),
+  workspaces: Schema.Array(workspaces.value.mapFields(Struct.pick(["path"]))).check(
+    Schema.isMaxLength(maxDeviceWorkspaces),
+  ),
+}))
 export type RoutingDevice = typeof RoutingDevice.Type & { readonly atCapacity?: boolean }
 const decodeRoutingDevice = Schema.decodeUnknownSync(RoutingDevice)
 
-const availabilityFilter = {
-  all: "",
-  connected: "AND devices.status <> 'offline'",
-  offline: "AND devices.status = 'offline'",
+const routingOrder = {
+  all: {
+    filter: "",
+    order: "CASE WHEN devices.status = 'offline' THEN last_seen_at END DESC, queue_depth,",
+  },
+  connected: { filter: "AND devices.status <> 'offline'", order: "" },
+  offline: { filter: "AND devices.status = 'offline'", order: "last_seen_at DESC, queue_depth," },
 }
-export type RoutingAvailability = keyof typeof availabilityFilter
+export type RoutingAvailability = keyof typeof routingOrder
 
 const routingFields = (row: RoutingRow) => ({
   id: row.id,
@@ -1393,8 +1411,8 @@ const makeService = (
     CASE WHEN ? THEN workspaces_json ELSE '[]' END AS workspaces_json`
   const noRoster = "NULL AS bots_json, NULL AS bots_unavailable"
 
-  const routingDevice = (row: RoutingRow, botId?: BotId): RoutingDevice => {
-    const device = decodeRoutingDevice(routingFields(row))
+  const routingDevice = (row: RoutingRow, botId?: BotId) => {
+    const device = decodeRoutingProfile(routingFields(row))
     if (botId === undefined) return device
     const { bots } = targetRoster(device.id, row).roster
     return bots === undefined ? device : { ...device, bots }
@@ -1420,8 +1438,9 @@ const makeService = (
     input: CreateTaskInput,
     targets?: ClientScope["targets"],
     availability: RoutingAvailability = "all",
+    bestMatch?: (device: RoutingDevice) => boolean,
   ) =>
-    persist("RelayStore.routingDevices", () => {
+    persist("RelayStore.routingDevices", (): ReadonlyArray<RoutingDevice> => {
       const filter = deviceFilter(targets)
       // A bot must match exactly one host. It has its own slot and no workspace.
       // A parent can supply a deadline even when the child didn't specify one.
@@ -1442,7 +1461,8 @@ const makeService = (
           .map((row) => routingDevice(row, input.botId))
       // A thread can switch providers. Only a single destination needs no ranking.
       const balanceQueues = targets?.length !== 1
-      return db
+      const { filter: available, order } = routingOrder[availability]
+      const rows = db
         .query<RoutingRow & { readonly queue_depth: number | null }, [number, number, ...string[]]>(
           `SELECT ${routingColumns}, ${noRoster},
                 CASE WHEN status = 'online' AND EXISTS (
@@ -1457,18 +1477,25 @@ const makeService = (
                   END FROM tasks WHERE target_device_id = devices.id
                     AND status IN ${outstandingStatusesSql}
                 ) END AS queue_depth
-           FROM devices WHERE forgotten_at IS NULL ${filter.sql}
-             ${availabilityFilter[availability]}
-           ORDER BY CASE WHEN devices.status = 'offline' THEN last_seen_at END DESC,
-             queue_depth, name COLLATE NOCASE, id`,
+           FROM devices WHERE forgotten_at IS NULL ${filter.sql} ${available}
+           ORDER BY ${order} name COLLATE NOCASE, id`,
         )
-        .all(Number(input.workspace !== undefined), Number(balanceQueues), ...filter.parameters)
-        .map((row): RoutingDevice => {
-          const device = decodeRoutingDevice(routingFields(row))
-          return row.queue_depth === maxOutstandingTasksPerDevice
+        .iterate(Number(input.workspace !== undefined), Number(balanceQueues), ...filter.parameters)
+      // A perfect match with an empty queue wins in index order. Group the rest
+      // by queue depth so SQLite needn't sort every worker before returning one.
+      const queues: RoutingDevice[][] = []
+      for (const row of rows) {
+        const device = decodeRoutingDevice(routingFields(row))
+        if (!row.queue_depth && bestMatch?.(device)) return [device]
+        const depth = availability === "connected" ? (row.queue_depth ?? 0) : 0
+        const queue = (queues[depth] ??= [])
+        queue.push(
+          row.queue_depth === maxOutstandingTasksPerDevice
             ? { ...device, atCapacity: true }
-            : device
-        })
+            : device,
+        )
+      }
+      return queues.flat()
     })
 
   const deviceVersion = (id: DeviceId) =>
@@ -2079,7 +2106,7 @@ const makeService = (
     yield* persist("RelayStore.recover", () =>
       db.transaction(() => {
         const timestamp = now()
-        db.query("UPDATE devices SET status = 'offline'").run()
+        db.query("UPDATE devices SET status = 'offline' WHERE status <> 'offline'").run()
         requeueInterruptedTasks(timestamp, "Relay restarted before the task completed")
         db.query(
           "UPDATE device_operations SET status = 'queued', updated_at = ? WHERE status IN ('assigned', 'running')",
@@ -3922,6 +3949,12 @@ const migrate = (db: Database): Effect.Effect<void, PersistenceError> =>
     if (!deviceColumns.some((column) => column.name === "description")) {
       db.exec("ALTER TABLE devices ADD COLUMN description TEXT")
     }
+    db.exec(`
+      CREATE INDEX IF NOT EXISTS devices_offline ON devices(last_seen_at DESC, name COLLATE NOCASE, id)
+        WHERE status = 'offline' AND forgotten_at IS NULL;
+      CREATE INDEX IF NOT EXISTS devices_connected ON devices(name COLLATE NOCASE, id)
+        WHERE status <> 'offline' AND forgotten_at IS NULL;
+    `)
     const taskColumns = db.query<{ readonly name: string }, []>("PRAGMA table_info(tasks)").all()
     if (!taskColumns.some((column) => column.name === "expires_at"))
       db.exec("ALTER TABLE tasks ADD COLUMN expires_at TEXT")

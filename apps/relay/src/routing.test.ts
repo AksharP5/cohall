@@ -277,25 +277,29 @@ it.each(["heartbeat", "assigned", "running", "cancelling"] as const)(
   },
 )
 
-it("spreads new work across tied busy workers without counting separate bot queues", () => {
-  const { runtime, store } = openTestRelay()
-  const run = Effect.runSync
-  const first = device("a")
-  const second = device("b")
-  for (const worker of [first, second]) {
-    run(store.upsertDevice(worker))
-    const active = run(store.createDelegation({ prompt: "Long build" }, worker.id, "owner"))
-    run(store.assignTask(active.id))
-  }
-  run(store.createDelegation({ prompt: "Research", botId }, second.id, "owner"))
-  const targets = []
-  for (const prompt of ["One", "Two", "Three", "Four"]) {
-    const route = runtime.runSync(resolveDelegation({ prompt }))
-    targets.push(route.targetDeviceId)
-    run(store.createDelegation(route.input, route.targetDeviceId, "owner"))
-  }
-  expect(targets).toEqual([first.id, second.id, first.id, second.id])
-})
+it.each(["idle", "busy"] as const)(
+  "spreads work across tied %s workers without counting separate bot queues",
+  (status) => {
+    const { runtime, store } = openTestRelay()
+    const run = Effect.runSync
+    const first = device("a")
+    const second = device("b")
+    for (const worker of [first, second]) {
+      run(store.upsertDevice(worker))
+      if (status === "idle") continue
+      const active = run(store.createDelegation({ prompt: "Long build" }, worker.id, "owner"))
+      run(store.assignTask(active.id))
+    }
+    run(store.createDelegation({ prompt: "Research", botId }, second.id, "owner"))
+    const targets = []
+    for (const prompt of ["One", "Two", "Three", "Four"]) {
+      const route = runtime.runSync(resolveDelegation({ prompt }))
+      targets.push(route.targetDeviceId)
+      run(store.createDelegation(route.input, route.targetDeviceId, "owner"))
+    }
+    expect(targets).toEqual([first.id, second.id, first.id, second.id])
+  },
+)
 
 it("uses the sender's worker when the other queue is full, even if the sender is offline", () => {
   const { runtime, store } = openTestRelay()

@@ -28,7 +28,8 @@ cohall send @macbook \
   Each worker can have 100 unfinished tasks, including bot requests and
   tasks waiting for an answer.
   If no connected match has room, Cohall queues the task on a matching offline
-  worker with room. If every matching queue is full, the relay rejects the task.
+  worker with room. For a tie between offline workers, it prefers the one it
+  heard from most recently. If every matching queue is full, the relay rejects the task.
 - New coding tasks use `codex`. Coding follow-ups reuse the provider of the
   latest top-level coding task in that thread. Pass `--provider claude-code`
   or `--provider opencode` to switch.

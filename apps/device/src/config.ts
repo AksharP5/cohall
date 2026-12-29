@@ -5,6 +5,7 @@ import {
   TaskRunId,
   assertOwnerToken,
   makeDeviceId,
+  maxDeviceWorkspaces,
   type Provider as ProviderName,
 } from "@cohall/protocol"
 import { Effect, Schema } from "effect"
@@ -16,7 +17,9 @@ import { defaultConfigDirectory, relayDataDirectory } from "@cohall/relay/paths"
 import { basename, dirname, join, resolve } from "node:path"
 import { replacePrivateFile, writePrivateFile } from "./private-file.ts"
 
-const WorkspaceList = Schema.Array(Schema.NonEmptyString).check(Schema.isMaxLength(64))
+const WorkspaceList = Schema.Array(Schema.NonEmptyString).check(
+  Schema.isMaxLength(maxDeviceWorkspaces),
+)
 const ProviderList = Schema.Array(Provider)
   .check(Schema.isMinLength(1))
   .check(Schema.isMaxLength(Provider.literals.length))
