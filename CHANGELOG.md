@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.16.15](https://github.com/AksharP5/cohall/compare/v0.16.14...v0.16.15) (2026-12-29)
+
+- **Codex tasks.** If Codex starts a turn and exits without finishing it, Cohall reports failure. To avoid repeating work, Cohall only retries a missing session before Codex writes to stdout.
+- **Automatic routing.** The relay can stop searching when it finds the best available worker. With 5,000 sleeping workers and a suitable first match, median time to queue a task fell from 143 ms to 10 ms in a local test. With five connected workers the difference was small.
+- **Thread titles.** Clients now show up to 72 Unicode characters from the first prompt, including in older threads. When that task expires, the next retained prompt supplies the automatic title.
+- **Piped input.** Use `cohall send "@worker" -` or `cohall delegate -`. The text flags `--prompt-file -`, `--context-file -` and `--message-file -` now read stdin. **If your script reads a file named `-`, use `./-` instead.**
+- **PowerShell.** Quote targets like `"@worker"` so PowerShell passes the name to Cohall. The offline follow-up hint now uses the original device ID.
+- **Tool availability.** Device listings distinguish finding a browser, Docker CLI or Xcode command from verifying access.
+
+[Upgrade the relay, clients and workers](https://github.com/AksharP5/cohall/blob/v0.16.15/docs/upgrade.md) to pick up all changes.
+
 ## [0.16.14](https://github.com/AksharP5/cohall/compare/v0.16.13...v0.16.14) (2026-12-29)
 
 - **Faster `cohall devices --watch` refreshes.** If you watch all workers and the list fits in one response, the relay can skip rebuilding it after routine heartbeats. Each refresh still checks access and picks up status and queue changes. Piped JSON still includes the latest heartbeat times.
