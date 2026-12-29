@@ -1,5 +1,5 @@
 import type { DeviceHealth, DeviceVersion } from "@cohall/protocol"
-import { gatewayWarnings } from "./delegation.ts"
+import { gatewayWarning } from "./delegation.ts"
 
 export const deviceVersions = (devices: ReadonlyArray<DeviceVersion>, localVersion: string) => ({
   local_version: localVersion,
@@ -15,15 +15,25 @@ export const deviceVersions = (devices: ReadonlyArray<DeviceVersion>, localVersi
 })
 
 export const allDeviceHealth = (devices: ReadonlyArray<DeviceHealth>, localVersion: string) => {
+  const counts = { online: 0, busy: 0, offline: 0 }
+  const issues = new Map<string, number>()
   const summaries = devices.map((device) => {
-    const warnings = [
-      ...(device.status === "offline" ? ["Device is offline"] : []),
-      ...(device.providers.length === 0 ? ["No provider executable is available"] : []),
-      ...gatewayWarnings([device]),
-      ...(device.version === localVersion
-        ? []
-        : [`Running Cohall ${device.version}; local CLI is ${localVersion}`]),
-    ]
+    counts[device.status]++
+    const warnings: string[] = []
+    const warn = (issue: string, detail: string) => {
+      issues.set(issue, (issues.get(issue) ?? 0) + 1)
+      warnings.push(detail)
+    }
+    if (device.status === "offline") warn("offline", "Device is offline")
+    if (device.providers.length === 0)
+      warn("without a provider executable", "No provider executable is available")
+    const gateway = gatewayWarning(device)
+    if (gateway) warn("with an unavailable Grok Bot gateway", gateway)
+    if (device.version !== localVersion)
+      warn(
+        "running a different Cohall version",
+        `Running Cohall ${device.version}; local CLI is ${localVersion}`,
+      )
     return {
       id: device.id,
       name: device.name,
@@ -40,13 +50,16 @@ export const allDeviceHealth = (devices: ReadonlyArray<DeviceHealth>, localVersi
       warnings,
     }
   })
+  const warnings = Array.from(
+    issues,
+    ([issue, count]) => `${count} ${count === 1 ? "device" : "devices"} ${issue}`,
+  )
+  if (summaries.length === 0) warnings.push("No Cohall devices are visible to this client")
   return {
-    healthy: summaries.length > 0 && summaries.every((device) => device.warnings.length === 0),
+    healthy: warnings.length === 0,
     total: devices.length,
-    online: devices.filter((device) => device.status === "online").length,
-    busy: devices.filter((device) => device.status === "busy").length,
-    offline: devices.filter((device) => device.status === "offline").length,
-    warnings: summaries.length === 0 ? ["No Cohall devices are registered"] : [],
+    ...counts,
+    warnings,
     devices: summaries,
   }
 }

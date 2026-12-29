@@ -159,7 +159,8 @@ before pairing again.
 | `cohall cancel <task-id>`             | Stop a task                                      |
 | `cohall trace <task-id> --follow`     | Watch a task as it runs                          |
 | `cohall devices --watch`              | Watch queues and page through computers          |
-| `cohall doctor`                       | Check the setup and explain what is wrong        |
+| `cohall doctor`                       | Check the setup on this computer                 |
+| `cohall doctor --all`                 | Find problems across all visible computers       |
 | `cohall upgrade`                      | Upgrade Cohall and restart its services          |
 
 If a task says `needs_input`, [answer the question](docs/usage.md#answer-a-question)
