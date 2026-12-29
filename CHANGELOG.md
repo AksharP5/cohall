@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.16.12](https://github.com/AksharP5/cohall/compare/v0.16.11...v0.16.12) (2026-12-29)
+
+- **Live device list.** `cohall devices --watch` now checks whether the list changed before downloading it again. With 500 simulated workers, an unchanged refresh dropped from about 27 KB to 281 bytes of response data. The relay still checks access on every request. Piped JSON includes fresh heartbeat times, and lists that require multiple responses still refresh in full.
+- **Inbox previews.** `cohall inbox` and `cohall inbox ack` now show text after a NUL separator, such as the second filename in `git diff -z` output. The fix also applies to thread titles for restricted clients. The stored prompts and results were intact.
+
+[Update the relay and CLI](https://github.com/AksharP5/cohall/blob/v0.16.12/docs/upgrade.md) to use both fixes. No configuration changes are required.
+
 ## [0.16.11](https://github.com/AksharP5/cohall/compare/v0.16.10...v0.16.11) (2026-12-29)
 
 - **Device lists.** The relay can gzip large device pages. In a test with 500 simulated workers, `cohall devices` transferred 59 KB of response data, down from 372 KB. At 5 Mbps, the median watch refresh took 68 ms, down from 230 ms. A single piped watch on the same machine took about 60 ms longer over local HTTP with Node 24. Pages below 64 KiB stay uncompressed.
