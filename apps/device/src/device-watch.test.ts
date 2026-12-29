@@ -172,10 +172,48 @@ it("keeps stranded work and unanswered questions on screen when paging and resiz
   expect((first.text + second.text).match(/worker-\d+/g)).toEqual(
     devices.slice(2).map((worker) => worker.name),
   )
-  const expanded = layoutDeviceWatch(update, "0.12.0", { rows: 40 }).render(1)
+  const expanded = layoutDeviceWatch(update, "0.12.0", { rows: 40 }, watch.pagination).render(1)
   expect(expanded.page).toBe(0)
   expect(expanded.text).not.toContain("Page ")
   expect(expanded.text.match(/worker-\d+/g)).toHaveLength(27)
+})
+
+it("updates queue ages on unchanged pages and drops old rows when the list changes", () => {
+  const waiting = {
+    ...device,
+    name: "waiting",
+    status: "offline" as const,
+    queued: 1,
+    oldestQueuedAt: Timestamp.make("2026-10-08T00:09:01Z"),
+  }
+  const devices = [
+    waiting,
+    ...Array.from({ length: 4 }, (_, i) => ({ ...device, name: `idle-${i}` })),
+  ]
+  const size = { rows: 10 }
+  const first = layoutDeviceWatch({ devices, updatedAt: time }, "0.12.0", size)
+  expect(first.render(1).text).toMatch(/waiting .*59s/)
+
+  const next = layoutDeviceWatch(
+    { devices, updatedAt: time + 1000 },
+    "0.12.0",
+    size,
+    first.pagination,
+  )
+  const second = next.render(1)
+  expect(second.page).toBe(1)
+  expect(second.text).toContain("00:10:01")
+  expect(second.text).toMatch(/waiting .*1m/)
+
+  const changed = layoutDeviceWatch(
+    { devices: [device], updatedAt: time + 2000 },
+    "0.12.0",
+    size,
+    next.pagination,
+  ).render(1)
+  expect(changed.page).toBe(0)
+  expect(changed.text).toContain(device.name)
+  expect(changed.text).not.toMatch(/^waiting /m)
 })
 
 it("shows connected queues and running tasks before idle workers without pinning them", () => {

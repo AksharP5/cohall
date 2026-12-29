@@ -83,18 +83,19 @@ const paginateDevices = (
     }
     remaining -= size
   }
-  return { ordered, pinned, starts }
+  return { devices, version, capacity, stacked, ordered, pinned, starts }
 }
 
 export const layoutDeviceWatch = (
   update: DeviceWatchUpdate,
   localVersion: string,
   { columns = 80, rows = Infinity, interactive = true } = {},
+  previous?: ReturnType<typeof paginateDevices>,
 ) => {
   const line = (text: string) => cell(text, Math.min(columns, 160)).trimEnd()
   if ("error" in update) {
     const text = `Cohall devices\n\nUnable to refresh: ${cell(update.error, 160).trimEnd()}\n`
-    return { pages: 1, render: (page = 0) => ({ text, page }) }
+    return { pages: 1, pagination: undefined, render: (page = 0) => ({ text, page }) }
   }
 
   const narrow = columns < 51
@@ -104,12 +105,15 @@ export const layoutDeviceWatch = (
   // The full header and footer must leave room for a pinned worker and a paged one.
   const compact = rows < 10
   const capacity = Math.max(1, rows - (compact ? 2 : 6))
-  const { ordered, pinned, starts } = paginateDevices(
-    update.devices,
-    localVersion,
-    capacity,
-    stacked,
-  )
+  // A 304 keeps the same array. Queue ages and the clock still change.
+  const pagination =
+    previous?.devices === update.devices &&
+    previous.version === localVersion &&
+    previous.capacity === capacity &&
+    previous.stacked === stacked
+      ? previous
+      : paginateDevices(update.devices, localVersion, capacity, stacked)
+  const { ordered, pinned, starts } = pagination
   const pages = starts.length
   const fields: Array<
     [label: string, width: number, read: (device: DeviceOverview) => string | number]
@@ -153,6 +157,7 @@ export const layoutDeviceWatch = (
   for (const device of ordered.slice(0, pinned)) addDevice(header, device)
   return {
     pages,
+    pagination,
     render(requested = 0) {
       const page = Math.max(0, Math.min(requested, pages - 1))
       const lines = [...header]
@@ -242,11 +247,16 @@ export const runDeviceWatch = async (
   }
   const layout = () => {
     if (!latest) return
-    view = layoutDeviceWatch(latest, localVersion, {
-      columns: stdout.columns || 80,
-      rows: stdout.rows || Infinity,
-      interactive: stdin.isTTY === true,
-    })
+    view = layoutDeviceWatch(
+      latest,
+      localVersion,
+      {
+        columns: stdout.columns || 80,
+        rows: stdout.rows || Infinity,
+        interactive: stdin.isTTY === true,
+      },
+      view?.pagination,
+    )
     if (view.pages > 1 && stdin.isTTY && !listening) {
       emitKeypressEvents(stdin)
       stdin.setRawMode(true)

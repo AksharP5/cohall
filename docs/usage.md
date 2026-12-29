@@ -303,10 +303,11 @@ every computer you can access, across all pages. This includes each worker's
 latest `lastSeenAt`.
 
 In a terminal, each refresh checks your access. If you can see all workers
-and the list fits in one response, the relay can reuse the list when only
-heartbeat or session timestamps change. A worker status or queue change
-shows up on the next refresh. If the list needs multiple responses, the
-watch fetches all pages each time.
+and the list fits in one response, the relay can confirm it's unchanged
+when only heartbeat or session timestamps change. The terminal keeps the
+same pages and updates the clock and queue ages. A worker status or queue
+change shows up on the next refresh. If the list needs multiple responses,
+the watch fetches all pages each time.
 
 If an older installation rejects a snapshot over 2 MiB,
 [update the relay and CLI](upgrade.md).
