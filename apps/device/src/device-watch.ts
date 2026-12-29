@@ -16,8 +16,10 @@ const attention = (device: DeviceOverview, localVersion: string): number => {
     return 0
   if (device.needsInput > 0) return 1
   if (device.cancelling > 0) return 2
-  if (device.version !== localVersion) return 3
-  return 4
+  if (device.queued > 0) return 3
+  if (device.active > 0) return 4
+  if (device.version !== localVersion) return 5
+  return 6
 }
 
 const graphemes = new Intl.Segmenter()
