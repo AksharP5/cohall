@@ -548,7 +548,7 @@ export const resolveDelegation = (
           if (alternatives.some(canAccept))
             return yield* new RequestError({
               status: 409,
-              message: `This thread ran on ${previous.name}, which is offline. Pass --target @${previous.name} to queue the follow-up for it, or target another device to start a new session without the thread's history`,
+              message: `This thread ran on ${previous.name}, which is offline. Pass --target ${previous.id} to queue the follow-up there, or choose another device to start a new session without the thread's history`,
             })
         }
         return { input: resolvedInput, targetDeviceId: previous.id }

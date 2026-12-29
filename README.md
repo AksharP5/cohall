@@ -8,7 +8,7 @@ It works with Codex, Claude Code, OpenCode, and any other agent that can run a c
 or connect to an MCP server. You host it yourself.
 
 ```bash
-cohall send @macbook 'Build the iOS app and explain any signing errors.'
+cohall send "@macbook" "Build the iOS app and explain any signing errors."
 ```
 
 https://github.com/user-attachments/assets/7db8ebb2-da77-484f-bba9-703a44f95f4a
@@ -139,7 +139,7 @@ you gave the worker. A worker-only account can't send this test.
 
 ```bash
 cohall doctor
-cohall send @macbook 'Reply with exactly cohall-ready.'
+cohall send "@macbook" "Reply with exactly cohall-ready."
 ```
 
 Look for `"status": "completed"` and `"result": "cohall-ready"`. The default provider
@@ -149,20 +149,20 @@ before pairing again.
 
 ## Everyday commands
 
-| Command                               | What it does                                     |
-| ------------------------------------- | ------------------------------------------------ |
-| `cohall devices`                      | List computers, providers and workspaces         |
-| `cohall send @server "..."`           | Send work and wait for the result                |
-| `cohall send "@server" -`             | Read a UTF-8 prompt from stdin                   |
-| `cohall send @server --no-wait "..."` | Send work and return at once                     |
-| `cohall inbox`                        | Show finished work and questions waiting for you |
-| `cohall status <task-id>`             | Show a task's state and full result              |
-| `cohall cancel <task-id>`             | Stop a task                                      |
-| `cohall trace <task-id> --follow`     | Watch a task as it runs                          |
-| `cohall devices --watch`              | Watch queues and page through computers          |
-| `cohall doctor`                       | Check the setup on this computer                 |
-| `cohall doctor --all`                 | Find problems across all visible computers       |
-| `cohall upgrade`                      | Upgrade Cohall and restart its services          |
+| Command                                 | What it does                                     |
+| --------------------------------------- | ------------------------------------------------ |
+| `cohall devices`                        | List computers, providers and workspaces         |
+| `cohall send "@server" "..."`           | Send work and wait for the result                |
+| `cohall send "@server" -`               | Read a UTF-8 prompt from stdin                   |
+| `cohall send "@server" --no-wait "..."` | Send work and return at once                     |
+| `cohall inbox`                          | Show finished work and questions waiting for you |
+| `cohall status <task-id>`               | Show a task's state and full result              |
+| `cohall cancel <task-id>`               | Stop a task                                      |
+| `cohall trace <task-id> --follow`       | Watch a task as it runs                          |
+| `cohall devices --watch`                | Watch queues and page through computers          |
+| `cohall doctor`                         | Check the setup on this computer                 |
+| `cohall doctor --all`                   | Find problems across all visible computers       |
+| `cohall upgrade`                        | Upgrade Cohall and restart its services          |
 
 If a task says `needs_input`, [answer the question](docs/usage.md#answer-a-question)
 and wait on the same task. Run `cohall --help` for the command list.

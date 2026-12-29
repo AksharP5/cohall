@@ -127,7 +127,7 @@ shell history and logs. Use a hidden terminal prompt, stdin or a private token f
    On a client-only machine, choose a worker it can access.
 
    ```bash
-   cohall delegate --target @workstation --provider codex --timeout 60 \
+   cohall delegate --target "@workstation" --provider codex --timeout 60 \
      "Reply with exactly cohall-ready. Do not inspect or change files."
    ```
 

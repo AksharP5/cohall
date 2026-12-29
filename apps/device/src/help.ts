@@ -18,9 +18,9 @@ Usage:
   cohall request-input [task-id] --question <text> [--run-id uuid]
   cohall answer <task-id> --request-id uuid (--message <text|-> | --message-file <path|->)
   cohall bots
-  cohall send [@device-or-bot] [prompt|-] [delegate options]
+  cohall send ["@device-or-bot"] [prompt|-] [delegate options]
   cohall delegate [prompt|- | --prompt text|- | --prompt-file path|-]
-                  [--target @device-or-bot] [--provider provider]
+                  [--target device-or-bot] [--provider provider]
                   [--context text|- | --context-file path|-]
                   [--thread uuid] [--parent task-id] [--workspace path]
                   [--attach path] [--request-id uuid] [--timeout seconds] [--deadline UTC-timestamp] [--no-wait]
@@ -60,6 +60,7 @@ Usage:
   cohall integrations
 
 Send options: -t --target, -p --prompt, -c --context, -T --thread, -w --workspace.
+In PowerShell, quote "@worker" or use --target worker to keep the target.
 Use - for stdin in one prompt, context or reply. Use ./- for a file named -.
 To send a literal dash, run cohall send "@worker" "--" -.
 Use --timeout for the wait and --deadline for the task.
