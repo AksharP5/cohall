@@ -120,11 +120,11 @@ it("keeps a watch current across heartbeats until the worker changes status", ()
   run(store.renewAuthSession(session.id))
   run(store.heartbeat(session.deviceId, "online"))
   expect(run(store.overviewRevision)).toBe(online)
-  expect(run(store.deviceOverview())[0]?.lastSeenAt).toBe("2030-01-01T00:00:15.000Z")
+  expect(run(store.deviceOverview())).toMatchObject([{ lastSeenAt: "2030-01-01T00:00:15.000Z" }])
 
   run(store.heartbeat(session.deviceId, "busy"))
   expect(run(store.overviewRevision)).not.toBe(online)
-  expect(run(store.deviceOverview())[0]?.status).toBe("busy")
+  expect(run(store.deviceOverview())).toMatchObject([{ status: "busy" }])
 
   run(store.revokeAuthSession(session.id))
   const revoked = run(store.overviewRevision)

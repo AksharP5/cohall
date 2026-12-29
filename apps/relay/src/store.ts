@@ -3529,18 +3529,19 @@ const makeService = (
     const expiresAt = new Date(Date.parse(timestamp) + sessionLifetimeMs).toISOString()
     const row = yield* persist("RelayStore.renewAuthSession", () =>
       db.withoutSync(() => {
-        const updated = db
+        // RETURNING can produce a row before commit fails. Read to completion before counting it.
+        const [updated] = db
           .query<AuthSessionRow, [string, string, string, string]>(
             `UPDATE auth_sessions SET last_seen_at = ?, expires_at = ?
              WHERE id = ? AND revoked_at IS NULL AND expires_at > ?
              RETURNING *`,
           )
-          .get(timestamp, expiresAt, sessionId, timestamp)
-        if (updated !== null) timestampUpdates++
+          .all(timestamp, expiresAt, sessionId, timestamp)
+        if (updated !== undefined) timestampUpdates++
         return updated
       }),
     )
-    return row === null ? undefined : yield* authSessionFromRow(row)
+    return row === undefined ? undefined : yield* authSessionFromRow(row)
   })
 
   const authenticateSession = Effect.fn("RelayStore.authenticateSession")(function* (
