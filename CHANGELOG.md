@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.16.11](https://github.com/AksharP5/cohall/compare/v0.16.10...v0.16.11) (2026-12-29)
+
+
+### Bug Fixes
+
+* **cli:** keep queue and input counts visible in narrow terminals ([#679](https://github.com/AksharP5/cohall/issues/679)) ([2e332eb](https://github.com/AksharP5/cohall/commit/2e332eb21eb011b1b3d6f060e570e0b537a0eb66))
+
+
+### Performance Improvements
+
+* **inbox:** keep prompts and results out of automatic receipts ([#680](https://github.com/AksharP5/cohall/issues/680)) ([4012245](https://github.com/AksharP5/cohall/commit/4012245a79bcb85b766af5fe0004142e97b2e170))
+* **relay:** send 84% fewer bytes for a 500-worker device list ([#677](https://github.com/AksharP5/cohall/issues/677)) ([2336ed3](https://github.com/AksharP5/cohall/commit/2336ed30a0a31ffada676ad27887bac6cad32007))
+
 ## [0.16.10](https://github.com/AksharP5/cohall/compare/v0.16.9...v0.16.10) (2026-12-28)
 
 - **Relay backups.** The startup warning and `cohall relay status` now explain that `cohall relay encrypt` leaves existing backups unchanged. Protect older plaintext copies separately. They still contain task history and the owner token. After conversion, make a new backup and check for `"encrypted": true`.
