@@ -116,6 +116,16 @@ it("keeps all four job counts and the worker ID visible in narrow panes", () => 
   }
 })
 
+it("fits a full queue in the short columns and a mismatched version at 67 columns", () => {
+  const devices = [{ ...device, version: "0.15.11", queued: 100 }]
+  const update = { devices, updatedAt: time }
+  const small = layoutDeviceWatch(update, "0.16.10", { columns: 24 }).render()
+  expect(small.text).toMatch(/100 +0 +0 +0/)
+  const wider = layoutDeviceWatch(update, "0.16.10", { columns: 67 }).render()
+  expect(wider.text).toContain("Version\n")
+  expect(wider.text).toContain("*0.15.11\n")
+})
+
 it("keeps IDs aligned after wide or combining characters without splitting a name", () => {
   const devices = [
     { ...device, name: "Cafe\u0301" },

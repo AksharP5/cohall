@@ -112,6 +112,7 @@ export const layoutDeviceWatch = (
     [label: string, width: number, read: (device: DeviceOverview) => string | number]
   > = []
   if (!stacked) fields.push(["ID", 8, (d) => d.id.slice(0, 8)], ["State", 7, (d) => d.status])
+  // The relay allows at most 100 unfinished tasks per worker across these four states.
   fields.push(
     [narrow ? "Q" : "Queue", narrow ? 3 : 5, (d) => d.queued],
     [narrow ? "Act" : "Active", narrow ? 3 : 6, (d) => d.active],
@@ -127,7 +128,8 @@ export const layoutDeviceWatch = (
     let text = cell(device?.name ?? "Device", nameWidth)
     for (const [label, width, read] of fields)
       text += " " + cell(device ? read(device) : label, width)
-    return columns < fixedWidth + nameWidth ? line(text) : text.trimEnd()
+    text = text.trimEnd()
+    return columns < fixedWidth + nameWidth ? line(text) : text
   }
   const time = new Date(update.updatedAt).toISOString()
   const title = `Cohall devices | ${time} | Ctrl-C to exit`
