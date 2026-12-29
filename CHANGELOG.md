@@ -2,17 +2,12 @@
 
 ## [0.16.18](https://github.com/AksharP5/cohall/compare/v0.16.17...v0.16.18) (2026-12-29)
 
+- **Check one upgrade.** As the relay owner, run `cohall upgrades <operation-id>` with the ID printed by `cohall upgrade`. You can look up any retained request, including ones outside the 50 most recent results. Check `cohall versions` to confirm the worker has restarted.
+- **Preview remote upgrades.** With the CLI and relay updated, `cohall upgrade --all --dry-run` and `cohall upgrade --device <device-id> --dry-run` report a conflict if a selected worker already has an upgrade assigned or running. A preview leaves the queue alone. The existing limit for `--all` is 256 registered workers, including offline ones.
+- **Fewer requests for large lists.** With both sides updated, `cohall versions` reads up to 2,048 workers per request. A test with 5,000 workers took three requests, down from 20.
+- **Read a result again.** When the relay confirms there is nothing in your inbox to clear, `cohall wait` and MCP’s `wait_task` skip the inbox update. This also applies when you retry `delegate` with the same request ID.
 
-### Bug Fixes
-
-* **cli:** catch upgrade conflicts during a dry run ([#716](https://github.com/AksharP5/cohall/issues/716)) ([25f9798](https://github.com/AksharP5/cohall/commit/25f97989065170b62d84a802cc59d47719a1b506))
-* **cli:** look up a retained upgrade by its operation ID ([#714](https://github.com/AksharP5/cohall/issues/714)) ([679e4da](https://github.com/AksharP5/cohall/commit/679e4da37fce8b81712956cb902a5adf2ef1aa2f))
-* **inbox:** skip duplicate receipts for results already collected ([#717](https://github.com/AksharP5/cohall/issues/717)) ([78912c1](https://github.com/AksharP5/cohall/commit/78912c143edd57f2f6ac12c7cc36088fdb47acf3))
-
-
-### Performance Improvements
-
-* **cli:** cut version checks from 20 requests to 3 for 5,000 workers ([#713](https://github.com/AksharP5/cohall/issues/713)) ([7e38116](https://github.com/AksharP5/cohall/commit/7e38116336dd160c32a936364c8d6c41f3a9d2ea))
+[Upgrade the CLI and relay](https://github.com/AksharP5/cohall/blob/v0.16.18/docs/upgrade.md). Existing workers can stay paired.
 
 ## [0.16.17](https://github.com/AksharP5/cohall/compare/v0.16.16...v0.16.17) (2026-12-29)
 
