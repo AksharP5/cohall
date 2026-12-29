@@ -36,10 +36,16 @@ If npm fails with `EACCES`, install into your home directory instead, and make s
 npm install --global --prefix "$HOME/.local" @akshar5/cohall
 ```
 
-To try Cohall, or to use a machine that only sends work, a package runner is enough:
-`npx -y @akshar5/cohall`, `bunx @akshar5/cohall`, `pnpm dlx @akshar5/cohall`, or
-`yarn dlx @akshar5/cohall`. Check the runner's version of Cohall with the
-same command, for example `pnpm dlx @akshar5/cohall --version`.
+To try Cohall or send work without a global install, choose a package runner
+and check which version it selects.
+
+- `npx -y @akshar5/cohall --version`
+- `bunx @akshar5/cohall --version`
+- `pnpm dlx @akshar5/cohall --version`
+- `yarn dlx --quiet @akshar5/cohall --version`
+
+Replace `--version` with the command you want to run. With Yarn, keep
+`--quiet` so install messages stay out of Cohall's JSON.
 
 ## Pair a machine
 
