@@ -88,6 +88,33 @@ it("reads compact device status without fetching full rosters and rejects unsupp
   }
 })
 
+it("reuses only a confirmed snapshot of the same watch and refreshes after a bad validator", async () => {
+  const etag = 'W/"current"'
+  const requests: Array<string | undefined> = []
+  const server = createServer((request, response) => {
+    const tag = request.headers["if-none-match"]
+    requests.push(tag)
+    if (tag) {
+      response.writeHead(304, { etag: requests.length === 4 ? 'W/"other"' : etag }).end()
+      return
+    }
+    response.writeHead(200, { etag }).end(JSON.stringify({ devices: [] }))
+  })
+  onTestFinished(() => {
+    server.close()
+  })
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve))
+  const { port } = server.address() as AddressInfo
+  const client = make({ baseUrl: `http://127.0.0.1:${port}`, token: "test" })
+  const watch = client.deviceOverview("watch")
+  expect(await Effect.runPromise(watch)).toEqual([])
+  expect(await Effect.runPromise(watch)).toEqual([])
+  expect(await Effect.runPromise(client.deviceOverview())).toEqual([])
+  await expect(Effect.runPromise(watch)).rejects.toMatchObject({ status: 304 })
+  expect(await Effect.runPromise(watch)).toEqual([])
+  expect(requests).toEqual([undefined, etag, undefined, etag, undefined])
+})
+
 it("explains why the relay could not be reached", async () => {
   const server = createServer()
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve))

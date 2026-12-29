@@ -100,6 +100,7 @@ type NamedDevice = Pick<Device, "id" | "name">
 type Page<D extends NamedDevice> = ReturnType<typeof devicePageSchema<Schema.Decoder<D>>>["Type"]
 const overviewPage = devicePageSchema(DeviceOverview, maxOverviewPageDevices)
 const overviewPath = "/api/devices/overview?view=page"
+const overviewResponse = Schema.Union([overviewPage, Schema.Array(DeviceOverview)])
 
 // Pages arrive in ID order. A stable sort keeps that tie-breaker for equal names.
 const sortDevices = <D extends NamedDevice>(devices: ReadonlyArray<D>) =>
@@ -259,12 +260,13 @@ interface RelayRequestInit extends RequestInit {
   readonly pairingToken?: string
 }
 
-const fetchBody = <A>(
+const fetchBody = <A, Previous = never>(
   operation: string,
   url: string,
   { token, pairingToken, ...init }: RelayRequestInit,
   read: (response: Response) => Promise<A>,
-): Effect.Effect<A, RelayClientError> =>
+  previous?: { readonly etag: string; readonly value: Previous },
+): Effect.Effect<A | Previous, RelayClientError> =>
   Effect.tryPromise({
     try: async (signal) => {
       // Fetch includes the header value in some errors. Check credentials before passing them in.
@@ -277,9 +279,11 @@ const fetchBody = <A>(
       await setImmediate()
       const response = await fetch(url, {
         ...init,
-        ...(token === undefined
-          ? {}
-          : { headers: { ...init.headers, authorization: `Bearer ${token}` } }),
+        headers: {
+          ...init.headers,
+          ...(token === undefined ? {} : { authorization: `Bearer ${token}` }),
+          ...(previous === undefined ? {} : { "if-none-match": previous.etag }),
+        },
         redirect: "manual",
         signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]),
       })
@@ -291,6 +295,8 @@ const fetchBody = <A>(
           message: `Relay returned HTTP ${response.status}. Use the final relay address in your Cohall configuration.`,
         })
       }
+      if (response.status === 304 && previous && response.headers.get("etag") === previous.etag)
+        return previous.value
       if (!response.ok) {
         throw new RelayRequestError({
           operation,
@@ -303,6 +309,15 @@ const fetchBody = <A>(
     catch: (cause) => requestError(operation, cause),
   })
 
+const decodeJson = <S extends Schema.Top & { readonly DecodingServices: never }>(
+  operation: string,
+  schema: S,
+  json: unknown,
+) =>
+  Schema.decodeUnknownEffect(schema)(json).pipe(
+    Effect.mapError((cause) => new RelayDecodeError({ operation, message: String(cause) })),
+  )
+
 const jsonRequest = <S extends Schema.Top & { readonly DecodingServices: never }>(
   operation: string,
   url: string,
@@ -312,13 +327,7 @@ const jsonRequest = <S extends Schema.Top & { readonly DecodingServices: never }
 ): Effect.Effect<S["Type"], RelayClientError> =>
   fetchBody(operation, url, init, (response) =>
     readJsonResponse(response, operation, maxBytes),
-  ).pipe(
-    Effect.flatMap((json) =>
-      Schema.decodeUnknownEffect(schema)(json).pipe(
-        Effect.mapError((cause) => new RelayDecodeError({ operation, message: String(cause) })),
-      ),
-    ),
-  )
+  ).pipe(Effect.flatMap((json) => decodeJson(operation, schema, json)))
 
 const makeClient = <Reply extends typeof Task | typeof TaskSnapshot>(
   options: RelayClientOptions,
@@ -444,28 +453,51 @@ const makeClient = <Reply extends typeof Task | typeof TaskSnapshot>(
 
   const healthPages = listDevices("health", DeviceHealth)
 
-  return {
-    deviceOverview: (): Result<ReadonlyArray<DeviceOverview>> =>
-      collectDevices(
-        // Older relays ignore the view and return the complete array.
-        request(
-          "RelayClient.deviceOverview",
-          overviewPath,
-          Schema.Union([overviewPage, Schema.Array(DeviceOverview)]),
-        ),
-        (after) =>
-          request("RelayClient.deviceOverview", `${overviewPath}&after=${after}`, overviewPage),
-      ).pipe(
-        Effect.mapError((cause) =>
-          cause instanceof RelayRequestError && cause.status === 404
-            ? new RelayRequestError({
-                ...cause,
-                message:
-                  "This relay does not support the live device view; upgrade the relay first",
-              })
-            : cause,
-        ),
+  const deviceOverview = (mode?: "watch"): Result<ReadonlyArray<DeviceOverview>> => {
+    const operation = "RelayClient.deviceOverview"
+    // The terminal repeats this effect. Independent reads always start with a fresh list.
+    let previous: { etag: string; value: ReadonlyArray<DeviceOverview> } | undefined
+    return Effect.gen(function* () {
+      const response = yield* fetchBody(
+        operation,
+        baseUrl + overviewPath + (mode === "watch" ? "&watch=1" : ""),
+        { token, headers: { "content-type": "application/json" } },
+        async (res) => ({
+          etag: res.headers.get("etag"),
+          json: await readJsonResponse(res, operation),
+        }),
+        previous,
+      )
+      if (!("json" in response)) return response
+      // Older relays ignore the view and return the complete array.
+      const first = yield* decodeJson(operation, overviewResponse, response.json)
+      const devices = yield* collectDevices(Effect.succeed(first), (after) =>
+        request(operation, `${overviewPath}&after=${after}`, overviewPage),
+      )
+      previous =
+        mode === "watch" && response.etag && "devices" in first && !first.nextCursor
+          ? { etag: response.etag, value: devices }
+          : undefined
+      return devices
+    }).pipe(
+      Effect.tapError(() =>
+        Effect.sync(() => {
+          previous = undefined
+        }),
       ),
+      Effect.mapError((cause) =>
+        cause instanceof RelayRequestError && cause.status === 404
+          ? new RelayRequestError({
+              ...cause,
+              message: "This relay does not support the live device view; upgrade the relay first",
+            })
+          : cause,
+      ),
+    )
+  }
+
+  return {
+    deviceOverview,
     verifyClientCredential: () =>
       listDevices("versions", DeviceVersion, { probe: true })().pipe(Effect.asVoid),
     verifyDeviceCredential: () =>
