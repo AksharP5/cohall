@@ -237,8 +237,10 @@ IDs in the message it receives.
 
 ## Named bots
 
-`cohall bots` lists advertised bots and the last known status of their workers.
-Send to one by name.
+Run `cohall bots` to see bot names and targets. The `status` field describes
+the worker. When a worker loses its gateway, the relay can still list the last
+known bots. Cohall marks those entries with `"gateway_unavailable": true`.
+Check stderr for warnings even if the list is empty.
 
 ```bash
 cohall bots
@@ -257,9 +259,9 @@ in its own app.
 
 This feature is experimental. [Muse](muse.md#send-work-to-muse) needs an adapter
 you run. [Grok Bot](grok-bot.md) needs a readable gateway to receive messages.
-If a gateway is unavailable, the list may still show its last known bots.
-Check `cohall doctor` on that computer before sending. A connection outage can
-delay delivery, but a gateway that denies access can fail the task immediately.
+If you see a gateway warning, run `cohall doctor` on that computer before sending.
+A connection outage can delay delivery. If the gateway denies access, the task
+can fail immediately.
 
 ## Manage your computers
 

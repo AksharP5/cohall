@@ -84,6 +84,7 @@ export const listBots = (devices: ReadonlyArray<BotHost>) =>
       device_id: device.id,
       device_name: device.name,
       status: device.status,
+      ...(device.botsUnavailable ? { gateway_unavailable: true } : {}),
       target: `@${device.id}/${bot.id}`,
     })),
   )
