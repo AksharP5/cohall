@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.16.13](https://github.com/AksharP5/cohall/compare/v0.16.12...v0.16.13) (2026-12-29)
+
+
+### Bug Fixes
+
+* **cli:** distinguish an empty device list from an empty relay ([#685](https://github.com/AksharP5/cohall/issues/685)) ([bc05143](https://github.com/AksharP5/cohall/commit/bc05143081e8cf8b9bf7cef70a415b936262709e))
+* **cli:** explain why the device health check failed ([#684](https://github.com/AksharP5/cohall/issues/684)) ([9e908e8](https://github.com/AksharP5/cohall/commit/9e908e8d40bf6c7692b50615203b705c99b61704))
+
 ## [0.16.12](https://github.com/AksharP5/cohall/compare/v0.16.11...v0.16.12) (2026-12-29)
 
 - **Live device list.** `cohall devices --watch` now checks whether the list changed before downloading it again. With 500 simulated workers, an unchanged refresh dropped from about 27 KB to 281 bytes of response data. The relay still checks access on every request. Piped JSON includes fresh heartbeat times, and lists that require multiple responses still refresh in full.
