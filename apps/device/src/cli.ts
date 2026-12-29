@@ -418,13 +418,18 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
       })
       return
     }
+    const delegated = process.env.COHALL_PROVIDER !== undefined
     print(
       await upgrade({
         currentVersion: version,
         ...(target === undefined ? {} : { target }),
         restart: !arguments_.options.has("no-restart"),
         dryRun: arguments_.options.has("dry-run"),
-        delegated: process.env.COHALL_PROVIDER !== undefined,
+        delegated,
+        onDownloadRetry(version, delayMs) {
+          if (!delegated && process.stdout.isTTY && process.stderr.isTTY)
+            console.error(`Cohall ${version} download unavailable. Retrying in ${delayMs / 1000}s.`)
+        },
       }),
     )
     return
