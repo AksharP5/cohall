@@ -203,9 +203,12 @@ cohall cancel <task-id>
 ```
 
 A task that may be running shows `cancelling` until its worker confirms the
-cancellation. An offline worker confirms when it reconnects. Cancelling a task
-also cancels the work it delegated. For a [named bot](#named-bots), you may
-still need to stop the bot in its own app.
+cancellation. An offline worker confirms when it reconnects. Cohall also
+requests cancellation of unfinished child tasks, including their descendants.
+
+For a [named bot](#named-bots), you may still need to stop the bot in its own
+app. Older workers without `bot-cancellation` can't cancel a request the bot
+may already have received. Such a request can outlive its parent.
 
 To give the task a time limit, set a UTC deadline when you send it.
 
@@ -239,10 +242,24 @@ finished before you send it under a new ID.
 
 ## Delegate from a delegated task
 
-A worker with client access can delegate again. The new task shares its
-parent's thread, cannot extend the parent's deadline and is cancelled with
-the parent. A named bot passes `--thread` and `--parent` itself, using the
-IDs in the message it receives.
+A worker with client access can delegate again. In a coding task, the CLI
+inherits the thread and parent IDs. A named bot passes `--thread` and
+`--parent` itself, using the IDs in the message it receives. A child cannot
+extend the parent's deadline. [Cancelling the parent](#stop-work) also
+requests cancellation of its children.
+
+Codex, Claude Code and OpenCode share one coding slot per worker. If Codex
+on `@laptop` needs a second opinion from Claude Code, omit the target so
+Cohall can choose another worker.
+
+```bash
+cohall send --provider claude-code 'Will cp $src $dst handle paths with spaces?'
+```
+
+Each named bot has its own slot. Cohall skips slots used by queued, assigned,
+running or cancelling tasks in the parent chain. If you explicitly target one
+of those slots, Cohall rejects the request. A task waiting for an answer
+(`needs_input`) frees its slot.
 
 ## Named bots
 

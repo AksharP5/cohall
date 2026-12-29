@@ -177,8 +177,11 @@ working until stopped in its own app.
 - **Long work.** Report milestones with `cohall progress --message 'Running tests'`.
 - **Returning files.** Write them in the output directory named in the task and
   mention their names in the reply.
-- **Delegating further.** Cohall links your task to its parent. As a bot, pass the
-  `--thread` and `--parent` IDs from the message you received, and name the target:
+- **Delegating further.** Let Cohall choose a coding worker or pick one outside
+  the active chain of coding tasks. Codex, Claude Code and OpenCode share one
+  slot per worker. Each named bot has its own. In a coding task, the CLI inherits
+  the thread and parent IDs. As a bot, name the target and pass `--thread` and
+  `--parent` with the IDs from your message.
 
   ```bash
   cohall delegate --target "@cloud" --provider codex \
