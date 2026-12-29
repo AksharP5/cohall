@@ -256,9 +256,12 @@ terminal to see the oldest queued task's wait time and each worker's version.
 
 Pipe `cohall devices --watch` to another command for one JSON snapshot of
 every computer you can access, across all pages. This includes each worker's
-latest `lastSeenAt`. In a terminal the watch checks access on every refresh
-and can reuse the list when only heartbeat times change. If the relay needs
-multiple responses to send the list, the watch fetches them all again.
+latest `lastSeenAt`.
+
+In a terminal, each refresh checks your access. If several terminals watch
+the whole fleet, the relay can skip rebuilding the list between database
+writes. A heartbeat alone doesn't trigger a new download. If the list needs
+multiple responses, the watch fetches all pages on each refresh.
 
 If an older installation rejects a snapshot over 2 MiB,
 [update the relay and CLI](upgrade.md).
