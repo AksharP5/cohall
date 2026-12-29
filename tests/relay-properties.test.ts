@@ -740,9 +740,20 @@ it("keeps every possible bot match when a slash could belong to either name", as
     bots: [...bots, { id: BotId.make("other"), name: "Other" }],
   })
   Effect.runSync(store.upsertDevice(device))
+  const other = testDevice({
+    name: "Zürich",
+    providers: ["grok-bot"],
+    bots: [{ id: BotId.make("local"), name: "Design" }],
+  })
+  Effect.runSync(store.upsertDevice(other))
   const client = RelayClient.make({ baseUrl: url, token })
-  const [host] = await Effect.runPromise(client.deviceTargets("CAFÉ/studio/Design"))
-  expect(host?.bots).toEqual(bots)
+  expect(await Effect.runPromise(client.deviceTargets("CAFÉ/studio/Design"))).toMatchObject([
+    { id: device.id, bots },
+  ])
+  expect(await Effect.runPromise(client.deviceTargets("Design"))).toMatchObject([
+    { id: device.id, bots: [bots[2]] },
+    { id: other.id, bots: other.bots },
+  ])
 })
 
 it("previews and replaces only the selected worker's upgrade, even with duplicate names", async () => {

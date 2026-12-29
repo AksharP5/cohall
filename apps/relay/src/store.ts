@@ -1626,18 +1626,18 @@ const makeService = (
     persist("RelayStore.listDevicePage", () => {
       const filter = deviceFilter(targets)
       const visible = `FROM devices WHERE forgotten_at IS NULL AND id > ? ${filter.sql}`
-      // SQLite NOCASE only folds ASCII. Leave non-ASCII names, bot hosts and
-      // unavailable gateways to the client's matching and diagnostics.
+      // SQLite NOCASE only folds ASCII. Check non-ASCII names in JavaScript.
       const name = view === "targets" ? target?.toLowerCase() : undefined
+      // Comparing the text itself would read every cached roster from disk.
+      const botHosts = "octet_length(bots_json) > octet_length('[]') OR bots_unavailable = 1"
       const matches =
         name === undefined
           ? ""
-          : `AND (bots_json IS NOT NULL OR bots_unavailable = 1
+          : `AND (${botHosts}
                   OR name = ? COLLATE NOCASE OR hostname = ? COLLATE NOCASE
                   OR length(name) <> length(CAST(name AS BLOB))
                   OR length(hostname) <> length(CAST(hostname AS BLOB)))`
-      const listings =
-        view === "bots" && bots === "only" ? "AND (bots_json <> '[]' OR bots_unavailable = 1)" : ""
+      const listings = view === "bots" && bots === "only" ? `AND (${botHosts})` : ""
       const range = `${visible} ${matches} ${listings} ORDER BY id LIMIT ?`
       const parameters = [
         after ?? "",
@@ -1661,28 +1661,42 @@ const makeService = (
         const rows = db
           .query<BotHostRow>(`SELECT id, name, hostname, status, ${uncachedRosters} ${range}`)
           .iterate(cachedRosterIds(), ...parameters)
-        // A slash may be part of either name. Keep every possible suffix and
-        // let the client apply host matching, exact ID priority and ambiguity checks.
-        const candidates = new Set<string>()
+        // A slash can belong to either name. A suffix can only match on its own host.
+        const suffixes = new Map<string, string>()
         if (target !== undefined) {
-          for (let start = 0; start < target.length; start++) {
-            if (start === 0 || target[start - 1] === "/")
-              candidates.add(target.slice(start).toLowerCase())
+          for (let i = target.indexOf("/"); i >= 0; i = target.indexOf("/", i + 1)) {
+            suffixes.set(target.slice(0, i).toLowerCase(), target.slice(i + 1).toLowerCase())
           }
         }
-        const hints = [...candidates]
         const page = readDevicePage(rows, limit, (row) => {
           const host = decodeBotHost(row)
           const { roster, aliases } = targetRoster(host.id, row)
-          if (!roster.bots || candidates.size === 0) return { ...host, ...roster }
-          if (!hints.some((hint) => aliases.has(hint))) return { ...host, ...roster, bots: [] }
+          if (!roster.bots || name === undefined) return { ...host, ...roster }
+          const hints = [
+            name,
+            suffixes.get(host.name.toLowerCase()),
+            suffixes.get(host.hostname.toLowerCase()),
+          ]
+          if (!hints.some((hint) => hint !== undefined && aliases.has(hint)))
+            return { ...host, ...roster, bots: [] }
           const bots = roster.bots.filter(
-            (bot) => candidates.has(bot.id.toLowerCase()) || candidates.has(bot.name.toLowerCase()),
+            (bot) => hints.includes(bot.id.toLowerCase()) || hints.includes(bot.name.toLowerCase()),
           )
           return { ...host, ...roster, bots }
         })
-        if (target === undefined || after !== undefined || page.devices.length > 0) return page
+        if (name === undefined) return page
+        // Bound the work per request. The cursor must identify the last returned device.
+        const devices = page.devices.filter(
+          (device) =>
+            device.id === page.nextCursor ||
+            device.botsUnavailable ||
+            device.bots?.length ||
+            device.name.toLowerCase() === name ||
+            device.hostname.toLowerCase() === name,
+        )
+        if (devices.length > 0 || after !== undefined) return { ...page, devices }
         // Existing clients use an empty list to mean no devices are registered.
+        if (page.devices.length > 0) return { devices: page.devices.slice(0, 1) }
         const first = db
           .query(`SELECT id, name, hostname, status ${visible} ORDER BY id LIMIT 1`)
           .get("", ...filter.parameters)
