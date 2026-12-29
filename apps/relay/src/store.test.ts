@@ -1428,20 +1428,50 @@ it("removes a thread with its last pruned task and keeps threads with retained t
         return yield* store.finishTask(task.id, device.id, `Answer to ${input.prompt}`)
       }),
     )
-  const continued = await finish({ prompt: "First turn" })
+  const first = "a".repeat(71) + "𐐀"
+  const second = "𠮷".repeat(72)
+  const continued = await finish({ prompt: first + " more" })
+  expect((await Effect.runPromise(store.threadContext(continued.threadId))).thread.title).toBe(
+    first,
+  )
   const abandoned = await finish({ prompt: "Single turn" })
-  await finish({ prompt: "Second turn", threadId: continued.threadId })
+  await finish({ prompt: second + " more", threadId: continued.threadId })
   await finish({ prompt: "Unrelated" })
 
   await expect(Effect.runPromise(store.threadContext(abandoned.threadId))).rejects.toMatchObject({
     message: `Unknown thread ${abandoned.threadId}`,
   })
   const context = await Effect.runPromise(store.threadContext(continued.threadId))
-  expect(context.thread.title).toBe("Second turn")
+  expect(context.thread.title).toBe(second)
   expect(context.messages.map((message) => message.content)).toEqual([
-    "Second turn",
-    "Answer to Second turn",
+    second + " more",
+    `Answer to ${second} more`,
   ])
+})
+
+it("keeps generated titles recognizable to older relays and leaves custom titles alone", async () => {
+  const database = await temporaryStore()
+  const store = await database.open()
+  const run = Effect.runSync
+  const device = testDevice()
+  run(store.upsertDevice(device))
+  const prefix = "x".repeat(71)
+  const prompt = prefix + "𐐀 and more"
+  const first = run(store.createDelegation({ prompt }, device.id, "owner"))
+  const connection = new Database(database.path)
+  try {
+    // The cleanup query in 0.16.14 matches the first 72 UTF-16 code units.
+    expect(
+      connection
+        .query("SELECT id FROM threads WHERE id = ? AND title = ?")
+        .get(first.threadId, prompt.slice(0, 72)),
+    ).toEqual({ id: first.threadId })
+  } finally {
+    connection.close()
+  }
+  const title = "𠮷".repeat(36)
+  const custom = run(store.createDelegation({ prompt, title }, device.id, "owner"))
+  expect(run(store.threadHistory(custom.threadId)).thread.title).toBe(title)
 })
 
 it("expires finished tasks by completion time, retaining active work and used request IDs", () => {

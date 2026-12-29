@@ -108,7 +108,9 @@ tasks for thread routing. After a turn
 expires, you may need to name the target again.
 
 Pruning removes task messages and replaces titles derived from the prompts it
-removes. A title left behind by an older relay can stay until the thread is empty.
+removes. Cohall treats a custom title identical to the stored prompt prefix
+as a generated title. A title left behind by an older relay can stay until the
+thread is empty.
 Used request IDs stay in place to prevent duplicate work. Pruning doesn't erase
 backups, provider history or all traces on disk.
 
