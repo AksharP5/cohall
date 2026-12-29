@@ -657,6 +657,7 @@ export const runRelay = async (): Promise<void> => {
 
   const hub = new Hub()
   const stopping = new AbortController()
+  let lastWatch: { revision: string; etag: string } | undefined
   let connections = 0
 
   const tokenDigest = (token: string): Buffer => createHash("sha256").update(token).digest()
@@ -1230,19 +1231,27 @@ export const runRelay = async (): Promise<void> => {
       if (url.pathname === "/api/devices/overview" && request.method === "GET") {
         if (url.searchParams.get("view") === "page") {
           const after = url.searchParams.get("after")
+          const watch = after === null && url.searchParams.get("watch") === "1"
+          const validator = request.headers["if-none-match"]
+          // Only share the validator for an unfiltered, complete list. Never retain the rows.
+          const revision =
+            watch && targets === undefined ? yield* store.overviewRevision : undefined
+          if (
+            revision !== undefined &&
+            lastWatch?.revision === revision &&
+            validator === lastWatch.etag
+          )
+            return { status: 304, body: "", etag: validator }
+
           const page = yield* store.deviceOverview(targets, {
             after: after === null ? undefined : yield* pathId(DeviceId, after),
           })
           // A cursor only describes part of the list. Never reuse it for a complete watch.
-          if (
-            url.searchParams.get("watch") === "1" &&
-            after === null &&
-            "devices" in page &&
-            !page.nextCursor
-          ) {
+          if (watch && "devices" in page && !page.nextCursor) {
             const digest = hash("sha256", JSON.stringify(page.devices, watchFields), "base64url")
             const etag = `W/"${digest}"`
-            if (request.headers["if-none-match"] === etag) return { status: 304, body: "", etag }
+            if (revision !== undefined) lastWatch = { revision, etag }
+            if (validator === etag) return { status: 304, body: "", etag }
             return { ...devicePage(page), etag }
           }
           return devicePage(page)

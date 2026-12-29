@@ -3614,6 +3614,16 @@ const makeService = (
     routingDevices,
     listDevices,
     deviceOverview,
+    // total_changes() tracks this connection. data_version tracks commits from other connections.
+    overviewRevision: persist(
+      "RelayStore.overviewRevision",
+      () =>
+        db
+          .query<{ revision: string }>(
+            "SELECT total_changes() || ':' || data_version AS revision FROM pragma_data_version",
+          )
+          .get()?.revision,
+    ),
     listDevicePage,
     usage,
     forgetDevice,

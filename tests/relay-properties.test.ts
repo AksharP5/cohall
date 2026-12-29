@@ -533,7 +533,7 @@ it("compresses large device pages for gzip clients without changing their JSON",
 })
 
 it("rechecks access and visible work before confirming an unchanged terminal watch", async () => {
-  const { store, url, token } = await liveRelay()
+  const { store, url, token, post } = await liveRelay()
   const run = Effect.runSync
   const allowed = testDevice({ status: "offline" })
   const hidden = testDevice()
@@ -552,9 +552,13 @@ it("rechecks access and visible work before confirming an unchanged terminal wat
     fetch(url + "/api/devices/overview?view=page&watch=1", {
       headers: { authorization: "Bearer " + key, ...(etag ? { "if-none-match": etag } : {}) },
     })
+  const validator = (response: Response) => {
+    const etag = response.headers.get("etag")
+    if (!etag) throw new Error("Expected a watch validator")
+    return etag
+  }
   const first = await get(credential.token)
-  const etag = first.headers.get("etag")
-  if (!etag) throw new Error("Expected a watch validator")
+  const etag = validator(first)
   expect(await first.json()).toMatchObject({ devices: [{ id: allowed.id, queued: 0 }] })
   run(store.markDeviceOffline(hidden.id))
   run(store.markDeviceOffline(allowed.id))
@@ -563,12 +567,31 @@ it("rechecks access and visible work before confirming an unchanged terminal wat
   expect(same.headers.get("etag")).toBe(etag)
   expect(same.headers.get("vary")).toBe(first.headers.get("vary"))
   expect(same.headers.get("cache-control")).toBe("no-store")
-  expect(await (await get(token, etag)).json()).toHaveProperty("devices.length", 2)
-  run(store.createDelegation({ prompt: "Queued work" }, allowed.id, "owner"))
+  const full = await get(token, etag)
+  const snapshot = await full.json()
+  expect(snapshot).toHaveProperty("devices.length", 2)
+  expect((await get(token, validator(full))).status).toBe(304)
+  const scoped = await get(credential.token, validator(full))
+  expect(await scoped.json()).toMatchObject({ devices: [{ id: allowed.id }] })
+
+  // Queue from a second database connection, then cancel through the running relay.
+  const task = run(store.createDelegation({ prompt: "Queued work" }, allowed.id, "owner"))
+  const queued = await get(token, validator(full))
+  const updated = await queued.json()
+  expect(updated).toHaveProperty(
+    "devices",
+    expect.arrayContaining([expect.objectContaining({ id: allowed.id, queued: 1 })]),
+  )
+  const secondTerminal = await get(token, validator(full))
+  expect(await secondTerminal.json()).toEqual(updated)
   const changed = await get(credential.token, etag)
   expect(await changed.json()).toMatchObject({ devices: [{ id: allowed.id, queued: 1 }] })
+  const cancelled = await post(`/api/tasks/${task.id}/cancel`, {})
+  expect(await cancelled.json()).toMatchObject({ status: "cancelled" })
+  const idle = await get(token, validator(queued))
+  expect(await idle.json()).toEqual(snapshot)
   run(store.revokeAuthSession(credential.session.id))
-  const denied = await get(credential.token, changed.headers.get("etag") ?? undefined)
+  const denied = await get(credential.token, validator(changed))
   expect(denied.status).toBe(401)
   await denied.body?.cancel()
 })
