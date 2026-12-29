@@ -992,6 +992,43 @@ it("keeps completion inboxes private to each client and retains acknowledgements
   expect((await Effect.runPromise(recovered.inboxFor(secondClient))).items[0]?.id).toBe(failed.id)
 })
 
+it("distinguishes an empty completion from an absent result in inbox previews", async () => {
+  const { store } = openTestRelay()
+  const device = testDevice()
+  await Effect.runPromise(store.upsertDevice(device))
+  const task = await Effect.runPromise(
+    store.createDelegation({ prompt: "No output expected" }, device.id, "owner"),
+  )
+  await Effect.runPromise(store.finishTask(task.id, device.id, ""))
+  const entry = (await Effect.runPromise(store.inboxFor("owner"))).items[0]
+  expect(entry?.resultPreview).toBe("")
+  expect(entry?.errorPreview).toBeUndefined()
+  expect(await Effect.runPromise(store.acknowledgeCompletion(task.id, "owner"))).toEqual(entry)
+})
+
+it("keeps NUL-separated text in inbox previews and counts whole Unicode characters", async () => {
+  const { store } = openTestRelay()
+  const device = testDevice()
+  await Effect.runPromise(store.upsertDevice(device))
+  const prompt = "\0" + "a".repeat(157) + "𐐀漢"
+  const result = "one.ts\0two.ts\n" + "𐐀".repeat(498)
+  const task = await Effect.runPromise(
+    store.createDelegation({ prompt: prompt + "more" }, device.id, "owner"),
+  )
+  await Effect.runPromise(store.finishTask(task.id, device.id, result + "more"))
+  const entry = (await Effect.runPromise(store.inboxFor("owner"))).items[0]
+  expect(entry).toMatchObject({ promptPreview: prompt, resultPreview: result })
+  expect(await Effect.runPromise(store.acknowledgeCompletion(task.id, "owner"))).toEqual(entry)
+
+  const failed = await Effect.runPromise(
+    store.createDelegation({ prompt: "Check files" }, device.id, "owner"),
+  )
+  await Effect.runPromise(store.failTask(failed.id, device.id, "missing\0two.ts"))
+  expect((await Effect.runPromise(store.inboxFor("owner"))).items[0]?.errorPreview).toBe(
+    "missing\0two.ts",
+  )
+})
+
 it("pages past simultaneous completions even if an earlier entry is acknowledged", async () => {
   const database = new Database(":memory:")
   const runtime = ManagedRuntime.make(RelayStore.layerFromDatabase(database))

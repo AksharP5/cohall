@@ -239,14 +239,15 @@ it("keeps provider continuations separate and lets a paired worker delegate an a
   const parent = await run(owner.createTask({ targetDeviceId: b.id, prompt: "parent only" }))
   b.socket.send(JSON.stringify({ _tag: "TaskAccepted", taskId: parent.id, runId: parent.runId }))
   await vi.waitFor(async () => expect((await run(owner.getTask(parent.id))).status).toBe("running"))
+  const title = "child\0" + "𐐀".repeat(66)
   const child = await turn(
     client,
-    { parentTaskId: parent.id, prompt: "child only" },
+    { parentTaskId: parent.id, prompt: title + "more" },
     "child-session",
   )
   expect(child.threadId).toBe(parent.threadId)
   const context = await run(client.threadContext(parent.threadId))
-  expect(context.thread.title).toBe("child only")
+  expect(context.thread.title).toBe(title)
   expect(JSON.stringify(context)).not.toContain("parent only")
   await expect(
     run(client.createTask({ prompt: "root", threadId: parent.threadId })),
