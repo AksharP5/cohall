@@ -458,6 +458,9 @@ const makeClient = <Reply extends typeof Task | typeof TaskSnapshot>(
   const deviceUpgradePath = (id: DeviceId) =>
     `/api/operations/devices/${encodeURIComponent(id)}/upgrade`
 
+  const operations = (): Result<ReadonlyArray<DeviceOperation>> =>
+    request("RelayClient.operations", "/api/operations", Schema.Array(DeviceOperation))
+
   const healthPages = listDevices("health", DeviceHealth)
 
   const deviceOverview = (mode?: "watch"): Result<ReadonlyArray<DeviceOverview>> => {
@@ -796,8 +799,31 @@ const makeClient = <Reply extends typeof Task | typeof TaskSnapshot>(
         Schema.Array(DeviceOperation),
         { method: "POST", body: JSON.stringify(input) },
       ),
-    operations: (): Result<ReadonlyArray<DeviceOperation>> =>
-      request("RelayClient.operations", "/api/operations", Schema.Array(DeviceOperation)),
+    operations,
+    getOperation: (id: OperationId): Result<DeviceOperation> =>
+      request(
+        "RelayClient.getOperation",
+        `/api/operations/${encodeURIComponent(id)}`,
+        DeviceOperation,
+      ).pipe(
+        Effect.catchIf(
+          (cause) =>
+            cause instanceof RelayRequestError &&
+            cause.status === 404 &&
+            cause.message === "Route not found",
+          () =>
+            Effect.gen(function* () {
+              const match = (yield* operations()).find((item) => item.id === id)
+              if (match) return match
+              return yield* new RelayRequestError({
+                operation: "RelayClient.getOperation",
+                status: 404,
+                message:
+                  "Request missing from the recent list. Upgrade the relay to look up older requests.",
+              })
+            }),
+        ),
+      ),
     abandonOperation: (operationId: OperationId): Result<DeviceOperation> =>
       request(
         "RelayClient.abandonOperation",

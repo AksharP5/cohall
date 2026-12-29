@@ -85,7 +85,14 @@ Use `--device <device-id>` instead of `--all` for one machine. Offline machines 
 when they reconnect. Busy workers finish their work first.
 
 `cohall upgrades` lists every unfinished request and the latest 50 completed or failed
-requests, ordered by request time. The relay keeps 1,000 finished upgrades by default.
+requests, ordered by request time. A worker that was offline for a while can drop
+off this list as soon as its upgrade finishes.
+
+For one request, run `cohall upgrades <operation-id>` with the `id` from the
+`operations` array printed by `cohall upgrade`. This returns a single JSON object.
+With a relay older than 0.16.18, it can only find requests still on the list.
+
+The relay keeps 1,000 finished upgrades by default.
 [`COHALL_HISTORY_TASK_LIMIT`](install.md#environment-variables) applies separately to
 tasks and upgrades. With `unlimited`, the relay still keeps 1,000 finished upgrades.
 `COHALL_HISTORY_DAYS` only expires tasks.

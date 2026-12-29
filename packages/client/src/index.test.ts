@@ -20,6 +20,7 @@ import {
   Timestamp,
   TaskRequestId,
   makeDeviceId,
+  makeOperationId,
   makeTaskId,
   makeThreadId,
   maxDevicePageResponseBytes,
@@ -956,6 +957,35 @@ const relayAnswering = async (
 }
 const restarting = [503, { error: "Restarting" }] as const
 const notRunning = [409, { error: "Task must be running to report progress" }] as const
+
+it("looks up an upgrade in the recent list only when the relay lacks the lookup route", async ({
+  onTestFinished,
+}) => {
+  const recent = {
+    id: makeOperationId(),
+    targetDeviceId: makeDeviceId(),
+    kind: "upgrade",
+    status: "queued",
+    requestedVersion: "latest",
+    restart: true,
+    createdAt: now(),
+    updatedAt: now(),
+  }
+  const missing = makeOperationId()
+  const legacy = [404, { error: "Route not found" }] as const
+  const { client } = await relayAnswering(onTestFinished, [
+    legacy,
+    [200, [{ ...recent, id: makeOperationId() }, recent]],
+    legacy,
+    [200, [recent]],
+    [404, { error: `Unknown device operation ${missing}` }],
+  ])
+  await expect(Effect.runPromise(client.getOperation(recent.id))).resolves.toEqual(recent)
+  await expect(Effect.runPromise(client.getOperation(missing))).rejects.toThrow("Upgrade the relay")
+  await expect(Effect.runPromise(client.getOperation(missing))).rejects.toThrow(
+    "Unknown device operation",
+  )
+})
 
 it("reads consecutive device pages over one relay connection", async ({ onTestFinished }) => {
   const first = pageDevice(1, "Alpha")

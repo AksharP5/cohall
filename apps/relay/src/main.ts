@@ -1333,6 +1333,11 @@ export const runRelay = async (): Promise<void> => {
       if (url.pathname === "/api/operations" && request.method === "GET") {
         return json(yield* store.listOperations())
       }
+      const operationId = url.pathname.match(/^\/api\/operations\/([^/]+)$/)?.[1]
+      if (request.method === "GET" && operationId !== undefined) {
+        const id = yield* pathId(OperationId, operationId)
+        return json(yield* store.getOperation(id))
+      }
       const upgradeDevice = url.pathname.match(
         /^\/api\/operations\/devices\/([^/]+)\/upgrade$/,
       )?.[1]
