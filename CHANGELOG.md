@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.16.17](https://github.com/AksharP5/cohall/compare/v0.16.16...v0.16.17) (2026-12-29)
+
+
+### Bug Fixes
+
+* **cli:** keep the requested command visible on one help screen ([#705](https://github.com/AksharP5/cohall/issues/705)) ([d0d09c6](https://github.com/AksharP5/cohall/commit/d0d09c6c635c8d7023ee7cc52a0bab8798115996))
+* **cli:** show queued and active work before idle workers ([#709](https://github.com/AksharP5/cohall/issues/709)) ([455cdea](https://github.com/AksharP5/cohall/commit/455cdea8f7268fed42d2a561445bb0f45c6a62d8))
+* **cli:** show when a delayed upgrade download will retry ([#707](https://github.com/AksharP5/cohall/issues/707)) ([3a1498a](https://github.com/AksharP5/cohall/commit/3a1498a391b576d8019bacd26c15e34420b6a7e8))
+
+
+### Performance Improvements
+
+* **cli:** reuse device pages when the watch list is unchanged ([#710](https://github.com/AksharP5/cohall/issues/710)) ([063d533](https://github.com/AksharP5/cohall/commit/063d533e6e08d3424ccfa7632feb9bb2a75d6197))
+* **relay:** cut credential writes on idle workers by 75% ([#708](https://github.com/AksharP5/cohall/issues/708)) ([400d8df](https://github.com/AksharP5/cohall/commit/400d8dfe646824e6201fa60c5c78d161f8f32d2c))
+
 ## [0.16.16](https://github.com/AksharP5/cohall/compare/v0.16.15...v0.16.16) (2026-12-29)
 
 - **Resume a wait.** In a terminal, `cohall send` and `cohall delegate` show `cohall wait <task-id>` when they start waiting. Press Ctrl-C and run it later to get the result without resending. Piped and redirected output stays unchanged.
