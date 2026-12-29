@@ -546,6 +546,8 @@ const textPrefix = (limit: number) => {
 
 const threadTitleLimit = 72
 const threadTitle = textPrefix(threadTitleLimit)
+// Older relays recognize generated titles during cleanup by this UTF-16 prefix.
+const storedTitle = (prompt: string) => prompt.slice(0, threadTitleLimit).toWellFormed()
 const inboxPrompt = textPrefix(160)
 const inboxResponse = textPrefix(512)
 
@@ -880,6 +882,14 @@ const makeService = (
     )`
 
   const promptPrefix = threadTitle.sql("prompt")
+  const firstPromptPrefix = (threadId: string) =>
+    db
+      .query<{ readonly prefix: string }>(
+        `SELECT ${promptPrefix} AS prefix FROM tasks WHERE thread_id = ?
+         ORDER BY created_at, rowid LIMIT 1`,
+      )
+      .get(threadId)?.prefix
+
   const removeHistory = (selection: string, ...parameters: Array<string | number>) => {
     const pruned = db
       .query<{ readonly id: string; readonly thread_id: string; readonly prefix: string }>(
@@ -898,18 +908,11 @@ const makeService = (
         )
         .run(task.thread_id)
       if (removed.changes === 0) {
-        const next = db
-          .query<{ readonly prefix: string }>(
-            `SELECT ${promptPrefix} AS prefix FROM tasks WHERE thread_id = ?
-           ORDER BY created_at, rowid LIMIT 1`,
-          )
-          .get(task.thread_id)
-        db.query("UPDATE threads SET title = ? WHERE id = ? AND title IN (?, ?)").run(
-          next === null ? "Earlier task removed" : threadTitle.read(next.prefix),
+        const next = firstPromptPrefix(task.thread_id)
+        db.query("UPDATE threads SET title = ? WHERE id = ? AND title = ?").run(
+          next === undefined ? "Earlier task removed" : storedTitle(next),
           task.thread_id,
-          threadTitle.read(task.prefix),
-          // Older relays clipped titles at 72 UTF-16 code units.
-          task.prefix.slice(0, threadTitleLimit),
+          storedTitle(task.prefix),
         )
       }
     }
@@ -2280,7 +2283,7 @@ const makeService = (
             input.threadId === undefined
               ? Thread.make({
                   id: threadId,
-                  title: input.title ?? threadTitle.read(input.prompt),
+                  title: input.title ?? storedTitle(input.prompt),
                   createdAt: timestamp,
                   updatedAt: timestamp,
                 })
@@ -2395,8 +2398,21 @@ const makeService = (
     requester?: AuthSessionId,
   ) {
     const threadRow = yield* persist("RelayStore.readThread", () => {
-      if (requester === undefined)
-        return db.query<ThreadRow, [string]>("SELECT * FROM threads WHERE id = ?").get(threadId)
+      if (requester === undefined) {
+        const row = db
+          .query<ThreadRow, [string]>("SELECT * FROM threads WHERE id = ?")
+          .get(threadId)
+        // Only a supplementary character or a split surrogate pair can shorten the stored prefix.
+        if (
+          row?.title.length !== threadTitleLimit ||
+          !/[\u{10000}-\u{10ffff}\ufffd]/u.test(row.title)
+        )
+          return row
+        const prompt = firstPromptPrefix(threadId)
+        return prompt !== undefined && row.title === storedTitle(prompt)
+          ? { ...row, title: threadTitle.read(prompt) }
+          : row
+      }
       // A shared thread's title and timestamps can come from another client's prompt.
       const first = db
         .query<ThreadRow>(

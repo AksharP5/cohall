@@ -1449,28 +1449,29 @@ it("removes a thread with its last pruned task and keeps threads with retained t
   ])
 })
 
-it("replaces a title cut through a surrogate pair by an older relay when its prompt expires", async () => {
-  const database = await temporaryStore(1)
+it("keeps generated titles recognizable to older relays and leaves custom titles alone", async () => {
+  const database = await temporaryStore()
   const store = await database.open()
   const run = Effect.runSync
   const device = testDevice()
   run(store.upsertDevice(device))
   const prefix = "x".repeat(71)
-  const first = run(store.createDelegation({ prompt: prefix + "𐐀" }, device.id, "owner"))
-  run(store.finishTask(first.id, device.id, "Done"))
+  const prompt = prefix + "𐐀 and more"
+  const first = run(store.createDelegation({ prompt }, device.id, "owner"))
   const connection = new Database(database.path)
   try {
-    connection
-      .query("UPDATE threads SET title = ? WHERE id = ?")
-      .run(prefix + "\ufffd", first.threadId)
+    // The cleanup query in 0.16.14 matches the first 72 UTF-16 code units.
+    expect(
+      connection
+        .query("SELECT id FROM threads WHERE id = ? AND title = ?")
+        .get(first.threadId, prompt.slice(0, 72)),
+    ).toEqual({ id: first.threadId })
   } finally {
     connection.close()
   }
-  const next = run(
-    store.createDelegation({ prompt: "Next", threadId: first.threadId }, device.id, "owner"),
-  )
-  run(store.finishTask(next.id, device.id, "Done"))
-  expect(run(store.threadHistory(first.threadId)).thread.title).toBe("Next")
+  const title = "𠮷".repeat(36)
+  const custom = run(store.createDelegation({ prompt, title }, device.id, "owner"))
+  expect(run(store.threadHistory(custom.threadId)).thread.title).toBe(title)
 })
 
 it("expires finished tasks by completion time, retaining active work and used request IDs", () => {
