@@ -510,8 +510,8 @@ export interface Task extends Schema.Schema.Type<typeof Task> {}
 export const TaskTurn = Schema.Struct(Struct.pick(Task.fields, ["id", "runId"]))
 export interface TaskTurn extends Schema.Schema.Type<typeof TaskTurn> {}
 
-export const TaskSnapshot = Schema.Struct(
-  Struct.pick(Task.fields, [
+export const TaskSnapshot = Schema.Struct({
+  ...Struct.pick(Task.fields, [
     "id",
     "threadId",
     "status",
@@ -524,7 +524,8 @@ export const TaskSnapshot = Schema.Struct(
     "clarifications",
     "expiresAt",
   ]),
-).check(Schema.makeFilter(validBotTarget), Schema.makeFilter(validClarificationState))
+  inboxPending: Schema.optionalKey(Schema.Boolean),
+}).check(Schema.makeFilter(validBotTarget), Schema.makeFilter(validClarificationState))
 export interface TaskSnapshot extends Schema.Schema.Type<typeof TaskSnapshot> {}
 
 export const TaskInboxItem = Schema.Struct({

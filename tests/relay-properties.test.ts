@@ -259,10 +259,11 @@ it.each(["codex", "opencode", "claude-code"] as const)(
     )
     for (const provider of ["codex", "opencode", "claude-code"] as const) {
       const retry = store.findDelegation({ ...request, provider }, "owner")
-      if (provider === inherited && provider === "codex") expect(run(retry)?.id).toBe(original.id)
+      if (provider === inherited && provider === "codex")
+        expect(run(retry)?.task.id).toBe(original.id)
       else expect(run(Effect.flip(retry))).toMatchObject({ status: 409 })
     }
-    expect(run(store.findDelegation(request, "owner"))?.id).toBe(original.id)
+    expect(run(store.findDelegation(request, "owner"))?.task.id).toBe(original.id)
   },
 )
 
@@ -963,8 +964,8 @@ it("keeps task inputs and past answers out of status replies, including retried 
   const run = Effect.runSync
   const target = worker()
   run(store.upsertDevice(target))
-  const post = async (path: string, input?: unknown) => {
-    const response = await fetch(`${url}/api/tasks${path}?view=status`, {
+  const post = async (path: string, input?: unknown, query = "?view=status") => {
+    const response = await fetch(`${url}/api/tasks${path}${query}`, {
       method: "POST",
       headers: { authorization: "Bearer " + token, "content-type": "application/json" },
       body: JSON.stringify(input ?? {}),
@@ -1019,7 +1020,12 @@ it("keeps task inputs and past answers out of status replies, including retried 
     context: "Project notes",
     clarifications: [{ answer: { text: "main" } }, pending],
   })
-  expect(await post(`/${task.id}/cancel`)).toEqual({ ...queued, status: "cancelled" })
+  const cancelled = { ...queued, status: "cancelled" }
+  expect(await post(`/${task.id}/cancel`)).toEqual(cancelled)
+  expect(await post("", input)).toEqual({ ...cancelled, inboxPending: true })
+  await Effect.runPromise(client.markCompletionSeen(task.id))
+  expect(await post("", input)).toEqual({ ...cancelled, inboxPending: false })
+  expect(await post("", input, "")).toEqual(await Effect.runPromise(client.getTask(task.id)))
 })
 
 it("settles stale and legacy cancellation replies without resending the same cancellation", async () => {

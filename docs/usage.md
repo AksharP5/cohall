@@ -100,11 +100,11 @@ On older relays without `nextCursor`, handle earlier entries and check again.
   a finished task, run `cohall inbox ack <task-id>`. This prints the entry
   with its previews and clears it from your inbox. The relay keeps the task
   and files.
-- When a wait receives a finished result, the CLI and MCP spend up to two
-  seconds clearing the entry. Updated relays confirm this automatic step
-  with just the task ID and status. If you get `inbox_warning`, keep the
-  result and check `cohall inbox`. If the entry remains, acknowledge it
-  with `cohall inbox ack <task-id>`.
+- When a wait returns a finished result, the CLI and MCP spend up to two
+  seconds clearing your inbox entry. They skip this step when the relay
+  confirms the result is no longer in your inbox or another client requested it.
+  If you get `inbox_warning`, keep the result and check `cohall inbox`.
+  If the entry remains, run `cohall inbox ack <task-id>`.
 - For `needs_input`, [answer the question](#answer-a-question) or cancel the task.
 
 If the target is offline, the task waits on the relay until it reconnects.
@@ -233,9 +233,13 @@ cohall delegate --target "@$device_id" \
 ```
 
 Retry only the `cohall delegate` command with the same ID, input and client
-credential to recover the original task. If a script must survive a restart,
-save the ID before submitting. Changing the input under a used ID
-fails. For a thread follow-up with a request ID, name the target or provider.
+credential to recover the original task. If you omit `--no-wait`, the retry
+also collects the result. Like `cohall wait`, it skips the inbox update when
+the relay confirms you already cleared the entry.
+
+If a script must survive a restart, save the ID before submitting. Changing
+the input under a used ID fails. For a thread follow-up with a request ID,
+name the target or provider.
 For a named bot, use the full target from `cohall bots`.
 If the relay has pruned the task, the retry fails too. Check whether the work
 finished before you send it under a new ID.

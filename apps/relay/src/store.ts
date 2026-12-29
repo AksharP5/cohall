@@ -580,6 +580,14 @@ const storedTitle = (prompt: string) => prompt.slice(0, threadTitleLimit).toWell
 const inboxPrompt = textPrefix(160)
 const inboxResponse = textPrefix(512)
 
+const requesterIdFor = (principal: AuthSession | "owner") =>
+  principal === "owner" ? "owner" : principal.id
+
+type InboxState = Pick<TaskRow, "requester_id" | "completion_seen_at">
+
+const inboxPending = (row: InboxState, principal: AuthSession | "owner") =>
+  row.requester_id === requesterIdFor(principal) && row.completion_seen_at === null
+
 const inboxItemFromRow = (row: InboxRow): Effect.Effect<TaskInboxItem, PersistenceError> =>
   decode("RelayStore.decodeInboxItem", TaskInboxItem, {
     id: row.id,
@@ -838,7 +846,7 @@ const makeService = (
       .query<{ readonly input_hash: string; readonly task_id: string | null }, [string, string]>(
         "SELECT input_hash, task_id FROM task_requests WHERE requester_id = ? AND request_id = ?",
       )
-      .get(principal === "owner" ? "owner" : principal.id, input.requestId.toLowerCase())
+      .get(requesterIdFor(principal), input.requestId.toLowerCase())
     if (saved === null) return null
     const task = saved.task_id === null ? null : queryTask(saved.task_id)
     // The original hash normalizes an omitted provider to Codex, even for a thread that inherited another provider.
@@ -870,7 +878,9 @@ const makeService = (
           ? cause
           : operationError("RelayStore.findDelegation")(cause),
     })
-    return row === null ? undefined : yield* taskFromRow(db, row)
+    if (row === null) return
+    const task = yield* taskFromRow(db, row)
+    return { task, inboxPending: isTerminalTask(task) ? inboxPending(row, principal) : undefined }
   })
   const recordTaskTraceEvent = (
     taskId: TaskId,
@@ -1108,22 +1118,27 @@ const makeService = (
     })
   })
 
-  const getTaskStatus = Effect.fn("RelayStore.getTaskStatus")(function* (taskId: TaskId) {
+  const getTaskStatus = Effect.fn("RelayStore.getTaskStatus")(function* (
+    taskId: TaskId,
+    principal: AuthSession | "owner",
+  ) {
     const row = yield* persist("RelayStore.getTaskStatus", () =>
       db
-        .query<TaskSnapshotRow, [string]>(
+        .query<TaskSnapshotRow & InboxState, [string]>(
           `SELECT id, thread_id, provider, bot_id, status, target_device_id, expires_at,
                 result, error, progress_note, progress_at,
+                requester_id, completion_seen_at,
                 CASE WHEN status = 'needs_input' THEN json_array(json_extract(clarifications_json, '$[#-1]')) END AS clarifications_json
            FROM tasks WHERE id = ?`,
         )
         .get(taskId),
     )
     if (row === null) return yield* unknownTask(taskId)
-    return yield* decode("RelayStore.decodeTaskStatus", TaskSnapshot, {
+    const task = yield* decode("RelayStore.decodeTaskStatus", TaskSnapshot, {
       ...taskCoreFields(row),
       ...(row.result === null ? {} : { result: row.result }),
     })
+    return isTerminalTask(task) ? { ...task, inboxPending: inboxPending(row, principal) } : task
   })
 
   // Older relays could prune a link in the chain. UNION also bounds cycles.
@@ -1274,10 +1289,9 @@ const makeService = (
     principal: AuthSession | "owner",
     after?: InboxCursor,
   ): Effect.fn.Return<TaskInbox, PersistenceError> {
-    const requesterId = principal === "owner" ? "owner" : principal.id
     const rows = yield* persist("RelayStore.inboxFor", () => {
       const time = "COALESCE(completed_at, updated_at)"
-      const parameters = [requesterId]
+      const parameters: Array<string> = [requesterIdFor(principal)]
       let range = ""
       if (after !== undefined) {
         // SQLite needs the explicit time bound to seek into the expression index.
@@ -1310,14 +1324,13 @@ const makeService = (
     principal: AuthSession | "owner",
     view: "item" | "receipt" = "item",
   ) {
-    const requesterId = principal === "owner" ? "owner" : principal.id
     const columns = view === "receipt" ? "status" : inboxColumns
     const row = yield* persist("RelayStore.acknowledgeCompletion.read", () =>
       db
         .query<InboxRow | Pick<InboxRow, "status">, [string, string]>(
           `SELECT ${columns} FROM tasks WHERE id = ? AND requester_id = ?`,
         )
-        .get(taskId, requesterId),
+        .get(taskId, requesterIdFor(principal)),
     )
     if (row === null) {
       return yield* new PersistenceError({
@@ -2313,7 +2326,7 @@ const makeService = (
     providerSessionId?: string,
     requestedInput: CreateTaskInput = input,
   ): Effect.fn.Return<Task, PersistenceError | TaskDeadlineError | TaskRequestError> {
-    const requesterId = principal === "owner" ? "owner" : principal.id
+    const requesterId = requesterIdFor(principal)
     const boundDeviceId = principal === "owner" ? undefined : principal.deviceId
     const sourceDeviceId = yield* persist("RelayStore.createDelegation.source", () =>
       boundDeviceId === undefined ||

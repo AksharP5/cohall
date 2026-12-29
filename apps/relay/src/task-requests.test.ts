@@ -48,7 +48,7 @@ it("atomically reuses a request across concurrent creation and checks all decode
             "owner",
           ),
         )
-      )?.id,
+      )?.task.id,
     ).toBe(task.id)
     expect(
       database.query<{ count: number }, []>("SELECT COUNT(*) AS count FROM threads").get()?.count,
@@ -66,7 +66,7 @@ it("atomically reuses a request across concurrent creation and checks all decode
             "owner",
           ),
         )
-      )?.id,
+      )?.task.id,
     ).toBe(task.id)
     for (const changed of [
       { ...input, context: "Use a different branch" },
@@ -80,7 +80,7 @@ it("atomically reuses a request across concurrent creation and checks all decode
       })
     }
     await Effect.runPromise(store.requestCancellation(task.id))
-    expect((await Effect.runPromise(store.findDelegation(input, "owner")))?.status).toBe(
+    expect((await Effect.runPromise(store.findDelegation(input, "owner")))?.task.status).toBe(
       "cancelled",
     )
   } finally {
@@ -107,7 +107,7 @@ it("recovers an expired keyed task and rejects changed deadlines", async () => {
     expect(
       await Effect.runPromise(store.createDelegation(input, target.id, "owner")),
     ).toMatchObject({ id: task.id, status: "failed", error: taskDeadlineError })
-    expect((await Effect.runPromise(store.findDelegation(input, "owner")))?.id).toBe(task.id)
+    expect((await Effect.runPromise(store.findDelegation(input, "owner")))?.task.id).toBe(task.id)
     await expect(
       Effect.runPromise(
         store.createDelegation(
