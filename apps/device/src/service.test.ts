@@ -284,7 +284,7 @@ Invoke-Expression $Inspection
   )
 
   it.skipIf(process.platform === "win32")(
-    "warns that logging out stops the worker only while lingering is off",
+    "says how to keep a Linux worker running after logout or without systemd",
     async ({ onTestFinished }) => {
       const directory = await mkdtemp(join(tmpdir(), "cohall-service-linger-"))
       onTestFinished(() => rm(directory, { recursive: true, force: true }))
@@ -312,6 +312,17 @@ Invoke-Expression $Inspection
       expect((await install(replies("no\n"))).note).toContain("enable-linger")
       const missing = await install(() => Promise.reject(new Error("Could not find loginctl")))
       expect(missing.note).toContain("enable-linger")
+      await expect(
+        installDeviceService({
+          platform: "linux",
+          entrypoint,
+          home: directory,
+          uid: 501,
+          runner: {
+            run: () => Promise.reject(new Error("Could not find systemctl on PATH")),
+          },
+        }),
+      ).rejects.toThrow("run `cohall device`")
     },
   )
 

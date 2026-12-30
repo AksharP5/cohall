@@ -265,7 +265,18 @@ export const installDeviceService = async (
   })
   await writePrivateFile(plan.file.path, plan.file.content)
   for (const [index, command] of plan.commands.entries()) {
-    await checked(runner, command.command, command.arguments, platform === "darwin" && index === 0)
+    await checked(
+      runner,
+      command.command,
+      command.arguments,
+      platform === "darwin" && index === 0,
+    ).catch((cause: unknown) => {
+      if (platform !== "linux") throw cause
+      throw new Error(
+        `${cause instanceof Error ? cause.message : String(cause)}\nIf this computer has no systemd user services, have its own supervisor run \`cohall device\`.`,
+        { cause },
+      )
+    })
   }
   const installed = plan.file.path
   if (platform !== "linux") return { installed }

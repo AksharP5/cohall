@@ -375,7 +375,14 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
       const { installSkill } = await import("./install-skill.ts")
       const { installed, ...skillWarnings } = await installSkill("all", "init")
       const service = arguments_.options.has("service")
-        ? await import("./service.ts").then(({ installDeviceService }) => installDeviceService())
+        ? await import("./service.ts")
+            .then(({ installDeviceService }) => installDeviceService())
+            .catch((cause: unknown) => {
+              throw new Error(
+                `Setup is saved, but the worker service was not installed: ${cause instanceof Error ? cause.message : String(cause)}`,
+                { cause },
+              )
+            })
         : undefined
       print({
         initialized: true,
