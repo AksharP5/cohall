@@ -27,10 +27,10 @@ const waitFor = async <A>(promise: Promise<A>): Promise<A> => {
 }
 
 const startRelay = async (
-  stall?: "upgrade" | "authentication" | { code: number; reason: string },
+  stall?: "upgrade" | "authentication" | "pongs" | { code: number; reason: string },
 ) => {
   const server = createServer()
-  const websocketServer = new WebSocketServer({ noServer: true })
+  const websocketServer = new WebSocketServer({ noServer: true, autoPong: stall !== "pongs" })
   const sockets = new Set<Duplex>()
   const firstAttempt = Promise.withResolvers<void>()
   const firstAuthentication = Promise.withResolvers<void>()
@@ -206,18 +206,38 @@ it("explains an outage once, even when each retry fails differently, and stays q
   expect(errors.mock.calls).toEqual([["Cannot reach the relay: Unexpected server response: 502"]])
 })
 
-it("reconnects when an accepted relay connection stops sending pings", async () => {
+it("replaces a silent connection within seconds", async () => {
   vi.useFakeTimers({
     toFake: ["Date", "setTimeout", "clearTimeout", "setInterval", "clearInterval"],
   })
-  const relay = await startRelay()
+  const relay = await startRelay("pongs")
   await waitFor(relay.firstConnected)
-  await vi.advanceTimersByTimeAsync(45_000)
+  await vi.advanceTimersByTimeAsync(16_000)
   await waitFor(relay.firstClosed)
   await new Promise<void>((resolve) => setImmediate(resolve))
   await vi.advanceTimersByTimeAsync(2_000)
   await waitFor(relay.reconnected)
   expect(relay.attempts()).toBe(2)
+})
+
+it("gives a result on a slow uplink time to arrive before replacing the connection", async () => {
+  vi.useFakeTimers({
+    toFake: ["Date", "setTimeout", "clearTimeout", "setInterval", "clearInterval"],
+  })
+  const relay = await startRelay("pongs")
+  const socket = await waitFor(relay.firstConnected)
+  const settled = new Promise<void>((resolve) =>
+    socket.on("message", (raw) => {
+      if (raw.toString().includes('"TaskCancelled"')) resolve()
+    }),
+  )
+  const taskId = "22222222-2222-4222-8222-222222222222"
+  socket.send(JSON.stringify({ _tag: "CancelTask", taskId }))
+  await waitFor(settled)
+  await vi.advanceTimersByTimeAsync(40_000)
+  expect(socket.readyState).toBe(WebSocket.OPEN)
+  await vi.advanceTimersByTimeAsync(10_000)
+  await waitFor(relay.firstClosed)
 })
 
 it("reconnects within seconds of waking from sleep", async () => {
@@ -241,8 +261,11 @@ it("keeps a healthy connection open and clears its watchdog on shutdown", async 
   })
   const relay = await startRelay()
   const socket = await waitFor(relay.firstConnected)
-  for (let interval = 0; interval < 3; interval += 1) {
-    await vi.advanceTimersByTimeAsync(30_000)
+  for (let elapsed = 0; elapsed < 60; elapsed += 6) {
+    const pinged = new Promise<void>((resolve) => socket.once("ping", () => resolve()))
+    await vi.advanceTimersByTimeAsync(6_000)
+    await waitFor(pinged)
+    // The worker's next frame shows it has read the pong.
     const pong = new Promise<void>((resolve) => socket.once("pong", () => resolve()))
     socket.ping()
     await waitFor(pong)
