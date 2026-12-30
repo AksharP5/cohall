@@ -2430,7 +2430,8 @@ describe("pnpm service upgrades", () => {
           if (command === managerExecutable && args.includes("store")) return success()
           if (command === managerExecutable) {
             expect(args[args.indexOf("--global-dir") + 1]).toBe(setup.globalDir)
-            if (delegated) expect(args[args.indexOf("--global-bin-dir") + 1]).toBe(globalBin)
+            // pnpm 12 rejects this option. The environment checked above carries the folder.
+            expect(args).not.toContain("--global-bin-dir")
             await setup.replace()
           }
           if (args.includes("restart")) {
