@@ -27,7 +27,7 @@ import { isDeepStrictEqual } from "node:util"
 import { WebSocket, type RawData } from "ws"
 import type { DeviceConfiguration } from "./config.ts"
 import { discoverGrokBots, runGrokBot } from "./grok-bot.ts"
-import { cleanupBotReply, cleanupExpiredBotReplies } from "./bot-replies.ts"
+import { cleanupBotReply, cleanupExpiredBotReplies, shellQuote } from "./bot-replies.ts"
 import { upgrade } from "./upgrade.ts"
 import { prepareTaskFiles, type TaskFiles } from "./task-attachments.ts"
 import { matchesOpenFile } from "./file-identity.ts"
@@ -278,6 +278,12 @@ const promptFor = (
           "If essential information is missing, run `cohall request-input --question 'Your question'` or the task_request_input MCP tool, then end this turn immediately. Cohall will pause the task and resume it when the sender answers. Do not guess, keep working, or report a final result after requesting input.",
         ]
       : []),
+    // A login shell can reset PATH and lose a cohall installed by nvm or in the home folder.
+    ...(platform() === "win32" || process.argv[1] === undefined
+      ? []
+      : [
+          `If the shell cannot find cohall, run ${shellQuote(process.execPath)} ${shellQuote(process.argv[1])} in its place.`,
+        ]),
     ...(files === undefined
       ? []
       : [

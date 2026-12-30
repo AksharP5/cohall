@@ -129,7 +129,7 @@ const publish = async (path: string, value: object): Promise<boolean> => {
   }
 }
 
-const shellQuote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`
+export const shellQuote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`
 
 export const prepareBotReply = async (
   task: Task,
