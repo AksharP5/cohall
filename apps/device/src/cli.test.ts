@@ -535,6 +535,38 @@ it.each([
   expect(new Headers(fetch.mock.calls[0]?.[1]?.headers).has("authorization")).toBe(false)
 })
 
+it.each([
+  [
+    "a refused connection",
+    () => {
+      throw new TypeError("fetch failed", { cause: new Error("connect ECONNREFUSED 10.0.0.1:443") })
+    },
+    "Cannot reach the relay at https://relay.example: connect ECONNREFUSED 10.0.0.1:443",
+  ],
+  [
+    "a proxy whose relay is down",
+    () => new Response("private proxy detail", { status: 502 }),
+    "https://relay.example answered the health check with HTTP 502. Check the relay address and any proxy.",
+  ],
+])("explains %s and says when a computer is not paired", async (_, answer, reason) => {
+  const directory = await temporary()
+  vi.stubEnv("COHALL_DATA_DIR", directory)
+  vi.stubEnv("COHALL_RELAY_URL", "https://relay.example")
+  for (const name of ["COHALL_CLIENT_TOKEN", "COHALL_TOKEN", "COHALL_DEVICE_TOKEN"])
+    vi.stubEnv(name, undefined)
+  vi.spyOn(transport, "send").mockImplementation(async () => answer())
+  const output = vi.spyOn(commandOutput, "print").mockImplementation(() => undefined)
+
+  await runCli("doctor", [])
+  expect(JSON.parse(String(output.mock.lastCall?.[0]))).toMatchObject({
+    relay: "unreachable",
+    warnings: [
+      "This computer is not paired with a relay. Run cohall onboard for the steps.",
+      reason,
+    ],
+  })
+})
+
 it("checks the workspace roots the worker will actually use", async () => {
   const directory = await temporary()
   const stored = await storeWorkerConfiguration(directory)

@@ -677,6 +677,9 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
             : undefined
     const versionWarning = deviceVersionWarning(version, currentDevice?.version)
     const warnings = [
+      ...(clientToken === undefined && !hasDeviceCredential
+        ? ["This computer is not paired with a relay. Run cohall onboard for the steps."]
+        : []),
       ...(relayWarning === undefined ? [] : [relayWarning]),
       ...(versionWarning === undefined ? [] : [versionWarning]),
       ...(mcp.status === "error" ? [`MCP check failed: ${mcp.error}`] : []),
