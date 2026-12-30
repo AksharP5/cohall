@@ -201,7 +201,11 @@ export const allowedWorkspace = async (
   if (!isAbsolute(selected)) {
     throw new Error(`Workspace ${selected} must be an absolute path on this device`)
   }
-  const candidate = await realpath(selected)
+  const candidate = await realpath(selected).catch((cause: NodeJS.ErrnoException) => {
+    throw cause.code === "ENOENT"
+      ? new Error(`Workspace ${selected} does not exist on this device`, { cause })
+      : cause
+  })
   const allowed = configuration.workspaces.some((root) => {
     const child = relative(root, candidate)
     return child !== ".." && !child.startsWith(`..${sep}`) && !isAbsolute(child)
