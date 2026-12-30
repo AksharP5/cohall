@@ -39,6 +39,7 @@ import {
   loadTaskUpdateConfiguration,
   makeStoredConfiguration,
   normalizeRelayUrl,
+  parseProvider,
   parseProviders,
   parseWorkspaces,
   readStoredConfiguration,
@@ -980,9 +981,7 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
         ...(thread === undefined ? {} : { threadId: Schema.decodeUnknownSync(ThreadId)(thread) }),
         ...(parent === undefined ? {} : { parentTaskId: Schema.decodeUnknownSync(TaskId)(parent) }),
         ...(workspace === undefined ? {} : { workspace }),
-        ...(provider === undefined
-          ? {}
-          : { provider: Schema.decodeUnknownSync(Provider)(provider) }),
+        ...(provider === undefined ? {} : { provider: parseProvider(provider) }),
         ...(deadline === undefined
           ? {}
           : { expiresAt: Schema.decodeUnknownSync(TaskDeadline)(deadline) }),

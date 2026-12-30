@@ -11,7 +11,7 @@ import {
 import { Effect, Schema } from "effect"
 import { constants } from "node:fs"
 import { lstat, open, readFile, realpath, stat } from "node:fs/promises"
-import { hostname, platform } from "node:os"
+import { homedir, hostname, platform } from "node:os"
 import { isDeepStrictEqual } from "node:util"
 import { defaultConfigDirectory, relayDataDirectory } from "@cohall/relay/paths"
 import { basename, dirname, join, resolve } from "node:path"
@@ -117,6 +117,16 @@ export const isLoopback = (url: URL): boolean =>
   url.hostname === "[::1]" ||
   /^127(?:\.\d{1,3}){3}$/.test(url.hostname)
 
+const parseWorkspaceJson = (input: string): ReadonlyArray<string> => {
+  try {
+    return Schema.decodeUnknownSync(WorkspaceList)(JSON.parse(input))
+  } catch (cause) {
+    throw new Error(
+      `JSON input must be an array of paths: ${cause instanceof Error ? cause.message : String(cause)}`,
+    )
+  }
+}
+
 export const parseWorkspaces = (
   workspaceList: string,
   workspaceJson?: string,
@@ -129,12 +139,16 @@ export const parseWorkspaces = (
               .split(",")
               .map((workspace) => workspace.trim())
               .filter((workspace) => workspace.length > 0)
-          : Schema.decodeUnknownSync(WorkspaceList)(JSON.parse(workspaceJson))
+          : parseWorkspaceJson(workspaceJson)
       const canonical = await Promise.all(
         values.map(async (workspace) => {
-          const path = await realpath(resolve(workspace))
+          // Setup prompts, quoted flags and service files bypass the shell's ~ expansion.
+          const requested = resolve(workspace.replace(/^~(?=$|[/\\])/, () => homedir()))
+          const path = await realpath(requested).catch((cause: NodeJS.ErrnoException) => {
+            throw cause.code === "ENOENT" ? new Error(`${requested} does not exist`) : cause
+          })
           if (!(await stat(path)).isDirectory()) {
-            throw new Error(`Not a directory: ${workspace}`)
+            throw new Error(`${requested} is not a directory`)
           }
           return path
         }),
@@ -143,17 +157,27 @@ export const parseWorkspaces = (
     },
     catch: (cause) =>
       new Error(
-        `Workspace roots must be existing directories; JSON input must be an array of paths: ${cause instanceof Error ? cause.message : String(cause)}`,
+        `Workspace roots must be existing directories: ${cause instanceof Error ? cause.message : String(cause)}`,
       ),
   })
 
+export const parseProvider = (input: string): ProviderName => {
+  if (!Schema.is(Provider)(input)) {
+    throw new Error(
+      `Unknown provider ${JSON.stringify(input)}. Choose from ${Provider.literals.join(", ")}.`,
+    )
+  }
+  return input
+}
+
 export const parseProviders = (input: string): ReadonlyArray<ProviderName> =>
-  Schema.decodeUnknownSync(ProviderList, { reportInput: true })([
+  Schema.decodeUnknownSync(ProviderList)([
     ...new Set(
       input
         .split(",")
         .map((provider) => provider.trim())
-        .filter(Boolean),
+        .filter(Boolean)
+        .map(parseProvider),
     ),
   ])
 

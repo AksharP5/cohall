@@ -594,7 +594,17 @@ describe("device workspace configuration", () => {
       ),
       { seed: 152, numRuns: 100 },
     )
-    expect(() => parseProviders("codex,missing")).toThrow()
+    expect(() => parseProviders("codex,claude")).toThrow(
+      'Unknown provider "claude". Choose from codex, claude-code, opencode, grok-bot.',
+    )
+  })
+
+  it("expands ~ to the home folder and names a workspace that does not exist", async () => {
+    const home = await realpath(homedir())
+    await expect(Effect.runPromise(parseWorkspaces("~"))).resolves.toEqual([home])
+    await expect(Effect.runPromise(parseWorkspaces("", '["~/cohall-missing"]'))).rejects.toThrow(
+      `Workspace roots must be existing directories: ${join(homedir(), "cohall-missing")} does not exist`,
+    )
   })
 
   it("canonicalizes existing roots and preserves commas in JSON paths", async () => {
