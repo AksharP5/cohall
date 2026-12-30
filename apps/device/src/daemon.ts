@@ -56,7 +56,7 @@ interface State {
   stopping: boolean
   supportsAttachments: boolean
   supportsClarification: boolean
-  connectionProblem: string | undefined
+  readonly connectionProblems: Set<string>
   processing: Promise<void>
   readonly terminal: Map<string, TaskTerminalEvent>
   readonly queue: Array<Task>
@@ -307,11 +307,15 @@ const send = (state: State, event: SocketEvent): void => {
 const taskRunKey = (taskId: TaskId, runId: TaskRunId | undefined): string =>
   `${taskId}:${runId ?? ""}`
 
-const reportConnectionProblem = (state: State, problem: string): void => {
-  if (state.stopping || problem === state.connectionProblem) return
-  state.connectionProblem = problem
-  console.error(problem)
+const reportConnectionProblem = (state: State, kind: string, message: string): void => {
+  if (state.stopping || state.connectionProblems.has(kind)) return
+  state.connectionProblems.add(kind)
+  console.error(message)
 }
+
+// Each retry in one outage can fail differently, so only the first reason is logged.
+const reportUnreachable = (state: State, reason: string): void =>
+  reportConnectionProblem(state, "unreachable", `Cannot reach the relay: ${reason}`)
 
 const failureDetail = (cause: unknown, action: "Task" | "Upgrade"): string => {
   const message = cause instanceof Error ? cause.message : String(cause)
@@ -770,7 +774,10 @@ const connect = (
           allowSynchronousEvents: false,
         })
         let closed = false
-        let connectionDeadline = setTimeout(() => socket.terminate(), 10_000)
+        let connectionDeadline = setTimeout(() => {
+          reportUnreachable(state, "it did not answer within 10 seconds")
+          socket.terminate()
+        }, 10_000)
         const resetConnectionDeadline = (): void => {
           if (closed || state.socket !== socket) return
           clearTimeout(connectionDeadline)
@@ -889,7 +896,7 @@ const connect = (
               )
               if (closed) return
               if (event._tag === "Connected") {
-                state.connectionProblem = undefined
+                state.connectionProblems.clear()
                 state.supportsAttachments = event.taskAttachments === true
                 state.supportsClarification = event.taskClarification === true
                 state.socket = socket
@@ -965,17 +972,15 @@ const connect = (
         })
         socket.once("close", (code, reason) => {
           // The relay rejects credentials by closing the socket; say why the worker stays offline.
-          if (code >= 4000)
-            reportConnectionProblem(
-              state,
-              `Relay connection closed: ${reason.toString()} (${code})`,
-            )
+          if (code >= 4000) {
+            const message = `Relay connection closed: ${reason.toString()} (${code})`
+            reportConnectionProblem(state, message, message)
+          }
           close()
         })
         socket.once("error", (cause: NodeJS.ErrnoException) => {
           // A host with several addresses, such as localhost, fails without a message.
-          if (!signal.aborted)
-            reportConnectionProblem(state, `Cannot reach the relay: ${cause.message || cause.code}`)
+          if (!signal.aborted) reportUnreachable(state, cause.message || String(cause.code))
           socket.close()
         })
       }),
@@ -994,7 +999,7 @@ export const runDaemon = (
     stopping: false,
     supportsAttachments: false,
     supportsClarification: false,
-    connectionProblem: undefined,
+    connectionProblems: new Set(),
     processing: Promise.resolve(),
     terminal: new Map(),
     queue: [],
