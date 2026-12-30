@@ -226,13 +226,22 @@ const pairingToken = async (arguments_: Arguments): Promise<string> => {
   return token
 }
 
-const client = async (load = loadClientConfiguration) => {
+let outageShown = false
+const showOutage = () => {
+  if (outageShown || process.stderr.isTTY !== true) return
+  outageShown = true
+  // A command that gives up at once exits with its own error before this is due.
+  setTimeout(() => console.error("Cannot reach the relay. Retrying."), 500).unref()
+}
+
+const client = async (load = loadClientConfiguration, onOutage = () => {}) => {
   const configuration = await Effect.runPromise(load)
   return {
     configuration,
     relay: RelayClient.makeForCommands({
       baseUrl: configuration.relayUrl,
       token: configuration.token,
+      onOutage,
     }),
   }
 }
@@ -906,7 +915,11 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
     throw new Error(
       `Unknown Cohall command: ${command.split("=", 1)[0]}. Run cohall --help for the list.`,
     )
-  const { configuration, relay } = await client()
+  const { configuration, relay } = await client(
+    loadClientConfiguration,
+    // The live device view redraws the screen and shows outages itself.
+    command === "devices" ? undefined : showOutage,
+  )
   if (command === "answer") {
     allowOptions(arguments_, ["request-id", "message", "message-file"])
     const id = identifier(arguments_, "task id", TaskId)
