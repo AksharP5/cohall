@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.17.10](https://github.com/AksharP5/cohall/compare/v0.17.9...v0.17.10) (2026-12-30)
+
+
+### Bug Fixes
+
+* **device:** keep a rerun after a crash from repeating finished steps ([#784](https://github.com/AksharP5/cohall/issues/784)) ([f686c43](https://github.com/AksharP5/cohall/commit/f686c43e608be7d6240dd767b1c653c340226972))
+
 ## [0.17.9](https://github.com/AksharP5/cohall/compare/v0.17.8...v0.17.9) (2026-12-30)
 
 
