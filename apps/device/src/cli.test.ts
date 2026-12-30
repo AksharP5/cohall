@@ -1397,7 +1397,8 @@ it("rejects conflicting or invalid arguments before consuming a pipe", async () 
   await expect(runCli("send", ["-", "--provider", "unknown"])).rejects.toThrow()
   await expect(
     runCli("answer", [taskId, "--request-id", "invalid", "--message", "-"]),
-  ).rejects.toThrow()
+  ).rejects.toThrow("Invalid --request-id: Expected a UUID v4")
+  await expect(runCli("wait", ["last"])).rejects.toThrow("Invalid task id: Expected a UUID v4")
   expect(stdin).not.toHaveBeenCalled()
 })
 

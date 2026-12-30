@@ -51,6 +51,9 @@ it("reads explicit local files within the size bound", async () => {
     await expect(readInputAttachments([path, path])).rejects.toThrow("repeated")
     await writeFile(path, Buffer.alloc(maxAttachmentBytes + 1))
     await expect(readInputAttachments([path])).rejects.toThrow("regular file")
+    await expect(readInputAttachments([`${path}.missing`])).rejects.toThrow(
+      `Attachment ${path}.missing does not exist`,
+    )
   } finally {
     await rm(directory, { recursive: true, force: true })
   }

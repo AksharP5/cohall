@@ -79,7 +79,16 @@ import {
   type Arguments,
 } from "./arguments.ts"
 
-const identifier = (arguments_: Arguments, label: string): string => {
+const decodeArgument = <A>(schema: Schema.Decoder<A>, label: string, value: unknown): A => {
+  try {
+    return Schema.decodeUnknownSync(schema)(value)
+  } catch (cause) {
+    throw new Error(`Invalid ${label}: ${cause instanceof Error ? cause.message : String(cause)}`, {
+      cause,
+    })
+  }
+}
+const identifier = <A>(arguments_: Arguments, label: string, schema: Schema.Decoder<A>): A => {
   const value = arguments_.positionals[0]
   if (value === undefined) {
     throw new Error(`${label} is required`)
@@ -87,7 +96,7 @@ const identifier = (arguments_: Arguments, label: string): string => {
   if (arguments_.positionals.length > 1) {
     throw new Error(`Unexpected arguments after ${label}`)
   }
-  return value
+  return decodeArgument(schema, label, value)
 }
 const print = (value: unknown): void => commandOutput.print(JSON.stringify(value, null, 2))
 const printLine = (value: unknown): void => commandOutput.print(JSON.stringify(value))
@@ -273,11 +282,12 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
 
   if (command === "reply") {
     allowOptions(arguments_, ["message", "message-file", "error", "question", "run-id"])
-    const id = Schema.decodeUnknownSync(TaskId)(identifier(arguments_, "task id"))
+    const id = identifier(arguments_, "task id", TaskId)
     const error = option(arguments_, "error")
     const question = option(arguments_, "question")
     const rawRunId = option(arguments_, "run-id")
-    const runId = rawRunId === undefined ? undefined : Schema.decodeUnknownSync(TaskRunId)(rawRunId)
+    const runId =
+      rawRunId === undefined ? undefined : decodeArgument(TaskRunId, "--run-id", rawRunId)
     if (
       (error !== undefined || question !== undefined) &&
       (option(arguments_, "message") !== undefined ||
@@ -468,7 +478,7 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
     if (arguments_.positionals.length !== (abandon ? 2 : 1)) {
       throw new Error("Usage: cohall upgrades [<operation-id> | abandon <operation-id>]")
     }
-    const id = Schema.decodeUnknownSync(OperationId)(abandon ? second : first)
+    const id = decodeArgument(OperationId, "operation id", abandon ? second : first)
     print(await Effect.runPromise(abandon ? relay.abandonOperation(id) : relay.getOperation(id)))
     return
   }
@@ -609,7 +619,7 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
       ...(grokGateway === undefined ? {} : { grokGateway }),
       ...(sandbox === undefined
         ? {}
-        : { sandbox: Schema.decodeUnknownSync(StoredConfiguration.fields.sandbox)(sandbox) }),
+        : { sandbox: decodeArgument(StoredConfiguration.fields.sandbox, "--sandbox", sandbox) }),
     })
     await profile.update(async () => ({ configuration }))
     print({ configured: true, config_path: configurationPath() })
@@ -847,20 +857,14 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
     if (command === "forget") {
       allowOptions(arguments_, [])
       print(
-        await Effect.runPromise(
-          relay.forgetDevice(
-            Schema.decodeUnknownSync(DeviceId)(identifier(arguments_, "device id")),
-          ),
-        ),
+        await Effect.runPromise(relay.forgetDevice(identifier(arguments_, "device id", DeviceId))),
       )
       return
     }
     allowOptions(arguments_, [])
     print(
       await Effect.runPromise(
-        relay.revokeAuthSession(
-          Schema.decodeUnknownSync(AuthSessionId)(identifier(arguments_, "session id")),
-        ),
+        relay.revokeAuthSession(identifier(arguments_, "session id", AuthSessionId)),
       ),
     )
     return
@@ -872,18 +876,18 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
     if (rawQuestion === undefined) throw new Error("--question is required")
     const question = Schema.decodeUnknownSync(RequestTaskInput.fields.question)(rawQuestion)
     const id =
-      arguments_.positionals.length === 0
-        ? undefined
-        : Schema.decodeUnknownSync(TaskId)(identifier(arguments_, "task id"))
+      arguments_.positionals.length === 0 ? undefined : identifier(arguments_, "task id", TaskId)
     const rawRunId = option(arguments_, "run-id")
-    const runId = rawRunId === undefined ? undefined : Schema.decodeUnknownSync(TaskRunId)(rawRunId)
+    const runId =
+      rawRunId === undefined ? undefined : decodeArgument(TaskRunId, "--run-id", rawRunId)
     const configuration = await Effect.runPromise(loadTaskUpdateConfiguration)
     print(await Effect.runPromise(requestInput(configuration, question, id, runId)))
     return
   }
   if (command === "progress") {
     allowOptions(arguments_, ["message"])
-    const id = arguments_.positionals.length === 0 ? undefined : identifier(arguments_, "task id")
+    const id =
+      arguments_.positionals.length === 0 ? undefined : identifier(arguments_, "task id", TaskId)
     const note = option(arguments_, "message")
     if (note === undefined) throw new Error("--message is required")
     const configuration = await Effect.runPromise(loadTaskUpdateConfiguration)
@@ -898,11 +902,11 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
   const { configuration, relay } = await client()
   if (command === "answer") {
     allowOptions(arguments_, ["request-id", "message", "message-file"])
-    const id = Schema.decodeUnknownSync(TaskId)(identifier(arguments_, "task id"))
+    const id = identifier(arguments_, "task id", TaskId)
     const rawRequestId = option(arguments_, "request-id")
     if (rawRequestId === undefined)
       throw new Error("--request-id is required; use the input request id from status or inbox")
-    const requestId = Schema.decodeUnknownSync(AnswerTaskInput.fields.requestId)(rawRequestId)
+    const requestId = decodeArgument(AnswerTaskInput.fields.requestId, "--request-id", rawRequestId)
     const message = await readInput(inputSource(arguments_, "message"))
     if (message === undefined) throw new Error("--message or --message-file is required")
     const answer = Schema.decodeUnknownSync(AnswerTaskInput.fields.answer)(message)
@@ -976,15 +980,17 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
       createDelegation(relay, configuration, {
         ...(requestId === undefined
           ? {}
-          : { requestId: Schema.decodeUnknownSync(TaskRequestId)(requestId) }),
+          : { requestId: decodeArgument(TaskRequestId, "--request-id", requestId) }),
         ...(target === undefined ? {} : { target }),
-        ...(thread === undefined ? {} : { threadId: Schema.decodeUnknownSync(ThreadId)(thread) }),
-        ...(parent === undefined ? {} : { parentTaskId: Schema.decodeUnknownSync(TaskId)(parent) }),
+        ...(thread === undefined ? {} : { threadId: decodeArgument(ThreadId, "--thread", thread) }),
+        ...(parent === undefined
+          ? {}
+          : { parentTaskId: decodeArgument(TaskId, "--parent", parent) }),
         ...(workspace === undefined ? {} : { workspace }),
         ...(provider === undefined ? {} : { provider: parseProvider(provider) }),
         ...(deadline === undefined
           ? {}
-          : { expiresAt: Schema.decodeUnknownSync(TaskDeadline)(deadline) }),
+          : { expiresAt: decodeArgument(TaskDeadline, "--deadline", deadline) }),
         ...(await readTaskInput(arguments_, positionals)),
       }),
     )
@@ -1017,7 +1023,7 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
         print(await Effect.runPromise(relay.clearInbox()))
         return
       }
-      const id = Schema.decodeUnknownSync(TaskId)(arguments_.positionals[1])
+      const id = decodeArgument(TaskId, "task id", arguments_.positionals[1])
       print(await Effect.runPromise(relay.acknowledgeCompletion(id)))
       return
     }
@@ -1028,7 +1034,7 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
   }
   if (command === "status") {
     allowOptions(arguments_, [])
-    const id = Schema.decodeUnknownSync(TaskId)(identifier(arguments_, "task id"))
+    const id = identifier(arguments_, "task id", TaskId)
     print(
       taskResult(await Effect.runPromise(relay.getTaskStatus(id).pipe(Effect.retry(outageRetry)))),
     )
@@ -1036,7 +1042,7 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
   }
   if (command === "attachments") {
     allowOptions(arguments_, [])
-    const id = Schema.decodeUnknownSync(TaskId)(identifier(arguments_, "task id"))
+    const id = identifier(arguments_, "task id", TaskId)
     print(await Effect.runPromise(relay.listAttachments(id)))
     return
   }
@@ -1051,13 +1057,13 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
     if (destination === undefined) {
       throw new Error("--output is required")
     }
-    const id = Schema.decodeUnknownSync(TaskId)(arguments_.positionals[0])
+    const id = decodeArgument(TaskId, "task id", arguments_.positionals[0])
     const name = Schema.decodeUnknownSync(AttachmentName)(arguments_.positionals[1])
     const directionInput = option(arguments_, "direction")
     const direction =
       directionInput === undefined
         ? undefined
-        : Schema.decodeUnknownSync(AttachmentDirection)(directionInput)
+        : decodeArgument(AttachmentDirection, "--direction", directionInput)
     const data = await Effect.runPromise(relay.readAttachment(id, name, direction))
     await createPrivateFile(destination, data)
     print({ task_id: id, name, path: resolve(destination), bytes: data.length })
@@ -1065,7 +1071,7 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
   }
   if (command === "trace") {
     allowOptions(arguments_, ["follow"])
-    const id = Schema.decodeUnknownSync(TaskId)(identifier(arguments_, "task id"))
+    const id = identifier(arguments_, "task id", TaskId)
     if (arguments_.options.has("follow")) {
       await Effect.runPromise(followTaskTrace(relay, id, printLine))
       return
@@ -1075,19 +1081,19 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
   }
   if (command === "wait") {
     allowOptions(arguments_, ["timeout"])
-    const id = Schema.decodeUnknownSync(TaskId)(identifier(arguments_, "task id"))
+    const id = identifier(arguments_, "task id", TaskId)
     await collectResult(relay, id, timeout(arguments_))
     return
   }
   if (command === "cancel") {
     allowOptions(arguments_, [])
-    const id = Schema.decodeUnknownSync(TaskId)(identifier(arguments_, "task id"))
+    const id = identifier(arguments_, "task id", TaskId)
     print(taskResult(await Effect.runPromise(relay.cancelTask(id))))
     return
   }
   if (command === "thread") {
     allowOptions(arguments_, [])
-    const id = Schema.decodeUnknownSync(ThreadId)(identifier(arguments_, "thread id"))
+    const id = identifier(arguments_, "thread id", ThreadId)
     print(await Effect.runPromise(relay.threadHistory(id)))
   }
 }
