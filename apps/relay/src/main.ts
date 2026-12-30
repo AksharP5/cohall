@@ -7,7 +7,7 @@ import {
   DeviceOverview,
   DeviceTargetHint,
   DeviceView,
-  InboxCursor,
+  TaskCursor,
   OperationId,
   SocketEvent,
   maxSocketPayloadBytes,
@@ -1426,11 +1426,16 @@ export const runRelay = async (): Promise<void> => {
         )
         return taskResponse(url, yield* Effect.tryPromise(() => dispatch(task)), 201)
       }
-      if (url.pathname === "/api/inbox" && request.method === "GET") {
-        const after = url.searchParams.get("after")
-        if (after !== null && !Schema.is(InboxCursor)(after))
-          return yield* new RequestError({ status: 400, message: "Invalid inbox cursor" })
-        return json(yield* store.inboxFor(principal, after ?? undefined))
+      if (
+        (url.pathname === "/api/inbox" || url.pathname === "/api/tasks") &&
+        request.method === "GET"
+      ) {
+        const after = url.searchParams.get("after") ?? undefined
+        if (after !== undefined && !Schema.is(TaskCursor)(after))
+          return yield* new RequestError({ status: 400, message: "Invalid page cursor" })
+        if (url.pathname === "/api/inbox") return json(yield* store.inboxFor(principal, after))
+        const active = url.searchParams.get("active") === "1"
+        return json(yield* store.listTasks(principal, { active, after }))
       }
       const acknowledge = url.pathname.match(/^\/api\/inbox\/([^/]+)\/ack$/)
       if (request.method === "POST" && acknowledge?.[1] !== undefined) {

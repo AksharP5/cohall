@@ -5,7 +5,9 @@ import {
   Device,
   DeviceId,
   Task,
+  TaskCursor,
   TaskId,
+  TaskInboxItem,
   TaskRequestId,
   TaskStatus,
   TaskTrace,
@@ -22,6 +24,7 @@ import { describe, expect, it, vi } from "vitest"
 import { ClientConfiguration } from "./config.ts"
 import {
   acknowledgedTaskResult,
+  clearInbox,
   createDelegation,
   type DelegateOptions,
   followTaskTrace,
@@ -601,6 +604,49 @@ it("clears only terminal results and preserves them for every acknowledgement ou
       })
     }
   }
+})
+
+it("clears every inbox page but keeps open questions and results that arrive meanwhile", async () => {
+  const entry = (index: number, status: "completed" | "needs_input" = "completed") =>
+    Schema.decodeUnknownSync(TaskInboxItem)({
+      threadId: task.threadId,
+      targetDeviceId: device.id,
+      provider: "codex",
+      promptPreview: "Check the build",
+      id: `${String(index).padStart(8, "0")}-2222-4222-8222-222222222222`,
+      status,
+      ...(status === "completed"
+        ? { completedAt: timestamp }
+        : { inputRequest: { id: task.id, question: "Which version?", at: timestamp } }),
+    })
+  const unread = [entry(1), entry(2, "needs_input"), entry(3)]
+  const late = entry(4)
+  const relay = {
+    ...client(),
+    inbox: (after?: string) =>
+      Effect.sync(() => {
+        const start = after === undefined ? 0 : unread.findIndex(({ id }) => after.endsWith(id)) + 1
+        const items = unread.slice(start, start + 1)
+        const hasMore = start + 1 < unread.length
+        return {
+          items,
+          hasMore,
+          ...(hasMore && items[0]
+            ? { nextCursor: TaskCursor.make(`${timestamp}_${items[0].id}`) }
+            : {}),
+        }
+      }),
+    markCompletionSeen: (id: TaskId) =>
+      Effect.sync(() => {
+        if (!unread.includes(late)) unread.push(late)
+        unread.splice(
+          unread.findIndex((item) => item.id === id),
+          1,
+        )
+      }),
+  }
+  expect(await Effect.runPromise(clearInbox(relay))).toEqual({ cleared: 2, open_questions: 1 })
+  expect(unread).toEqual([entry(2, "needs_input"), late])
 })
 
 it("returns a result outside the caller's inbox without sending a receipt", async () => {

@@ -14,7 +14,7 @@ import {
   DeviceId,
   DeviceOperation,
   DeviceUsage,
-  InboxCursor,
+  TaskCursor,
   inboxPageSize,
   Message,
   OperationId,
@@ -36,6 +36,9 @@ import {
   TaskId,
   TaskInbox,
   TaskInboxItem,
+  TaskList,
+  TaskSummary,
+  taskPageSize,
   TaskStatus,
   TaskTrace,
   TaskTraceEvent,
@@ -221,6 +224,22 @@ interface InboxRow {
   readonly completed_at: string | null
   readonly input_request_json: string | null
 }
+
+type TaskSummaryRow = Pick<
+  TaskRow,
+  | "id"
+  | "thread_id"
+  | "provider"
+  | "bot_id"
+  | "status"
+  | "target_device_id"
+  | "created_at"
+  | "completed_at"
+  | "expires_at"
+  | "progress_note"
+  | "progress_at"
+> &
+  Pick<InboxRow, "prompt_preview"> & { readonly target_device_name: string }
 
 interface TaskTraceEventRow {
   readonly id: number
@@ -605,6 +624,15 @@ const inboxItemFromRow = (row: InboxRow): Effect.Effect<TaskInboxItem, Persisten
       ? {}
       : { resultPreview: inboxResponse.read(row.result_preview) }),
     ...(row.error_preview === null ? {} : { errorPreview: inboxResponse.read(row.error_preview) }),
+  })
+
+const taskSummaryFromRow = (row: TaskSummaryRow): Effect.Effect<TaskSummary, PersistenceError> =>
+  decode("RelayStore.decodeTaskSummary", TaskSummary, {
+    ...taskCoreFields({ ...row, error: null, clarifications_json: null }),
+    targetDeviceName: row.target_device_name,
+    promptPreview: inboxPrompt.read(row.prompt_preview),
+    createdAt: row.created_at,
+    ...(row.completed_at === null ? {} : { completedAt: row.completed_at }),
   })
 
 const operationFromRow = (
@@ -1287,7 +1315,7 @@ const makeService = (
 
   const inboxFor = Effect.fn("RelayStore.inboxFor")(function* (
     principal: AuthSession | "owner",
-    after?: InboxCursor,
+    after?: TaskCursor,
   ): Effect.fn.Return<TaskInbox, PersistenceError> {
     const rows = yield* persist("RelayStore.inboxFor", () => {
       const time = "COALESCE(completed_at, updated_at)"
@@ -1313,9 +1341,47 @@ const makeService = (
     return TaskInbox.make({
       items: yield* Effect.forEach(rows.slice(0, inboxPageSize), inboxItemFromRow),
       hasMore: last !== undefined,
+      ...(last === undefined ? {} : { nextCursor: TaskCursor.make(`${last.inbox_at}_${last.id}`) }),
+    })
+  })
+
+  const listTasks = Effect.fn("RelayStore.listTasks")(function* (
+    principal: AuthSession | "owner",
+    options: { readonly active: boolean; readonly after?: TaskCursor | undefined },
+  ): Effect.fn.Return<TaskList, PersistenceError> {
+    const { active, after } = options
+    const rows = yield* persist("RelayStore.listTasks", () => {
+      const parameters: Array<string> = [requesterIdFor(principal)]
+      let range = ""
+      if (after !== undefined) {
+        const separator = after.indexOf("_")
+        range = "AND (created_at, id) < (?, ?)"
+        parameters.push(after.slice(0, separator), after.slice(separator + 1))
+      }
+      // Pick the page from the index. Loading candidate rows would also read their prompts.
+      return db
+        .query<TaskSummaryRow, Array<string>>(
+          `SELECT tasks.id, thread_id, provider, bot_id, tasks.status, target_device_id,
+                  devices.name AS target_device_name, ${inboxPrompt.sql("prompt")} AS prompt_preview,
+                  created_at, completed_at, expires_at, progress_note, progress_at
+           FROM tasks JOIN devices ON devices.id = target_device_id
+           WHERE tasks.id IN (
+             SELECT id FROM tasks
+             WHERE requester_id = ? ${range}
+               ${active ? `AND status NOT IN ${terminalStatusesSql}` : ""}
+             ORDER BY created_at DESC, id DESC LIMIT ${taskPageSize + 1}
+           )
+           ORDER BY created_at DESC, tasks.id DESC`,
+        )
+        .all(...parameters)
+    })
+    const last = rows.length > taskPageSize ? rows[taskPageSize - 1] : undefined
+    return TaskList.make({
+      items: yield* Effect.forEach(rows.slice(0, taskPageSize), taskSummaryFromRow),
+      hasMore: last !== undefined,
       ...(last === undefined
         ? {}
-        : { nextCursor: InboxCursor.make(`${last.inbox_at}_${last.id}`) }),
+        : { nextCursor: TaskCursor.make(`${last.created_at}_${last.id}`) }),
     })
   })
 
@@ -3792,6 +3858,7 @@ const makeService = (
     listAttachments,
     readAttachment,
     inboxFor,
+    listTasks,
     acknowledgeCompletion,
     traceTask,
     threadHistory,
@@ -4072,7 +4139,9 @@ const migrate = (db: Database): Effect.Effect<void, PersistenceError> =>
         ON tasks(requester_id, thread_id, provider, created_at)
         WHERE requester_id IS NOT NULL AND parent_task_id IS NULL;
       CREATE INDEX IF NOT EXISTS tasks_requester_membership
-        ON tasks(requester_id, thread_id, id) WHERE requester_id IS NOT NULL`)
+        ON tasks(requester_id, thread_id, id) WHERE requester_id IS NOT NULL;
+      CREATE INDEX IF NOT EXISTS tasks_requester_recent
+        ON tasks(requester_id, created_at, id, status) WHERE requester_id IS NOT NULL`)
     db.exec("DROP INDEX IF EXISTS tasks_requester_thread_updated")
     if (!taskColumns.some((column) => column.name === "completion_seen_at")) {
       db.exec("ALTER TABLE tasks ADD COLUMN completion_seen_at TEXT")

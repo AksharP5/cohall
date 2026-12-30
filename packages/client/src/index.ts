@@ -33,8 +33,9 @@ import {
   maxAttachmentBytes,
   maxDevicePageResponseBytes,
   TaskInbox,
-  InboxCursor,
+  TaskCursor,
   TaskInboxItem,
+  TaskList,
   TaskTrace,
   makeTaskRequestId,
   maxDevicePageDevices,
@@ -375,6 +376,26 @@ const makeClient = <Reply extends typeof Task | typeof TaskSnapshot>(
       ),
     )
 
+  const taskPage = <S extends typeof TaskInbox | typeof TaskList>(
+    operation: string,
+    path: string,
+    schema: S,
+    after: string | undefined,
+  ): Result<S["Type"]> => {
+    if (after === undefined) return rideOutOutage(request(operation, path, schema))
+    if (!Schema.is(TaskCursor)(after))
+      return Effect.fail(
+        new RelayRequestError({
+          operation,
+          message: "Invalid page cursor. Copy nextCursor from the previous page.",
+        }),
+      )
+    const separator = path.includes("?") ? "&" : "?"
+    return rideOutOutage(
+      request(operation, `${path}${separator}after=${encodeURIComponent(after)}`, schema),
+    )
+  }
+
   const listDevices = <D extends NamedDevice>(
     view: DeviceView,
     entry: Schema.Decoder<D>,
@@ -683,17 +704,28 @@ const makeClient = <Reply extends typeof Task | typeof TaskSnapshot>(
             "Attachment exceeded 256 KiB",
           ),
       ),
-    inbox: (after?: string): Result<TaskInbox> => {
-      if (after !== undefined && !Schema.is(InboxCursor)(after))
-        return Effect.fail(
-          new RelayRequestError({
-            operation: "RelayClient.inbox",
-            message: "Invalid inbox cursor. Copy nextCursor from the previous inbox page.",
-          }),
-        )
-      const query = after === undefined ? "" : `?after=${encodeURIComponent(after)}`
-      return rideOutOutage(request("RelayClient.inbox", `/api/inbox${query}`, TaskInbox))
-    },
+    inbox: (after?: string): Result<TaskInbox> =>
+      taskPage("RelayClient.inbox", "/api/inbox", TaskInbox, after),
+    listTasks: (options: {
+      readonly active: boolean
+      readonly after?: string | undefined
+    }): Result<TaskList> =>
+      taskPage(
+        "RelayClient.listTasks",
+        `/api/tasks${options.active ? "?active=1" : ""}`,
+        TaskList,
+        options.after,
+      ).pipe(
+        Effect.mapError((cause) =>
+          routeMissing(cause)
+            ? new RelayRequestError({
+                operation: "RelayClient.listTasks",
+                status: 404,
+                message: "Upgrade the relay to list tasks. Use the inbox for finished work.",
+              })
+            : cause,
+        ),
+      ),
     acknowledgeCompletion: (taskId: TaskId): Result<TaskInboxItem> =>
       acknowledge(taskId, TaskInboxItem),
     // Older relays return the full inbox item, which also contains the receipt fields.

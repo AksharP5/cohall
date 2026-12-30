@@ -44,6 +44,7 @@ import {
 } from "./config.ts"
 import {
   acknowledgedTaskResult,
+  clearInbox,
   createDelegation,
   followTaskTrace,
   gatewayWarnings,
@@ -243,6 +244,7 @@ const clientCommands = new Set([
   "inbox",
   "send",
   "status",
+  "tasks",
   "thread",
   "trace",
   "wait",
@@ -978,10 +980,23 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
     print(await acknowledgedTaskResult(relay, completed))
     return
   }
+  if (command === "tasks") {
+    allowOptions(arguments_, ["active", "after"])
+    noPositionals(arguments_, command)
+    const active = arguments_.options.has("active")
+    print(await Effect.runPromise(relay.listTasks({ active, after: option(arguments_, "after") })))
+    return
+  }
   if (command === "inbox") {
     if (arguments_.positionals[0] === "ack") {
-      allowOptions(arguments_, [])
-      if (arguments_.positionals.length !== 2) throw new Error("Usage: cohall inbox ack <task-id>")
+      allowOptions(arguments_, ["all"])
+      const all = arguments_.options.has("all")
+      if (arguments_.positionals.length !== (all ? 1 : 2))
+        throw new Error("Usage: cohall inbox ack (<task-id> | --all)")
+      if (all) {
+        print(await Effect.runPromise(clearInbox(relay)))
+        return
+      }
       const id = Schema.decodeUnknownSync(TaskId)(arguments_.positionals[1])
       print(await Effect.runPromise(relay.acknowledgeCompletion(id)))
       return

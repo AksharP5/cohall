@@ -37,8 +37,9 @@ const usages = [
   ["send", '["@device-or-bot" | --target device-or-bot]', ...taskArguments],
   ["delegate", "[--target device-or-bot]", ...taskArguments],
   ["status", "<task-id>"],
+  ["tasks", "[--active] [--after <cursor>]"],
   ["inbox", "[--after <cursor>]"],
-  ["inbox ack", "<task-id>"],
+  ["inbox ack", "(<task-id> | --all)"],
   ["trace", "<task-id> [--follow]"],
   ["wait", "<task-id> [--timeout seconds]"],
   ["attachments", "<task-id>"],
@@ -104,7 +105,12 @@ const tips: Partial<Record<(typeof usages)[number][0], string>> = {
   reply: stdinHint,
   wait: "Ctrl-C stops waiting. Run the same command to resume without resending.",
   status: "Read the result without clearing it from the inbox.",
-  inbox: "Use nextCursor from the previous page with --after.",
+  tasks: `List tasks sent from this client, newest first. --active hides finished work.
+Use nextCursor from the previous page with --after.`,
+  inbox: `Finished work and open questions, oldest first.
+Use nextCursor from the previous page with --after.`,
+  "inbox ack": `--all clears every finished entry, read or not. Open questions stay.
+The relay keeps the tasks and their files.`,
   pair: `By default the token grants full client and worker access. Keep it private.
 --restricted limits clients to their own tasks. Add --allow-device for
 each worker they may use. Neither flag works with --worker-only.`,

@@ -1022,6 +1022,66 @@ it("keeps completion inboxes private to each client and retains acknowledgements
   expect((await Effect.runPromise(recovered.inboxFor(secondClient))).items[0]?.id).toBe(failed.id)
 })
 
+it("lists only the caller's tasks, newest first, and pages past simultaneous submissions", async () => {
+  const database = new Database(":memory:")
+  const runtime = ManagedRuntime.make(RelayStore.layerFromDatabase(database))
+  onTestFinished(async () => {
+    await runtime.dispose()
+    database.close()
+  })
+  const store = await runtime.runPromise(RelayStore.Service)
+  const run = Effect.runSync
+  const device = testDevice({ name: "studio" })
+  run(store.upsertDevice(device))
+  const invite = run(store.createPairing({ label: "Laptop", roles: ["client"] }))
+  const laptop = run(store.exchangePairing(invite.token)).credentials[0]?.session
+  if (laptop === undefined) throw new Error("Expected client session")
+
+  const running = run(store.createDelegation({ prompt: "Still running" }, device.id, "owner"))
+  const sent = [running.id]
+  for (let index = 0; index < 21; index += 1) {
+    const task = run(store.createDelegation({ prompt: `Task ${index}` }, device.id, "owner"))
+    run(store.finishTask(task.id, device.id, "Done"))
+    sent.push(task.id)
+  }
+  database.exec("UPDATE tasks SET created_at = '2026-01-01T00:00:00.000Z'")
+  const other = run(store.createDelegation({ prompt: "Laptop's work" }, device.id, laptop))
+  const newest = run(store.createDelegation({ prompt: "漢".repeat(200) }, device.id, "owner"))
+
+  const queries = vi.spyOn(database, "query")
+  const first = run(store.listTasks("owner", { active: false }))
+  const listQuery = queries.mock.calls.find(([sql]) => sql.includes("AS prompt_preview"))?.[0]
+  queries.mockRestore()
+  if (listQuery === undefined) throw new Error("Expected a task list query")
+  expect(queryPlan(database, listQuery, "owner")).toContainEqual(
+    expect.stringContaining("USING COVERING INDEX tasks_requester_recent (requester_id=?)"),
+  )
+
+  expect(first.items[0]).toEqual({
+    id: newest.id,
+    threadId: newest.threadId,
+    status: "queued",
+    provider: "codex",
+    targetDeviceId: device.id,
+    targetDeviceName: "studio",
+    promptPreview: "漢".repeat(160),
+    createdAt: newest.createdAt,
+  })
+  expect(first.items).toHaveLength(20)
+  expect(first.hasMore).toBe(true)
+  const rest = run(store.listTasks("owner", { active: false, after: first.nextCursor }))
+  expect(rest).toMatchObject({ hasMore: false })
+  expect([...first.items, ...rest.items].map((item) => item.id).sort()).toEqual(
+    [newest.id, ...sent].sort(),
+  )
+
+  const active = run(store.listTasks("owner", { active: true }))
+  expect(active.items.map((item) => item.id)).toEqual([newest.id, running.id])
+  expect(run(store.listTasks(laptop, { active: false })).items.map((item) => item.id)).toEqual([
+    other.id,
+  ])
+})
+
 it("distinguishes an empty completion from an absent result in inbox previews", async () => {
   const { store } = openTestRelay()
   const device = testDevice()

@@ -88,6 +88,17 @@ cohall inbox
 cohall status <task-id>
 ```
 
+Lost the task ID, or want to see what is still running?
+
+```bash
+cohall tasks            # sent from this client, newest first
+cohall tasks --active   # only unfinished work
+```
+
+Each page has up to 20 tasks with the worker's name and the start of the prompt.
+If `hasMore` is true, add `--after <nextCursor>`. The list covers this client's
+own tasks, like the inbox. If the relay is older, the command asks you to upgrade it.
+
 The inbox shows up to 20 finished tasks and open questions, oldest first.
 Each entry previews up to 160 characters of the prompt and 512 of the result
 or error.
@@ -100,6 +111,9 @@ On older relays without `nextCursor`, handle earlier entries and check again.
   a finished task, run `cohall inbox ack <task-id>`. This prints the entry
   with its previews and clears it from your inbox. The relay keeps the task
   and files.
+- To clear a backlog, run `cohall inbox ack --all`. This clears every finished
+  entry, including ones you haven't read. Agents on the same computer usually
+  share one inbox, so check for their results first. Open questions stay.
 - When a wait returns a finished result, the CLI and MCP spend up to two
   seconds clearing your inbox entry. They skip this step when the relay
   confirms the result is no longer in your inbox or another client requested it.

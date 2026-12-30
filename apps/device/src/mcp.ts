@@ -312,11 +312,23 @@ export const runMcp = async (configuration: TaskUpdateConfiguration): Promise<vo
   )
 
   server.registerTool(
+    "list_tasks",
+    {
+      title: "List sent tasks",
+      description:
+        "List tasks sent by this client, newest first, 20 per page. Use it to find a lost task_id or check what is still running. Set active to hide finished tasks. Pass nextCursor as after for the next page.",
+      inputSchema: { active: z.boolean().default(false), after: z.string().optional() },
+    },
+    async ({ active, after }, { signal }) =>
+      output(await Effect.runPromise(client.listTasks({ active, after }), { signal })),
+  )
+
+  server.registerTool(
     "completion_inbox",
     {
       title: "List pending questions and completed work",
       description:
-        "List up to 20 open questions and unseen results for this client. Pass nextCursor as after to read the next page without clearing entries. Answer questions with task_answer. Use task_status for full results and acknowledge only handled completions.",
+        "List up to 20 open questions and unseen results for this client, oldest first. Pass nextCursor as after to read the next page without clearing entries. Answer questions with task_answer. Use task_status for full results and acknowledge only handled completions.",
       inputSchema: { after: z.string().optional() },
     },
     async ({ after }, { signal }) =>

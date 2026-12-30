@@ -987,6 +987,16 @@ it("looks up an upgrade in the recent list only when the relay lacks the lookup 
   )
 })
 
+it("explains that an older relay cannot list tasks", async ({ onTestFinished }) => {
+  const { client, requests } = await relayAnswering(onTestFinished, [
+    [404, { error: "Route not found" }],
+  ])
+  await expect(Effect.runPromise(client.listTasks({ active: true }))).rejects.toThrow(
+    "Upgrade the relay to list tasks",
+  )
+  expect(requests).toEqual(["GET /api/tasks?active=1"])
+})
+
 it("uses version pages for an all-device preview on older relays", async ({ onTestFinished }) => {
   const { id, name, status, version } = pageDevice(1, "Laptop")
   const device = { id, name, status, version }
