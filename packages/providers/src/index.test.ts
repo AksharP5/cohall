@@ -312,7 +312,7 @@ it.skipIf(process.platform !== "darwin").each([
 ])("runs macOS commands in UTF-8 unless a language is set (%s)", async (language, encoding) => {
   const directory = await providerFixture(
     "claude-code",
-    `const { stdout } = require("node:child_process").spawnSync("locale", ["charmap"], { encoding: "utf8" })
+    `const { stdout } = require("node:child_process").spawnSync("/usr/bin/locale", ["charmap"], { encoding: "utf8" })
      console.log(JSON.stringify({ result: stdout.trim() }))`,
   )
   vi.stubEnv("LC_ALL", undefined)
