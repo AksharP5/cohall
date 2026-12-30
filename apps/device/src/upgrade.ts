@@ -112,6 +112,7 @@ const pnpmEnvironment = () =>
   Object.fromEntries<string>([
     ["COREPACK_ENABLE_PROJECT_SPEC", "0"],
     // pnpm 11 uses its own namespace; pnpm 10 reads npm's configuration namespace.
+    // pnpm 12 has no --global-bin-dir option.
     ...(["GLOBAL_DIR", "GLOBAL_BIN_DIR", "STORE_DIR"] as const).flatMap((name) => {
       const value = process.env[`COHALL_PNPM_${name}`]
       return value === undefined
@@ -383,9 +384,6 @@ export const packageInstallCommand = (
           "add",
           "--global",
           ...(installation.globalDir === undefined ? [] : ["--global-dir", installation.globalDir]),
-          ...(process.env.COHALL_PNPM_GLOBAL_BIN_DIR === undefined
-            ? []
-            : ["--global-bin-dir", process.env.COHALL_PNPM_GLOBAL_BIN_DIR]),
           specification,
         ],
         environment: pnpmEnvironment(),
