@@ -1121,6 +1121,7 @@ describe("device relay connection", () => {
           await writeFile(join(output, "empty.txt"), "")
         } else {
           await Filesystem.mkdir(join(output, "reports"))
+          await writeFile(join(output, "summary.txt"), "answer")
         }
         return { result: "Done", sessionId: "provider-session" }
       }),
@@ -1143,7 +1144,11 @@ describe("device relay connection", () => {
       providerSessionId: "provider-session",
     })
     expect(terminal[0]?.result).toContain(reason)
-    expect(terminal[0]?.attachments).toBeUndefined()
+    expect(terminal[0]?.attachments).toEqual(
+      problem === "directory"
+        ? [{ name: "summary.txt", data: Buffer.from("answer").toString("base64") }]
+        : undefined,
+    )
   })
 
   // Removing files from a read-only directory only fails for unprivileged POSIX users.

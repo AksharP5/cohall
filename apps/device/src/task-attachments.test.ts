@@ -146,14 +146,14 @@ it.skipIf(process.platform === "win32").each(["input", "output"] as const)(
             syncBuiltinESMExports()
             const blocked = Symbol("FIFO open waited for a writer")
             let timer: ReturnType<typeof setTimeout> | undefined
-            const reading = Promise.resolve()
-              .then(() =>
-                direction === "input" ? readInputAttachments([path]) : files.collectOutputs(),
-              )
-              .then(
-                () => undefined,
-                (cause: unknown) => cause,
-              )
+            const reading = Promise.resolve().then(() =>
+              direction === "input"
+                ? readInputAttachments([path]).then(
+                    () => undefined,
+                    (cause: unknown) => String(cause),
+                  )
+                : files.collectOutputs().then(({ problems }) => problems.join()),
+            )
             const outcome = await Promise.race([
               reading,
               new Promise<typeof blocked>((resolve) => {
@@ -161,9 +161,7 @@ it.skipIf(process.platform === "win32").each(["input", "output"] as const)(
               }),
             ])
             try {
-              expect(outcome).toEqual(
-                expect.objectContaining({ message: expect.stringContaining("regular file") }),
-              )
+              expect(outcome).toEqual(expect.stringContaining("regular file"))
             } finally {
               clearTimeout(timer)
               if (outcome === blocked) {
@@ -255,21 +253,29 @@ it("stages input bytes and collects selected output before removing temporary fi
             AttachmentName.make("screen.png"),
           ])
           yield* Effect.promise(async () => {
+            const report = {
+              name: "report.txt",
+              data: Buffer.from("answer").toString("base64"),
+            }
             expect(await readFile(join(files.input, "screen.png"), "utf8")).toBe("image")
             await writeFile(join(files.output, "report.txt"), "answer")
             const nested = join(files.output, "nested")
             await mkdir(nested)
-            await expect(files.collectOutputs()).rejects.toThrow("regular file")
+            expect(await files.collectOutputs()).toEqual({
+              attachments: [report],
+              problems: ["Output nested must be a regular file"],
+            })
             await rm(nested, { recursive: true })
             if (process.platform !== "win32") {
               const linked = join(files.output, "linked.txt")
               await symlink(join(files.input, "screen.png"), linked)
-              await expect(files.collectOutputs()).rejects.toThrow("regular file")
+              expect(await files.collectOutputs()).toEqual({
+                attachments: [report],
+                problems: ["Output linked.txt must be a regular file"],
+              })
               await rm(linked)
             }
-            expect(await files.collectOutputs()).toEqual([
-              { name: "report.txt", data: Buffer.from("answer").toString("base64") },
-            ])
+            expect(await files.collectOutputs()).toEqual({ attachments: [report], problems: [] })
             await writeFile(join(files.output, "report.txt"), Buffer.alloc(1_024))
             const prototype = await fileHandlePrototype(join(files.output, "report.txt"))
             const originalStat = prototype.stat
@@ -284,7 +290,10 @@ it("stages input bytes and collects selected output before removing temporary fi
               throw new Error("Unbounded file read")
             })
             try {
-              await expect(files.collectOutputs()).rejects.toThrow("changed size while reading")
+              expect(await files.collectOutputs()).toEqual({
+                attachments: [],
+                problems: ["Output report.txt changed size while reading"],
+              })
               expect(readFileSpy).not.toHaveBeenCalled()
             } finally {
               stat.mockRestore()
