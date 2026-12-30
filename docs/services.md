@@ -58,10 +58,12 @@ On Windows, look for the Cohall task in Task Scheduler. The worker runs without 
 window and starts again a few seconds after a crash. To see its output, [stop it](#stop-it)
 and run `cohall device`.
 
-Services installed by Cohall 0.17.10 or earlier on Linux give agents their own hidden `/tmp`,
-and `ssh` can fail in tasks with `Bad owner or permissions`. Those from 0.17.8 or earlier also
-restart the worker when an agent's command runs out of memory. Upgrade, then run
-`cohall service install` once to fix all of these.
+Services installed by Cohall 0.17.11 or earlier on Linux make every file an agent creates
+readable only by you, so containers and web servers that run as another user cannot read them.
+Those from 0.17.10 or earlier also give agents their own hidden `/tmp`, and `ssh` can fail in
+tasks with `Bad owner or permissions`. Those from 0.17.8 or earlier also restart the worker
+when an agent's command runs out of memory. Upgrade, then run `cohall service install` once to
+fix all of these.
 
 Services installed by Cohall 0.17.7 or earlier run at low priority on macOS and Windows, and
 so do their agents. Commands ran about 5 times slower on an M1 Mac, and a busy Windows
