@@ -286,11 +286,26 @@ const settlePromise = <A>(promise: Promise<A>, onError?: () => void) =>
     },
   )
 
+const outputDrainMs = 2_000
+
 const monitorProcess = (
-  child: Pick<ChildProcess, "pid" | "stdin" | "stdout" | "stderr">,
+  child: Pick<ChildProcess, "pid" | "stdin" | "stdout" | "stderr"> & {
+    readonly nodeChildProcess: Pick<ChildProcess, "once">
+  },
   signal: AbortSignal,
 ) => {
   let termination: Promise<void> | undefined
+  let drainTimer: ReturnType<typeof setTimeout> | undefined
+  // A helper the provider left behind can hold these pipes open long after the answer.
+  child.nodeChildProcess.once("exit", () => {
+    drainTimer = setTimeout(() => {
+      for (const pipe of [child.stdout, child.stderr]) {
+        if (pipe === null || pipe.readableEnded || pipe.destroyed) continue
+        pipe.once("end", () => pipe.destroy())
+        pipe.push(null)
+      }
+    }, outputDrainMs)
+  })
   const terminate = (): void => {
     if (child.pid === undefined || termination !== undefined) {
       return
@@ -316,6 +331,7 @@ const monitorProcess = (
     terminate,
     dispose: async () => {
       signal.removeEventListener("abort", terminate)
+      clearTimeout(drainTimer)
       await termination
     },
   }

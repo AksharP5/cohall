@@ -540,6 +540,40 @@ it("validates the workspace before launching OpenCode's session lookup", async (
   })
 })
 
+it.each([
+  ["codex", "stderr", "quiet"],
+  ["opencode", "stdout", "noisy"],
+] as const)(
+  "returns the %s answer while a helper it left behind holds %s open (%s)",
+  async (provider, held, helper) => {
+    const events = {
+      codex: [
+        { type: "turn.started" },
+        { type: "item.completed", item: { type: "agent_message", text: "Done" } },
+        { type: "turn.completed" },
+      ],
+      opencode: [{ type: "text", part: { text: "Done" } }],
+    }[provider]
+    const program =
+      helper === "quiet"
+        ? "setTimeout(() => {}, 60000)"
+        : "setInterval(() => process.stdout.write('\\n'), 1); process.stdout.on('error', () => {})"
+    const directory = await providerFixture(
+      provider,
+      `const stdio = ["ignore", ${held === "stdout" ? 1 : '"ignore"'}, ${held === "stderr" ? 2 : '"ignore"'}]
+      const helper = require("node:child_process").spawn(process.execPath, ["-e", ${JSON.stringify(program)}], { stdio, detached: true })
+      helper.unref()
+      require("node:fs").writeFileSync("helper.pid", String(helper.pid))
+      for (const event of ${JSON.stringify(events)}) console.log(JSON.stringify(event))`,
+    )
+    try {
+      await expect(runIn(provider, directory)).resolves.toMatchObject({ result: "Done" })
+    } finally {
+      process.kill(Number(await readFile(join(directory, "helper.pid"), "utf8")), "SIGKILL")
+    }
+  },
+)
+
 const runWithEvents = async (provider: CliProvider, events: ReadonlyArray<unknown>) => {
   const directory = await providerFixture(
     provider,
