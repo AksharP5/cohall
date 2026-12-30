@@ -42,7 +42,13 @@ journalctl --user -u cohall-device -f
 launchctl print gui/"$(id -u)"/com.cohall.device
 ```
 
-On Windows, look for the Cohall task in Task Scheduler.
+On Windows, look for the Cohall task in Task Scheduler. The worker runs without a
+window and starts again a few seconds after a crash. To see its output, stop the task and
+run `cohall device`.
+
+Services installed by Cohall 0.17.1 or earlier on Windows leave a terminal window open and
+stay stopped after a crash. Run `cohall service install` once after upgrading to replace
+them.
 
 ## Linux relay
 

@@ -696,8 +696,9 @@ const scheduledTaskBootstrap = new RegExp(
     "^\\$ErrorActionPreference = 'Stop'",
     `\\$env:COHALL_CONFIG = '${powershellLiteral}'`,
     `(?:\\$env:PNPM_HOME = '${powershellLiteral}'\\r?\\n\\$env:PATH = '${powershellLiteral}' \\+ ';' \\+ \\$env:PATH\\r?\\n)?(?:\\$env:COHALL_PNPM_EXECUTABLE = '${powershellLiteral}'\\r?\\n)?(?:\\$env:COHALL_PNPM_STORE_DIR = '${powershellLiteral}'\\r?\\n)?(?:\\$env:COHALL_PNPM_GLOBAL_DIR = '${powershellLiteral}'\\r?\\n)?(?:\\$env:COHALL_PNPM_GLOBAL_BIN_DIR = '${powershellLiteral}'\\r?\\n\\$env:PATH = '${powershellLiteral}' \\+ ';' \\+ \\$env:PATH\\r?\\n)?\\$env:PATH = '${powershellLiteral}' \\+ ';' \\+ \\$env:PATH`,
-    `& '(${powershellLiteral})' '(${powershellLiteral})' device`,
-    "exit \\$LASTEXITCODE(?:\\r?\\n)?$",
+    // Tasks installed by 0.17.1 and earlier run the worker once.
+    `(?:while \\(\\$true\\) \\{\\r?\\n  )?& '(${powershellLiteral})' '(${powershellLiteral})' device`,
+    "(?:exit \\$LASTEXITCODE|  if \\(\\$LASTEXITCODE -eq 0\\) \\{ exit 0 \\}\\r?\\n  Start-Sleep -Seconds 3\\r?\\n\\})(?:\\r?\\n)?$",
   ].join("\\r?\\n"),
 )
 
@@ -713,7 +714,7 @@ const scheduledTaskEntrypoint = (output: string): string | undefined => {
   const action = decoded.value
   if (!/(?:^|[/\\])(?:powershell|pwsh)\.exe$/i.test(action.Execute)) return undefined
   const encoded =
-    /^-NoLogo\s+-NoProfile\s+-NonInteractive\s+-EncodedCommand\s+([A-Za-z0-9+/]+={0,2})\s*$/i.exec(
+    /^-NoLogo\s+-NoProfile\s+-NonInteractive\s+(?:-WindowStyle\s+Hidden\s+)?-EncodedCommand\s+([A-Za-z0-9+/]+={0,2})\s*$/i.exec(
       action.Arguments,
     )?.[1]
   if (encoded === undefined) return undefined
