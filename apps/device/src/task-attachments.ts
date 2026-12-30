@@ -60,7 +60,9 @@ export const readInputAttachments = async (
       const key = name.normalize("NFC").toLocaleLowerCase("en-US")
       if (names.has(key)) throw new Error(`Attachment name ${name} is repeated`)
       names.add(key)
-      const source = await lstat(path)
+      const source = await lstat(path).catch((cause: NodeJS.ErrnoException) => {
+        throw cause.code === "ENOENT" ? new Error(`Attachment ${path} does not exist`) : cause
+      })
       if (!source.isFile()) throw new Error(`Attachment ${name} must be a regular file`)
       return readAttachment(path, name, "Attachment", source)
     }),
