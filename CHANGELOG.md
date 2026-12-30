@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.17.11](https://github.com/AksharP5/cohall/compare/v0.17.10...v0.17.11) (2026-12-30)
+
+
+### Bug Fixes
+
+* **service:** let tasks on Linux use ssh and the shared temp folder ([#786](https://github.com/AksharP5/cohall/issues/786)) ([48baf1a](https://github.com/AksharP5/cohall/commit/48baf1a907c472372c85c643e8f3bb428ddcb544))
+
 ## [0.17.10](https://github.com/AksharP5/cohall/compare/v0.17.9...v0.17.10) (2026-12-30)
 
 
