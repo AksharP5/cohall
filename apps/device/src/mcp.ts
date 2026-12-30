@@ -66,6 +66,8 @@ export const reportWaitProgress = <A>(
   return waiting.finally(() => clearInterval(heartbeat))
 }
 
+const maxThreadResultCharacters = 4_000
+
 export const runMcp = async (configuration: TaskUpdateConfiguration): Promise<void> => {
   const buildNotice = await createMcpBuildNotice(process.argv[1], version)
   // Agent hosts limit tool output, and agents pay for the whitespace.
@@ -487,16 +489,24 @@ export const runMcp = async (configuration: TaskUpdateConfiguration): Promise<vo
     {
       title: "Read a Cohall thread",
       description:
-        "Read recent prompts, results and task states. Check truncated for omitted history. Use task_status for a full result or error. Neither tool returns the original context field.",
+        "Read recent prompts, results and task states. Results are shortened to 4,000 characters. Use task_status for a full result or error. Check truncated for omitted history. Neither tool returns the original context field.",
       inputSchema: z.strictObject({ thread_id: z.string().uuid() }),
     },
-    async ({ thread_id }, { signal }) =>
-      output(
-        await Effect.runPromise(
-          client.threadHistory(Schema.decodeUnknownSync(ThreadId)(thread_id)),
-          { signal },
-        ),
-      ),
+    async ({ thread_id }, { signal }) => {
+      const history = await Effect.runPromise(
+        client.threadHistory(Schema.decodeUnknownSync(ThreadId)(thread_id)),
+        { signal },
+      )
+      const messages = history.messages.map((message) =>
+        message.role === "human" || message.content.length <= maxThreadResultCharacters
+          ? message
+          : {
+              ...message,
+              content: `${message.content.slice(0, maxThreadResultCharacters).toWellFormed()}\n[Shortened. Read the full result with task_status.]`,
+            },
+      )
+      return output({ ...history, messages })
+    },
   )
 
   return serve()
