@@ -114,6 +114,7 @@ On older relays without `nextCursor`, handle earlier entries and check again.
 - To clear a backlog, run `cohall inbox ack --all`. This clears every finished
   entry, including ones you haven't read. Agents on the same computer usually
   share one inbox, so check for their results first. Open questions stay.
+  An older relay asks you to upgrade it.
 - When a wait returns a finished result, the CLI and MCP spend up to two
   seconds clearing your inbox entry. They skip this step when the relay
   confirms the result is no longer in your inbox or another client requested it.

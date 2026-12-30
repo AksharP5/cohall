@@ -1437,6 +1437,8 @@ export const runRelay = async (): Promise<void> => {
         const active = url.searchParams.get("active") === "1"
         return json(yield* store.listTasks(principal, { active, after }))
       }
+      if (url.pathname === "/api/inbox/ack" && request.method === "POST")
+        return json(yield* store.clearInbox(principal))
       const acknowledge = url.pathname.match(/^\/api\/inbox\/([^/]+)\/ack$/)
       if (request.method === "POST" && acknowledge?.[1] !== undefined) {
         const id = yield* pathId(TaskId, acknowledge[1])

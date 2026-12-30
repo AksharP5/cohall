@@ -567,6 +567,9 @@ export const TaskInbox = Schema.Struct({
 })
 export interface TaskInbox extends Schema.Schema.Type<typeof TaskInbox> {}
 
+export const ClearedInbox = Schema.Struct({ cleared: Schema.Number })
+export interface ClearedInbox extends Schema.Schema.Type<typeof ClearedInbox> {}
+
 export const taskPageSize = 20
 
 export const TaskSummary = Schema.Struct({

@@ -987,6 +987,16 @@ it("looks up an upgrade in the recent list only when the relay lacks the lookup 
   )
 })
 
+it("explains that an older relay cannot clear the whole inbox", async ({ onTestFinished }) => {
+  const { client, requests } = await relayAnswering(onTestFinished, [
+    [404, { error: "Route not found" }],
+  ])
+  await expect(Effect.runPromise(client.clearInbox())).rejects.toThrow(
+    "Upgrade the relay to clear the inbox in one command",
+  )
+  expect(requests).toEqual(["POST /api/inbox/ack"])
+})
+
 it("explains that an older relay cannot list tasks", async ({ onTestFinished }) => {
   const { client, requests } = await relayAnswering(onTestFinished, [
     [404, { error: "Route not found" }],

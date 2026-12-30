@@ -44,7 +44,6 @@ import {
 } from "./config.ts"
 import {
   acknowledgedTaskResult,
-  clearInbox,
   createDelegation,
   followTaskTrace,
   gatewayWarnings,
@@ -994,7 +993,7 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
       if (arguments_.positionals.length !== (all ? 1 : 2))
         throw new Error("Usage: cohall inbox ack (<task-id> | --all)")
       if (all) {
-        print(await Effect.runPromise(clearInbox(relay)))
+        print(await Effect.runPromise(relay.clearInbox()))
         return
       }
       const id = Schema.decodeUnknownSync(TaskId)(arguments_.positionals[1])

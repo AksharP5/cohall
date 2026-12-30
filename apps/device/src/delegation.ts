@@ -238,39 +238,6 @@ export const acknowledgedTaskResult = async (
   })
 }
 
-export const clearInbox = Effect.fn("clearInbox")(function* (client: CommandClient) {
-  const finished: Array<TaskId> = []
-  let questions = 0
-  let page = yield* client.inbox()
-  while (true) {
-    for (const item of page.items) {
-      if (item.status === "needs_input") questions += 1
-      else finished.push(item.id)
-    }
-    if (page.nextCursor === undefined) break
-    page = yield* client.inbox(page.nextCursor)
-  }
-  // Read every page first, so a result that arrives while clearing stays unread.
-  yield* Effect.forEach(
-    finished,
-    (id) =>
-      client.markCompletionSeen(id).pipe(
-        // The relay may have pruned the task since we listed it.
-        Effect.catchIf(
-          (cause) => cause instanceof RelayRequestError && cause.status === 404,
-          () => Effect.void,
-        ),
-      ),
-    { concurrency: 4, discard: true },
-  )
-  return {
-    cleared: finished.length,
-    open_questions: questions,
-    // Relays without cursors only return the first page.
-    ...(page.hasMore ? { next: "Run `cohall inbox ack --all` again for the rest." } : {}),
-  }
-})
-
 // A client-only pairing can replace the client session without changing the worker;
 // a device-only worker has no client credential at all.
 const taskUpdateToken = (configuration: TaskUpdateConfiguration): string =>

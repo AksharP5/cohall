@@ -36,6 +36,7 @@ import {
   TaskCursor,
   TaskInboxItem,
   TaskList,
+  ClearedInbox,
   TaskTrace,
   makeTaskRequestId,
   maxDevicePageDevices,
@@ -93,6 +94,13 @@ const routeMissing = (cause: RelayClientError) =>
   cause instanceof RelayRequestError && cause.status === 404 && cause.message === "Route not found"
 
 type Result<A> = Effect.Effect<A, RelayClientError>
+
+const upgradeRelay = (message: string) =>
+  Effect.mapError((cause: RelayClientError) =>
+    routeMissing(cause)
+      ? new RelayRequestError({ operation: cause.operation, status: 404, message })
+      : cause,
+  )
 
 const normalizeBaseUrl = (url: string): string => url.replace(/\/+$/, "")
 
@@ -715,16 +723,11 @@ const makeClient = <Reply extends typeof Task | typeof TaskSnapshot>(
         `/api/tasks${options.active ? "?active=1" : ""}`,
         TaskList,
         options.after,
-      ).pipe(
-        Effect.mapError((cause) =>
-          routeMissing(cause)
-            ? new RelayRequestError({
-                operation: "RelayClient.listTasks",
-                status: 404,
-                message: "Upgrade the relay to list tasks. Use the inbox for finished work.",
-              })
-            : cause,
-        ),
+      ).pipe(upgradeRelay("Upgrade the relay to list tasks. Use the inbox for finished work.")),
+    // Do not retry: after a lost reply, it could clear a result that arrived in between.
+    clearInbox: (): Result<ClearedInbox> =>
+      request("RelayClient.clearInbox", "/api/inbox/ack", ClearedInbox, { method: "POST" }).pipe(
+        upgradeRelay("Upgrade the relay to clear the inbox in one command."),
       ),
     acknowledgeCompletion: (taskId: TaskId): Result<TaskInboxItem> =>
       acknowledge(taskId, TaskInboxItem),

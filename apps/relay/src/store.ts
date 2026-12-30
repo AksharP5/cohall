@@ -37,6 +37,7 @@ import {
   TaskInbox,
   TaskInboxItem,
   TaskList,
+  ClearedInbox,
   TaskSummary,
   taskPageSize,
   TaskStatus,
@@ -1422,6 +1423,20 @@ const makeService = (
     )
     if ("prompt_preview" in row) return yield* inboxItemFromRow(row)
     return { id: taskId, status: row.status }
+  })
+
+  const clearInbox = Effect.fn("RelayStore.clearInbox")(function* (
+    principal: AuthSession | "owner",
+  ) {
+    const { changes } = yield* persist("RelayStore.clearInbox", () =>
+      db
+        .query(
+          `UPDATE tasks SET completion_seen_at = ?
+           WHERE requester_id = ? AND completion_seen_at IS NULL AND status IN ${terminalStatusesSql}`,
+        )
+        .run(now(), requesterIdFor(principal)),
+    )
+    return ClearedInbox.make({ cleared: Number(changes) })
   })
 
   const deviceColumnsWithoutBots = `id, name, description, hostname, platform, architecture, status,
@@ -3860,6 +3875,7 @@ const makeService = (
     inboxFor,
     listTasks,
     acknowledgeCompletion,
+    clearInbox,
     traceTask,
     threadHistory,
     threadContext,

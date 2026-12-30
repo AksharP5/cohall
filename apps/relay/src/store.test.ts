@@ -1164,6 +1164,45 @@ it("pages past simultaneous completions even if an earlier entry is acknowledged
   }
 })
 
+it("clears the whole backlog but keeps open questions, later results and other inboxes", () => {
+  const { store } = openTestRelay()
+  const run = Effect.runSync
+  const device = testDevice({
+    capabilities: [{ id: "task-clarification", label: "Clarification" }],
+  })
+  run(store.upsertDevice(device))
+  const invite = run(store.createPairing({ label: "Laptop", roles: ["client"] }))
+  const laptop = run(store.exchangePairing(invite.token)).credentials[0]?.session
+  if (laptop === undefined) throw new Error("Expected client session")
+  const send = (principal: typeof laptop | "owner" = "owner") =>
+    run(store.createDelegation({ prompt: "Check the build" }, device.id, principal)).id
+  const unread = (principal: typeof laptop | "owner" = "owner") =>
+    run(store.inboxFor(principal)).items.map((item) => item.id)
+
+  const question = send()
+  const { runId } = run(store.assignTask(question)).work
+  if (runId === undefined) throw new Error("Expected a run")
+  run(store.acceptTask(question, device.id, runId))
+  run(
+    store.requestTaskInput(
+      question,
+      device.id,
+      Schema.decodeUnknownSync(RequestTaskInput)({ runId, question: "Which version?" }),
+    ),
+  )
+  run(store.finishTask(question, device.id, "Asked", undefined, undefined, runId))
+  const running = send()
+  const others = send(laptop)
+  run(store.finishTask(others, device.id, "Done"))
+  for (let index = 0; index < 25; index += 1) run(store.finishTask(send(), device.id, "Done"))
+
+  expect(run(store.clearInbox("owner"))).toEqual({ cleared: 25 })
+  expect(unread()).toEqual([question])
+  expect(unread(laptop)).toEqual([others])
+  run(store.finishTask(running, device.id, "Done"))
+  expect(unread().sort()).toEqual([question, running].sort())
+})
+
 it("migrates the inbox index without changing mixed-state ordering or visibility", async () => {
   const database = new Database(":memory:")
   let runtime = ManagedRuntime.make(RelayStore.layerFromDatabase(database))
