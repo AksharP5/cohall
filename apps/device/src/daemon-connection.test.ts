@@ -129,6 +129,7 @@ it.each(["upgrade", "authentication"] as const)(
     vi.useFakeTimers({
       toFake: ["Date", "setTimeout", "clearTimeout", "setInterval", "clearInterval"],
     })
+    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined)
     const relay = await startRelay(phase)
     if (phase === "authentication") {
       await waitFor(relay.firstAuthentication)
@@ -144,6 +145,9 @@ it.each(["upgrade", "authentication"] as const)(
     await vi.advanceTimersByTimeAsync(2_000)
     await waitFor(relay.reconnected)
     expect(relay.attempts()).toBe(2)
+    expect(errors.mock.calls).toEqual([
+      ["Cannot reach the relay: it did not answer within 10 seconds"],
+    ])
   },
 )
 
@@ -169,13 +173,13 @@ it.each([
   )
 })
 
-it("says once why it cannot reach the relay and stays quiet when stopped", async () => {
+it("explains an outage once, even when each retry fails differently, and stays quiet when stopped", async () => {
   const errors = vi.spyOn(console, "error").mockImplementation(() => undefined)
   let attempts = 0
   const server = createServer()
   server.on("upgrade", (_request, socket) => {
     attempts += 1
-    socket.end("HTTP/1.1 403 Forbidden\r\n\r\n")
+    socket.end(`HTTP/1.1 ${attempts % 2 === 1 ? "502 Bad Gateway" : "503 Unavailable"}\r\n\r\n`)
   })
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve))
   cleanups.push(() => new Promise<void>((resolve) => server.close(() => resolve())))
@@ -198,7 +202,7 @@ it("says once why it cannot reach the relay and stays quiet when stopped", async
   await vi.waitFor(() => expect(attempts).toBeGreaterThan(2), { timeout: 10_000 })
   controller.abort()
   await daemon
-  expect(errors.mock.calls).toEqual([["Cannot reach the relay: Unexpected server response: 403"]])
+  expect(errors.mock.calls).toEqual([["Cannot reach the relay: Unexpected server response: 502"]])
 })
 
 it("reconnects when an accepted relay connection stops sending pings", async () => {
