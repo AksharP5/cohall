@@ -131,7 +131,7 @@ function New-ScheduledTaskTrigger { param([switch]$AtLogOn, $User) return @{} }
 function Register-ScheduledTask {
   param($TaskName, $Description, $Action, $Trigger, $Settings, [switch]$Force)
   $global:CohallTestAction = $Action
-  $Settings | Select-Object DisallowStartIfOnBatteries, StopIfGoingOnBatteries | ConvertTo-Json | Set-Content -LiteralPath $SettingsFile -Encoding ASCII
+  $Settings | Select-Object DisallowStartIfOnBatteries, StopIfGoingOnBatteries, Priority | ConvertTo-Json | Set-Content -LiteralPath $SettingsFile -Encoding ASCII
 }
 function Get-ScheduledTask { param($TaskName, $TaskPath, $ErrorAction) return @{ Actions = @($global:CohallTestAction) } }
 & $Installer -NodeExecutable $NodeExecutable -Entrypoint $Entrypoint -ConfigurationPath $Config -PnpmHome $PnpmHome -PnpmExecutable $PnpmExecutable -PnpmStoreDir $PnpmStoreDir -PnpmGlobalDir $PnpmGlobalDir -PnpmGlobalBinDir $PnpmGlobalBinDir | Out-Null
@@ -177,6 +177,7 @@ Invoke-Expression $Inspection
         expect(JSON.parse(await readFile(settingsFile, "utf8"))).toEqual({
           DisallowStartIfOnBatteries: false,
           StopIfGoingOnBatteries: false,
+          Priority: 4,
         })
         const action: unknown = JSON.parse(installed.stdout)
         if (
@@ -642,6 +643,8 @@ Invoke-Expression $Inspection
     expect(plan.file.content).toContain("/Users/A &amp; B/bin/cohall")
     expect(plan.file.content).toContain("/Users/A &amp; B/selected/config.json")
     expect(plan.file.content).toContain("/Users/A &amp; B/Library/pnpm/bin")
+    // Agents inherit this class, which runs them several times slower.
+    expect(plan.file.content).not.toContain("<string>Background</string>")
     expect(plan.commands.at(-1)).toEqual({
       command: "launchctl",
       arguments: ["kickstart", "-k", "gui/501/com.cohall.device"],
