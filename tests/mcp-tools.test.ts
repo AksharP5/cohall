@@ -141,3 +141,35 @@ it("says what is wrong with an ID that Cohall did not issue", async () => {
     }
   })
 })
+
+it("shortens long results in a thread but keeps every prompt whole", async () => {
+  const id = "11111111-1111-4111-8111-111111111111"
+  const at = "2026-01-01T00:00:00.000Z"
+  const thread = { id, title: "Audit", createdAt: at, updatedAt: at }
+  const message = { threadId: id, authorName: "Codex", createdAt: at, taskId: id }
+  const messages = [
+    {
+      ...message,
+      id: "22222222-2222-4222-8222-222222222222",
+      role: "human",
+      content: "p".repeat(9_000),
+    },
+    {
+      ...message,
+      id: "33333333-3333-4333-8333-333333333333",
+      role: "agent",
+      content: "r".repeat(3_999) + "\u{1f600}".repeat(9_000),
+    },
+  ]
+  const history = JSON.stringify({ thread, messages, tasks: [], truncated: false })
+  await withMcp({ [`/api/threads/${id}?view=history`]: history }, async (client) => {
+    const result = await client.callTool({ name: "thread_context", arguments: { thread_id: id } })
+    const { text } = (result.content as [{ text: string }])[0]
+    expect(JSON.parse(text)).toMatchObject({
+      messages: [
+        { content: "p".repeat(9_000) },
+        { content: expect.stringMatching(/^r{3999}\ufffd\n\[Shortened.*task_status/) },
+      ],
+    })
+  })
+})
