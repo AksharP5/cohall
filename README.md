@@ -127,6 +127,7 @@ cohall init --relay https://your-relay.example --name macbook --workspace "$HOME
 
 This pairs the computer, installs missing skills and starts a worker now and at each login.
 For a foreground trial, omit `--service` and run `cohall device` after pairing.
+It prints `Connected to` and the relay address once it can take work.
 On a Linux server with systemd, run `loginctl enable-linger "$USER"` to start
 the service at boot and keep it running after you log out.
 To accept work on the relay machine too, pair your regular account with

@@ -206,6 +206,56 @@ it("explains an outage once, even when each retry fails differently, and stays q
   expect(errors.mock.calls).toEqual([["Cannot reach the relay: Unexpected server response: 502"]])
 })
 
+it("says when it connects and when an outage ends, but not on every reconnect", async () => {
+  const lines: Array<string> = []
+  vi.spyOn(console, "error").mockImplementation((line: string) => void lines.push(line))
+  vi.spyOn(console, "log").mockImplementation((line: string) => void lines.push(line))
+  const relay = new WebSocketServer({ noServer: true })
+  const server = createServer()
+  let attempts = 0
+  server.on("upgrade", (request, socket, head) => {
+    attempts += 1
+    if (attempts === 2) {
+      socket.end("HTTP/1.1 502 Bad Gateway\r\n\r\n")
+      return
+    }
+    relay.handleUpgrade(request, socket, head, (client) => {
+      client.once("message", () => {
+        client.send(
+          JSON.stringify({ _tag: "Connected", serverVersion: "test", connectedAt: now() }),
+        )
+        client.once("message", () => client.close(1001))
+      })
+    })
+  })
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve))
+  const relayUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+  const controller = new AbortController()
+  const daemon = Effect.runPromise(
+    runDaemon(
+      DeviceConfiguration.make({
+        relayUrl,
+        token: "device-token",
+        id: DeviceId.make("11111111-1111-4111-8111-111111111111"),
+        name: "test-device",
+        workspaces: [process.cwd()],
+      }),
+    ),
+    { signal: controller.signal },
+  ).catch(() => undefined)
+  cleanups.push(async () => {
+    controller.abort()
+    await daemon
+    await new Promise<void>((resolve) => server.close(() => resolve()))
+  })
+  await vi.waitFor(() => expect(attempts).toBeGreaterThan(4), { timeout: 15_000 })
+  expect(lines).toEqual([
+    `Connected to ${relayUrl} as test-device`,
+    "Cannot reach the relay: Unexpected server response: 502",
+    `Connected to ${relayUrl} as test-device`,
+  ])
+}, 20_000)
+
 it("replaces a silent connection within seconds", async () => {
   vi.useFakeTimers({
     toFake: ["Date", "setTimeout", "clearTimeout", "setInterval", "clearInterval"],

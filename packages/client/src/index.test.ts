@@ -123,7 +123,7 @@ it("explains why the relay could not be reached", async () => {
   await new Promise<void>((resolve) => server.close(() => resolve()))
   const client = make({ baseUrl: `http://127.0.0.1:${port}`, token: "test" })
   await expect(Effect.runPromise(client.devices())).rejects.toThrow(
-    `fetch failed: connect ECONNREFUSED 127.0.0.1:${port}`,
+    `Cannot reach the relay at http://127.0.0.1:${port}: connect ECONNREFUSED 127.0.0.1:${port}`,
   )
 })
 
@@ -137,7 +137,7 @@ it("explains why every address of a relay host refused the connection", async ()
   try {
     const client = make({ baseUrl: "http://localhost:8787", token: "test" })
     await expect(Effect.runPromise(client.devices())).rejects.toThrow(
-      "fetch failed: connect ECONNREFUSED ::1:8787; connect ECONNREFUSED 127.0.0.1:8787",
+      "Cannot reach the relay at http://localhost:8787: connect ECONNREFUSED ::1:8787; connect ECONNREFUSED 127.0.0.1:8787",
     )
   } finally {
     fetch.mockRestore()
@@ -1105,5 +1105,5 @@ it.each([
     message = cause.message
   })
   while (message === undefined) await vi.advanceTimersByTimeAsync(1_000)
-  expect(message).toBe(`fetch failed: ${reason}`)
+  expect(message).toBe(`Cannot reach the relay at https://relay.test: ${reason}`)
 })
