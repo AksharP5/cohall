@@ -1096,7 +1096,14 @@ it.each([
     new TypeError("fetch failed", { cause: new Error(reason) }),
   )
   const client = make({ baseUrl: "https://relay.test", token: "test" })
-  await expect(
-    Effect.runPromise(client.createTask({ prompt: "Deploy", targetDeviceId: makeDeviceId() })),
-  ).rejects.toMatchObject({ message: `fetch failed: ${reason}` })
+  vi.useFakeTimers({ toFake: ["Date", "performance", "setTimeout", "clearTimeout"] })
+  onTestFinished(() => void vi.useRealTimers())
+  let message: string | undefined
+  void Effect.runPromise(
+    client.createTask({ prompt: "Deploy", targetDeviceId: makeDeviceId() }),
+  ).catch((cause: Error) => {
+    message = cause.message
+  })
+  while (message === undefined) await vi.advanceTimersByTimeAsync(1_000)
+  expect(message).toBe(`fetch failed: ${reason}`)
 })
