@@ -68,8 +68,10 @@ const main = async (): Promise<void> => {
 }
 
 await main().catch((cause: unknown) => {
-  console.error(
-    JSON.stringify({ error: cause instanceof Error ? cause.message : String(cause) }, null, 2),
-  )
+  const error = cause instanceof Error ? cause.message : String(cause)
+  // npm only warns about an old Node.js, which then fails on whatever feature it lacks first.
+  const outdated = Number.parseInt(process.versions.node, 10) < 24
+  const next = `Cohall needs Node.js 24 or newer. This is ${process.versions.node}.`
+  console.error(JSON.stringify({ error, ...(outdated ? { next } : {}) }, null, 2))
   process.exitCode = 1
 })
