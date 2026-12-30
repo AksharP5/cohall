@@ -60,6 +60,16 @@ it("rejects duplicate credentials and limits pairing requests by UTF-8 bytes", a
   const invite = Schema.decodeUnknownSync(PairingCredential)(await pairing.json())
   const { credentials } = await Effect.runPromise(exchangePairing(baseUrl, { token: invite.token }))
   expect(credentials[0]?.session.label).toBe("Zürich")
+  // Some proxies forward a body in chunks, without its size.
+  const pair = (body: string) => {
+    const chunked = { method: "POST", body: new Blob([body]).stream(), duplex: "half" }
+    return fetch(`${baseUrl}/api/auth/pair`, chunked)
+  }
+  const second = Schema.decodeUnknownSync(PairingCredential)(
+    await (await post('{"label":"Proxy","roles":["client"]}')).json(),
+  )
+  expect((await pair(JSON.stringify({ token: second.token }))).status).toBe(201)
+  expect((await pair("x".repeat(65 * 1024))).status).toBe(413)
   const malformed = Buffer.from('{"label":"Zürich","roles":["client"]}', "latin1")
   expect((await post(malformed)).status).toBe(400)
   expect((await post("{")).status).toBe(400)

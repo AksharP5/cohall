@@ -241,9 +241,17 @@ interface RelayRequest extends RequestHead {
   readonly payload: Buffer | undefined
 }
 
+const maxUnauthenticatedBodyBytes = 64 * 1024
+
 // A chunked body doesn't declare its size.
 const hasLargeBody = ({ headers }: RequestHead): boolean =>
-  headers["transfer-encoding"] !== undefined || Number(headers["content-length"] ?? 0) > 64 * 1024
+  headers["transfer-encoding"] !== undefined ||
+  Number(headers["content-length"] ?? 0) > maxUnauthenticatedBodyBytes
+
+const bodyLimit = (pathname: string): number => {
+  if (pathname === "/api/auth/pair") return maxUnauthenticatedBodyBytes
+  return pathname === "/api/tasks" ? maxTaskRequestBodyBytes : maxAttachmentBytes
+}
 
 const sendResponse = (
   target: ServerResponse,
@@ -1750,15 +1758,12 @@ export const runRelay = async (): Promise<void> => {
       return json({ name: "Cohall relay", version, status: "running" })
     // Without this, strangers could fill the relay's memory with unfinished uploads. The route
     // checks the credential again, since it can be revoked while a body arrives.
-    if (hasLargeBody(head)) {
+    if (head.url.pathname !== "/api/auth/pair" && hasLargeBody(head)) {
       const principal = await principalFor(head, true)
       if (principal === "unavailable") return unavailable()
       if (principal === undefined) return json({ error: "Unauthorized" }, 401)
     }
-    const payload = await requestBody(
-      incoming,
-      head.url.pathname === "/api/tasks" ? maxTaskRequestBodyBytes : maxAttachmentBytes,
-    )
+    const payload = await requestBody(incoming, bodyLimit(head.url.pathname))
     return api({ ...head, payload }, disconnected)
   }
 
