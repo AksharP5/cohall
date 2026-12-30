@@ -275,7 +275,7 @@ export const installDeviceService = async (
   if (lingering?.stdout.trim() === "yes") return { installed }
   return {
     installed,
-    note: 'The worker stops when you log out. To keep it running and start it at boot, run: loginctl enable-linger "$USER"',
+    note: 'The worker stops when you log out. To keep it running and start it at boot, run: loginctl enable-linger "$USER". If that is refused, add sudo.',
   }
 }
 
