@@ -209,7 +209,8 @@ Invoke-Expression $Inspection
             })
           },
         )
-        expect(executed.stderr).toBe("")
+        // PowerShell writes a progress record here when Start-Sleep first loads its module.
+        expect(executed.stderr).not.toContain('S="Error"')
         expect(executed.exitCode).toBe(0)
         const output: unknown = JSON.parse(executed.stdout)
         expect(output).toEqual({
