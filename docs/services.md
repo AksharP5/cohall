@@ -48,6 +48,10 @@ On Windows, look for the Cohall task in Task Scheduler. The worker runs without 
 window and starts again a few seconds after a crash. To see its output, [stop it](#stop-it)
 and run `cohall device`.
 
+Services installed by Cohall 0.17.8 or earlier on Linux restart the worker when an agent's
+command runs out of memory, which interrupts its task. Upgrade, then run
+`cohall service install` once to keep the worker running.
+
 Services installed by Cohall 0.17.7 or earlier run at low priority on macOS and Windows, and
 so do their agents. Commands ran about 5 times slower on an M1 Mac, and a busy Windows
 computer could stall them. On Windows, services from 0.17.1 or earlier also leave a terminal
@@ -268,7 +272,8 @@ keep their original format.
 - Tasks survive a relay restart. While the relay is down, nobody can send new work.
 - A worker reconnects by itself after sleep or a network change. A running task continues
   through the disconnect, and its result is sent afterwards.
-- A task interrupted by a worker restart can run again.
+- A task interrupted by a worker restart can run again. If the worker stops three times
+  during the same turn of a coding task, it reports the task as failed instead.
 - Only one relay can use a data directory at a time.
 
 ## Troubleshooting

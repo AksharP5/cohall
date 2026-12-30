@@ -31,6 +31,7 @@ import { cleanupBotReply, cleanupExpiredBotReplies, shellQuote } from "./bot-rep
 import { upgrade } from "./upgrade.ts"
 import { prepareTaskFiles, type TaskFiles } from "./task-attachments.ts"
 import { matchesOpenFile } from "./file-identity.ts"
+import { recordTaskStart } from "./task-starts.ts"
 import { taskPrivacy } from "./task-privacy.ts"
 
 const maxQueuedRelayMessages = 8
@@ -491,6 +492,7 @@ const execute = (configuration: DeviceConfiguration, state: State, task: Task): 
           catch: runError,
         })
       }
+      yield* Effect.tryPromise({ try: () => recordTaskStart(task), catch: runError })
       if (!state.supportsAttachments && (task.inputAttachmentNames?.length ?? 0) > 0) {
         return yield* new Providers.ProviderRunError({
           provider,

@@ -9,6 +9,8 @@ Environment=PATH=%h/.local/bin:%h/.npm-global/bin:%h/.bun/bin:%h/.local/share/pn
 ExecStart=%h/.local/bin/cohall device
 Restart=always
 RestartSec=3
+# Keep the worker when an agent's command runs out of memory.
+OOMPolicy=continue
 UMask=0077
 NoNewPrivileges=true
 PrivateTmp=true
