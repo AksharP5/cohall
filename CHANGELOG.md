@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.17.4](https://github.com/AksharP5/cohall/compare/v0.17.3...v0.17.4) (2026-12-30)
+
+
+### Bug Fixes
+
+* **mcp:** keep an agent's questions and progress on its own task ([#762](https://github.com/AksharP5/cohall/issues/762)) ([c1c8f2b](https://github.com/AksharP5/cohall/commit/c1c8f2b083617db7ecb5fff9e55306126d7a30e4))
+* **providers:** let Claude Code update its task when cohall isn't on PATH ([#761](https://github.com/AksharP5/cohall/issues/761)) ([65148fb](https://github.com/AksharP5/cohall/commit/65148fb0bb9b0b81f87791274cfb9a56b3110a52))
+* **relay:** say when the relay's disk is full ([#759](https://github.com/AksharP5/cohall/issues/759)) ([8e73ac3](https://github.com/AksharP5/cohall/commit/8e73ac3f3cb2d683822dbaa65b0db6e8926696fd))
+* **setup:** say when a worker connects and which relay can't be reached ([#757](https://github.com/AksharP5/cohall/issues/757)) ([4bb9431](https://github.com/AksharP5/cohall/commit/4bb943187ed386dd4a31234c7e61aad19fd364f8))
+* **worker:** say when a task's workspace no longer exists ([#760](https://github.com/AksharP5/cohall/issues/760)) ([3b3ede0](https://github.com/AksharP5/cohall/commit/3b3ede02f9a86ade941a159ef5b121b32bcbd6fa))
+
+
+### Performance Improvements
+
+* **mcp:** make the tool list agents load 21% smaller ([#764](https://github.com/AksharP5/cohall/issues/764)) ([2a4a6c8](https://github.com/AksharP5/cohall/commit/2a4a6c8432c9e5791bfe8f85da4c19007403b116))
+
 ## [0.17.3](https://github.com/AksharP5/cohall/compare/v0.17.2...v0.17.3) (2026-12-30)
 
 
