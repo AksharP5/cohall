@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.17.5](https://github.com/AksharP5/cohall/compare/v0.17.4...v0.17.5) (2026-12-30)
+
+
+### Bug Fixes
+
+* **doctor:** say why the relay can't be reached ([#765](https://github.com/AksharP5/cohall/issues/765)) ([c86ce27](https://github.com/AksharP5/cohall/commit/c86ce27d8e7434244e334bc16858b2e08ecee70a))
+
+
+### Performance Improvements
+
+* **mcp:** start agents' Cohall tools four times faster ([#767](https://github.com/AksharP5/cohall/issues/767)) ([1443511](https://github.com/AksharP5/cohall/commit/1443511368a285e78c6bdf3ba19da8e9c66fd5da))
+
 ## [0.17.4](https://github.com/AksharP5/cohall/compare/v0.17.3...v0.17.4) (2026-12-30)
 
 
