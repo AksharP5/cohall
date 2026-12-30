@@ -573,6 +573,9 @@ const execute = (configuration: DeviceConfiguration, state: State, task: Task): 
               taskId: task.id,
               ...(task.runId === undefined ? {} : { runId: task.runId }),
               error: failureDetail(cause, "Task"),
+              ...(cause instanceof Providers.ProviderRunError && cause.sessionId !== undefined
+                ? { providerSessionId: cause.sessionId }
+                : {}),
             }),
       )
     })

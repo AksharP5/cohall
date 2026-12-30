@@ -321,6 +321,8 @@ const monitorProcess = (
   }
 }
 
+const maxSessionIdBytes = 4_096
+
 const completeRun = <A>(
   provider: CliProvider,
   running: Promise<A>,
@@ -344,7 +346,10 @@ const completeRun = <A>(
   return Effect.promise(() => running.catch(() => undefined))
 }
 
-const runOnce = (options: RunOptions): Effect.Effect<RunResult, ProviderError> =>
+const runOnce = (
+  options: RunOptions,
+  onSession?: (sessionId: string) => void,
+): Effect.Effect<RunResult, ProviderError> =>
   Effect.callback((resume, signal) => {
     const running = (async () => {
       const executable = findExecutable(executables[options.provider])
@@ -398,7 +403,10 @@ const runOnce = (options: RunOptions): Effect.Effect<RunResult, ProviderError> =
           )
         })
         const [output, stderrResult, exit, input] = await Promise.all([
-          settlePromise(readOutput(options.provider, child.stdout, options.sessionId), terminate),
+          settlePromise(
+            readOutput(options.provider, child.stdout, options.sessionId, onSession),
+            terminate,
+          ),
           settlePromise(captureText(child.stderr, maxStderrBytes, "truncate")),
           settlePromise(exited),
           settlePromise(written, terminate),
@@ -469,7 +477,10 @@ const runOnce = (options: RunOptions): Effect.Effect<RunResult, ProviderError> =
             message: "Provider result exceeded 128 KiB",
           })
         }
-        if (result.sessionId !== undefined && Buffer.byteLength(result.sessionId) > 4_096) {
+        if (
+          result.sessionId !== undefined &&
+          Buffer.byteLength(result.sessionId) > maxSessionIdBytes
+        ) {
           throw new ProviderRunError({
             provider: options.provider,
             message: "Provider session ID exceeded 4 KiB",
@@ -567,6 +578,27 @@ export const withOmittedFilesNote = (result: string, reason: string): string => 
   )
 }
 
+const runFirstTurn = (options: RunOptions): Effect.Effect<RunResult, ProviderError> =>
+  Effect.suspend(() => {
+    let sessionId: string | undefined
+    return runOnce(options, (id) => {
+      sessionId = id
+    }).pipe(
+      Effect.mapError((error) =>
+        error._tag === "CohallProvider.RunError" &&
+        sessionId !== undefined &&
+        Buffer.byteLength(sessionId) <= maxSessionIdBytes
+          ? new ProviderRunError({
+              provider: error.provider,
+              message: error.message,
+              ...(error.exitCode === undefined ? {} : { exitCode: error.exitCode }),
+              sessionId,
+            })
+          : error,
+      ),
+    )
+  })
+
 /**
  * Runs one provider turn, resuming `sessionId` when given. Providers prune old sessions, a worker
  * can move to another machine or account, and an OpenCode session belongs to one directory, so a
@@ -575,7 +607,7 @@ export const withOmittedFilesNote = (result: string, reason: string): string => 
  */
 export const run = (options: RunOptions): Effect.Effect<RunResult, ProviderError> => {
   const { sessionId, ...fresh } = options
-  if (sessionId === undefined) return runOnce(options)
+  if (sessionId === undefined) return runFirstTurn(options)
   const startOver = runOnce({
     ...fresh,
     prompt: `Earlier turns of this thread are no longer available on this device. If this task depends on them, say so or request input instead of guessing.\n\n${options.prompt}`,

@@ -1082,7 +1082,13 @@ export const runRelay = async (): Promise<void> => {
             return
           }
           case "TaskFailed":
-            yield* store.failTask(event.taskId, deviceId, event.error, event.runId)
+            yield* store.failTask(
+              event.taskId,
+              deviceId,
+              event.error,
+              event.runId,
+              event.providerSessionId,
+            )
             return
           case "TaskCancelled": {
             const task = yield* store.acknowledgeCancellation(event.taskId, deviceId, event.runId)

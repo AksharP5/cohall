@@ -264,6 +264,27 @@ it("preserves structured OpenCode errors on failed exits", async () => {
   })
 })
 
+it.each([
+  [
+    "codex",
+    [
+      { type: "thread.started", thread_id: "first" },
+      { type: "turn.failed", error: { message: "Usage limit reached" } },
+    ],
+  ],
+  ["claude-code", [{ is_error: true, session_id: "first", result: "Usage limit reached" }]],
+  ["opencode", [{ type: "error", sessionID: "first", error: { message: "Usage limit reached" } }]],
+] as const)("keeps the session of a first %s turn that fails", async (provider, events) => {
+  const directory = await providerFixture(
+    provider,
+    `for (const event of ${JSON.stringify(events)}) console.log(JSON.stringify(event)); process.exitCode = 1`,
+  )
+  await expect(runIn(provider, directory)).rejects.toMatchObject({
+    message: expect.stringContaining("Usage limit reached"),
+    sessionId: "first",
+  })
+})
+
 it("preserves Codex's structured turn failure instead of its stderr warning", async () => {
   const directory = await providerFixture(
     "codex",

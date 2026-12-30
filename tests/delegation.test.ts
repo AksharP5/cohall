@@ -278,6 +278,11 @@ prompt=$(cat)
 printf 'codex thread=%s config=%s args=%s\n' "$COHALL_THREAD_ID" "$COHALL_CONFIG" "$*" >> "$PROVIDER_FAKE_LOG"
 if [[ -n "$COHALL_TOKEN$COHALL_CLIENT_TOKEN$COHALL_DEVICE_TOKEN" ]]; then exit 86; fi
 if [[ "$prompt" == *LONG_RUNNING* ]]; then sleep 20; fi
+if [[ "$prompt" == *USAGE_LIMIT* ]]; then
+  printf '%s\n' '{"type":"thread.started","thread_id":"33333333-3333-4333-8333-333333333333"}'
+  printf '%s\n' '{"type":"turn.failed","error":{"message":"Usage limit reached"}}'
+  exit 1
+fi
 if [[ "$prompt" == *NOISY_STDERR* ]]; then head -c 70000 /dev/zero >&2; fi
 if [[ "$prompt" == *ATTACHMENT_HANDOFF* ]]; then
   input_dir="$(printf '%s\n' "$prompt" | sed -n 's/^Input directory: //p' | head -n 1)"
@@ -676,6 +681,14 @@ printf '%s\n' '{"type":"text","sessionID":"44444444-4444-4444-8444-444444444444"
       status: "failed",
       error: "OpenCode ProviderAuthError: OpenAI API key is missing.",
     })
+    const limited = await createTask({ prompt: "USAGE_LIMIT" })
+    expect(await waitForTerminal(limited.id)).toMatchObject({
+      status: "failed",
+      error: "Usage limit reached",
+    })
+    const retried = await createTask({ prompt: "Continue", threadId: limited.threadId })
+    expect(retried.providerSessionId).toBe("33333333-3333-4333-8333-333333333333")
+    expect((await waitForTerminal(retried.id)).status).toBe("completed")
     for (const prompt of ["NOISY_STDERR", "NOISY_STDOUT", "OVERSIZED_EVENT"]) {
       const task = await createTask({ prompt })
       expect(await waitForTerminal(task.id)).toMatchObject({
