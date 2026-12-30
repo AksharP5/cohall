@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.17.6](https://github.com/AksharP5/cohall/compare/v0.17.5...v0.17.6) (2026-12-30)
+
+
+### Bug Fixes
+
+* **cli:** say which ID, option or file is wrong ([#770](https://github.com/AksharP5/cohall/issues/770)) ([abdfe5e](https://github.com/AksharP5/cohall/commit/abdfe5e890a14d76a9cd3105cdf80c6dad54fbaa))
+* **cli:** show the task ID when a waiting command is stopped ([#773](https://github.com/AksharP5/cohall/issues/773)) ([efb04bf](https://github.com/AksharP5/cohall/commit/efb04bf908fe016d8d95dd35ff98ff9135426d88))
+* **device:** return usable files when another one can't be sent ([#772](https://github.com/AksharP5/cohall/issues/772)) ([ffd2966](https://github.com/AksharP5/cohall/commit/ffd2966b7034afe9f9feab87032698f95bdaa6c0))
+* **setup:** accept ~ paths and explain unknown providers ([#768](https://github.com/AksharP5/cohall/issues/768)) ([05ba1e6](https://github.com/AksharP5/cohall/commit/05ba1e67b2060becb7afba16ceb2e1f960be8e7a))
+
 ## [0.17.5](https://github.com/AksharP5/cohall/compare/v0.17.4...v0.17.5) (2026-12-30)
 
 
