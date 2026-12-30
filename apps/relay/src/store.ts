@@ -3785,10 +3785,11 @@ const makeService = (
   > {
     const rows = yield* persist("RelayStore.listAuthSessions", () =>
       db
-        .query<AuthSessionRow, []>(
-          "SELECT * FROM auth_sessions ORDER BY created_at DESC, id LIMIT 1000",
+        .query<AuthSessionRow, [string]>(
+          `SELECT * FROM auth_sessions
+           ORDER BY (revoked_at IS NULL AND expires_at > ?) DESC, created_at DESC, id LIMIT 1000`,
         )
-        .all(),
+        .all(now()),
     )
     return yield* Effect.forEach(rows, authSessionFromRow)
   })
