@@ -84,9 +84,13 @@ export const checkRelay = async (
   clientToken: string | undefined,
   deviceToken: string | undefined,
 ) => {
+  let relayProblem: string | undefined
   const response = await transport
     .send(`${relayUrl}/api/health`, { signal: AbortSignal.timeout(10_000) })
-    .catch(() => undefined)
+    .catch((cause: unknown) => {
+      relayProblem = RelayClient.connectionProblem(relayUrl, cause)
+      return undefined
+    })
   const relayRedirected =
     response !== undefined &&
     response.status >= 300 &&
@@ -106,7 +110,8 @@ export const checkRelay = async (
   const relayWarning = relayRedirected
     ? "Relay redirected the health check. Use the final relay address in your Cohall configuration."
     : response?.ok !== true
-      ? "Relay is unreachable"
+      ? (relayProblem ??
+        `${relayUrl} answered the health check with HTTP ${response?.status}. Check the relay address and any proxy.`)
       : health === undefined
         ? "Invalid Cohall health response. Check the relay address and any login page or proxy."
         : undefined

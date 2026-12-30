@@ -246,9 +246,11 @@ const responseMessage = async (
     : message
 }
 
-const requestError = (operation: string, url: string, cause: unknown): RelayClientError => {
-  if (cause instanceof RelayRequestError || cause instanceof RelayDecodeError) return cause
-  if (!(cause instanceof Error)) return new RelayRequestError({ operation, message: String(cause) })
+/** Says which relay a request could not reach and why. */
+export const connectionProblem = (url: string, cause: unknown): string => {
+  if (!(cause instanceof Error)) return String(cause)
+  const unreachable = `Cannot reach the relay at ${new URL(url).origin}`
+  if (cause.name === "TimeoutError") return `${unreachable}: it did not answer in time`
   // The transport reports a network failure as "fetch failed" and keeps the reason in its cause.
   // A host with several addresses, such as localhost, fails with one error for each and no message.
   const failure = cause.cause
@@ -260,15 +262,14 @@ const requestError = (operation: string, url: string, cause: unknown): RelayClie
       : failure instanceof Error
         ? failure.message
         : ""
-  const problem =
-    cause.message === "fetch failed"
-      ? `Cannot reach the relay at ${new URL(url).origin}`
-      : cause.message
-  return new RelayRequestError({
-    operation,
-    message: reason === "" ? problem : `${problem}: ${reason}`,
-  })
+  const problem = cause.message === "fetch failed" ? unreachable : cause.message
+  return reason === "" ? problem : `${problem}: ${reason}`
 }
+
+const requestError = (operation: string, url: string, cause: unknown): RelayClientError =>
+  cause instanceof RelayRequestError || cause instanceof RelayDecodeError
+    ? cause
+    : new RelayRequestError({ operation, message: connectionProblem(url, cause) })
 
 interface RelayRequestInit extends Omit<RelayRequest, "signal"> {
   readonly token?: string
