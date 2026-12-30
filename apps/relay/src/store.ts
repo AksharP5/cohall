@@ -3934,8 +3934,14 @@ const makeService = (
         attachments,
         runId,
       ),
-    failTask: (taskId: TaskId, deviceId: DeviceId, error: string, runId?: TaskRunId) =>
-      terminal(taskId, deviceId, "failed", undefined, error, undefined, undefined, runId),
+    failTask: (
+      taskId: TaskId,
+      deviceId: DeviceId,
+      error: string,
+      runId?: TaskRunId,
+      providerSessionId?: string,
+    ) =>
+      terminal(taskId, deviceId, "failed", undefined, error, providerSessionId, undefined, runId),
     acknowledgeCancellation: (taskId: TaskId, deviceId: DeviceId, runId?: TaskRunId) =>
       terminal(taskId, deviceId, "cancelled", undefined, undefined, undefined, undefined, runId),
     requestCancellation,

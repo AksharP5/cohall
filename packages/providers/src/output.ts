@@ -12,6 +12,8 @@ export class ProviderRunError extends Schema.TaggedError<ProviderRunError>()(
     message: Schema.String,
     exitCode: Schema.optionalKey(Schema.Number),
     sessionMissing: Schema.optionalKey(Schema.Literal(true)),
+    /** A new session that holds the work done before the failure. */
+    sessionId: Schema.optionalKey(Schema.String),
   },
 ) {}
 
@@ -26,6 +28,8 @@ export interface ProviderOutput extends RunResult {
   /** OpenCode answered after compacting a full context, which still makes it exit with status 1. */
   readonly recovered?: "finished" | "text"
 }
+
+type OnSession = (sessionId: string) => void
 
 type JsonRecord = Readonly<Record<string, unknown>>
 export const maxResultBytes = 131_072
@@ -171,6 +175,7 @@ const forEachJsonEvent = async (
 const parseCodex = async (
   stdout: Readable,
   existingSession?: string,
+  onSession?: OnSession,
 ): Promise<RunResult | undefined> => {
   let result = ""
   let sessionId = existingSession
@@ -187,6 +192,7 @@ const parseCodex = async (
       }
       if (event.type === "thread.started") {
         sessionId = text(event.thread_id) || sessionId
+        if (sessionId !== undefined) onSession?.(sessionId)
       }
       if (event.type === "turn.started") {
         turn = "started"
@@ -220,6 +226,9 @@ const parseCodex = async (
   }
 }
 
+const claudeSession = (value: JsonRecord | undefined): string | undefined =>
+  text(value?.session_id) || text(value?.sessionId)
+
 export const parseClaude = (stdout: string, existingSession?: string): RunResult => {
   const value = record(parseProviderJson(stdout))
   if (value?.is_error === true) {
@@ -232,7 +241,7 @@ export const parseClaude = (stdout: string, existingSession?: string): RunResult
   if (result === undefined) {
     throw new Error("Claude Code returned JSON without a result")
   }
-  const sessionId = text(value?.session_id) || text(value?.sessionId) || existingSession
+  const sessionId = claudeSession(value) || existingSession
   return { result, ...(sessionId === undefined ? {} : { sessionId }) }
 }
 
@@ -249,13 +258,16 @@ const claudeResultError = (value: JsonRecord | undefined): string | undefined =>
   return detail?.trim() ? detail : undefined
 }
 
-export const claudeFailureMessage = (stdout: string): string | undefined => {
+const claudeDocument = (stdout: string): JsonRecord | undefined => {
   try {
-    return claudeResultError(record(JSON.parse(stdout) as unknown))
+    return record(JSON.parse(stdout) as unknown)
   } catch {
     return undefined
   }
 }
+
+export const claudeFailureMessage = (stdout: string): string | undefined =>
+  claudeResultError(claudeDocument(stdout))
 
 const textFromPart = (part: JsonRecord | undefined): string | undefined =>
   text(part?.text) ?? text(part?.content) ?? text(record(part?.part)?.text)
@@ -280,6 +292,7 @@ const openCodeError = (event: JsonRecord): string | undefined => {
 const parseOpenCode = async (
   stdout: Readable,
   existingSession?: string,
+  onSession?: OnSession,
 ): Promise<ProviderOutput> => {
   let result = ""
   let sessionId = existingSession
@@ -315,6 +328,13 @@ const parseOpenCode = async (
   await forEachJsonEvent(
     stdout,
     (event) => {
+      sessionId =
+        text(event.sessionID) ||
+        text(event.sessionId) ||
+        text(event.session_id) ||
+        text(record(event.info)?.sessionID) ||
+        sessionId
+      if (sessionId !== undefined) onSession?.(sessionId)
       const failure = openCodeError(event)
       if (failure !== undefined) {
         if (text(record(event.error)?.name) !== "ContextOverflowError")
@@ -323,12 +343,6 @@ const parseOpenCode = async (
         recovered = false
         return
       }
-      sessionId =
-        text(event.sessionID) ||
-        text(event.sessionId) ||
-        text(event.session_id) ||
-        text(record(event.info)?.sessionID) ||
-        sessionId
       const part = record(event.part)
       const nextMessageId = text(part?.messageID)
       if (event.type === "step_finish") {
@@ -433,14 +447,19 @@ export const readOutput = (
   provider: CliProvider,
   stdout: Readable,
   sessionId?: string,
+  onSession?: OnSession,
 ): Promise<ProviderOutput | string | undefined> => {
   switch (provider) {
     case "codex":
-      return parseCodex(stdout, sessionId)
+      return parseCodex(stdout, sessionId, onSession)
     case "claude-code":
-      return captureText(stdout, maxClaudeDocumentBytes, "strict").then(({ text }) => text)
+      return captureText(stdout, maxClaudeDocumentBytes, "strict").then(({ text: document }) => {
+        const sessionId = onSession && claudeSession(claudeDocument(document))
+        if (sessionId) onSession?.(sessionId)
+        return document
+      })
     case "opencode":
-      return parseOpenCode(stdout, sessionId)
+      return parseOpenCode(stdout, sessionId, onSession)
   }
 }
 

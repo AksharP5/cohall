@@ -842,9 +842,13 @@ it("derives queue depth and oldest wait from tasks through dispatch and reconnec
   }
 })
 
-it.each(["codex", "claude-code", "opencode"] as const)(
-  "a queued %s follow-up resumes only its own provider session after the store reopens",
-  async (provider) => {
+it.each([
+  ["codex", "failed"],
+  ["claude-code", "completed"],
+  ["opencode", "completed"],
+] as const)(
+  "a queued %s follow-up resumes only its own %s session after the store reopens",
+  async (provider, outcome) => {
     const database = await temporaryStore()
     const store = await database.open()
     const device = testDevice({
@@ -865,7 +869,11 @@ it.each(["codex", "claude-code", "opencode"] as const)(
       ),
     )
     expect((await Effect.runPromise(store.assignTask(followup.id))).work.status).toBe("queued")
-    await Effect.runPromise(store.finishTask(first.id, device.id, "Answer", "completed-session"))
+    await Effect.runPromise(
+      outcome === "failed"
+        ? store.failTask(first.id, device.id, "Usage limit", undefined, "first-session")
+        : store.finishTask(first.id, device.id, "Answer", "first-session"),
+    )
     const otherProvider = provider === "codex" ? "opencode" : "codex"
     const other = await Effect.runPromise(
       store.createDelegation(
@@ -879,7 +887,7 @@ it.each(["codex", "claude-code", "opencode"] as const)(
     await Effect.runPromise(recovered.recover())
     expect((await Effect.runPromise(recovered.assignTask(followup.id))).work).toMatchObject({
       status: "assigned",
-      providerSessionId: "completed-session",
+      providerSessionId: "first-session",
     })
   },
 )

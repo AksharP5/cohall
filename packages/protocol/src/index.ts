@@ -782,7 +782,12 @@ export const SocketEvent = Schema.TaggedUnion({
     taskId: TaskId,
     ...RequestTaskInput.fields,
   },
-  TaskFailed: { taskId: TaskId, runId: Schema.optionalKey(TaskRunId), error: bounded(16_384) },
+  TaskFailed: {
+    taskId: TaskId,
+    runId: Schema.optionalKey(TaskRunId),
+    error: bounded(16_384),
+    providerSessionId: Schema.optionalKey(bounded(4096)),
+  },
   TaskCancelled: { taskId: TaskId, runId: Schema.optionalKey(TaskRunId) },
   TaskSettled: { taskId: TaskId, runId: Schema.optionalKey(TaskRunId) },
   CancelTask: { taskId: TaskId, runId: Schema.optionalKey(TaskRunId) },
