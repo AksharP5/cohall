@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.17.12](https://github.com/AksharP5/cohall/compare/v0.17.11...v0.17.12) (2026-12-30)
+
+
+### Bug Fixes
+
+* **providers:** stop Mac tasks from failing on accented text ([#791](https://github.com/AksharP5/cohall/issues/791)) ([dc91d57](https://github.com/AksharP5/cohall/commit/dc91d578ce7fa032f00be3c1267ce11fa731fafd))
+* **service:** let containers read files that Linux tasks create ([#789](https://github.com/AksharP5/cohall/issues/789)) ([4cdcfdf](https://github.com/AksharP5/cohall/commit/4cdcfdf368222419be088a42c878cb5d2a273f39))
+
 ## [0.17.11](https://github.com/AksharP5/cohall/compare/v0.17.10...v0.17.11) (2026-12-30)
 
 
