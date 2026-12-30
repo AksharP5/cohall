@@ -40,14 +40,17 @@ profile's [access to your workers, task history and files](security.md#who-can-r
 Give an agent its own [restricted client](security.md#choose-access-when-pairing)
 if it only needs its own tasks or a few workers.
 
+If your agent can't find `cohall`, use the full path from `command -v cohall`. Without a
+global install, use `npx -y @akshar5/cohall mcp`. It starts more slowly.
+
 ### Codex
 
 Add this to `~/.codex/config.toml`:
 
 ```toml
 [mcp_servers.cohall]
-command = "npx"
-args = ["-y", "@akshar5/cohall", "mcp"]
+command = "cohall"
+args = ["mcp"]
 env_vars = ["COHALL_CONFIG", "COHALL_THREAD_ID", "COHALL_TASK_ID", "COHALL_TASK_RUN_ID"]
 tool_timeout_sec = 960
 ```
@@ -60,7 +63,7 @@ room for Cohall's default 15-minute wait.
 ### Claude Code
 
 ```bash
-claude mcp add --transport stdio --scope user cohall -- npx -y @akshar5/cohall mcp
+claude mcp add --transport stdio --scope user cohall -- cohall mcp
 claude mcp get cohall
 ```
 
@@ -73,11 +76,11 @@ Let [OpenCode](https://opencode.ai/docs/mcp-servers/) write the configuration
 that matches your version.
 
 ```bash
-opencode mcp add cohall -- npx -y @akshar5/cohall mcp
+opencode mcp add cohall -- cohall mcp
 opencode mcp list
 ```
 
-If prompted, choose a local server and enter `npx -y @akshar5/cohall mcp`.
+If prompted, choose a local server and enter `cohall mcp`.
 Look for `cohall` marked `connected`. In `cohall integrations`, use the
 `opencode_mcp_add` command, or copy the `opencode_mcp` settings into
 `mcp.cohall` if your version uses that layout.
@@ -90,8 +93,8 @@ For clients that use `mcpServers`, add this entry.
 {
   "mcpServers": {
     "cohall": {
-      "command": "npx",
-      "args": ["-y", "@akshar5/cohall", "mcp"]
+      "command": "cohall",
+      "args": ["mcp"]
     }
   }
 }
