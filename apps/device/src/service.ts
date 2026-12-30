@@ -1,6 +1,7 @@
 import { execFile, type ExecFileException } from "node:child_process"
 import { homedir } from "node:os"
 import { dirname, isAbsolute, join } from "node:path"
+import { providerDirectories } from "@cohall/providers"
 import { configurationPath } from "./config.ts"
 import { writePrivateFile } from "./private-file.ts"
 import {
@@ -64,10 +65,11 @@ export const deviceServicePlan = (options: {
     readonly store: string
   }
   readonly configPath: string
+  readonly providerDirectories?: ReadonlyArray<string>
   readonly uid?: number
 }): DeviceServicePlan => {
   const pnpmHome = options.pnpm?.home ?? pnpmHomeDirectory(options.platform, options.home)
-  const servicePath = [
+  const standardPath = [
     dirname(options.nodeExecutable),
     ...(options.npmPrefix === undefined ? [] : [join(options.npmPrefix, "bin")]),
     join(options.home, ".local", "bin"),
@@ -83,7 +85,11 @@ export const deviceServicePlan = (options: {
     "/bin",
     // Snap updates delete the versioned directory that holds nodeExecutable.
     ...(options.platform === "linux" ? ["/snap/bin"] : []),
-  ].join(":")
+  ]
+  // A service doesn't get the login shell's PATH, so keep the folders where setup found an agent.
+  const servicePath = [...new Set([...standardPath, ...(options.providerDirectories ?? [])])].join(
+    ":",
+  )
   const environment = Object.entries({
     PATH: servicePath,
     COHALL_CONFIG: options.configPath,
@@ -249,6 +255,7 @@ export const installDeviceService = async (
     home,
     nodeExecutable: process.execPath,
     configPath: configurationPath(),
+    providerDirectories: providerDirectories(),
     ...(installation.manager === "npm" && installation.prefix !== undefined
       ? { npmPrefix: installation.prefix }
       : {}),

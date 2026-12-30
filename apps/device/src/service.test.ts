@@ -408,7 +408,7 @@ Invoke-Expression $Inspection
 
   it.skipIf(process.platform === "win32").each(
     (["linux", "darwin"] as const).flatMap((platform) =>
-      ["npm", "PNPM_HOME", "XDG_DATA_HOME"].map((providerLocation) => ({
+      ["npm", "PNPM_HOME", "XDG_DATA_HOME", "another folder"].map((providerLocation) => ({
         platform,
         providerLocation,
       })),
@@ -426,7 +426,9 @@ Invoke-Expression $Inspection
           ? bin
           : providerLocation === "PNPM_HOME"
             ? join(directory, "pnpm home")
-            : join(dataHome, "pnpm")
+            : providerLocation === "XDG_DATA_HOME"
+              ? join(dataHome, "pnpm")
+              : join(directory, "other tools")
       const provider = join(providerBin, "codex")
       vi.stubEnv("XDG_CONFIG_HOME", join(directory, "config"))
       vi.stubEnv("COHALL_CONFIG", join(directory, "config/cohall/config.json"))
