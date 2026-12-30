@@ -164,8 +164,8 @@ Nobody is there to approve a command while a worker runs, so set permissions in 
   `danger-full-access`. The first two block network access, so Codex also needs the
   [Cohall MCP server](integrations.md#codex) to report progress and ask questions.
 - **Claude Code and OpenCode** follow their own permission settings. An action that would
-  need approval is refused. Unless your settings deny it, they can always write the files a
-  task returns, report progress and ask the sender a question.
+  need approval is refused. Unless your settings deny these actions or ask about them,
+  a task can always return files, report progress and ask the sender a question.
 
 `cohall configure --model <id>` sets a model for the machine. Clear it with `--model ''`.
 
