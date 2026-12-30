@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.17.2](https://github.com/AksharP5/cohall/compare/v0.17.1...v0.17.2) (2026-12-30)
+
+
+### Bug Fixes
+
+* **device:** notice a dead relay connection after the clock moves back ([#749](https://github.com/AksharP5/cohall/issues/749)) ([6da0ce4](https://github.com/AksharP5/cohall/commit/6da0ce44a03b338748b8d9c887875416e1718968))
+* **relay:** accept pairing through proxies that hide the request size ([#747](https://github.com/AksharP5/cohall/issues/747)) ([ef69c45](https://github.com/AksharP5/cohall/commit/ef69c459ad6109320d364592706e876e3d71f584))
+* **relay:** say why a second worker with the same pairing is refused ([#745](https://github.com/AksharP5/cohall/issues/745)) ([88bf276](https://github.com/AksharP5/cohall/commit/88bf2762e022614c24fab67a90c8079e0dac2537))
+* **windows:** restart a crashed worker and hide its window ([#748](https://github.com/AksharP5/cohall/issues/748)) ([8ccc6e6](https://github.com/AksharP5/cohall/commit/8ccc6e6605ef1f46e246155e2b40719ac150d15e))
+
 ## [0.17.1](https://github.com/AksharP5/cohall/compare/v0.17.0...v0.17.1) (2026-12-30)
 
 
