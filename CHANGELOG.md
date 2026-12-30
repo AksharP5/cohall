@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.17.1](https://github.com/AksharP5/cohall/compare/v0.17.0...v0.17.1) (2026-12-30)
+
+
+### Bug Fixes
+
+* **cli:** say which Node.js Cohall needs when an old one fails ([#736](https://github.com/AksharP5/cohall/issues/736)) ([0ab0eed](https://github.com/AksharP5/cohall/commit/0ab0eed8cfb839ca7e3bf7a5dd4c31fc7c51e13b))
+* **codex:** say how to sign in when a task fails because Codex is signed out ([#733](https://github.com/AksharP5/cohall/issues/733)) ([105e68e](https://github.com/AksharP5/cohall/commit/105e68e52f1f9859714346603c955197d72117e1))
+* **device:** notice a dead relay connection within seconds ([#742](https://github.com/AksharP5/cohall/issues/742)) ([d80083f](https://github.com/AksharP5/cohall/commit/d80083f4e9e6f7656c41dc9572aaa9519eb9b0b9))
+* **providers:** keep the end of an agent's error output, where the reason is ([#732](https://github.com/AksharP5/cohall/issues/732)) ([a5f7c0c](https://github.com/AksharP5/cohall/commit/a5f7c0c28ede18c8a774ed2fc17042d518ff7157))
+* **relay:** check the credential before receiving a large request ([#739](https://github.com/AksharP5/cohall/issues/739)) ([0b028fc](https://github.com/AksharP5/cohall/commit/0b028fc9744f877729de2d344cab13f15515a9d3))
+* **relay:** let workers connect while idle strangers fill the connection limit ([#738](https://github.com/AksharP5/cohall/issues/738)) ([345ddfa](https://github.com/AksharP5/cohall/commit/345ddfa6de90673f3b15548f4e604be5f8b51573))
+* **send:** refuse a bot name that another computer's bot uses as its ID ([#737](https://github.com/AksharP5/cohall/issues/737)) ([c2e08c5](https://github.com/AksharP5/cohall/commit/c2e08c597225b378d7f962ba5b0bda9e4a9ed3e4))
+* **service:** find coding agents installed outside the usual folders ([#735](https://github.com/AksharP5/cohall/issues/735)) ([70173f5](https://github.com/AksharP5/cohall/commit/70173f5126c31857e2948efb0fe831ef2d7d053e))
+* **service:** warn that logging out stops the worker only when it does ([#740](https://github.com/AksharP5/cohall/issues/740)) ([b8ce1fe](https://github.com/AksharP5/cohall/commit/b8ce1feaafb1d8535fd72935d1371878e8742ca9))
+
 ## [0.17.0](https://github.com/AksharP5/cohall/compare/v0.16.18...v0.17.0) (2026-12-30)
 
 
