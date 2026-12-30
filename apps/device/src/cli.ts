@@ -998,10 +998,20 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
       print(taskResult(task))
       return
     }
-    if (process.stdout.isTTY && process.stderr.isTTY && !isSettledTask(task)) {
-      console.error(
-        `Task accepted. Ctrl-C stops waiting without cancelling the task.\nResume with cohall wait ${task.id}`,
-      )
+    if (!isSettledTask(task)) {
+      const resume = `Resume with cohall wait ${task.id}`
+      if (process.stdout.isTTY && process.stderr.isTTY) {
+        console.error(`Task accepted. Ctrl-C stops waiting without cancelling the task.\n${resume}`)
+      } else {
+        // An agent's shell can stop this command at its own time limit, before the ID is printed.
+        for (const signal of ["SIGINT", "SIGTERM"] as const) {
+          process.once(signal, () => {
+            process.stderr.write(`Stopped waiting, but the task continues.\n${resume}\n`, () =>
+              process.kill(process.pid, signal),
+            )
+          })
+        }
+      }
     }
     await collectResult(relay, task, waitSeconds)
     return

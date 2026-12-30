@@ -95,8 +95,8 @@ cohall inbox
 cohall status <task-id>
 ```
 
-- Ctrl-C or a timeout ends the wait. The task can still be pending. Use
-  `cohall wait <task-id> --timeout 1800` to resume without resending.
+- Ctrl-C, a timeout or your shell's time limit ends the wait. The task can still be
+  pending. Use `cohall wait <task-id> --timeout 1800` to resume without resending.
 - `wait` and `wait_task` clear finished entries. `status` and `task_status` leave them
   in place. If you get `inbox_warning`, keep the result and don't resend the task.
   After handling the result, check `cohall inbox` and use `cohall inbox ack <task-id>`
