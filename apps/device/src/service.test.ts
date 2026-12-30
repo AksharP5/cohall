@@ -624,6 +624,8 @@ Invoke-Expression $Inspection
     expect(plan.file.content).toContain("\nOOMPolicy=continue\n")
     // In a user service this makes root's files look foreign, and ssh then rejects its own settings.
     expect(plan.file.content).not.toContain("PrivateTmp")
+    // Containers that run as another user must be able to read what an agent creates.
+    expect(plan.file.content).not.toContain("UMask")
     expect(plan.commands).toEqual([
       { command: "systemctl", arguments: ["--user", "daemon-reload"] },
       {
