@@ -247,15 +247,29 @@ const taskUpdateToken = (configuration: TaskUpdateConfiguration): string =>
 const workerClient = (configuration: TaskUpdateConfiguration) =>
   make({ baseUrl: configuration.relayUrl, token: taskUpdateToken(configuration) })
 
+// Agents may update their task without approval, so a delegated agent must stay on its own.
+const taskToUpdate = (
+  { mcpTaskId, mcpTaskRunId }: TaskUpdateConfiguration,
+  requested: string | undefined,
+): { readonly id: TaskId; readonly runId: TaskRunId | undefined } => {
+  const id = requested ?? mcpTaskId
+  if (id === undefined) throw new Error("Task id is required outside delegated work")
+  if (mcpTaskId !== undefined && id !== mcpTaskId)
+    throw new Error(`This agent is working on task ${mcpTaskId} and can't update another task`)
+  return {
+    id: Schema.decodeUnknownSync(TaskId)(id),
+    runId: mcpTaskId === undefined ? undefined : mcpTaskRunId,
+  }
+}
+
 export const reportProgress = (
   configuration: TaskUpdateConfiguration,
   note: string,
-  id = configuration.mcpTaskId,
+  taskId?: string,
 ) => {
-  if (id === undefined) throw new Error("Task id is required outside delegated work")
-  const runId = id === configuration.mcpTaskId ? configuration.mcpTaskRunId : undefined
+  const { id, runId } = taskToUpdate(configuration, taskId)
   return workerClient(configuration).reportTaskProgress(
-    Schema.decodeUnknownSync(TaskId)(id),
+    id,
     Schema.decodeUnknownSync(TaskProgressInput)({
       note,
       ...(runId === undefined ? {} : { runId }),
@@ -269,17 +283,14 @@ export const requestInput = Effect.fn("Cohall.requestInput")(function* (
   taskId?: TaskId,
   runId?: TaskRunId,
 ) {
-  const id =
-    taskId ??
-    (configuration.mcpTaskId === undefined
-      ? undefined
-      : yield* Schema.decodeUnknownEffect(TaskId)(configuration.mcpTaskId))
-  if (id === undefined)
-    return yield* new RelayRequestError({
-      operation: "Cohall.requestInput",
-      message: "Task id is required outside delegated work",
-    })
-  const inheritedRun = id === configuration.mcpTaskId ? configuration.mcpTaskRunId : undefined
+  const { id, runId: inheritedRun } = yield* Effect.try({
+    try: () => taskToUpdate(configuration, taskId),
+    catch: (cause) =>
+      new RelayRequestError({
+        operation: "Cohall.requestInput",
+        message: cause instanceof Error ? cause.message : String(cause),
+      }),
+  })
   let turn = runId ?? inheritedRun
   if (turn === undefined) {
     if (!("token" in configuration))
