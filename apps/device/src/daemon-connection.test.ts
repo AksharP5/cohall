@@ -179,6 +179,7 @@ it("explains an outage once, even when each retry fails differently, and stays q
   const server = createServer()
   server.on("upgrade", (_request, socket) => {
     attempts += 1
+    socket.on("error", () => {})
     socket.end(`HTTP/1.1 ${attempts % 2 === 1 ? "502 Bad Gateway" : "503 Unavailable"}\r\n\r\n`)
   })
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve))
