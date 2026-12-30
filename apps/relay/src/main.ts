@@ -228,18 +228,22 @@ const requestBody = (request: IncomingMessage, limit: number): Promise<Buffer | 
 
 export const maxTaskRequestBodyBytes = 3 * 1024 * 1024
 
-const readRequest = async (request: IncomingMessage) => {
+const requestHead = (request: IncomingMessage) => {
   const url = new URL(request.url ?? "/", "http://cohall.local")
   if (url.username || url.password || request.method === "TRACE" || request.method === "TRACK")
     throw new Error("Invalid request")
-  const payload = await requestBody(
-    request,
-    url.pathname === "/api/tasks" ? maxTaskRequestBodyBytes : maxAttachmentBytes,
-  )
-  return { method: request.method, url, headers: request.headers, payload }
+  return { method: request.method, url, headers: request.headers }
 }
 
-type RelayRequest = Awaited<ReturnType<typeof readRequest>>
+type RequestHead = ReturnType<typeof requestHead>
+
+interface RelayRequest extends RequestHead {
+  readonly payload: Buffer | undefined
+}
+
+// A chunked body doesn't declare its size.
+const hasLargeBody = ({ headers }: RequestHead): boolean =>
+  headers["transfer-encoding"] !== undefined || Number(headers["content-length"] ?? 0) > 64 * 1024
 
 const sendResponse = (
   target: ServerResponse,
@@ -730,7 +734,7 @@ export const runRelay = async (): Promise<void> => {
   const unavailable = () => json({ error: "Relay storage is unavailable; retry shortly" }, 503)
 
   const principalFor = async (
-    request: RelayRequest,
+    request: RequestHead,
     allowDevice = false,
   ): Promise<Principal | "unavailable" | undefined> => {
     const authorization = request.headers.authorization
@@ -1732,15 +1736,31 @@ export const runRelay = async (): Promise<void> => {
     })
   })
 
+  const respond = async (
+    incoming: IncomingMessage,
+    disconnected: AbortSignal,
+  ): Promise<RelayResponse | null> => {
+    const head = requestHead(incoming)
+    if (!head.url.pathname.startsWith("/api/"))
+      return json({ name: "Cohall relay", version, status: "running" })
+    // Without this, strangers could fill the relay's memory with unfinished uploads. The route
+    // checks the credential again, since it can be revoked while a body arrives.
+    if (hasLargeBody(head)) {
+      const principal = await principalFor(head, true)
+      if (principal === "unavailable") return unavailable()
+      if (principal === undefined) return json({ error: "Unauthorized" }, 401)
+    }
+    const payload = await requestBody(
+      incoming,
+      head.url.pathname === "/api/tasks" ? maxTaskRequestBodyBytes : maxAttachmentBytes,
+    )
+    return api({ ...head, payload }, disconnected)
+  }
+
   const server = createServer({ joinDuplicateHeaders: true }, (incoming, outgoing) => {
     const disconnected = new AbortController()
     outgoing.once("close", () => disconnected.abort())
-    void readRequest(incoming)
-      .then((request) => {
-        return request.url.pathname.startsWith("/api/")
-          ? api(request, disconnected.signal)
-          : json({ name: "Cohall relay", version, status: "running" })
-      })
+    void respond(incoming, disconnected.signal)
       .then((response) => {
         if (response === null || disconnected.signal.aborted) return
         return sendResponse(outgoing, response, stopping.signal)

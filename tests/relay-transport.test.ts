@@ -96,6 +96,24 @@ it("lets a worker connect while strangers hold every connection open", async ({
   expect(JSON.parse(String(reply))).toMatchObject({ _tag: "Connected" })
 })
 
+it("refuses a stranger's large upload before receiving it", async ({ onTestFinished }) => {
+  const directory = await mkdtemp(join(tmpdir(), "cohall-upload-"))
+  const { relay, port } = await startRelay(directory, "upload-owner".padEnd(64, "0"))
+  onTestFinished(async () => {
+    await stop(relay)
+    await rm(directory, { recursive: true, force: true })
+  })
+  for (const size of ["Content-Length: 3000000", "Transfer-Encoding: chunked"]) {
+    const upload = connect(port, "127.0.0.1")
+    onTestFinished(() => void upload.destroy())
+    upload.write(
+      `POST /api/tasks HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer wrong\r\n${size}\r\n\r\n`,
+    )
+    const [reply] = await once(upload, "data", { signal: AbortSignal.timeout(2_000) })
+    expect(String(reply), size).toMatch(/^HTTP\/1\.1 401 /)
+  }
+})
+
 it("isolates invalid connections and requeues work when a device connection fails", async () => {
   const directory = await mkdtemp(join(tmpdir(), "cohall-transport-"))
   const token = "\\".repeat(512)
