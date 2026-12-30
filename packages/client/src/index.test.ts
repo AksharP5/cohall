@@ -1077,3 +1077,26 @@ it.each([
   await expect(Effect.runPromise(update)).rejects.toThrow(message)
   expect(requests).toHaveLength(sent)
 })
+
+it("warns that a task may be running when the relay's reply is lost", async ({
+  onTestFinished,
+}) => {
+  const { client } = await relayAnswering(onTestFinished, [[502, { error: "Bad gateway" }]])
+  await expect(
+    Effect.runPromise(client.createTask({ prompt: "Deploy", targetDeviceId: makeDeviceId() })),
+  ).rejects.toThrow("Bad gateway. The relay may have accepted this task. Check cohall tasks")
+})
+
+it.each([
+  "connect ECONNREFUSED 127.0.0.1:8787",
+  "relay.test did not connect within 10 seconds",
+  "certificate has expired",
+])("doesn't claim a task may be running after %s", async (reason) => {
+  vi.spyOn(transport, "send").mockRejectedValue(
+    new TypeError("fetch failed", { cause: new Error(reason) }),
+  )
+  const client = make({ baseUrl: "https://relay.test", token: "test" })
+  await expect(
+    Effect.runPromise(client.createTask({ prompt: "Deploy", targetDeviceId: makeDeviceId() })),
+  ).rejects.toMatchObject({ message: `fetch failed: ${reason}` })
+})

@@ -77,6 +77,12 @@ export const isRelayOutage = (cause: unknown): boolean =>
   cause instanceof RelayRequestError &&
   (cause.status === undefined || [502, 503, 504].includes(cause.status))
 
+const turnedAway = (cause: RelayClientError): boolean =>
+  (cause instanceof RelayRequestError && cause.status === 503) ||
+  /ECONNREFUSED|ENOTFOUND|EAI_AGAIN|EHOSTUNREACH|ENETUNREACH|did not connect|certificate/.test(
+    cause.message,
+  )
+
 /** Long enough for a relay restart or a returning tunnel, short enough to report a real outage. */
 export const outageRetry = {
   while: isRelayOutage,
@@ -614,10 +620,17 @@ const makeClient = <Reply extends typeof Task | typeof TaskSnapshot>(
           }
         }
         const requestId = input.requestId ?? makeTaskRequestId()
+        let mayHaveArrived = false
         const submit = request("RelayClient.createTask", `/api/tasks${taskView}`, taskResponse, {
           method: "POST",
           body: JSON.stringify({ ...input, requestId }),
-        })
+        }).pipe(
+          Effect.tapError((cause) =>
+            Effect.sync(() => {
+              if (isRelayOutage(cause) && !turnedAway(cause)) mayHaveArrived = true
+            }),
+          ),
+        )
         return yield* submit.pipe(
           Effect.catchIf(isRelayOutage, (cause) =>
             support.pipe(
@@ -629,6 +642,14 @@ const makeClient = <Reply extends typeof Task | typeof TaskSnapshot>(
                   : Effect.fail(cause),
               ),
             ),
+          ),
+          Effect.mapError((cause) =>
+            mayHaveArrived && isRelayOutage(cause)
+              ? new RelayRequestError({
+                  operation: "RelayClient.createTask",
+                  message: `${cause.message}. The relay may have accepted this task. Check cohall tasks before sending it again.`,
+                })
+              : cause,
           ),
         )
       }),

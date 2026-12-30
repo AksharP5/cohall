@@ -1,6 +1,7 @@
 import { DeviceId, now } from "@cohall/protocol"
 import { Effect } from "effect"
 import { createServer } from "node:http"
+import type { AddressInfo } from "node:net"
 import type { Duplex } from "node:stream"
 import { afterEach, expect, it, vi } from "vitest"
 import { WebSocket, WebSocketServer } from "ws"
@@ -166,6 +167,38 @@ it.each([
   expect(errors.mock.calls).toEqual(
     rejected ? [[`Relay connection closed: ${reason} (${code})`]] : [],
   )
+})
+
+it("says once why it cannot reach the relay and stays quiet when stopped", async () => {
+  const errors = vi.spyOn(console, "error").mockImplementation(() => undefined)
+  let attempts = 0
+  const server = createServer()
+  server.on("upgrade", (_request, socket) => {
+    attempts += 1
+    socket.end("HTTP/1.1 403 Forbidden\r\n\r\n")
+  })
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve))
+  cleanups.push(() => new Promise<void>((resolve) => server.close(() => resolve())))
+  const { port } = server.address() as AddressInfo
+  const controller = new AbortController()
+  const daemon = Effect.runPromise(
+    runDaemon(
+      DeviceConfiguration.make({
+        relayUrl: `http://127.0.0.1:${port}`,
+        token: "device-token",
+        id: DeviceId.make("11111111-1111-4111-8111-111111111111"),
+        name: "test-device",
+        workspaces: [process.cwd()],
+      }),
+    ),
+    {
+      signal: controller.signal,
+    },
+  ).catch(() => undefined)
+  await vi.waitFor(() => expect(attempts).toBeGreaterThan(2), { timeout: 10_000 })
+  controller.abort()
+  await daemon
+  expect(errors.mock.calls).toEqual([["Cannot reach the relay: Unexpected server response: 403"]])
 })
 
 it("reconnects when an accepted relay connection stops sending pings", async () => {
