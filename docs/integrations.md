@@ -28,9 +28,9 @@ under `skipped_skills`. Use a target in place of `all` to install just one.
 | `claude`         | `~/.claude/skills/cohall`          |
 | `opencode`       | `~/.config/opencode/skills/cohall` |
 
-After upgrading, compare any local edits with `cohall skill`. To replace a
-standard copy, run `cohall skill install agents --replace` with the target you
-want. Even with `--replace`, Cohall skips linked files and linked directories.
+`cohall upgrade` [refreshes copies you haven't edited](upgrade.md). Compare any local
+edits with `cohall skill`. To replace a copy yourself, run
+`cohall skill install agents --replace` with the target you want. Even with `--replace`, Cohall skips linked files and linked directories.
 Merge changes to shared skills at their source.
 
 ## MCP

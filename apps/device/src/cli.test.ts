@@ -14,6 +14,7 @@ import * as z from "zod/v4"
 import { DeviceId } from "@cohall/protocol"
 import * as Providers from "@cohall/providers"
 import * as BotReplies from "./bot-replies.ts"
+import { standardSkills } from "./install-skill.ts"
 import * as Upgrade from "./upgrade.ts"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
@@ -1064,6 +1065,9 @@ it("leaves shared skill directories and linked files alone even with --replace",
     join(home, ".config", "opencode", "skills", "cohall", "SKILL.md"),
   ])
   expect(result.skipped_skills).toHaveLength(2)
+  expect(await standardSkills()).toEqual(["opencode"])
+  await writeFile(result.installed[0], "edited here")
+  expect(await standardSkills()).toEqual([])
 })
 
 it("finishes setup when one agent cannot install its skill", async () => {

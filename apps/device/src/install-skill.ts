@@ -10,6 +10,37 @@ const skillRoots = {
   opencode: [".config", "opencode"],
 }
 
+const inspectSkill = async (root: ReadonlyArray<string>) => {
+  const home = homedir()
+  const parts = [...root, "skills", "cohall"]
+  const directory = join(home, ...parts)
+  const path = join(directory, "SKILL.md")
+  // A whole skill directory can be a link into a shared dotfiles repository.
+  const linked = parts.some((_, index) =>
+    lstatSync(join(home, ...parts.slice(0, index + 1)), {
+      throwIfNoEntry: false,
+    })?.isSymbolicLink(),
+  )
+  const file = linked ? undefined : lstatSync(path, { throwIfNoEntry: false })
+  if (linked || (file !== undefined && (!file.isFile() || file.nlink !== 1))) {
+    return { directory, state: "linked" } as const
+  }
+  if (file === undefined) return { directory, state: "missing" } as const
+  const standard =
+    file.size === Buffer.byteLength(skill) && (await readFile(path, "utf8")) === skill
+  return { directory, state: standard ? "standard" : "different" } as const
+}
+
+/** Copies this version installed that nobody has edited or linked since. */
+export const standardSkills = async (): Promise<ReadonlyArray<string>> => {
+  const names: string[] = []
+  for (const [name, root] of Object.entries(skillRoots)) {
+    const { state } = await inspectSkill(root).catch(() => ({ state: "unreadable" }))
+    if (state === "standard") names.push(name)
+  }
+  return names
+}
+
 export const installSkill = async (target: string, mode: "init" | "install" | "replace") => {
   const selected = Object.entries(skillRoots).filter(
     ([name]) => target === "all" || name === target,
@@ -19,33 +50,22 @@ export const installSkill = async (target: string, mode: "init" | "install" | "r
   }
   const installed: string[] = []
   const skipped: Array<{ path: string; reason: string }> = []
-  const home = homedir()
   for (const [name, root] of selected) {
-    const parts = [...root, "skills", "cohall"]
-    const directory = join(home, ...parts)
-    const path = join(directory, "SKILL.md")
+    const path = join(homedir(), ...root, "skills", "cohall", "SKILL.md")
     try {
-      // A whole skill directory can be a link into a shared dotfiles repository.
-      const linked = parts.some((_, index) =>
-        lstatSync(join(home, ...parts.slice(0, index + 1)), {
-          throwIfNoEntry: false,
-        })?.isSymbolicLink(),
-      )
-      const file = linked ? undefined : lstatSync(path, { throwIfNoEntry: false })
-      if (linked || (file !== undefined && (!file.isFile() || file.nlink !== 1))) {
+      const { directory, state } = await inspectSkill(root)
+      if (state === "linked") {
         skipped.push({
           path,
           reason: "Linked or non-regular skill. Merge changes from `cohall skill` manually.",
         })
         continue
       }
-      if (file === undefined) {
+      if (state === "missing") {
         await mkdir(directory, { recursive: true })
         await writeFile(path, skill, { flag: "wx", mode: 0o600 })
-      } else if (
-        file.size !== Buffer.byteLength(skill) ||
-        (await readFile(path, "utf8")) !== skill
-      ) {
+      }
+      if (state === "different") {
         if (mode !== "replace") {
           skipped.push({
             path,
