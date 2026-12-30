@@ -35,7 +35,10 @@ import { taskPrivacy } from "./task-privacy.ts"
 
 const maxQueuedRelayMessages = 8
 const heartbeatIntervalMs = 15_000
-const wakeCheckIntervalMs = 2_000
+const linkCheckIntervalMs = 2_000
+const quietLinkMs = 5_000
+const deadLinkMs = 15_000
+const slowLinkMs = 45_000
 const minReconnectDelayMs = 100
 const maxReconnectDelayMs = 2_000
 const stableConnectionMs = 10_000
@@ -774,17 +777,17 @@ const connect = (
           allowSynchronousEvents: false,
         })
         let closed = false
-        let connectionDeadline = setTimeout(() => {
+        const connectionDeadline = setTimeout(() => {
           reportUnreachable(state, "it did not answer within 10 seconds")
           socket.terminate()
         }, 10_000)
-        const resetConnectionDeadline = (): void => {
-          if (closed || state.socket !== socket) return
-          clearTimeout(connectionDeadline)
-          // The relay pings every 30 seconds; allow another 15 seconds for delivery.
-          connectionDeadline = setTimeout(() => socket.terminate(), 45_000)
-        }
-        socket.on("ping", resetConnectionDeadline)
+        let heardAt = Date.now()
+        // Count partial messages too, since a large one can take a while to arrive.
+        socket.once("upgrade", (response) => {
+          response.socket.on("data", () => {
+            heardAt = Date.now()
+          })
+        })
         const discovery = new AbortController()
         let refreshing = false
         let reportedStatus: Device["status"]
@@ -830,13 +833,14 @@ const connect = (
           )
           resendRoster = false
         }
-        let previousCheck = Date.now()
-        // Timers pause with a sleeping computer while the relay drops its socket.
-        const wakeCheck = setInterval(() => {
-          const time = Date.now()
-          if (time - previousCheck > heartbeatIntervalMs * 2) socket.terminate()
-          previousCheck = time
-        }, wakeCheckIntervalMs)
+        // A link can die without closing when the computer sleeps or changes networks.
+        const linkCheck = setInterval(() => {
+          const silence = Date.now() - heardAt
+          // On a slow uplink, pings wait behind a large result.
+          const sendingResult = state.terminal.size > 0
+          if (silence >= (sendingResult ? slowLinkMs : deadLinkMs)) socket.terminate()
+          else if (silence >= quietLinkMs && state.socket === socket) socket.ping()
+        }, linkCheckIntervalMs)
         const heartbeat = setInterval(() => {
           sendHeartbeat()
           void refreshBots()
@@ -849,7 +853,7 @@ const connect = (
           closed = true
           discovery.abort()
           clearTimeout(connectionDeadline)
-          clearInterval(wakeCheck)
+          clearInterval(linkCheck)
           clearInterval(heartbeat)
           if (state.socket === socket) {
             state.socket = undefined
@@ -903,7 +907,7 @@ const connect = (
                 state.reportStatusChange = () => {
                   if (reportedStatus !== deviceStatus(state)) sendHeartbeat()
                 }
-                resetConnectionDeadline()
+                clearTimeout(connectionDeadline)
                 reportedStatus = deviceStatus(state)
                 socket.send(
                   JSON.stringify(
