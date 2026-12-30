@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.17.7](https://github.com/AksharP5/cohall/compare/v0.17.6...v0.17.7) (2026-12-30)
+
+
+### Bug Fixes
+
+* **providers:** stop an agent's commands on Linux without ps ([#774](https://github.com/AksharP5/cohall/issues/774)) ([4c157cc](https://github.com/AksharP5/cohall/commit/4c157cca9aec80b9e99916c6593c91b3d951b7b9))
+* **setup:** say setup is saved when the worker service can't be installed ([#775](https://github.com/AksharP5/cohall/issues/775)) ([df8ab7c](https://github.com/AksharP5/cohall/commit/df8ab7cc7bbef71eec7cccbbbecac76ac78c36ae))
+* **upgrade:** keep agents' Cohall skill current ([#777](https://github.com/AksharP5/cohall/issues/777)) ([7797bcd](https://github.com/AksharP5/cohall/commit/7797bcd4d88d68f0c9b6318eb41a845e9f840cee))
+
 ## [0.17.6](https://github.com/AksharP5/cohall/compare/v0.17.5...v0.17.6) (2026-12-30)
 
 
