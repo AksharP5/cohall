@@ -306,6 +306,21 @@ it.each([
   })
 })
 
+it.skipIf(process.platform !== "darwin").each([
+  [undefined, "UTF-8"],
+  ["C", "US-ASCII"],
+])("runs macOS commands in UTF-8 unless a language is set (%s)", async (language, encoding) => {
+  const directory = await providerFixture(
+    "claude-code",
+    `const { stdout } = require("node:child_process").spawnSync("/usr/bin/locale", ["charmap"], { encoding: "utf8" })
+     console.log(JSON.stringify({ result: stdout.trim() }))`,
+  )
+  vi.stubEnv("LC_ALL", undefined)
+  vi.stubEnv("LC_CTYPE", undefined)
+  vi.stubEnv("LANG", language)
+  await expect(runIn("claude-code", directory)).resolves.toMatchObject({ result: encoding })
+})
+
 it.each(["codex", "claude-code", "opencode"] as const)(
   "%s delivers each prompt once in its task workspace with the requested file access",
   async (provider) => {

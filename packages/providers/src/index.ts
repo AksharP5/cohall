@@ -59,6 +59,8 @@ const executables = {
 } as const satisfies Record<CliProvider, string>
 
 const providerEnvironment = (): NodeJS.ProcessEnv => ({
+  // macOS services start without a language, and tools such as Ruby then reject non-English text.
+  ...(platform() === "darwin" && { LANG: "en_US.UTF-8" }),
   ...Object.fromEntries(
     Object.entries(process.env).filter(([name]) => {
       const key = platform() === "win32" ? name.toUpperCase() : name
