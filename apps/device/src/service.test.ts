@@ -622,6 +622,8 @@ Invoke-Expression $Inspection
     )
     // systemd otherwise stops the worker when any agent command runs out of memory.
     expect(plan.file.content).toContain("\nOOMPolicy=continue\n")
+    // In a user service this makes root's files look foreign, and ssh then rejects its own settings.
+    expect(plan.file.content).not.toContain("PrivateTmp")
     expect(plan.commands).toEqual([
       { command: "systemctl", arguments: ["--user", "daemon-reload"] },
       {

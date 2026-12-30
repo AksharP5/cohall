@@ -48,9 +48,10 @@ On Windows, look for the Cohall task in Task Scheduler. The worker runs without 
 window and starts again a few seconds after a crash. To see its output, [stop it](#stop-it)
 and run `cohall device`.
 
-Services installed by Cohall 0.17.8 or earlier on Linux restart the worker when an agent's
-command runs out of memory, which interrupts its task. Upgrade, then run
-`cohall service install` once to keep the worker running.
+Services installed by Cohall 0.17.10 or earlier on Linux give agents their own hidden `/tmp`,
+and `ssh` can fail in tasks with `Bad owner or permissions`. Those from 0.17.8 or earlier also
+restart the worker when an agent's command runs out of memory. Upgrade, then run
+`cohall service install` once to fix all of these.
 
 Services installed by Cohall 0.17.7 or earlier run at low priority on macOS and Windows, and
 so do their agents. Commands ran about 5 times slower on an M1 Mac, and a busy Windows
@@ -290,18 +291,19 @@ Keep tokens out of relay URLs. Never share your configuration file. The local
 report gives HTTP status codes for failed credential checks and omits the
 server's error text. Redact relay addresses, paths and device names before sharing.
 
-| Problem                                      | Try                                                                                          |
-| -------------------------------------------- | -------------------------------------------------------------------------------------------- |
-| The relay is unreachable                     | Fix the reason `cohall doctor` gives. A login page or a redirect means a proxy is in the way |
-| Could not verify the device credential       | Retry when the relay responds. Pair again only if the relay rejects the credential           |
-| Worker credential and device ID do not match | Use the ID and credential from the same pairing. Check service environment overrides         |
-| A worker is offline                          | Check the service with the commands [above](#check-it)                                       |
-| The relay's disk is full                     | Free up space on the relay computer. Results of running tasks arrive once it can write       |
-| "does not advertise the codex provider"      | Choose a provider listed in the error or check `cohall devices`                              |
-| A provider reports an authentication error   | Sign in to it on that machine                                                                |
-| Provider returned invalid JSON or UTF-8      | Check the worker's CLI. Its wrapper should send logs to stderr and UTF-8 JSON to stdout      |
-| A task seems stuck                           | `cohall trace <task-id> --follow`                                                            |
-| Two devices share a name after pairing again | `cohall forget <device-id>` for the offline one                                              |
+| Problem                                         | Try                                                                                          |
+| ----------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| The relay is unreachable                        | Fix the reason `cohall doctor` gives. A login page or a redirect means a proxy is in the way |
+| Could not verify the device credential          | Retry when the relay responds. Pair again only if the relay rejects the credential           |
+| Worker credential and device ID do not match    | Use the ID and credential from the same pairing. Check service environment overrides         |
+| A worker is offline                             | Check the service with the commands [above](#check-it)                                       |
+| The relay's disk is full                        | Free up space on the relay computer. Results of running tasks arrive once it can write       |
+| "does not advertise the codex provider"         | Choose a provider listed in the error or check `cohall devices`                              |
+| `ssh` in a task says `Bad owner or permissions` | On Linux, upgrade and run `cohall service install`                                           |
+| A provider reports an authentication error      | Sign in to it on that machine                                                                |
+| Provider returned invalid JSON or UTF-8         | Check the worker's CLI. Its wrapper should send logs to stderr and UTF-8 JSON to stdout      |
+| A task seems stuck                              | `cohall trace <task-id> --follow`                                                            |
+| Two devices share a name after pairing again    | `cohall forget <device-id>` for the offline one                                              |
 
 A trace omits the prompt and result fields. Redact error messages, progress notes,
 questions, answers, device details and paths before sharing it.

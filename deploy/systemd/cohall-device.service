@@ -13,7 +13,6 @@ RestartSec=3
 OOMPolicy=continue
 UMask=0077
 NoNewPrivileges=true
-PrivateTmp=true
 
 [Install]
 WantedBy=default.target
