@@ -87,11 +87,11 @@ export const runMcp = async (configuration: TaskUpdateConfiguration): Promise<vo
       title: "Ask for task clarification",
       description:
         "Ask the original sender for essential missing information. After this succeeds, end the current worker turn immediately. Cohall pauses when the turn exits and resumes the same task after an answer. Inherits the delegated task and turn when omitted.",
-      inputSchema: {
+      inputSchema: z.strictObject({
         task_id: z.string().uuid().optional(),
         run_id: z.string().uuid().optional(),
         question: z.string().min(1).max(maxClarificationBytes),
-      },
+      }),
     },
     async ({ task_id, run_id, question }, { signal }) =>
       output(
@@ -118,11 +118,11 @@ export const runMcp = async (configuration: TaskUpdateConfiguration): Promise<vo
         title: "Answer a worker's question",
         description:
           "Answer the current clarification and resume the same task. Use input_request.id from task_status or delegate as request_id, or inputRequest.id from completion_inbox. Only the original requester or relay owner can answer. Use wait_task to collect the resumed result.",
-        inputSchema: {
+        inputSchema: z.strictObject({
           task_id: z.string().uuid(),
           request_id: z.string().uuid(),
           answer: z.string().min(1).max(maxClarificationBytes),
-        },
+        }),
       },
       async ({ task_id, request_id, answer }, { signal }) =>
         output(
@@ -144,10 +144,10 @@ export const runMcp = async (configuration: TaskUpdateConfiguration): Promise<vo
     {
       title: "Report task progress",
       description: `Report a brief milestone for a running task on this device, up to ${maxProgressNoteBytes} UTF-8 bytes. Omit task_id to use the delegated task and its current turn. Each note replaces the previous one.`,
-      inputSchema: {
+      inputSchema: z.strictObject({
         task_id: z.string().uuid().optional(),
         note: z.string().min(1).max(maxProgressNoteBytes),
-      },
+      }),
     },
     async ({ task_id, note }, { signal }) =>
       output(await Effect.runPromise(reportProgress(configuration, note, task_id), { signal })),
@@ -201,7 +201,7 @@ export const runMcp = async (configuration: TaskUpdateConfiguration): Promise<vo
     {
       title: "Send work to a device or bot",
       description: `Send work to a device or named bot. ${taskPrivacy} When a request depends on the conversation, distill its motivation, relevant facts, prior findings, constraints, and desired decision into context. Reuse thread_id for follow-ups. Bots use their existing conversation.`,
-      inputSchema: {
+      inputSchema: z.strictObject({
         prompt: z.string().min(1).max(131_072),
         request_id: z
           .string()
@@ -257,7 +257,7 @@ export const runMcp = async (configuration: TaskUpdateConfiguration): Promise<vo
           .describe(
             "Absolute ISO-8601 UTC deadline, preserved through clarification. Overdue coding work stops; for a named bot, Cohall stops waiting so its next request can start. timeout_seconds only limits this wait.",
           ),
-      },
+      }),
     },
     async (
       {
@@ -317,7 +317,10 @@ export const runMcp = async (configuration: TaskUpdateConfiguration): Promise<vo
       title: "List sent tasks",
       description:
         "List tasks sent by this client, newest first, 20 per page. Use it to find a lost task_id or check what is still running. Set active to hide finished tasks. Pass nextCursor as after for the next page.",
-      inputSchema: { active: z.boolean().default(false), after: z.string().optional() },
+      inputSchema: z.strictObject({
+        active: z.boolean().default(false),
+        after: z.string().optional(),
+      }),
     },
     async ({ active, after }, { signal }) =>
       output(await Effect.runPromise(client.listTasks({ active, after }), { signal })),
@@ -329,7 +332,7 @@ export const runMcp = async (configuration: TaskUpdateConfiguration): Promise<vo
       title: "List pending questions and completed work",
       description:
         "List up to 20 open questions and unseen results for this client, oldest first. Pass nextCursor as after to read the next page without clearing entries. Answer questions with task_answer. Use task_status for full results and acknowledge only handled completions.",
-      inputSchema: { after: z.string().optional() },
+      inputSchema: z.strictObject({ after: z.string().optional() }),
     },
     async ({ after }, { signal }) =>
       output(await Effect.runPromise(client.inbox(after), { signal })),
@@ -341,7 +344,7 @@ export const runMcp = async (configuration: TaskUpdateConfiguration): Promise<vo
       title: "Acknowledge completed work",
       description:
         "Pass a finished inbox entry's id as task_id. Clears the entry and returns it with previews. The task and its files remain on the relay.",
-      inputSchema: { task_id: z.string().uuid() },
+      inputSchema: z.strictObject({ task_id: z.string().uuid() }),
     },
     async ({ task_id }, { signal }) =>
       output(
@@ -357,7 +360,7 @@ export const runMcp = async (configuration: TaskUpdateConfiguration): Promise<vo
     {
       title: "Get delegated task status",
       description: "Read the current state and result of a Cohall task.",
-      inputSchema: { task_id: z.string().uuid() },
+      inputSchema: z.strictObject({ task_id: z.string().uuid() }),
     },
     async ({ task_id }, { signal }) =>
       output(
@@ -379,7 +382,7 @@ export const runMcp = async (configuration: TaskUpdateConfiguration): Promise<vo
     {
       title: "List task files",
       description: "List input and output files retained with a delegated task.",
-      inputSchema: { task_id: z.string().uuid() },
+      inputSchema: z.strictObject({ task_id: z.string().uuid() }),
     },
     async ({ task_id }, { signal }) =>
       output(
@@ -394,14 +397,14 @@ export const runMcp = async (configuration: TaskUpdateConfiguration): Promise<vo
     {
       title: "Download a task file",
       description: "Save one task file to a new local path. Existing files are never overwritten.",
-      inputSchema: {
+      inputSchema: z.strictObject({
         task_id: z.string().uuid(),
         name: z.string(),
         output_path: z
           .string()
           .describe("Absolute path; a relative one starts at the MCP server's own directory."),
         direction: z.enum(["input", "output"]).optional(),
-      },
+      }),
     },
     async ({ task_id, name, output_path, direction }, { signal }) => {
       const safeName = Schema.decodeUnknownSync(AttachmentName)(name)
@@ -426,7 +429,7 @@ export const runMcp = async (configuration: TaskUpdateConfiguration): Promise<vo
       title: "Trace a delegated task",
       description:
         "Read task events and worker progress. Redact paths, errors, notes, questions and answers before sharing.",
-      inputSchema: { task_id: z.string().uuid() },
+      inputSchema: z.strictObject({ task_id: z.string().uuid() }),
     },
     async ({ task_id }, { signal }) =>
       output(
@@ -442,10 +445,10 @@ export const runMcp = async (configuration: TaskUpdateConfiguration): Promise<vo
       title: "Wait for delegated work",
       description:
         "Wait for a Cohall task to finish or need input. Answer a needs_input result with task_answer, then wait again.",
-      inputSchema: {
+      inputSchema: z.strictObject({
         task_id: z.string().uuid(),
         timeout_seconds: z.number().int().min(5).max(86_400).default(900),
-      },
+      }),
     },
     async ({ task_id, timeout_seconds }, extra) =>
       output(
@@ -467,7 +470,7 @@ export const runMcp = async (configuration: TaskUpdateConfiguration): Promise<vo
       title: "Cancel delegated work",
       description:
         "Cancel a queued, active, or paused task. For an active bot request, a worker with bot-cancellation stops waiting and frees the slot. The bot may keep working until stopped in its own app.",
-      inputSchema: { task_id: z.string().uuid() },
+      inputSchema: z.strictObject({ task_id: z.string().uuid() }),
     },
     async ({ task_id }, { signal }) =>
       output(
@@ -485,7 +488,7 @@ export const runMcp = async (configuration: TaskUpdateConfiguration): Promise<vo
       title: "Read a Cohall thread",
       description:
         "Read recent prompts, results and task states. Check truncated for omitted history. Use task_status for a full result or error. Neither tool returns the original context field.",
-      inputSchema: { thread_id: z.string().uuid() },
+      inputSchema: z.strictObject({ thread_id: z.string().uuid() }),
     },
     async ({ thread_id }, { signal }) =>
       output(

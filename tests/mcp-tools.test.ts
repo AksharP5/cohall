@@ -57,6 +57,20 @@ it("accepts calls without arguments when no input is required", async () => {
   )
 })
 
+it("rejects misspelled arguments instead of choosing a worker or page itself", async () => {
+  await withMcp({ "/api/tasks": "{}" }, async (client) => {
+    for (const [name, arguments_, mistake] of [
+      ["delegate", { prompt: "Run the tests", target_device_id: "macbook" }, "target_device_id"],
+      ["list_tasks", { cursor: "next" }, "cursor"],
+    ] as const) {
+      expect(await client.callTool({ name, arguments: arguments_ })).toMatchObject({
+        isError: true,
+        content: [{ text: expect.stringContaining(`Unrecognized key: "${mistake}"`) }],
+      })
+    }
+  })
+})
+
 it("requests the inbox page after the supplied cursor", async () => {
   const after = "2026-01-01T00:00:00.000Z_11111111-1111-4111-8111-111111111111"
   const page = JSON.stringify({ items: [], hasMore: false })
