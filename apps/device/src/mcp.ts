@@ -22,7 +22,6 @@ import type { ServerNotification, ServerRequest } from "@modelcontextprotocol/sd
 import { Effect, Schema } from "effect"
 import * as z from "zod/v4"
 import { once } from "node:events"
-import { writeFile } from "node:fs/promises"
 import { resolve } from "node:path"
 import type { TaskUpdateConfiguration } from "./config.ts"
 import {
@@ -39,6 +38,7 @@ import { readInputAttachments } from "./task-attachments.ts"
 import { taskPrivacy } from "./task-privacy.ts"
 import { createMcpBuildNotice } from "./mcp-build-notice.ts"
 import { recordMcpHostDiagnostics } from "./mcp-host-diagnostics.ts"
+import { createPrivateFile } from "./private-file.ts"
 
 // MCP SDK hosts renew a waiting tool call's timeout when its progress token receives a heartbeat.
 export const reportWaitProgress = <A>(
@@ -418,7 +418,7 @@ export const runMcp = async (configuration: TaskUpdateConfiguration): Promise<vo
       )
       signal.throwIfAborted()
       const savedPath = resolve(output_path)
-      await writeFile(savedPath, data, { flag: "wx", mode: 0o600, signal })
+      await createPrivateFile(savedPath, data, signal)
       return output({ task_id, name: safeName, output_path: savedPath, bytes: data.length })
     },
   )

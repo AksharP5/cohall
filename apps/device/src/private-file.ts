@@ -28,3 +28,20 @@ export const replacePrivateFile = async <T>(
 
 export const writePrivateFile = async (path: string, content: string): Promise<void> =>
   replacePrivateFile(path, (file) => file.writeFile(content))
+
+export const createPrivateFile = async (
+  path: string,
+  data: Uint8Array,
+  signal?: AbortSignal,
+): Promise<void> => {
+  const file = await open(path, "wx", 0o600)
+  try {
+    await file.writeFile(data, signal === undefined ? {} : { signal })
+    await file.close()
+  } catch (cause) {
+    await file.close().catch(() => undefined)
+    // A partial file would block the next attempt.
+    await rm(path, { force: true })
+    throw cause
+  }
+}
