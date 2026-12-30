@@ -92,7 +92,8 @@ the file can remain. A saved digest lets the bot retry the same answer for six h
 ### How long does history last?
 
 By default the relay keeps 1,000 finished tasks across all clients with no time
-limit. Set these variables on the relay and restart it to change retention.
+limit. A client that sends many tasks, even a restricted one, can push out other
+clients' oldest results before they're read. Set these variables on the relay and restart it to change retention.
 
 - `COHALL_HISTORY_DAYS=7` expires tasks seven days after they finish. Use `1`
   for 24 hours or `30` for 30 days. Leave it unset to disable expiry.
