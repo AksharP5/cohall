@@ -29,6 +29,16 @@ or install Node.js or a coding agent in a different place. It restarts the worke
 copy other environment variables from your shell, so save settings with
 `cohall configure`.
 
+On Linux, the service blocks `sudo` in tasks, even where it needs no password. To allow it,
+run `systemctl --user edit cohall-device`, add these lines, and restart the worker with
+`systemctl --user restart cohall-device`. Where `sudo` needs no password, any task can then
+act as root.
+
+```ini
+[Service]
+NoNewPrivileges=false
+```
+
 Some cloud computers have no systemd user manager. There, have the host's own supervisor
 run `cohall device`, and run only one worker per pairing. If it restarts the worker
 on a clean exit, it can also [pick up remote upgrades](upgrade.md#custom-worker-supervisors).
