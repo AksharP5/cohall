@@ -165,3 +165,19 @@ it("leaves last-seen and expiry intact for wrong-role and revoked credentials of
     })
   }
 })
+
+it("lists an old working credential after 1,000 newer ones were revoked", () => {
+  vi.useFakeTimers({ toFake: ["Date"] })
+  vi.setSystemTime("2030-01-01T00:00:00.000Z")
+  const { store } = openTestRelay()
+  const laptop = pair(store).client.session
+  vi.setSystemTime("2030-01-02T00:00:00.000Z")
+  for (let index = 0; index < 500; index += 1) {
+    const { client, device } = pair(store)
+    Effect.runSync(store.revokeAuthSession(client.session.id))
+    Effect.runSync(store.revokeAuthSession(device.session.id))
+  }
+  const sessions = Effect.runSync(store.listAuthSessions())
+  expect(sessions).toHaveLength(1000)
+  expect(sessions).toContainEqual(laptop)
+})
