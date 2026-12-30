@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.17.8](https://github.com/AksharP5/cohall/compare/v0.17.7...v0.17.8) (2026-12-30)
+
+
+### Bug Fixes
+
+* **cli:** say how to get a first worker online when no devices are visible ([#778](https://github.com/AksharP5/cohall/issues/778)) ([2875deb](https://github.com/AksharP5/cohall/commit/2875debf5fa0670ee28cadf4556d02795d1cded8))
+* **cli:** say when a command is waiting for the relay to come back ([#780](https://github.com/AksharP5/cohall/issues/780)) ([6c13f38](https://github.com/AksharP5/cohall/commit/6c13f3891a7a99525a196900d44bc3444e2c3e6e))
+
+
+### Performance Improvements
+
+* **service:** run agents at full speed on macOS and Windows ([#781](https://github.com/AksharP5/cohall/issues/781)) ([43ac5b9](https://github.com/AksharP5/cohall/commit/43ac5b984337c1c621866efa0cf2b4d01d512ee0))
+
 ## [0.17.7](https://github.com/AksharP5/cohall/compare/v0.17.6...v0.17.7) (2026-12-30)
 
 
