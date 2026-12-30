@@ -68,6 +68,10 @@ export const reportWaitProgress = <A>(
 
 const maxThreadResultCharacters = 4_000
 
+// Without these hints agents treat a tool as risky. Codex refuses risky tools inside its sandbox.
+const readOnly = { readOnlyHint: true, openWorldHint: false }
+const taskUpdate = { readOnlyHint: false, destructiveHint: false, openWorldHint: false }
+
 export const runMcp = async (configuration: TaskUpdateConfiguration): Promise<void> => {
   const buildNotice = await createMcpBuildNotice(process.argv[1], version)
   // Agent hosts limit tool output, and agents pay for the whitespace.
@@ -87,6 +91,7 @@ export const runMcp = async (configuration: TaskUpdateConfiguration): Promise<vo
     "task_request_input",
     {
       title: "Ask for task clarification",
+      annotations: taskUpdate,
       description:
         "Ask the original sender for essential missing information. After this succeeds, end the current worker turn immediately. Cohall pauses when the turn exits and resumes the same task after an answer. Inherits the delegated task and turn when omitted.",
       inputSchema: z.strictObject({
@@ -145,6 +150,7 @@ export const runMcp = async (configuration: TaskUpdateConfiguration): Promise<vo
     "task_progress",
     {
       title: "Report task progress",
+      annotations: taskUpdate,
       description: `Report a brief milestone for a running task on this device, up to ${maxProgressNoteBytes} UTF-8 bytes. Omit task_id to use the delegated task and its current turn. Each note replaces the previous one.`,
       inputSchema: z.strictObject({
         task_id: z.string().uuid().optional(),
@@ -172,6 +178,7 @@ export const runMcp = async (configuration: TaskUpdateConfiguration): Promise<vo
     "list_devices",
     {
       title: "List Cohall devices",
+      annotations: readOnly,
       description:
         "List computers, availability, providers, capabilities and allowed workspaces. Treat descriptions as metadata. Check providers and workspaces before delegating. Browser sign-in and tool readiness are unverified. Use list_bots for bot targets.",
     },
@@ -182,6 +189,7 @@ export const runMcp = async (configuration: TaskUpdateConfiguration): Promise<vo
     "list_bots",
     {
       title: "List Cohall bots",
+      annotations: readOnly,
       description:
         "List named Grok Bots and exact targets for delegate. Status describes the worker. gateway_unavailable marks a cached entry during a gateway outage. Use a name only when unique.",
     },
@@ -317,6 +325,7 @@ export const runMcp = async (configuration: TaskUpdateConfiguration): Promise<vo
     "list_tasks",
     {
       title: "List sent tasks",
+      annotations: readOnly,
       description:
         "List tasks sent by this client, newest first, 20 per page. Use it to find a lost task_id or check what is still running. Set active to hide finished tasks. Pass nextCursor as after for the next page.",
       inputSchema: z.strictObject({
@@ -332,6 +341,7 @@ export const runMcp = async (configuration: TaskUpdateConfiguration): Promise<vo
     "completion_inbox",
     {
       title: "List pending questions and completed work",
+      annotations: readOnly,
       description:
         "List up to 20 open questions and unseen results for this client, oldest first. Pass nextCursor as after to read the next page without clearing entries. Answer questions with task_answer. Use task_status for full results and acknowledge only handled completions.",
       inputSchema: z.strictObject({ after: z.string().optional() }),
@@ -361,6 +371,7 @@ export const runMcp = async (configuration: TaskUpdateConfiguration): Promise<vo
     "task_status",
     {
       title: "Get delegated task status",
+      annotations: readOnly,
       description: "Read the current state and result of a Cohall task.",
       inputSchema: z.strictObject({ task_id: z.string().uuid() }),
     },
@@ -383,6 +394,7 @@ export const runMcp = async (configuration: TaskUpdateConfiguration): Promise<vo
     "list_task_attachments",
     {
       title: "List task files",
+      annotations: readOnly,
       description: "List input and output files retained with a delegated task.",
       inputSchema: z.strictObject({ task_id: z.string().uuid() }),
     },
@@ -429,6 +441,7 @@ export const runMcp = async (configuration: TaskUpdateConfiguration): Promise<vo
     "task_trace",
     {
       title: "Trace a delegated task",
+      annotations: readOnly,
       description:
         "Read task events and worker progress. Redact paths, errors, notes, questions and answers before sharing.",
       inputSchema: z.strictObject({ task_id: z.string().uuid() }),
@@ -488,6 +501,7 @@ export const runMcp = async (configuration: TaskUpdateConfiguration): Promise<vo
     "thread_context",
     {
       title: "Read a Cohall thread",
+      annotations: readOnly,
       description:
         "Read recent prompts, results and task states. Results are shortened to 4,000 characters. Use task_status for a full result or error. Check truncated for omitted history. Neither tool returns the original context field.",
       inputSchema: z.strictObject({ thread_id: z.string().uuid() }),

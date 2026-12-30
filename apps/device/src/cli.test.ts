@@ -222,12 +222,7 @@ it("lets a Codex-launched MCP server inherit the delegated task", async () => {
   )
 })
 
-it("lets Codex wait out a default Cohall MCP wait", async () => {
-  const output = vi.spyOn(commandOutput, "print").mockImplementation(() => undefined)
-  await runGuide("integrations", [])
-  const { codex_mcp } = z
-    .object({ codex_mcp: z.string() })
-    .parse(JSON.parse(String(output.mock.lastCall?.[0])))
+const listMcpTools = async () => {
   const directory = await temporary()
   const client = new Client({ name: "integration-config-test", version: "1" })
   try {
@@ -242,18 +237,39 @@ it("lets Codex wait out a default Cohall MCP wait", async () => {
         },
       }),
     )
-    const { tools } = await client.listTools()
-    const timeout = Number(codex_mcp.match(/^tool_timeout_sec = (\d+)$/m)?.[1])
-    for (const name of ["delegate", "wait_task"]) {
-      const field = tools.find((tool) => tool.name === name)?.inputSchema.properties
-        ?.timeout_seconds
-      const seconds = z.object({ default: z.number().positive() }).parse(field).default
-      expect(seconds).toBe(900)
-      expect(timeout).toBeGreaterThan(seconds)
-    }
+    return (await client.listTools()).tools
   } finally {
     await client.close()
   }
+}
+
+it("lets Codex wait out a default Cohall MCP wait", async () => {
+  const output = vi.spyOn(commandOutput, "print").mockImplementation(() => undefined)
+  await runGuide("integrations", [])
+  const { codex_mcp } = z
+    .object({ codex_mcp: z.string() })
+    .parse(JSON.parse(String(output.mock.lastCall?.[0])))
+  const tools = await listMcpTools()
+  const timeout = Number(codex_mcp.match(/^tool_timeout_sec = (\d+)$/m)?.[1])
+  for (const name of ["delegate", "wait_task"]) {
+    const field = tools.find((tool) => tool.name === name)?.inputSchema.properties?.timeout_seconds
+    const seconds = z.object({ default: z.number().positive() }).parse(field).default
+    expect(seconds).toBe(900)
+    expect(timeout).toBeGreaterThan(seconds)
+  }
+})
+
+it("lets a sandboxed Codex worker ask questions without approving tools that act", async () => {
+  const tools = await listMcpTools()
+  // Codex 0.180 asks for approval unless a tool is marked as neither destructive nor open-world.
+  const runsWithoutApproval = (name: string) => {
+    const hints = tools.find((tool) => tool.name === name)?.annotations
+    return hints?.openWorldHint === false && (hints.readOnlyHint || hints.destructiveHint === false)
+  }
+  for (const name of ["task_request_input", "task_progress", "task_status"])
+    expect(runsWithoutApproval(name), name).toBe(true)
+  for (const name of ["delegate", "cancel_task", "task_answer", "download_task_attachment"])
+    expect(runsWithoutApproval(name), name).toBeFalsy()
 })
 
 it.each([
