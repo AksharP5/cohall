@@ -99,15 +99,14 @@ export const gatewayWarnings = (devices: ReadonlyArray<DeviceTarget>): ReadonlyA
 
 const matchingBots = (devices: ReadonlyArray<DeviceTarget>, name: string) => {
   const normalized = name.toLowerCase()
-  const byId = []
-  const byName = []
-  for (const device of devices) {
-    for (const bot of device.bots ?? []) {
-      if (bot.id === name) byId.push({ device, bot })
-      else if (bot.name.toLowerCase() === normalized) byName.push({ device, bot })
-    }
-  }
-  return byId.length > 0 ? byId : byName
+  return devices.flatMap((device) => {
+    const bots = device.bots ?? []
+    // Workers choose their bots' IDs, so an ID only outranks names on its own computer.
+    const byId = bots.filter((bot) => bot.id === name)
+    const matches =
+      byId.length > 0 ? byId : bots.filter((bot) => bot.name.toLowerCase() === normalized)
+    return matches.map((bot) => ({ device, bot }))
+  })
 }
 
 const selectTarget = Effect.fn("Cohall.selectTarget")(function* (

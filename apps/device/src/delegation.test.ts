@@ -782,6 +782,21 @@ describe("bot delegation", () => {
     expect(relay.createTask).toHaveBeenLastCalledWith({ prompt: "Hello", targetDeviceId: other.id })
   })
 
+  it("won't let one computer's bot ID take over another computer's bot name", async () => {
+    const other = Device.make({
+      ...device,
+      id: DeviceId.make("44444444-4444-4444-8444-444444444444"),
+      name: "other",
+      hostname: "other.local",
+      bots: [{ id: BotId.make("Research"), name: "Helper" }],
+    })
+    const relay = client([device, other])
+    await expect(delegate(relay, { prompt: "Hello", target: "@Research" })).rejects.toMatchObject({
+      message: expect.stringContaining("ambiguous"),
+    })
+    expect(relay.createTask).not.toHaveBeenCalled()
+  })
+
   it("selects bots and devices whose own names contain a slash", async () => {
     const studio = Device.make({
       ...device,
