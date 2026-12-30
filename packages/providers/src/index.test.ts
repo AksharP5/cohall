@@ -285,18 +285,24 @@ it.each([
   })
 })
 
-it("preserves Codex's structured turn failure instead of its stderr warning", async () => {
+it.each([
+  ["Usage limit reached. Try again later.", ""],
+  [
+    "workspace routing discovery unauthorized (401)",
+    "\nCodex may be signed out. Run codex login on the device that ran this task.",
+  ],
+])("reports Codex's own failure, %s, instead of its stderr warning", async (message, hint) => {
   const directory = await providerFixture(
     "codex",
     `
     process.stderr.write("Warning: using the default model.")
-    console.log(JSON.stringify({type: "turn.failed", error: {message: "Usage limit reached. Try again later."}}))
+    console.log(JSON.stringify({type: "turn.failed", error: {message: ${JSON.stringify(message)}}}))
     process.exitCode = 1
   `,
   )
   await expect(runIn("codex", directory)).rejects.toMatchObject({
     _tag: "CohallProvider.RunError",
-    message: "Usage limit reached. Try again later.",
+    message: `${message}${hint}`,
   })
 })
 
