@@ -1289,7 +1289,7 @@ it("reports unknown options without echoing inline values", async () => {
     new Error("Unknown option: --promtp"),
   )
   await expect(runCli("--token=private-value", [])).rejects.toThrow(
-    new Error("Unknown Cohall command: --token"),
+    new Error("Unknown Cohall command: --token. Run cohall --help for the list."),
   )
 })
 

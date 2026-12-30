@@ -59,6 +59,7 @@ interface State {
   stopping: boolean
   supportsAttachments: boolean
   supportsClarification: boolean
+  connected: boolean
   readonly connectionProblems: Set<string>
   processing: Promise<void>
   readonly terminal: Map<string, TaskTerminalEvent>
@@ -907,6 +908,9 @@ const connect = (
               )
               if (closed) return
               if (event._tag === "Connected") {
+                if (!state.connected || state.connectionProblems.size > 0)
+                  console.log(`Connected to ${configuration.relayUrl} as ${configuration.name}`)
+                state.connected = true
                 state.connectionProblems.clear()
                 state.supportsAttachments = event.taskAttachments === true
                 state.supportsClarification = event.taskClarification === true
@@ -1010,6 +1014,7 @@ export const runDaemon = (
     stopping: false,
     supportsAttachments: false,
     supportsClarification: false,
+    connected: false,
     connectionProblems: new Set(),
     processing: Promise.resolve(),
     terminal: new Map(),

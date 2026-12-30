@@ -888,7 +888,9 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
   }
 
   if (!clientCommands.has(command))
-    throw new Error(`Unknown Cohall command: ${command.split("=", 1)[0]}`)
+    throw new Error(
+      `Unknown Cohall command: ${command.split("=", 1)[0]}. Run cohall --help for the list.`,
+    )
   const { configuration, relay } = await client()
   if (command === "answer") {
     allowOptions(arguments_, ["request-id", "message", "message-file"])

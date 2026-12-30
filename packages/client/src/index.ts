@@ -246,7 +246,7 @@ const responseMessage = async (
     : message
 }
 
-const requestError = (operation: string, cause: unknown): RelayClientError => {
+const requestError = (operation: string, url: string, cause: unknown): RelayClientError => {
   if (cause instanceof RelayRequestError || cause instanceof RelayDecodeError) return cause
   if (!(cause instanceof Error)) return new RelayRequestError({ operation, message: String(cause) })
   // The transport reports a network failure as "fetch failed" and keeps the reason in its cause.
@@ -260,9 +260,13 @@ const requestError = (operation: string, cause: unknown): RelayClientError => {
       : failure instanceof Error
         ? failure.message
         : ""
+  const problem =
+    cause.message === "fetch failed"
+      ? `Cannot reach the relay at ${new URL(url).origin}`
+      : cause.message
   return new RelayRequestError({
     operation,
-    message: reason === "" ? cause.message : `${cause.message}: ${reason}`,
+    message: reason === "" ? problem : `${problem}: ${reason}`,
   })
 }
 
@@ -319,7 +323,7 @@ const fetchBody = <A, Previous = never>(
       }
       return read(response)
     },
-    catch: (cause) => requestError(operation, cause),
+    catch: (cause) => requestError(operation, url, cause),
   })
 
 const decodeJson = <S extends Schema.Top & { readonly DecodingServices: never }>(
