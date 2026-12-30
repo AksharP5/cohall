@@ -33,7 +33,8 @@ type OnSession = (sessionId: string) => void
 
 type JsonRecord = Readonly<Record<string, unknown>>
 export const maxResultBytes = 131_072
-export const maxStderrBytes = 64 * 1024
+// A task keeps 16,384 characters of its error. Leave room for the notes around the output.
+export const maxStderrBytes = 16_000
 const maxJsonBytes = 1024 * 1024
 // Claude Code prints one JSON document that repeats the full input of every denied tool call.
 const maxClaudeDocumentBytes = 32 * 1024 * 1024
@@ -67,31 +68,36 @@ export interface CapturedText {
   readonly truncated: boolean
 }
 
-export const captureText = async (
-  stream: Readable,
-  limit: number,
-  mode: "truncate" | "strict",
-): Promise<CapturedText> => {
+export const captureText = async (stream: Readable, limit: number): Promise<string> => {
   const chunks: Buffer[] = []
+  let captured = 0
+  for await (const chunk of stream) {
+    const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk))
+    captured += bytes.length
+    if (captured > limit) throw new Error(`Provider output exceeded ${limit / 1024} KiB`)
+    chunks.push(bytes)
+  }
+  return decodeProviderText(Buffer.concat(chunks, captured))
+}
+
+/** Keeps the end, because a CLI prints the reason it failed last. */
+export const captureTail = async (stream: Readable, limit: number): Promise<CapturedText> => {
+  let chunks: Buffer[] = []
   let captured = 0
   let truncated = false
   for await (const chunk of stream) {
     const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk))
-    const remaining = limit - captured
-    if (bytes.length > remaining) {
-      if (mode === "strict") throw new Error(`Provider output exceeded ${limit / 1024} KiB`)
-      truncated = true
-    }
-    if (remaining > 0) {
-      const prefix = bytes.subarray(0, remaining)
-      chunks.push(prefix)
-      captured += prefix.length
-    }
+    chunks.push(bytes)
+    captured += bytes.length
+    if (captured <= limit * 2) continue
+    chunks = [Buffer.concat(chunks, captured).subarray(-limit)]
+    captured = limit
+    truncated = true
   }
   const bytes = Buffer.concat(chunks, captured)
   return {
-    text: mode === "strict" ? decodeProviderText(bytes) : bytes.toString("utf8"),
-    truncated,
+    text: bytes.subarray(-limit).toString("utf8"),
+    truncated: truncated || captured > limit,
   }
 }
 
@@ -108,13 +114,11 @@ export const failureMessage = (
   const diagnostic = stderr.text.trim()
   if (diagnostic.length === 0) return status ?? `${command} failed`
   // A launcher such as mise can fill stderr with its own output, so always say how the CLI ended.
-  const suffix = [
-    ...(stderr.truncated ? [`[stderr truncated after ${maxStderrBytes / 1024} KiB]`] : []),
+  return [
+    ...(stderr.truncated ? ["[Earlier error output left out]"] : []),
+    diagnostic,
     ...(status === undefined ? [] : [status]),
-  ]
-    .map((line) => `\n${line}`)
-    .join("")
-  return `${diagnostic.slice(0, 16_384 - suffix.length)}${suffix}`
+  ].join("\n")
 }
 
 const forEachJsonEvent = async (
@@ -453,7 +457,7 @@ export const readOutput = (
     case "codex":
       return parseCodex(stdout, sessionId, onSession)
     case "claude-code":
-      return captureText(stdout, maxClaudeDocumentBytes, "strict").then(({ text: document }) => {
+      return captureText(stdout, maxClaudeDocumentBytes).then((document) => {
         const sessionId = onSession && claudeSession(claudeDocument(document))
         if (sessionId) onSession?.(sessionId)
         return document

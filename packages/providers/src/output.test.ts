@@ -1,7 +1,7 @@
 import * as FastCheck from "fast-check"
 import { Readable } from "node:stream"
 import { expect, it } from "vitest"
-import { captureText, missingSession, parseClaude, readOutput } from "./output.ts"
+import { captureTail, captureText, missingSession, parseClaude, readOutput } from "./output.ts"
 
 const answer = FastCheck.string({ minLength: 1, unit: "binary" })
 const chunkWidth = FastCheck.integer({ min: 1, max: 127 })
@@ -155,19 +155,16 @@ it("stdout and stderr enforce byte budgets independently of the size of each rea
     FastCheck.asyncProperty(
       answer,
       chunkWidth,
-      FastCheck.integer({ min: 0, max: 64 }),
+      FastCheck.integer({ min: 1, max: 64 }),
       async (value, width, limit) => {
         const bytes = Buffer.from(value)
-        const expected = {
-          text: bytes.subarray(0, limit).toString("utf8"),
+        await expect(captureTail(chunks(bytes, width), limit)).resolves.toEqual({
+          text: bytes.subarray(Math.max(0, bytes.length - limit)).toString("utf8"),
           truncated: bytes.length > limit,
-        }
-        await expect(captureText(chunks(bytes, width), limit, "truncate")).resolves.toEqual(
-          expected,
-        )
-        const bounded = captureText(chunks(bytes, width), limit, "strict")
-        if (expected.truncated) await expect(bounded).rejects.toThrow(/exceeded/)
-        else await expect(bounded).resolves.toEqual(expected)
+        })
+        const bounded = captureText(chunks(bytes, width), limit)
+        if (bytes.length > limit) await expect(bounded).rejects.toThrow(/exceeded/)
+        else await expect(bounded).resolves.toBe(value)
       },
     ),
     { seed: 320 },

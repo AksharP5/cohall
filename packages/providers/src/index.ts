@@ -8,7 +8,7 @@ import { delimiter, extname, isAbsolute, join, resolve } from "node:path"
 import { execFile, type ChildProcess } from "node:child_process"
 import { finished } from "node:stream/promises"
 import {
-  captureText,
+  captureTail,
   claudeFailureMessage,
   decodeProviderText,
   failureMessage,
@@ -423,7 +423,7 @@ const runOnce = (
             readOutput(options.provider, child.stdout, options.sessionId, onSession),
             terminate,
           ),
-          settlePromise(captureText(child.stderr, maxStderrBytes, "truncate")),
+          settlePromise(captureTail(child.stderr, maxStderrBytes)),
           settlePromise(exited),
           settlePromise(written, terminate),
         ])
@@ -553,7 +553,7 @@ const openCodeSessionIn = (
         else if (signal) reason = `${command} terminated by ${signal}`
         else if (code) reason = `${command} failed (${code})`
         const diagnostic = {
-          text: new TextDecoder().decode(stderr.subarray(0, maxStderrBytes)),
+          text: new TextDecoder().decode(stderr.subarray(-maxStderrBytes)),
           truncated: stderr.length > maxStderrBytes,
         }
         throw new Error(failureMessage(command, diagnostic, exitCode, reason))
