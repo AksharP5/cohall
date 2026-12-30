@@ -43,12 +43,36 @@ launchctl print gui/"$(id -u)"/com.cohall.device
 ```
 
 On Windows, look for the Cohall task in Task Scheduler. The worker runs without a
-window and starts again a few seconds after a crash. To see its output, stop the task and
-run `cohall device`.
+window and starts again a few seconds after a crash. To see its output, [stop it](#stop-it)
+and run `cohall device`.
 
 Services installed by Cohall 0.17.1 or earlier on Windows leave a terminal window open and
 stay stopped after a crash. Run `cohall service install` once after upgrading to replace
 them.
+
+### Stop it
+
+```bash
+# Linux
+systemctl --user disable --now cohall-device
+
+# macOS
+launchctl bootout gui/"$(id -u)"/com.cohall.device
+rm ~/Library/LaunchAgents/com.cohall.device.plist
+```
+
+On Windows, stopping the task leaves the worker running, so end both in PowerShell:
+
+```powershell
+Disable-ScheduledTask 'Cohall Device'
+Stop-ScheduledTask 'Cohall Device'
+Get-CimInstance Win32_Process -Filter "Name = 'node.exe'" |
+  Where-Object CommandLine -Match 'cohall\.js"? device' |
+  ForEach-Object { Stop-Process -Id $_.ProcessId }
+```
+
+A task that was running may run again when a worker reconnects, so let it finish or cancel
+it first. `cohall service install` brings the worker back.
 
 ## Linux relay
 
