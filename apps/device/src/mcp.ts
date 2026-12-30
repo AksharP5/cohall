@@ -68,6 +68,9 @@ export const reportWaitProgress = <A>(
 
 const maxThreadResultCharacters = 4_000
 
+// Zod's own uuid() adds a 180-character pattern to every ID, and agents load the tool list each session.
+const uuid = z.string().refine(Schema.is(TaskId), "Expected a UUID v4").meta({ format: "uuid" })
+
 // Without these hints agents treat a tool as risky. Codex refuses risky tools inside its sandbox.
 const readOnly = { readOnlyHint: true, openWorldHint: false }
 const taskUpdate = { readOnlyHint: false, destructiveHint: false, openWorldHint: false }
@@ -95,8 +98,8 @@ export const runMcp = async (configuration: TaskUpdateConfiguration): Promise<vo
       description:
         "Ask the original sender for essential missing information. After this succeeds, end the current worker turn immediately. Cohall pauses when the turn exits and resumes the same task after an answer. Inherits the delegated task and turn when omitted.",
       inputSchema: z.strictObject({
-        task_id: z.string().uuid().optional(),
-        run_id: z.string().uuid().optional(),
+        task_id: uuid.optional(),
+        run_id: uuid.optional(),
         question: z.string().min(1).max(maxClarificationBytes),
       }),
     },
@@ -126,8 +129,8 @@ export const runMcp = async (configuration: TaskUpdateConfiguration): Promise<vo
         description:
           "Answer the current clarification and resume the same task. Use input_request.id from task_status or delegate as request_id, or inputRequest.id from completion_inbox. Only the original requester or relay owner can answer. Use wait_task to collect the resumed result.",
         inputSchema: z.strictObject({
-          task_id: z.string().uuid(),
-          request_id: z.string().uuid(),
+          task_id: uuid,
+          request_id: uuid,
           answer: z.string().min(1).max(maxClarificationBytes),
         }),
       },
@@ -153,7 +156,7 @@ export const runMcp = async (configuration: TaskUpdateConfiguration): Promise<vo
       annotations: taskUpdate,
       description: `Report a brief milestone for a running task on this device, up to ${maxProgressNoteBytes} UTF-8 bytes. Omit task_id to use the delegated task and its current turn. Each note replaces the previous one.`,
       inputSchema: z.strictObject({
-        task_id: z.string().uuid().optional(),
+        task_id: uuid.optional(),
         note: z.string().min(1).max(maxProgressNoteBytes),
       }),
     },
@@ -213,9 +216,7 @@ export const runMcp = async (configuration: TaskUpdateConfiguration): Promise<vo
       description: `Send work to a device or named bot. ${taskPrivacy} When a request depends on the conversation, distill its motivation, relevant facts, prior findings, constraints, and desired decision into context. Reuse thread_id for follow-ups. Bots use their existing conversation.`,
       inputSchema: z.strictObject({
         prompt: z.string().min(1).max(131_072),
-        request_id: z
-          .string()
-          .uuid()
+        request_id: uuid
           .optional()
           .describe(
             "A UUID v4 generated before submitting. Reuse with identical input and the same client credential after a lost response to recover the original task. Use stable device IDs or device/bot IDs for retries. For thread follow-ups, select a target or provider explicitly; select Bots explicitly.",
@@ -239,10 +240,8 @@ export const runMcp = async (configuration: TaskUpdateConfiguration): Promise<vo
           .describe(
             "Distilled context the target needs: why the user is asking, relevant facts and prior findings, constraints, and the intended decision. The calling agent must supply this when the prompt depends on its conversation; omit it only for a self-contained task.",
           ),
-        thread_id: z.string().uuid().optional(),
-        parent_task_id: z
-          .string()
-          .uuid()
+        thread_id: uuid.optional(),
+        parent_task_id: uuid
           .optional()
           .describe("The task delegating this work. Inherited from COHALL_TASK_ID when present."),
         workspace: z
@@ -356,7 +355,7 @@ export const runMcp = async (configuration: TaskUpdateConfiguration): Promise<vo
       title: "Acknowledge completed work",
       description:
         "Pass a finished inbox entry's id as task_id. Clears the entry and returns it with previews. The task and its files remain on the relay.",
-      inputSchema: z.strictObject({ task_id: z.string().uuid() }),
+      inputSchema: z.strictObject({ task_id: uuid }),
     },
     async ({ task_id }, { signal }) =>
       output(
@@ -373,7 +372,7 @@ export const runMcp = async (configuration: TaskUpdateConfiguration): Promise<vo
       title: "Get delegated task status",
       annotations: readOnly,
       description: "Read the current state and result of a Cohall task.",
-      inputSchema: z.strictObject({ task_id: z.string().uuid() }),
+      inputSchema: z.strictObject({ task_id: uuid }),
     },
     async ({ task_id }, { signal }) =>
       output(
@@ -396,7 +395,7 @@ export const runMcp = async (configuration: TaskUpdateConfiguration): Promise<vo
       title: "List task files",
       annotations: readOnly,
       description: "List input and output files retained with a delegated task.",
-      inputSchema: z.strictObject({ task_id: z.string().uuid() }),
+      inputSchema: z.strictObject({ task_id: uuid }),
     },
     async ({ task_id }, { signal }) =>
       output(
@@ -412,7 +411,7 @@ export const runMcp = async (configuration: TaskUpdateConfiguration): Promise<vo
       title: "Download a task file",
       description: "Save one task file to a new local path. Existing files are never overwritten.",
       inputSchema: z.strictObject({
-        task_id: z.string().uuid(),
+        task_id: uuid,
         name: z.string(),
         output_path: z
           .string()
@@ -444,7 +443,7 @@ export const runMcp = async (configuration: TaskUpdateConfiguration): Promise<vo
       annotations: readOnly,
       description:
         "Read task events and worker progress. Redact paths, errors, notes, questions and answers before sharing.",
-      inputSchema: z.strictObject({ task_id: z.string().uuid() }),
+      inputSchema: z.strictObject({ task_id: uuid }),
     },
     async ({ task_id }, { signal }) =>
       output(
@@ -461,7 +460,7 @@ export const runMcp = async (configuration: TaskUpdateConfiguration): Promise<vo
       description:
         "Wait for a Cohall task to finish or need input. Answer a needs_input result with task_answer, then wait again.",
       inputSchema: z.strictObject({
-        task_id: z.string().uuid(),
+        task_id: uuid,
         timeout_seconds: z.number().int().min(5).max(86_400).default(900),
       }),
     },
@@ -485,7 +484,7 @@ export const runMcp = async (configuration: TaskUpdateConfiguration): Promise<vo
       title: "Cancel delegated work",
       description:
         "Cancel a queued, active, or paused task. For an active bot request, a worker with bot-cancellation stops waiting and frees the slot. The bot may keep working until stopped in its own app.",
-      inputSchema: z.strictObject({ task_id: z.string().uuid() }),
+      inputSchema: z.strictObject({ task_id: uuid }),
     },
     async ({ task_id }, { signal }) =>
       output(
@@ -504,7 +503,7 @@ export const runMcp = async (configuration: TaskUpdateConfiguration): Promise<vo
       annotations: readOnly,
       description:
         "Read recent prompts, results and task states. Results are shortened to 4,000 characters. Use task_status for a full result or error. Check truncated for omitted history. Neither tool returns the original context field.",
-      inputSchema: z.strictObject({ thread_id: z.string().uuid() }),
+      inputSchema: z.strictObject({ thread_id: uuid }),
     },
     async ({ thread_id }, { signal }) => {
       const history = await Effect.runPromise(
