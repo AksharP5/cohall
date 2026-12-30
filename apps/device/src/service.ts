@@ -27,7 +27,6 @@ export interface DeviceServicePlan {
     readonly command: string
     readonly arguments: ReadonlyArray<string>
   }>
-  readonly note?: string
 }
 
 const xml = (value: string): string =>
@@ -119,7 +118,6 @@ export const deviceServicePlan = (options: {
         { command: "systemctl", arguments: ["--user", "enable", "cohall-device.service"] },
         { command: "systemctl", arguments: ["--user", "restart", "cohall-device.service"] },
       ],
-      note: "The device starts after login. Run loginctl enable-linger $USER if it must run before login.",
     }
   }
   if (options.platform === "darwin") {
@@ -269,9 +267,15 @@ export const installDeviceService = async (
   for (const [index, command] of plan.commands.entries()) {
     await checked(runner, command.command, command.arguments, platform === "darwin" && index === 0)
   }
+  const installed = plan.file.path
+  if (platform !== "linux") return { installed }
+  const lingering = await runner
+    .run("loginctl", ["show-user", String(uid), "--property=Linger", "--value"], 10_000)
+    .catch(() => undefined)
+  if (lingering?.stdout.trim() === "yes") return { installed }
   return {
-    installed: plan.file.path,
-    ...(plan.note === undefined ? {} : { note: plan.note }),
+    installed,
+    note: 'The worker stops when you log out. To keep it running and start it at boot, run: loginctl enable-linger "$USER"',
   }
 }
 

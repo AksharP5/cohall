@@ -276,6 +276,38 @@ Invoke-Expression $Inspection
     },
   )
 
+  it.skipIf(process.platform === "win32")(
+    "warns that logging out stops the worker only while lingering is off",
+    async ({ onTestFinished }) => {
+      const directory = await mkdtemp(join(tmpdir(), "cohall-service-linger-"))
+      onTestFinished(() => rm(directory, { recursive: true, force: true }))
+      vi.stubEnv("XDG_CONFIG_HOME", join(directory, "config"))
+      const entrypoint = join(directory, "lib/node_modules/@akshar5/cohall/bin/cohall.js")
+      await mkdir(dirname(entrypoint), { recursive: true })
+      await writeFile(entrypoint, "#!/usr/bin/env node\n")
+      await mkdir(join(directory, "bin"))
+      await symlink(entrypoint, join(directory, "bin", "cohall"), "file")
+      const install = (linger: CommandRunner["run"]) =>
+        installDeviceService({
+          platform: "linux",
+          entrypoint,
+          home: directory,
+          uid: 501,
+          runner: {
+            run: (command, ...rest) =>
+              command === "loginctl"
+                ? linger(command, ...rest)
+                : Promise.resolve({ exitCode: 0, stdout: "", stderr: "" }),
+          },
+        })
+      const replies = (stdout: string) => () => Promise.resolve({ exitCode: 0, stdout, stderr: "" })
+      expect(await install(replies("yes\n"))).not.toHaveProperty("note")
+      expect((await install(replies("no\n"))).note).toContain("enable-linger")
+      const missing = await install(() => Promise.reject(new Error("Could not find loginctl")))
+      expect(missing.note).toContain("enable-linger")
+    },
+  )
+
   it.skipIf(process.platform === "win32").each(["linux", "darwin"] as const)(
     "lets a %s service find the Bun executable that installed Cohall",
     async (platform) => {
