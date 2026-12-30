@@ -122,7 +122,13 @@ sudo -u cohall sh -c 'set -a; . /etc/cohall/relay.env; exec /usr/local/bin/cohal
 ```
 
 This backup is plaintext. Keep it on encrypted storage and [test recovery](security.md#back-up-and-restore).
-Run the restore as `cohall` into a fresh directory under `/var/lib/cohall-backups`.
+Restore it as `cohall` into a new directory. Set `COHALL_DATA_DIR` after loading
+`relay.env`, which names the live relay's directory.
+
+```bash
+sudo -u cohall sh -c 'set -a; . /etc/cohall/relay.env; COHALL_DATA_DIR=/var/lib/cohall-backups/test; exec /usr/local/bin/cohall relay restore /var/lib/cohall-backups/before-encryption'
+```
+
 Once active tasks finish, stop both units so a client can't restart the relay.
 
 ```bash
