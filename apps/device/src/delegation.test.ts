@@ -1,6 +1,8 @@
 import { RelayClient, RelayRequestError } from "@cohall/client"
 import {
   BotId,
+  makeTaskId,
+  RequestTaskInput,
   TaskClarification,
   Device,
   DeviceId,
@@ -26,6 +28,8 @@ import {
   type DelegateOptions,
   followTaskTrace,
   listBots,
+  reportProgress,
+  requestInput,
   taskResult,
   waitForTask,
 } from "./delegation.ts"
@@ -1024,4 +1028,16 @@ describe("bot delegation", () => {
       parentTaskId: task.id,
     })
   })
+})
+
+it("keeps a delegated agent's questions and progress on its own task", async () => {
+  const delegated = { ...configuration, relayUrl: "http://127.0.0.1:1", mcpTaskId: task.id }
+  const other = makeTaskId()
+  const { question } = Schema.decodeUnknownSync(RequestTaskInput)({
+    runId: makeTaskId(),
+    question: "Which branch?",
+  })
+  const refusal = `This agent is working on task ${task.id} and can't update another task`
+  await expect(Effect.runPromise(requestInput(delegated, question, other))).rejects.toThrow(refusal)
+  expect(() => reportProgress(delegated, "Running tests", other)).toThrow(refusal)
 })
