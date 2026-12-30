@@ -257,10 +257,17 @@ export const openAllowedWorkspace = async (
   }
 }
 
+// A login shell can reset PATH and lose a cohall installed by nvm or in the home folder.
+const cohallByPath = (): string | undefined =>
+  platform() === "win32" || process.argv[1] === undefined
+    ? undefined
+    : `${shellQuote(process.execPath)} ${shellQuote(process.argv[1])}`
+
 const promptFor = (
   task: Task,
   deviceName: string,
   supportsClarification: boolean,
+  cohallCommand: string | undefined,
   files?: TaskFiles,
 ): string => {
   const context =
@@ -279,12 +286,9 @@ const promptFor = (
           "If essential information is missing, run `cohall request-input --question 'Your question'` or the task_request_input MCP tool, then end this turn immediately. Cohall will pause the task and resume it when the sender answers. Do not guess, keep working, or report a final result after requesting input.",
         ]
       : []),
-    // A login shell can reset PATH and lose a cohall installed by nvm or in the home folder.
-    ...(platform() === "win32" || process.argv[1] === undefined
+    ...(cohallCommand === undefined
       ? []
-      : [
-          `If the shell cannot find cohall, run ${shellQuote(process.execPath)} ${shellQuote(process.argv[1])} in its place.`,
-        ]),
+      : [`If the shell cannot find cohall, run ${cohallCommand} in its place.`]),
     ...(files === undefined
       ? []
       : [
@@ -504,11 +508,19 @@ const execute = (configuration: DeviceConfiguration, state: State, task: Task): 
       const sessionId =
         task.providerSessionId ??
         (legacySessionKey === undefined ? undefined : state.legacySessions.get(legacySessionKey))
+      const cohallCommand = cohallByPath()
       return yield* Providers.run({
         provider,
         threadId: task.threadId,
         taskId: task.id,
-        prompt: promptFor(task, configuration.name, state.supportsClarification, files),
+        prompt: promptFor(
+          task,
+          configuration.name,
+          state.supportsClarification,
+          cohallCommand,
+          files,
+        ),
+        ...(cohallCommand === undefined ? {} : { cohallCommand }),
         cwd: workspace.cwd,
         ...(files === undefined ? {} : { filesDirectory: files.directory }),
         beforeSpawn: workspace.validate,
