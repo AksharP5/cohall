@@ -26,7 +26,7 @@ import Filesystem from "node:fs/promises"
 import { writeFile } from "node:fs/promises"
 import { syncBuiltinESMExports } from "node:module"
 import { tmpdir } from "node:os"
-import { basename, dirname, join } from "node:path"
+import { basename, dirname, join, resolve } from "node:path"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { WebSocketServer, type WebSocket } from "ws"
 import { DeviceConfiguration } from "./config.ts"
@@ -1221,6 +1221,45 @@ describe("device relay connection", () => {
     expect(finished[0]).toMatchObject({ result: "Done" })
     expect(finished[0]?.attachments).toBeUndefined()
   })
+
+  it.skipIf(process.platform === "win32")(
+    "gives agents a cohall command that works when their shell has lost it",
+    async () => {
+      const directory = await Filesystem.mkdtemp(join(tmpdir(), "cohall it's here-"))
+      vi.spyOn(process, "argv", "get").mockReturnValue([
+        process.execPath,
+        join(directory, "cohall.js"),
+      ])
+      try {
+        await Filesystem.symlink(resolve("bin/cohall.js"), join(directory, "cohall.js"))
+        const { server, relayUrl } = await startServer()
+        const provider = vi
+          .spyOn(Providers, "run")
+          .mockImplementation(() => Effect.succeed({ result: "Done" }))
+        server.once("connection", (socket) => {
+          sendConnected(socket)
+          socket.once("message", () =>
+            socket.send(JSON.stringify({ _tag: "TaskAssigned", task: assignedTask("Work") })),
+          )
+        })
+        void run(relayUrl)
+        await vi.waitFor(() => expect(provider).toHaveBeenCalled())
+        const command = provider.mock.calls[0]?.[0].prompt.match(
+          /^If the shell cannot find cohall, run (.+) in its place\.$/m,
+        )?.[1]
+        const { stdout } = await promisify(execFile)(
+          "/bin/sh",
+          ["-c", `${command} help progress`],
+          {
+            env: { PATH: "/usr/bin:/bin" },
+          },
+        )
+        expect(stdout).toContain("cohall progress [task-id] --message <note>")
+      } finally {
+        await Filesystem.rm(directory, { recursive: true })
+      }
+    },
+  )
 
   it("registers before slow bot discovery and then publishes the roster", async () => {
     const { server, relayUrl } = await startServer()
