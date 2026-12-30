@@ -43,6 +43,8 @@ export interface RunOptions {
   readonly cwd: string
   /** Task file directory outside cwd that the provider must be able to read and write. */
   readonly filesDirectory?: string
+  /** What the prompt tells the agent to run when its shell cannot find cohall. */
+  readonly cohallCommand?: string
   /** Revalidate the workspace before each provider subprocess starts. */
   readonly beforeSpawn?: () => Promise<void>
   readonly sessionId?: string
@@ -167,9 +169,12 @@ const claudeWriteRule = (directory: string): string => {
   return `Edit(/${path}/**)`
 }
 
-const claudeTaskUpdates = [
-  "Bash(cohall progress *)",
-  "Bash(cohall request-input *)",
+// Claude Code compares a rule with the command as typed, and an agent may drop needless quotes.
+const claudeTaskUpdates = (cohallCommand: string | undefined): ReadonlyArray<string> => [
+  ...[
+    "cohall",
+    ...(cohallCommand === undefined ? [] : [cohallCommand, cohallCommand.replaceAll("'", "")]),
+  ].flatMap((cohall) => [`Bash(${cohall} progress *)`, `Bash(${cohall} request-input *)`]),
   "mcp__cohall__task_progress",
   "mcp__cohall__task_request_input",
 ]
@@ -185,7 +190,7 @@ const claudeCommand = (options: RunOptions): ReadonlyArray<string> => [
     // Nobody is there to approve what Cohall asks of every task. The user's deny rules still win.
     permissions: {
       allow: [
-        ...claudeTaskUpdates,
+        ...claudeTaskUpdates(options.cohallCommand),
         ...(options.filesDirectory === undefined ? [] : [claudeWriteRule(options.filesDirectory)]),
       ],
     },

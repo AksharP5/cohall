@@ -1251,6 +1251,7 @@ describe("device relay connection", () => {
         const command = provider.mock.calls[0]?.[0].prompt.match(
           /^If the shell cannot find cohall, run (.+) in its place\.$/m,
         )?.[1]
+        expect(provider.mock.calls[0]?.[0].cohallCommand).toBe(command)
         const { stdout } = await promisify(execFile)(
           "/bin/sh",
           ["-c", `${command} help progress`],

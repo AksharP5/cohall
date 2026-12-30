@@ -384,6 +384,23 @@ it.each([
   expect(settings.permissions.allow).toContain(rule)
 })
 
+it("lets Claude Code update its task when the shell cannot find cohall", async () => {
+  const directory = await providerFixture(
+    "claude-code",
+    "console.log(JSON.stringify({ result: process.argv[process.argv.indexOf('--settings') + 1] }))",
+  )
+  const { result } = await runIn("claude-code", directory, {
+    cohallCommand: "'/opt/node/bin/node' '/opt/cohall/bin/cohall.js'",
+  })
+  expect(JSON.parse(result).permissions.allow).toEqual(
+    expect.arrayContaining([
+      "Bash(cohall progress *)",
+      "Bash('/opt/node/bin/node' '/opt/cohall/bin/cohall.js' request-input *)",
+      "Bash(/opt/node/bin/node /opt/cohall/bin/cohall.js request-input *)",
+    ]),
+  )
+})
+
 // Each CLI's real output for `resume` of a session it no longer has.
 it.each([
   [
