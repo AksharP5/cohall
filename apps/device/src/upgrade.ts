@@ -1462,7 +1462,12 @@ export const upgrade = async (options: UpgradeOptions): Promise<UpgradeResult> =
     }
   }
 
+  let outdatedSkills: ReadonlyArray<string> = []
   if (nextVersion === undefined || resolvedTarget !== nextVersion) {
+    // Only this version can recognize its own unedited skill, and installing replaces its files.
+    outdatedSkills = await import("./install-skill.ts")
+      .then(({ standardSkills }) => standardSkills())
+      .catch(() => [])
     const install = packageInstallCommand(installation, resolvedTarget)
     const installExecutable = latest?.executable ?? (await resolvePackageManager())
     const download = packageDownloadCommand(installation, resolvedTarget)
@@ -1515,6 +1520,16 @@ export const upgrade = async (options: UpgradeOptions): Promise<UpgradeResult> =
         `Installed Cohall ${nextVersion}, but the new CLI did not report that version. Keeping the worker running. Check cohall --version on the device.`,
       )
     }
+  }
+  for (const name of outdatedSkills) {
+    // The upgrade has succeeded, and the earlier skill still works.
+    await runner
+      .run(
+        process.execPath,
+        [installation.entrypoint, "skill", "install", name, "--replace"],
+        10_000,
+      )
+      .catch(() => undefined)
   }
 
   const initial: RestartReceipt = {

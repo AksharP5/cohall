@@ -17,7 +17,7 @@ import { homedir, tmpdir, userInfo } from "node:os"
 import { dirname, join } from "node:path"
 import { execa } from "execa"
 import * as FastCheck from "fast-check"
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest"
 import { DeviceId, DeviceOperation, OperationId, now } from "@cohall/protocol"
 import { performDeviceOperation } from "./daemon.ts"
 import { installDeviceService } from "./service.ts"
@@ -127,6 +127,9 @@ const groupOfCurrentUser = (): string | undefined => {
 }
 
 const success = (stdout = ""): CommandResult => ({ exitCode: 0, stdout, stderr: "" })
+let standardSkills: ReadonlyArray<string> = []
+vi.mock("./install-skill.ts", () => ({ standardSkills: async () => standardSkills }))
+
 const resolveExecutable = (command: string): Promise<string> =>
   Promise.resolve(command === "systemctl" ? "/usr/bin/systemctl" : command)
 
@@ -536,6 +539,37 @@ describe("latest upgrades", () => {
       )
     },
   )
+
+  it("refreshes only the skills nobody edited, once the new version is installed", async () => {
+    const { root, entrypoint, metadata } = await installation("1.2.3")
+    standardSkills = ["claude"]
+    onTestFinished(() => void (standardSkills = []))
+    const invocations: Array<string> = []
+    const runner: CommandRunner = {
+      run: async (command, args) => {
+        if (command === process.execPath) {
+          const { version } = JSON.parse(await readFile(metadata, "utf8")) as { version: string }
+          invocations.push(`${version} ${args.slice(1).join(" ")}`)
+          throw new Error("A read-only skill folder must not fail the upgrade")
+        }
+        if (args[0] === "install")
+          await writeFile(metadata, JSON.stringify({ name: "@akshar5/cohall", version: "1.2.4" }))
+        return command === "npm" ? success("") : { exitCode: 3, stdout: "", stderr: "" }
+      },
+    }
+    const result = await upgrade({
+      currentVersion: "1.2.3",
+      target: "1.2.4",
+      restart: false,
+      dryRun: false,
+      entrypoint,
+      statePath: join(root, "receipt.json"),
+      runner,
+      resolveExecutable,
+    })
+    expect(result.upgraded).toBe(true)
+    expect(invocations).toEqual(["1.2.4 skill install claude --replace"])
+  })
 
   it("does not hand off a supervised worker to a stale executable", async () => {
     const { root, entrypoint } = await installation("1.2.4")

@@ -60,8 +60,10 @@ Cohall also recognizes `node /absolute/path/to/cohall.js relay` or
 in the paths. Check `services_pending_restart` in `cohall upgrade --dry-run`
 before relying on an automatic restart.
 
-After an upgrade, [refresh standard skills](integrations.md#skill) with
-`cohall skill install all --replace` only if you haven't customized them.
+When you upgrade from 0.17.7 or later, `cohall upgrade` also refreshes the
+[skill](integrations.md#skill) copies Cohall installed. It leaves any you edited or linked
+alone. If you came from an earlier version or used a package manager, run
+`cohall skill install all --replace`, but only if you haven't customized them.
 Reconnect any running MCP servers.
 
 For scripts that pass `--workspace` without a target, check the roots in
