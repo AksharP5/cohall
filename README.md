@@ -129,7 +129,7 @@ This pairs the computer, installs missing skills and starts a worker now and at 
 For a foreground trial, omit `--service` and run `cohall device` after pairing.
 It prints `Connected to` and the relay address once it can take work.
 On a Linux server with systemd, run `loginctl enable-linger "$USER"` to start
-the service at boot and keep it running after you log out.
+the service at boot and keep it running after you log out. Add `sudo` if it's refused.
 To accept work on the relay machine too, pair your regular account with
 `--relay http://127.0.0.1:8787` if the relay listens on that address.
 

@@ -22,6 +22,8 @@ you log out:
 loginctl enable-linger "$USER"
 ```
 
+If that says `Access denied`, run it with `sudo`.
+
 Run `cohall service install` again after you change settings, move the configuration file,
 or install Node.js or a coding agent in a different place. It restarts the worker. The service does not
 copy other environment variables from your shell, so save settings with
