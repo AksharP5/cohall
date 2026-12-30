@@ -240,13 +240,16 @@ it("gives a result on a slow uplink time to arrive before replacing the connecti
   await waitFor(relay.firstClosed)
 })
 
-it("reconnects within seconds of waking from sleep", async () => {
+it.each([
+  ["waking from sleep", 120_000],
+  ["its clock moving back an hour", -3_600_000],
+])("reconnects within seconds of %s", async (_case, clockChange) => {
   vi.useFakeTimers({
     toFake: ["Date", "setTimeout", "clearTimeout", "setInterval", "clearInterval"],
   })
   const relay = await startRelay()
   await waitFor(relay.firstConnected)
-  vi.setSystemTime(Date.now() + 120_000)
+  vi.setSystemTime(Date.now() + clockChange)
   await vi.advanceTimersByTimeAsync(2_000)
   await waitFor(relay.firstClosed)
   await new Promise<void>((resolve) => setImmediate(resolve))

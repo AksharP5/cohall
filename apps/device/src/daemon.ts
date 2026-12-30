@@ -835,7 +835,8 @@ const connect = (
         }
         // A link can die without closing when the computer sleeps or changes networks.
         const linkCheck = setInterval(() => {
-          const silence = Date.now() - heardAt
+          // The clock can also jump backwards, which would hide a dead link.
+          const silence = Math.abs(Date.now() - heardAt)
           // On a slow uplink, pings wait behind a large result.
           const sendingResult = state.terminal.size > 0
           if (silence >= (sendingResult ? slowLinkMs : deadLinkMs)) socket.terminate()
