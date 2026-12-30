@@ -82,7 +82,7 @@ describe("device service plans", () => {
   })
 
   it.skipIf(process.platform !== "win32").each([false, true])(
-    "installs a Windows task with the selected runtime, configuration and battery operation (custom pnpm: %s)",
+    "installs a Windows task that keeps its configuration and restarts a crashed worker (custom pnpm: %s)",
     async (customPnpm) => {
       const directory = await mkdtemp(join(tmpdir(), "cohall Windows ' \u2019 & 100%-"))
       for (const variable of [
@@ -114,7 +114,13 @@ describe("device service plans", () => {
       try {
         await writeFile(
           entrypoint,
-          `process.stdout.write(JSON.stringify({ config: process.env.COHALL_CONFIG, args: process.argv.slice(2), node: process.execPath, pnpmHome: process.env.PNPM_HOME, pnpmExecutable: process.env.COHALL_PNPM_EXECUTABLE, pnpmStoreDir: process.env.COHALL_PNPM_STORE_DIR, pnpmGlobalDir: process.env.COHALL_PNPM_GLOBAL_DIR, pnpmGlobalBinDir: process.env.COHALL_PNPM_GLOBAL_BIN_DIR, path: process.env.PATH, unrelated: process.env.COHALL_UNRELATED_SECRET })); process.exit(7)`,
+          `const { existsSync, writeFileSync } = require('node:fs')
+const crashed = __filename + '.crashed'
+if (!existsSync(crashed)) {
+  writeFileSync(crashed, '')
+  process.exit(7)
+}
+process.stdout.write(JSON.stringify({ config: process.env.COHALL_CONFIG, args: process.argv.slice(2), node: process.execPath, pnpmHome: process.env.PNPM_HOME, pnpmExecutable: process.env.COHALL_PNPM_EXECUTABLE, pnpmStoreDir: process.env.COHALL_PNPM_STORE_DIR, pnpmGlobalDir: process.env.COHALL_PNPM_GLOBAL_DIR, pnpmGlobalBinDir: process.env.COHALL_PNPM_GLOBAL_BIN_DIR, path: process.env.PATH, unrelated: process.env.COHALL_UNRELATED_SECRET }))`,
         )
         await writeFile(
           harness,
@@ -204,7 +210,7 @@ Invoke-Expression $Inspection
           },
         )
         expect(executed.stderr).toBe("")
-        expect(executed.exitCode).toBe(7)
+        expect(executed.exitCode).toBe(0)
         const output: unknown = JSON.parse(executed.stdout)
         expect(output).toEqual({
           config,
