@@ -159,13 +159,37 @@ const codexCommand = (options: RunOptions): ReadonlyArray<string> => {
     : ["exec", "resume", ...common, options.sessionId, "-"]
 }
 
+// In a Claude Code rule, /tmp/files is //tmp/files and C:\files is //c/files.
+const claudeWriteRule = (directory: string): string => {
+  const path = directory
+    .replace(/^[A-Z]:/i, (drive) => `/${drive.charAt(0).toLowerCase()}`)
+    .replaceAll("\\", "/")
+  return `Edit(/${path}/**)`
+}
+
+const claudeTaskUpdates = [
+  "Bash(cohall progress *)",
+  "Bash(cohall request-input *)",
+  "mcp__cohall__task_progress",
+  "mcp__cohall__task_request_input",
+]
+
 const claudeCommand = (options: RunOptions): ReadonlyArray<string> => [
   "-p",
   "--output-format",
   "json",
-  // A user's or workspace's verbose setting turns the result object into a transcript array.
   "--settings",
-  JSON.stringify({ verbose: false }),
+  JSON.stringify({
+    // A user's or workspace's verbose setting turns the result object into a transcript array.
+    verbose: false,
+    // Nobody is there to approve what Cohall asks of every task. The user's deny rules still win.
+    permissions: {
+      allow: [
+        ...claudeTaskUpdates,
+        ...(options.filesDirectory === undefined ? [] : [claudeWriteRule(options.filesDirectory)]),
+      ],
+    },
+  }),
   ...(options.filesDirectory === undefined ? [] : ["--add-dir", options.filesDirectory]),
   ...(options.model === undefined ? [] : ["--model", options.model]),
   ...(options.sessionId === undefined ? [] : ["--resume", options.sessionId]),

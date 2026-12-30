@@ -353,7 +353,9 @@ it.each(["codex", "claude-code", "opencode"] as const)(
           expect(received.args[received.args.indexOf("--model") + 1]).toBe(model)
           if (provider === "codex") expect(received.args).toContain("--skip-git-repo-check")
           if (provider === "claude-code") {
-            expect(received.args[received.args.indexOf("--settings") + 1]).toBe('{"verbose":false}')
+            expect(
+              JSON.parse(received.args[received.args.indexOf("--settings") + 1] ?? ""),
+            ).toMatchObject({ verbose: false })
             expect(received.args[received.args.indexOf("--add-dir") + 1]).toBe(filesDirectory)
           }
           if (provider === "opencode") {
@@ -369,6 +371,18 @@ it.each(["codex", "claude-code", "opencode"] as const)(
     )
   },
 )
+
+it.each([
+  ["/tmp/cohall-task-a", "Edit(//tmp/cohall-task-a/**)"],
+  ["C:\\Users\\Jane Doe\\Temp\\cohall-task-a", "Edit(//c/Users/Jane Doe/Temp/cohall-task-a/**)"],
+])("lets Claude Code write the files a task returns in %s", async (filesDirectory, rule) => {
+  const directory = await providerFixture(
+    "claude-code",
+    "console.log(JSON.stringify({ result: process.argv[process.argv.indexOf('--settings') + 1] }))",
+  )
+  const settings = JSON.parse((await runIn("claude-code", directory, { filesDirectory })).result)
+  expect(settings.permissions.allow).toContain(rule)
+})
 
 // Each CLI's real output for `resume` of a session it no longer has.
 it.each([

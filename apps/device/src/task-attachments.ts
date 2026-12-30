@@ -8,7 +8,7 @@ import {
 } from "@cohall/protocol"
 import { Effect, Schedule, Schema } from "effect"
 import { constants, type Stats } from "node:fs"
-import { lstat, mkdtemp, mkdir, open, readdir, rm, writeFile } from "node:fs/promises"
+import { lstat, mkdtemp, mkdir, open, readdir, realpath, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { basename, join } from "node:path"
 import type { DeviceConfiguration } from "./config.ts"
@@ -83,7 +83,8 @@ export const prepareTaskFiles = Effect.fn("TaskFiles.prepare")(function* (
   const client = RelayClient.make({ baseUrl: configuration.relayUrl, token: configuration.token })
   const root = yield* Effect.acquireRelease(
     Effect.tryPromise({
-      try: () => mkdtemp(join(tmpdir(), "cohall-task-")),
+      // Agents check permissions against the real path, and macOS's temporary folder is a link.
+      try: async () => mkdtemp(join(await realpath(tmpdir()), "cohall-task-")),
       catch: (cause) => cause,
     }),
     (root) =>

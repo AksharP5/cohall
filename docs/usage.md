@@ -202,10 +202,9 @@ cohall attachments <task-id>
 cohall download <task-id> report.txt --direction output --output ./report.txt
 ```
 
-The worker can return up to two files. Claude Code needs permission to write them.
-If a task finishes without the expected file, check `result` for `Output files omitted`.
-The worker may shorten a long answer to fit the reason within 128 KiB. Named bots
-do not take files.
+The worker can return up to two files. If a task finishes without the expected file,
+check `result` for `Output files omitted`. The worker may shorten a long answer to fit the
+reason within 128 KiB. Named bots do not take files.
 
 Choose a new download path. Without `--direction`, a file returned by the worker
 takes precedence over an input with the same name. Use `--direction input` to
