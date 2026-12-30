@@ -243,6 +243,10 @@ const listMcpTools = async () => {
   }
 }
 
+it("keeps the MCP tool list small, because agents load it in every session", async () => {
+  expect(JSON.stringify(await listMcpTools()).length).toBeLessThan(12_000)
+})
+
 it("lets Codex wait out a default Cohall MCP wait", async () => {
   const output = vi.spyOn(commandOutput, "print").mockImplementation(() => undefined)
   await runGuide("integrations", [])
