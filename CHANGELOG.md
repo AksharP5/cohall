@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.17.3](https://github.com/AksharP5/cohall/compare/v0.17.2...v0.17.3) (2026-12-30)
+
+
+### Bug Fixes
+
+* **device:** give agents a cohall command that works without PATH ([#753](https://github.com/AksharP5/cohall/issues/753)) ([efc4338](https://github.com/AksharP5/cohall/commit/efc4338d03f735e7b58e1fc8249a2c5a44c4fd4f))
+* **mcp:** let sandboxed Codex workers ask questions and report progress ([#752](https://github.com/AksharP5/cohall/issues/752)) ([069d8f8](https://github.com/AksharP5/cohall/commit/069d8f833b21768838741a18b6fb7e709420492d))
+* **providers:** let Claude Code return files and ask questions ([#750](https://github.com/AksharP5/cohall/issues/750)) ([615c3a9](https://github.com/AksharP5/cohall/commit/615c3a90a3d169010cd2ebfc37382af3c09d0f91))
+* **upgrade:** find Bun's global packages from a service ([#755](https://github.com/AksharP5/cohall/issues/755)) ([fe69dd9](https://github.com/AksharP5/cohall/commit/fe69dd9c2ca2cfbff64389d472ea63c83d30907e))
+* **upgrade:** support pnpm 12 ([#754](https://github.com/AksharP5/cohall/issues/754)) ([80b9210](https://github.com/AksharP5/cohall/commit/80b9210cf6d79493401d3dbbd7c95872db25ee80))
+
 ## [0.17.2](https://github.com/AksharP5/cohall/compare/v0.17.1...v0.17.2) (2026-12-30)
 
 
