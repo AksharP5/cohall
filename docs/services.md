@@ -48,9 +48,11 @@ On Windows, look for the Cohall task in Task Scheduler. The worker runs without 
 window and starts again a few seconds after a crash. To see its output, [stop it](#stop-it)
 and run `cohall device`.
 
-Services installed by Cohall 0.17.1 or earlier on Windows leave a terminal window open and
-stay stopped after a crash. Run `cohall service install` once after upgrading to replace
-them.
+Services installed by Cohall 0.17.7 or earlier run at low priority on macOS and Windows, and
+so do their agents. Commands ran about 5 times slower on an M1 Mac, and a busy Windows
+computer could stall them. On Windows, services from 0.17.1 or earlier also leave a terminal
+window open and stay stopped after a crash. Upgrade, then run `cohall service install` once
+on that computer to replace the service.
 
 ### Stop it
 

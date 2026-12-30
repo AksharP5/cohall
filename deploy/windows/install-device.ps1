@@ -48,10 +48,12 @@ $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($bootstra
 $powerShell = [Diagnostics.Process]::GetCurrentProcess().MainModule.FileName
 $action = New-ScheduledTaskAction -Execute $powerShell -Argument "-NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand $encoded"
 $trigger = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME
+# The default, 7, is below normal. A busy computer can then starve the worker and its agents.
 $settings = New-ScheduledTaskSettingsSet `
   -AllowStartIfOnBatteries `
   -DontStopIfGoingOnBatteries `
   -ExecutionTimeLimit (New-TimeSpan -Days 3650) `
+  -Priority 4 `
   -RestartCount 999 `
   -RestartInterval (New-TimeSpan -Minutes 1) `
   -MultipleInstances IgnoreNew
