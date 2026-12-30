@@ -41,6 +41,7 @@ const valueOptions = new Set([
   "workspace",
 ])
 const flagOptions = new Set([
+  "active",
   "all",
   "allow-http",
   "client-only",

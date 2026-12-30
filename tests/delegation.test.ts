@@ -463,6 +463,7 @@ printf '%s\n' '{"type":"text","sessionID":"44444444-4444-4444-8444-444444444444"
       "list_devices",
       "list_bots",
       "delegate",
+      "list_tasks",
       "completion_inbox",
       "acknowledge_completion",
       "task_status",
@@ -619,6 +620,16 @@ printf '%s\n' '{"type":"text","sessionID":"44444444-4444-4444-8444-444444444444"
     expect(mcpInbox.content).toEqual([
       expect.objectContaining({ text: expect.stringContaining(queued.task_id) }),
     ])
+    const recent = JSON.parse(await cli("tasks")) as { items: Array<unknown> }
+    expect(recent.items[0]).toMatchObject({
+      id: queued.task_id,
+      status: "completed",
+      targetDeviceName: "test-device",
+      promptPreview: "Inspect the local environment",
+    })
+    expect(JSON.parse(await cli("tasks", "--active"))).toEqual({ items: [], hasMore: false })
+    const mcpTasks = await mcp.callTool({ name: "list_tasks", arguments: {} })
+    expect(mcpTasks.content).toMatchObject([{ text: JSON.stringify(recent) }])
     await mcp.close()
     await expect(
       Effect.runPromise(owner.acknowledgeCompletion(completed.id)),

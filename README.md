@@ -156,6 +156,7 @@ before pairing again.
 | `cohall send "@server" -`               | Read a UTF-8 prompt from stdin                   |
 | `cohall send "@server" --no-wait "..."` | Send work and return at once                     |
 | `cohall inbox`                          | Show finished work and questions waiting for you |
+| `cohall tasks --active`                 | List the work you sent that is still unfinished  |
 | `cohall status <task-id>`               | Show a task's state and full result              |
 | `cohall wait <task-id>`                 | Resume waiting after Ctrl-C or a timeout         |
 | `cohall cancel <task-id>`               | Stop a task                                      |

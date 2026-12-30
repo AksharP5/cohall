@@ -81,8 +81,8 @@ run the command with the service's account and settings.
 
 Besides prompts and results, the database holds context, questions, replies, errors,
 session IDs and attachments. Thread messages can repeat prompts and results. A thread
-title can contain the start of its first prompt. `cohall inbox ack` only clears the
-inbox entry.
+title can contain the start of its first prompt. `cohall inbox ack` only clears
+inbox entries.
 
 On a **named bot's computer**, `cohall reply` saves the answer as plaintext in
 `bot-replies` beside the worker's config. Keep that directory private. The worker

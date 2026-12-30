@@ -110,6 +110,7 @@ exposes just `task_progress` and `task_request_input` for its assigned work.
 | `list_bots`                                         | Find bots and their exact targets        |
 | `delegate`                                          | Send work. `wait: false` returns at once |
 | `wait_task`, `task_status`, `task_trace`            | Follow a task                            |
+| `list_tasks`                                        | Find a lost task ID or unfinished work   |
 | `completion_inbox`, `acknowledge_completion`        | Collect finished work                    |
 | `task_answer`                                       | Answer a worker's question               |
 | `cancel_task`                                       | Stop a task                              |

@@ -106,6 +106,9 @@ cohall status <task-id>
   `nextCursor` as `after` to MCP `completion_inbox`. Repeat until `hasMore` is false.
   On older relays without a cursor, handle earlier entries and check again.
 - Answer or cancel a task in `needs_input`. It cannot be acknowledged.
+- If you lose a task ID, find it with `cohall tasks` or MCP `list_tasks`. Both list
+  this client's tasks, newest first. Add `--active` for unfinished work. Never run
+  `cohall inbox ack --all` unless the user asks. Other agents may share the inbox.
 
 Interrupted work can run twice, so make consequential prompts safe to repeat. Respect the
 user's confirmation requirements for consequential actions on the target.

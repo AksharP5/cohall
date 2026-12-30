@@ -557,15 +557,45 @@ export const TaskInboxItem = Schema.Struct({
 export interface TaskInboxItem extends Schema.Schema.Type<typeof TaskInboxItem> {}
 
 export const inboxPageSize = 20
-export const InboxCursor = Schema.TemplateLiteral([Timestamp, "_", TaskId])
-export type InboxCursor = typeof InboxCursor.Type
+export const TaskCursor = Schema.TemplateLiteral([Timestamp, "_", TaskId])
+export type TaskCursor = typeof TaskCursor.Type
 
 export const TaskInbox = Schema.Struct({
   items: boundedArray(TaskInboxItem, inboxPageSize),
   hasMore: Schema.Boolean,
-  nextCursor: Schema.optionalKey(InboxCursor),
+  nextCursor: Schema.optionalKey(TaskCursor),
 })
 export interface TaskInbox extends Schema.Schema.Type<typeof TaskInbox> {}
+
+export const ClearedInbox = Schema.Struct({ cleared: Schema.Number })
+export interface ClearedInbox extends Schema.Schema.Type<typeof ClearedInbox> {}
+
+export const taskPageSize = 20
+
+export const TaskSummary = Schema.Struct({
+  ...Struct.pick(Task.fields, [
+    "id",
+    "threadId",
+    "status",
+    "provider",
+    "botId",
+    "targetDeviceId",
+    "progress",
+    "createdAt",
+    "completedAt",
+    "expiresAt",
+  ]),
+  targetDeviceName: Device.fields.name,
+  promptPreview: optionalText(320),
+}).check(Schema.makeFilter(validBotTarget))
+export interface TaskSummary extends Schema.Schema.Type<typeof TaskSummary> {}
+
+export const TaskList = Schema.Struct({
+  items: boundedArray(TaskSummary, taskPageSize),
+  hasMore: Schema.Boolean,
+  nextCursor: Schema.optionalKey(TaskCursor),
+})
+export interface TaskList extends Schema.Schema.Type<typeof TaskList> {}
 
 export const taskSlot = (task: Pick<Task, "provider" | "botId">): string =>
   task.provider === "grok-bot" ? `grok-bot:${task.botId}` : "cli"
