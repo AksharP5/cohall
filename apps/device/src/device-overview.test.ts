@@ -64,7 +64,7 @@ describe("all-device summaries", () => {
   it("does not assume an empty client view means the relay has no devices", () => {
     expect(allDeviceHealth([], "1.2.3")).toMatchObject({
       healthy: false,
-      warnings: ["No Cohall devices are visible to this client"],
+      warnings: [expect.stringContaining("Run cohall device")],
     })
   })
 
