@@ -99,7 +99,7 @@ it("explains an empty routing scope without claiming the relay is empty", async 
   if (!limited) throw new Error("Missing client")
   await expect(run(limited.relay.createTask({ prompt: "Check" }))).rejects.toMatchObject({
     status: 409,
-    message: "No Cohall devices are visible to this client",
+    message: expect.stringContaining("Run cohall device"),
   })
 })
 

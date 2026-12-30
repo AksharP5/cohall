@@ -108,7 +108,7 @@ const delegate = (
 it("reports an empty client view before submitting a named task", async () => {
   const relay = client([])
   await expect(delegate(relay, { target: "@build", prompt: "Check" })).rejects.toMatchObject({
-    message: "No Cohall devices are visible to this client",
+    message: expect.stringContaining("Run cohall device"),
     devices: [],
   })
   expect(relay.createTask).not.toHaveBeenCalled()
