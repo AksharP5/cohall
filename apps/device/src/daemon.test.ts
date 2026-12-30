@@ -212,6 +212,10 @@ describe("device relay connection", () => {
         await expect(allowedWorkspace(configuration, path)).rejects.toThrow(
           "outside this device's configured workspace roots",
         )
+      const missing = join(root, "deleted")
+      await expect(allowedWorkspace(configuration, missing)).rejects.toThrow(
+        `Workspace ${missing} does not exist on this device`,
+      )
     } finally {
       process.chdir(original)
       await Filesystem.rm(directory, { recursive: true, force: true })
