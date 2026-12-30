@@ -66,6 +66,36 @@ it("rejects duplicate credentials and limits pairing requests by UTF-8 bytes", a
   expect((await post("ü".repeat(131_073))).status).toBe(413)
 })
 
+it("lets a worker connect while strangers hold every connection open", async ({
+  onTestFinished,
+}) => {
+  const directory = await mkdtemp(join(tmpdir(), "cohall-idle-sockets-"))
+  const token = "idle-owner".padEnd(64, "0")
+  const { relay, baseUrl, port } = await startRelay(directory, token)
+  const strangers = Array.from({ length: 1_024 }, () => connect(port, "127.0.0.1"))
+  onTestFinished(async () => {
+    for (const stranger of strangers) stranger.destroy()
+    await stop(relay)
+    await rm(directory, { recursive: true, force: true })
+  })
+  await Promise.all(
+    strangers.map((stranger) => {
+      stranger.on("error", () => undefined)
+      stranger.write(
+        "GET /ws/device HTTP/1.1\r\nHost: localhost\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: AAAAAAAAAAAAAAAAAAAAAA==\r\n\r\n",
+      )
+      return once(stranger, "data")
+    }),
+  )
+  const worker = new WebSocket(`${baseUrl.replace("http", "ws")}/ws/device`)
+  onTestFinished(() => worker.terminate())
+  await once(worker, "open")
+  const connected = once(worker, "message", { signal: AbortSignal.timeout(5_000) })
+  worker.send(JSON.stringify({ _tag: "Authenticate", token }))
+  const [reply] = await connected
+  expect(JSON.parse(String(reply))).toMatchObject({ _tag: "Connected" })
+})
+
 it("isolates invalid connections and requeues work when a device connection fails", async () => {
   const directory = await mkdtemp(join(tmpdir(), "cohall-transport-"))
   const token = "\\".repeat(512)

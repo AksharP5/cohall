@@ -697,6 +697,16 @@ export const runRelay = async (): Promise<void> => {
   const stopping = new AbortController()
   let lastWatch: { revision: string; etag: string } | undefined
   let connections = 0
+  const unauthenticated = new Set<ConnectionSocket>()
+  const dropOldestUnauthenticated = (): boolean => {
+    for (const socket of unauthenticated) {
+      unauthenticated.delete(socket)
+      if (hub.isAuthorized(socket)) continue
+      socket.terminate()
+      return true
+    }
+    return false
+  }
 
   const tokenDigest = (token: string): Buffer => createHash("sha256").update(token).digest()
   const ownerToken = (token: string): boolean =>
@@ -1653,6 +1663,7 @@ export const runRelay = async (): Promise<void> => {
       closed: false,
     }
     connections += 1
+    unauthenticated.add(socket)
     socket.data.stageDeadline = setTimeout(() => {
       if (!hub.isAuthorized(socket)) {
         socket.close(4003, "Authentication timeout")
@@ -1711,6 +1722,7 @@ export const runRelay = async (): Promise<void> => {
       clearInterval(heartbeat)
       socket.data.closed = true
       connections = Math.max(0, connections - 1)
+      unauthenticated.delete(socket)
       const deviceId = hub.detach(socket)
       if (deviceId === undefined) {
         return
@@ -1754,7 +1766,8 @@ export const runRelay = async (): Promise<void> => {
       rejectUpgrade(socket, 404, "Not Found")
       return
     }
-    if (connections >= 1_024) {
+    // Anyone who reaches the relay can open sockets, so idle ones must not keep workers out.
+    if (connections >= 1_024 && !dropOldestUnauthenticated()) {
       rejectUpgrade(socket, 503, "Service Unavailable")
       return
     }
