@@ -2,7 +2,7 @@ import { Provider, type Provider as ProviderName } from "@cohall/protocol"
 import { Effect, Schema } from "effect"
 import { execa } from "execa"
 import { accessSync, constants, statSync } from "node:fs"
-import { realpath } from "node:fs/promises"
+import { readdir, readFile, realpath } from "node:fs/promises"
 import { homedir, platform } from "node:os"
 import { delimiter, dirname, extname, isAbsolute, join, resolve } from "node:path"
 import { execFile, type ChildProcess } from "node:child_process"
@@ -260,30 +260,58 @@ const waitForProcessGroups = async (
   return true
 }
 
-// Provider tools such as OpenCode's shell start commands in their own sessions, outside the
-// provider's process group. Find their groups while they are still descendants of the provider.
-const processGroups = (pid: number): Promise<ReadonlyArray<number>> =>
+interface ProcessEntry {
+  readonly pid: number
+  readonly parent: number
+  readonly group: number
+}
+
+// Slim containers and NixOS have no /bin/ps.
+const linuxProcesses = async (): Promise<ReadonlyArray<ProcessEntry>> => {
+  const pids = (await readdir("/proc")).filter((name) => /^\d+$/.test(name))
+  const entries = await Promise.all(
+    pids.map(async (pid) => {
+      const stat = await readFile(`/proc/${pid}/stat`, "utf8").catch(() => "")
+      // The command name comes first in parentheses and can itself contain spaces and parentheses.
+      const [, parent, group] = stat.slice(stat.lastIndexOf(")") + 2).split(" ")
+      return { pid: Number(pid), parent: Number(parent), group: Number(group) }
+    }),
+  )
+  return entries.filter(({ parent }) => !Number.isNaN(parent))
+}
+
+const listedProcesses = (): Promise<ReadonlyArray<ProcessEntry>> =>
   new Promise((resolve) => {
     execFile("/bin/ps", ["-A", "-o", "pid=,ppid=,pgid="], (error, stdout) => {
-      const children = new Map<number, Array<{ readonly pid: number; readonly pgid: number }>>()
-      for (const line of error === null ? stdout.split("\n") : []) {
-        const [child, parent, pgid] = line.trim().split(/\s+/).map(Number)
-        if (child === undefined || parent === undefined || pgid === undefined) continue
-        const siblings = children.get(parent)
-        if (siblings === undefined) children.set(parent, [{ pid: child, pgid }])
-        else siblings.push({ pid: child, pgid })
-      }
-      const groups = new Set([pid])
-      const pending = [pid]
-      for (let parent = pending.pop(); parent !== undefined; parent = pending.pop()) {
-        for (const child of children.get(parent) ?? []) {
-          if (child.pgid > 1) groups.add(child.pgid)
-          pending.push(child.pid)
-        }
-      }
-      resolve([...groups])
+      const lines = error === null ? stdout.split("\n") : []
+      resolve(
+        lines.flatMap((line) => {
+          const [pid, parent, group] = line.trim().split(/\s+/).map(Number)
+          return pid === undefined || parent === undefined || group === undefined
+            ? []
+            : [{ pid, parent, group }]
+        }),
+      )
     })
   })
+
+// Provider tools such as OpenCode's shell start commands in their own sessions, outside the
+// provider's process group. Find their groups while they are still descendants of the provider.
+const processGroups = async (pid: number): Promise<ReadonlyArray<number>> => {
+  const processes = await (platform() === "linux"
+    ? linuxProcesses().catch(() => [])
+    : listedProcesses())
+  const children = Map.groupBy(processes, ({ parent }) => parent)
+  const groups = new Set([pid])
+  const pending = [pid]
+  for (let parent = pending.pop(); parent !== undefined; parent = pending.pop()) {
+    for (const child of children.get(parent) ?? []) {
+      if (child.group > 1) groups.add(child.group)
+      pending.push(child.pid)
+    }
+  }
+  return [...groups]
+}
 
 const terminateWindowsTree = (pid: number): Promise<void> =>
   new Promise((resolve) => {

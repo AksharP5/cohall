@@ -1069,15 +1069,18 @@ it.skipIf(process.platform === "win32").each([
     directories.push(directory)
     const childPidPath = join(directory, "child.pid")
     const executable = join(directory, provider)
+    // Linux lists a process by its name, which can look like the fields that follow it.
+    const child = `
+process.title = "a) S 1 1"
+require("node:fs").writeFileSync(process.env.PROVIDER_CHILD_PID, JSON.stringify({ parent: process.ppid, child: process.pid }))
+setInterval(() => {}, 1000)
+`
     await writeFile(
       executable,
       `#!${process.execPath}
 if ("${provider}" === "opencode" && !process.argv.includes("list")) process.exit(1)
-const { spawn } = require("node:child_process")
-const { writeFileSync } = require("node:fs")
 process.on("SIGTERM", () => setTimeout(() => process.exit(0), 100))
-const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore", detached: ${detached} })
-writeFileSync(process.env.PROVIDER_CHILD_PID, JSON.stringify({ parent: process.pid, child: child.pid }))
+require("node:child_process").spawn(process.execPath, ["-e", ${JSON.stringify(child)}], { stdio: "ignore", detached: ${detached} })
 setInterval(() => {}, 1000)
 `,
     )
