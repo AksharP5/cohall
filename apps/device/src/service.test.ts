@@ -497,17 +497,23 @@ Invoke-Expression $Inspection
     },
   )
 
-  it("recognizes a Windows task whose path contains typographic apostrophes", () => {
+  it.each([
+    ["one that restarts a crashed worker", true],
+    ["one installed by 0.17.1", false],
+  ])("recognizes a Windows task with typographic apostrophes: %s", (_case, restarts) => {
     const bootstrap = [
       "$ErrorActionPreference = 'Stop'",
       "$env:COHALL_CONFIG = 'C:\\Users\\O\u2019\u2019Brien\\config.json'",
       "$env:PATH = 'C:\\node' + ';' + $env:PATH",
-      "& 'C:\\node\\node.exe' 'C:\\Users\\O\u2019\u2019Brien\\cohall.js' device",
-      "exit $LASTEXITCODE",
+      ...(restarts ? ["while ($true) {"] : []),
+      `${restarts ? "  " : ""}& 'C:\\node\\node.exe' 'C:\\Users\\O\u2019\u2019Brien\\cohall.js' device`,
+      ...(restarts
+        ? ["  if ($LASTEXITCODE -eq 0) { exit 0 }", "  Start-Sleep -Seconds 3", "}"]
+        : ["exit $LASTEXITCODE"]),
     ].join("\r\n")
     const action = JSON.stringify({
       Execute: "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
-      Arguments: `-NoLogo -NoProfile -NonInteractive -EncodedCommand ${Buffer.from(bootstrap, "utf16le").toString("base64")}`,
+      Arguments: `-NoLogo -NoProfile -NonInteractive ${restarts ? "-WindowStyle Hidden " : ""}-EncodedCommand ${Buffer.from(bootstrap, "utf16le").toString("base64")}`,
     })
     expect(serviceCandidates("win32", undefined)[0]?.entrypoint?.parse(action)).toBe(
       "C:\\Users\\O\u2019Brien\\cohall.js",

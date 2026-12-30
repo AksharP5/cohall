@@ -33,16 +33,20 @@ if ($PnpmGlobalBinDir) {
   $pnpmEnvironment += "`$env:COHALL_PNPM_GLOBAL_BIN_DIR = $(Quote-Literal $PnpmGlobalBinDir)`r`n`$env:PATH = $(Quote-Literal $PnpmGlobalBinDir) + ';' + `$env:PATH`r`n"
 }
 
+# Task Scheduler retries a task that fails to start, but not a worker that crashes later.
 $bootstrap = @"
 `$ErrorActionPreference = 'Stop'
 `$env:COHALL_CONFIG = $(Quote-Literal $ConfigurationPath)
 ${pnpmEnvironment}`$env:PATH = $(Quote-Literal (Split-Path -Parent $NodeExecutable)) + ';' + `$env:PATH
-& $(Quote-Literal $NodeExecutable) $(Quote-Literal $Entrypoint) device
-exit `$LASTEXITCODE
+while (`$true) {
+  & $(Quote-Literal $NodeExecutable) $(Quote-Literal $Entrypoint) device
+  if (`$LASTEXITCODE -eq 0) { exit 0 }
+  Start-Sleep -Seconds 3
+}
 "@
 $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($bootstrap))
 $powerShell = [Diagnostics.Process]::GetCurrentProcess().MainModule.FileName
-$action = New-ScheduledTaskAction -Execute $powerShell -Argument "-NoLogo -NoProfile -NonInteractive -EncodedCommand $encoded"
+$action = New-ScheduledTaskAction -Execute $powerShell -Argument "-NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand $encoded"
 $trigger = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME
 $settings = New-ScheduledTaskSettingsSet `
   -AllowStartIfOnBatteries `
