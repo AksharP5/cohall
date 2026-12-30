@@ -540,6 +540,7 @@ describe("device relay connection", () => {
     if (assigned.runId === undefined) throw new Error("Missing original turn")
     const sockets: Array<WebSocket> = []
     const cancelled = Promise.withResolvers<Pick<Task, "status">>()
+    const cancellationRequested = Promise.withResolvers<void>()
     let processing = Promise.resolve()
     server.on("connection", (socket) => {
       sockets.push(socket)
@@ -551,6 +552,8 @@ describe("device relay connection", () => {
               sendConnected(socket, { taskClarification: true })
             }
             if (event._tag === "DeviceHello") {
+              // The worker can reconnect before the test has requested cancellation.
+              if (sockets.length > 1) await cancellationRequested.promise
               const current = await Effect.runPromise(store.getTask(task.id))
               socket.send(
                 JSON.stringify(
@@ -610,9 +613,11 @@ describe("device relay connection", () => {
         status: "cancelling",
         runId: assigned.runId,
       })
+      cancellationRequested.resolve()
       await expect(cancelled.promise).resolves.toMatchObject({ status: "cancelled" })
       expect(provider).toHaveBeenCalledOnce()
     } finally {
+      cancellationRequested.resolve()
       controllers.at(-1)?.abort()
       await daemon
       await processing
