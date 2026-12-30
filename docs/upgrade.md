@@ -152,6 +152,9 @@ Finish queued work before downgrading the relay. Versions without restricted
 pairing support reject restricted client tokens. Keep the relay current if
 those clients need access.
 
+On a Windows worker, run `cohall service install` after going back to 0.17.1 or older.
+Those versions can't read the newer task, so without this the next upgrade stops.
+
 ## If an upgrade fails
 
 - **npm can't find or download a release.** If you used `--to`, check the version.
