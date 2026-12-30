@@ -27,7 +27,7 @@ import { writeFile } from "node:fs/promises"
 import { syncBuiltinESMExports } from "node:module"
 import { tmpdir } from "node:os"
 import { basename, dirname, join, resolve } from "node:path"
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest"
 import { WebSocketServer, type WebSocket } from "ws"
 import { DeviceConfiguration } from "./config.ts"
 import {
@@ -41,6 +41,13 @@ import type { UpgradeOptions, UpgradeResult } from "./upgrade.ts"
 import * as Upgrades from "./upgrade.ts"
 import * as Grok from "./grok-bot.ts"
 import { RelayStore } from "../../relay/src/store.ts"
+
+// Workers keep local task state beside their configuration.
+const stateDirectory = await Filesystem.mkdtemp(join(tmpdir(), "cohall-daemon-state-"))
+beforeAll(() => {
+  vi.stubEnv("COHALL_CONFIG", join(stateDirectory, "config.json"))
+})
+afterAll(() => Filesystem.rm(stateDirectory, { recursive: true, force: true }))
 
 const servers: Array<WebSocketServer> = []
 const controllers: Array<AbortController> = []
@@ -961,6 +968,34 @@ describe("device relay connection", () => {
     await vi.waitFor(() => expect(finished).toEqual([1, 2]), { timeout: 8_000 })
     expect(provider).toHaveBeenCalledTimes(2)
     expect(provider.mock.calls[1]?.[0].sessionId).toBeUndefined()
+  })
+
+  it("gives up on a task that keeps stopping its worker", async () => {
+    const { server, relayUrl } = await startServer()
+    const task = assignedTask("Restart Cohall", { runId: TaskRunId.make(crypto.randomUUID()) })
+    const provider = vi.spyOn(Providers, "run").mockReturnValue(Effect.never)
+    const failed = Promise.withResolvers<SocketEvent>()
+    server.on("connection", (socket) => {
+      socket.once("message", () => sendConnected(socket))
+      socket.on("message", (message) => {
+        const event = Schema.decodeUnknownSync(SocketEvent)(JSON.parse(message.toString()))
+        if (event._tag === "DeviceHello")
+          socket.send(JSON.stringify({ _tag: "TaskAssigned", task }))
+        if (event._tag === "TaskFailed") failed.resolve(event)
+      })
+    })
+    for (const starts of [1, 2, 3]) {
+      const stopped = run(relayUrl)
+      await vi.waitFor(() => expect(provider).toHaveBeenCalledTimes(starts))
+      controllers.at(-1)?.abort()
+      await stopped
+    }
+    void run(relayUrl)
+    expect(await failed.promise).toMatchObject({
+      taskId: task.id,
+      error: expect.stringContaining("stopped 3 times while running this task"),
+    })
+    expect(provider).toHaveBeenCalledTimes(3)
   })
 
   it("resumes queued follow-ups from relays that predate run IDs", async () => {

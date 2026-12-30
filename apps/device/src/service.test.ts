@@ -620,6 +620,8 @@ Invoke-Expression $Inspection
     expect(plan.file.content).toContain(
       'ExecStart="/home/user/.local/lib/node_modules/@akshar5/cohall/bin/cohall.js" device',
     )
+    // systemd otherwise stops the worker when any agent command runs out of memory.
+    expect(plan.file.content).toContain("\nOOMPolicy=continue\n")
     expect(plan.commands).toEqual([
       { command: "systemctl", arguments: ["--user", "daemon-reload"] },
       {

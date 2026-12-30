@@ -10,12 +10,18 @@ import {
 } from "@cohall/protocol"
 import * as Providers from "@cohall/providers"
 import { Effect, Schema } from "effect"
-import { expect, it, vi } from "vitest"
+import { mkdtemp, rm } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { expect, it, onTestFinished, vi } from "vitest"
 import { WebSocketServer } from "ws"
 import { DeviceConfiguration } from "./config.ts"
 import { runDaemon } from "./daemon.ts"
 
 it("stops a coding run at its deadline while disconnected and replays its acknowledgement", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "cohall-deadline-"))
+  onTestFinished(() => rm(directory, { recursive: true, force: true }))
+  vi.stubEnv("COHALL_CONFIG", join(directory, "config.json"))
   const server = new WebSocketServer({ host: "127.0.0.1", port: 0 })
   await new Promise<void>((resolve) => server.once("listening", resolve))
   const address = server.address()
