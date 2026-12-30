@@ -69,12 +69,17 @@ export const readInputAttachments = async (
   )
 }
 
+export interface CollectedOutputs {
+  readonly attachments: ReadonlyArray<InputAttachment>
+  readonly problems: ReadonlyArray<string>
+}
+
 export interface TaskFiles {
   readonly directory: string
   readonly input: string
   readonly output: string
   readonly inputNames: ReadonlyArray<string>
-  readonly collectOutputs: () => Promise<ReadonlyArray<InputAttachment>>
+  readonly collectOutputs: () => Promise<CollectedOutputs>
 }
 
 export const prepareTaskFiles = Effect.fn("TaskFiles.prepare")(function* (
@@ -136,24 +141,33 @@ export const prepareTaskFiles = Effect.fn("TaskFiles.prepare")(function* (
   }
 })
 
-const collectOutputs = async (directory: string): Promise<ReadonlyArray<InputAttachment>> => {
-  const entries = await readdir(directory, { withFileTypes: true })
-  if (entries.length > maxTaskAttachments) {
-    throw new Error(`A task can return at most ${maxTaskAttachments} files`)
-  }
-  const files: Array<InputAttachment> = []
-  const names = new Set<string>()
-  for (const entry of entries) {
-    const name = Schema.decodeUnknownSync(AttachmentName)(entry.name)
-    if (!entry.isFile()) {
-      throw new Error(`Output ${name} must be a regular file`)
+const collectOutputs = async (directory: string): Promise<CollectedOutputs> => {
+  const attachments: Array<InputAttachment> = []
+  const problems: Array<string> = []
+  try {
+    const entries = await readdir(directory, { withFileTypes: true })
+    if (entries.length > maxTaskAttachments) {
+      throw new Error(`A task can return at most ${maxTaskAttachments} files`)
     }
-    const key = name.normalize("NFC").toLocaleLowerCase("en-US")
-    if (names.has(key)) {
-      throw new Error(`Output ${name} repeats another file name`)
+    const names = new Set<string>()
+    for (const entry of entries) {
+      try {
+        const name = Schema.decodeUnknownSync(AttachmentName)(entry.name)
+        if (!entry.isFile()) {
+          throw new Error(`Output ${name} must be a regular file`)
+        }
+        const key = name.normalize("NFC").toLocaleLowerCase("en-US")
+        if (names.has(key)) {
+          throw new Error(`Output ${name} repeats another file name`)
+        }
+        attachments.push(await readAttachment(join(directory, name), name, "Output"))
+        names.add(key)
+      } catch (cause) {
+        problems.push(cause instanceof Error ? cause.message : String(cause))
+      }
     }
-    names.add(key)
-    files.push(await readAttachment(join(directory, name), name, "Output"))
+  } catch (cause) {
+    problems.push(cause instanceof Error ? cause.message : String(cause))
   }
-  return files
+  return { attachments, problems }
 }

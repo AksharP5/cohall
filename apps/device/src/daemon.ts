@@ -538,16 +538,15 @@ const execute = (configuration: DeviceConfiguration, state: State, task: Task): 
             ? Effect.succeed(result)
             : // Unusable output files must not discard the provider's finished answer or session.
               Effect.promise(() =>
-                files.collectOutputs().then(
-                  (attachments) => ({ ...result, attachments }),
-                  (cause: unknown) => ({
-                    ...result,
-                    result: Providers.withOmittedFilesNote(
-                      result.result,
-                      cause instanceof Error ? cause.message : String(cause),
-                    ),
-                  }),
-                ),
+                files.collectOutputs().then(({ attachments, problems }) => ({
+                  ...result,
+                  attachments,
+                  ...(problems.length === 0
+                    ? {}
+                    : {
+                        result: Providers.withOmittedFilesNote(result.result, problems.join("; ")),
+                      }),
+                })),
               ).pipe(Effect.uninterruptible),
         ),
       )
