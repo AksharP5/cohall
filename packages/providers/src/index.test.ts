@@ -446,6 +446,21 @@ it("preserves maximal whole-character prefixes for every UTF-8 width when announ
   }
 })
 
+it("reports the reason a CLI failed even after pages of warnings", async () => {
+  const directory = await providerFixture(
+    "codex",
+    `
+    process.stderr.write("Warning: slow network\\n".repeat(5_000) + "Error: disk quota exceeded")
+    process.exitCode = 1
+  `,
+  )
+  const failure = await runIn("codex", directory).catch((cause: unknown) => cause)
+  const message = failure instanceof Error ? failure.message : ""
+  expect(message).toMatch(/^\[Earlier error output left out\]\n/)
+  expect(message).toMatch(/Error: disk quota exceeded\ncodex exited with status 1$/)
+  expect(message.length).toBeLessThanOrEqual(16_384)
+})
+
 it.each(["stderr", "turn.failed"])(
   "does not rerun a started Codex turn when %s reports a missing session",
   async (source) => {
