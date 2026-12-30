@@ -189,9 +189,13 @@ const parseCodex = async (
     stdout,
     (event) => {
       if (event.type === "turn.failed") {
+        const message = text(record(event.error)?.message) || "Codex turn failed"
+        const hint = /\b401\b/.test(message)
+          ? "\nCodex may be signed out. Run codex login on the device that ran this task."
+          : ""
         throw new ProviderRunError({
           provider: "codex",
-          message: (text(record(event.error)?.message) || "Codex turn failed").slice(0, 16_384),
+          message: `${message.slice(0, 16_384 - hint.length)}${hint}`,
         })
       }
       if (event.type === "thread.started") {
