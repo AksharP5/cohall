@@ -861,11 +861,13 @@ it.each([true, false])(
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve))
     onTestFinished(() => new Promise<void>((resolve) => server.close(() => resolve())))
     const { port } = server.address() as AddressInfo
-    const client = make({ baseUrl: `http://127.0.0.1:${port}`, token: "test" })
+    const onOutage = vi.fn()
+    const client = make({ baseUrl: `http://127.0.0.1:${port}`, token: "test", onOutage })
     await expect(Effect.runPromise(client.createTask({ prompt: "Build" }))).rejects.toMatchObject({
       message: taskIdempotency ? "Reached the relay" : "Restarting",
     })
     expect(submitted).toHaveLength(taskIdempotency ? 3 : 1)
+    expect(onOutage).toHaveBeenCalledTimes(taskIdempotency ? 2 : 1)
     expect(new Set(submitted.map((task) => JSON.stringify(task))).size).toBe(1)
   },
 )

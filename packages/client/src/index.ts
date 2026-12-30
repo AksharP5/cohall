@@ -61,6 +61,8 @@ export { transport }
 export interface RelayClientOptions {
   readonly baseUrl: string
   readonly token: string
+  /** Runs after each request that found the relay unavailable, including ones that are retried. */
+  readonly onOutage?: () => void
 }
 
 export class RelayRequestError extends Schema.TaggedError<RelayRequestError>()(
@@ -374,6 +376,12 @@ const makeClient = <Reply extends typeof Task | typeof TaskSnapshot>(
         headers: { "content-type": "application/json", ...init?.headers },
       },
       maxBytes,
+    ).pipe(
+      Effect.tapError((cause) =>
+        Effect.sync(() => {
+          if (isRelayOutage(cause)) options.onOutage?.()
+        }),
+      ),
     )
 
   const acknowledge = <S extends typeof TaskInboxItem | typeof completionReceipt>(
