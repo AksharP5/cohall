@@ -101,7 +101,7 @@ it("limits device file reads to its target tasks", () => {
   expect(canReadTaskAttachments(session("device", makeDeviceId()), task)).toBe(false)
 })
 
-it("reports a storage failure while checking a credential as unavailable, not unauthorized", async () => {
+it("tells a storage failure apart from a bad credential and names a full disk", async () => {
   const directory = await mkdtemp(join(tmpdir(), "cohall-auth-storage-"))
   const owner = "storage-failure-owner-token".padEnd(64, "0")
   const { relay, baseUrl } = await startRelay(directory, owner, {
@@ -147,6 +147,14 @@ it("reports a storage failure while checking a credential as unavailable, not un
     expect((await request("/api/inbox", token)).status).toBe(503),
   )
   expect((await request("/api/inbox", token)).status).toBe(200)
+
+  database.exec(`CREATE TRIGGER full_disk BEFORE INSERT ON auth_pairings
+    BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END`)
+  const refused = await request("/api/auth/pairings", owner, { label: "Next", roles: ["client"] })
+  expect(refused.status).toBe(507)
+  expect(await refused.json()).toEqual({
+    error: "The relay's disk is full. Free up space on the relay computer, then try again.",
+  })
 })
 
 it("retries transient task read failures before advancing a slot and only skips disappeared rows", async () => {

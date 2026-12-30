@@ -1627,24 +1627,30 @@ export const runRelay = async (): Promise<void> => {
               cause._tag === "RelayStore.TaskRequestError" ||
               cause._tag === "RelayStore.BotCancellationError"
             ? new RequestError({ status: cause.status, message: cause.message })
-            : new RequestError({
-                status:
-                  cause._tag !== "RelayStore.PersistenceError"
-                    ? 500
-                    : cause.message.startsWith("Unknown")
-                      ? 404
-                      : cause.message.includes("outstanding task limit")
-                        ? 429
-                        : cause.message.includes("must be offline") ||
-                            cause.message.includes("still has outstanding tasks") ||
-                            cause.message.includes("upgrade operation in progress") ||
-                            cause.message === "No Cohall devices are registered" ||
-                            cause.message.startsWith("All-device operations support") ||
-                            cause.message.startsWith("Remote upgrades require")
-                          ? 409
-                          : 500,
-                message: cause.message,
-              }),
+            : cause.message === "database or disk is full"
+              ? new RequestError({
+                  status: 507,
+                  message:
+                    "The relay's disk is full. Free up space on the relay computer, then try again.",
+                })
+              : new RequestError({
+                  status:
+                    cause._tag !== "RelayStore.PersistenceError"
+                      ? 500
+                      : cause.message.startsWith("Unknown")
+                        ? 404
+                        : cause.message.includes("outstanding task limit")
+                          ? 429
+                          : cause.message.includes("must be offline") ||
+                              cause.message.includes("still has outstanding tasks") ||
+                              cause.message.includes("upgrade operation in progress") ||
+                              cause.message === "No Cohall devices are registered" ||
+                              cause.message.startsWith("All-device operations support") ||
+                              cause.message.startsWith("Remote upgrades require")
+                            ? 409
+                            : 500,
+                  message: cause.message,
+                }),
       ),
     )
     return run(effect).catch((cause: unknown) =>
