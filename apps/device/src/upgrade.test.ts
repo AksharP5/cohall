@@ -1209,6 +1209,45 @@ describe("package installation", () => {
     expect(invocations.some(({ command }) => command === "npm")).toBe(false)
   })
 
+  it("upgrades a Bun installation from a service that lacks the shell's Bun variables", async () => {
+    const home = join(await temporaryDirectory(), "custom Bun home")
+    const packageDirectory = join(home, "install", "global", "node_modules", packageName)
+    const entrypoint = join(packageDirectory, "bin", "cohall.js")
+    const metadata = join(packageDirectory, "package.json")
+    await mkdir(dirname(entrypoint), { recursive: true })
+    await writeFile(entrypoint, "")
+    await writeFile(metadata, JSON.stringify({ name: packageName, version: "1.2.3" }))
+    // Without BUN_INSTALL, Bun looks in the user's cache or home directory.
+    const runner: CommandRunner = {
+      run: async (_command, args, _timeout, environment) => {
+        const selected = environment?.BUN_INSTALL ?? "/home/user/.cache/.bun"
+        if (args[1] === "ls")
+          return {
+            ...success(),
+            stdout: `${join(selected, "install", "global")} node_modules (1 installed)\n`,
+          }
+        if (args[0] !== "add") return { ...success(), exitCode: 3 }
+        await writeFile(
+          join(selected, "install", "global", "node_modules", packageName, "package.json"),
+          JSON.stringify({ name: packageName, version: "1.2.4" }),
+        )
+        return success()
+      },
+    }
+    await expect(
+      upgrade({
+        currentVersion: "1.2.3",
+        target: "1.2.4",
+        restart: false,
+        dryRun: false,
+        entrypoint,
+        statePath: join(home, "receipt.json"),
+        runner,
+        resolveExecutable,
+      }),
+    ).resolves.toMatchObject({ package_manager: "bun", installed_version: "1.2.4" })
+  })
+
   it("rejects a Bun installation when the selected manager reports a different global root", async () => {
     const root = await temporaryDirectory()
     const entrypoint = join(

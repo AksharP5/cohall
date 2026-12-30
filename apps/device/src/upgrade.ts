@@ -123,6 +123,12 @@ const pnpmEnvironment = () =>
     }),
   ])
 
+// Bun finds its global packages through variables that a shell may have and a service may not.
+const bunEnvironment = (path: string): Readonly<Record<string, string>> | undefined => {
+  const home = /^(.+)\/install\/global(?:\/node_modules\/|$)/.exec(path)?.[1]
+  return home === undefined ? undefined : { BUN_INSTALL: home }
+}
+
 const normalizePath = (path: string): string => path.replaceAll("\\", "/")
 const pnpmGlobalDirectory = /^(.*\/global\/v?\d+)\//
 
@@ -255,6 +261,7 @@ export const resolvePackageInstallation = async (
         bun,
         ["pm", "ls", "--global"],
         10_000,
+        bunEnvironment(normalizePath(canonicalEntrypoint)),
       )
       const root = result.stdout
         .split(/\r?\n/, 1)[0]
@@ -374,7 +381,12 @@ export const packageInstallCommand = (
         arguments: ["add", "--global", specification],
         ...(installation.globalDir === undefined
           ? {}
-          : { environment: { BUN_INSTALL_GLOBAL_DIR: installation.globalDir } }),
+          : {
+              environment: {
+                ...bunEnvironment(normalizePath(installation.globalDir)),
+                BUN_INSTALL_GLOBAL_DIR: installation.globalDir,
+              },
+            }),
       }
     case "pnpm":
       return {
