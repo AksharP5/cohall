@@ -16,6 +16,7 @@ import * as BotReplies from "./bot-replies.ts"
 import * as Upgrade from "./upgrade.ts"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
+import { commandOutput } from "./command-output.ts"
 import { runCli } from "./cli.ts"
 import { runGuide } from "./guides.ts"
 import {
@@ -88,7 +89,7 @@ it("keeps malformed profile contents and embedded credentials out of config outp
   const directory = await temporary()
   const path = join(directory, "config.json")
   const configuration = await storeWorkerConfiguration(directory)
-  const output = vi.spyOn(console, "log").mockImplementation(() => undefined)
+  const output = vi.spyOn(commandOutput, "print").mockImplementation(() => undefined)
   await writeFile(path, '{"clientToken":private-value}')
   await expect(runCli("config", [])).rejects.toThrow(
     new Error(`Invalid Cohall configuration at ${path}: invalid JSON`),
@@ -106,7 +107,7 @@ it("keeps malformed profile contents and embedded credentials out of config outp
 it("sets, reports, retains, and clears device specialties without changing other settings", async () => {
   const directory = await temporary()
   const original = await storeWorkerConfiguration(directory)
-  const output = vi.spyOn(console, "log").mockImplementation(() => undefined)
+  const output = vi.spyOn(commandOutput, "print").mockImplementation(() => undefined)
   await runCli("configure", ["--description", "  iOS builds and simulator testing  "])
   expect(await readStoredConfiguration()).toEqual({
     ...original,
@@ -129,7 +130,7 @@ it("keeps worker-only pairing through settings edits until the relay changes", a
   const directory = await temporary()
   const { clientToken: _client, ...worker } = await storeWorkerConfiguration(directory)
   await writeStoredConfiguration({ ...worker, workspaces: [directory], workerOnly: true })
-  vi.spyOn(console, "log").mockImplementation(() => undefined)
+  vi.spyOn(commandOutput, "print").mockImplementation(() => undefined)
 
   await runCli("configure", ["--description", "Builds"])
   const saved = await readStoredConfiguration()
@@ -144,7 +145,7 @@ it("keeps worker-only pairing through settings edits until the relay changes", a
 
 it("names a device configured before pairing after its hostname", async () => {
   await temporary()
-  vi.spyOn(console, "log").mockImplementation(() => undefined)
+  vi.spyOn(commandOutput, "print").mockImplementation(() => undefined)
   await runCli("configure", ["--description", "Builds"])
   expect((await readStoredConfiguration())?.deviceName).toBe(OperatingSystem.hostname())
 })
@@ -157,7 +158,7 @@ it("changes or clears only the optional settings named in configure", async () =
     deviceDescription: " previous description ",
     grokGateway: "relative/gateway.json",
   }
-  vi.spyOn(console, "log").mockImplementation(() => undefined)
+  vi.spyOn(commandOutput, "print").mockImplementation(() => undefined)
   const inputs = [undefined, "", " new value "] as const
   for (const model of inputs) {
     for (const description of inputs) {
@@ -184,7 +185,7 @@ it("changes or clears only the optional settings named in configure", async () =
 it("lets a Codex-launched MCP server inherit the delegated task", async () => {
   const directory = await temporary()
   await storeWorkerConfiguration(directory)
-  const output = vi.spyOn(console, "log").mockImplementation(() => undefined)
+  const output = vi.spyOn(commandOutput, "print").mockImplementation(() => undefined)
   await runGuide("integrations", [])
   const { codex_mcp } = z
     .object({ codex_mcp: z.string() })
@@ -221,7 +222,7 @@ it("lets a Codex-launched MCP server inherit the delegated task", async () => {
 })
 
 it("lets Codex wait out a default Cohall MCP wait", async () => {
-  const output = vi.spyOn(console, "log").mockImplementation(() => undefined)
+  const output = vi.spyOn(commandOutput, "print").mockImplementation(() => undefined)
   await runGuide("integrations", [])
   const { codex_mcp } = z
     .object({ codex_mcp: z.string() })
@@ -273,7 +274,7 @@ it.each([
   vi.stubEnv("COHALL_DATA_DIR", directory)
   vi.stubEnv("COHALL_DEVICE_PROVIDERS", providers)
   vi.stubEnv("COHALL_GROK_GATEWAY", gateway ? join(directory, "missing-gateway.json") : undefined)
-  const output = vi.spyOn(console, "log").mockImplementation(() => undefined)
+  const output = vi.spyOn(commandOutput, "print").mockImplementation(() => undefined)
   await runCli("doctor", [])
   const report = z
     .object({ warnings: z.array(z.string()) })
@@ -320,7 +321,7 @@ it.each(
         return new Response(null, { status: 404 })
       }),
     )
-    const output = vi.spyOn(console, "log").mockImplementation(() => undefined)
+    const output = vi.spyOn(commandOutput, "print").mockImplementation(() => undefined)
     await runCli("doctor", [])
     const report = String(output.mock.calls[0]?.[0])
     expect(JSON.parse(report)).toMatchObject({
@@ -364,7 +365,7 @@ it.each(["registered", "new", "older relay"] as const)(
         return Response.json({ devices: [worker] })
       }),
     )
-    const output = vi.spyOn(console, "log").mockImplementation(() => undefined)
+    const output = vi.spyOn(commandOutput, "print").mockImplementation(() => undefined)
     await runCli("doctor", [])
     const report = String(output.mock.lastCall?.[0])
     expect(JSON.parse(report)).toMatchObject({
@@ -408,7 +409,7 @@ it.each([
           : Response.json({ devices: [first], nextCursor: first.id })
       }),
     )
-    const output = vi.spyOn(console, "log").mockImplementation(() => undefined)
+    const output = vi.spyOn(commandOutput, "print").mockImplementation(() => undefined)
 
     await runCli("doctor", [])
     expect(JSON.parse(String(output.mock.lastCall?.[0]))).toMatchObject({
@@ -452,7 +453,7 @@ it("warns when the relay cannot verify the credential of an online device", asyn
       })
     }),
   )
-  const output = vi.spyOn(console, "log").mockImplementation(() => undefined)
+  const output = vi.spyOn(commandOutput, "print").mockImplementation(() => undefined)
   await runCli("doctor", [])
   const report = String(output.mock.lastCall?.[0])
   expect(JSON.parse(report)).toMatchObject({
@@ -480,7 +481,7 @@ it.each([undefined, "private proxy detail", "1.2.3+" + "x".repeat(200)])(
       .fn<typeof globalThis.fetch>()
       .mockResolvedValue(Response.json({ ok: true, version }))
     vi.stubGlobal("fetch", fetch)
-    const output = vi.spyOn(console, "log").mockImplementation(() => undefined)
+    const output = vi.spyOn(commandOutput, "print").mockImplementation(() => undefined)
 
     await runCli("doctor", [])
 
@@ -505,7 +506,7 @@ it.each([
   vi.spyOn(diagnostics, "checkMcp").mockResolvedValue({ status: "ok", tool_count: 1 })
   const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(new Response(body))
   vi.stubGlobal("fetch", fetch)
-  const output = vi.spyOn(console, "log").mockImplementation(() => undefined)
+  const output = vi.spyOn(commandOutput, "print").mockImplementation(() => undefined)
 
   await runCli("doctor", [])
   expect(JSON.parse(String(output.mock.lastCall?.[0]))).toMatchObject({
@@ -529,7 +530,7 @@ it("checks the workspace roots the worker will actually use", async () => {
   vi.stubEnv("COHALL_DATA_DIR", directory)
   vi.stubEnv("COHALL_TOKEN", undefined)
   vi.stubGlobal("fetch", vi.fn<typeof globalThis.fetch>().mockResolvedValue(Response.error()))
-  const output = vi.spyOn(console, "log").mockImplementation(() => undefined)
+  const output = vi.spyOn(commandOutput, "print").mockImplementation(() => undefined)
   const worker = await Effect.runPromise(loadDeviceConfiguration)
 
   await runCli("doctor", [])
@@ -563,7 +564,7 @@ it("uses the local relay owner's credential for client diagnostics", async () =>
       : new Response(null, { status: 401 })
   })
   vi.stubGlobal("fetch", fetch)
-  const output = vi.spyOn(console, "log").mockImplementation(() => undefined)
+  const output = vi.spyOn(commandOutput, "print").mockImplementation(() => undefined)
 
   await runCli("doctor", [])
   const report = String(output.mock.lastCall?.[0])
@@ -584,7 +585,7 @@ it("reads versions after losing the first connection and stops on rejection", as
     .mockResolvedValueOnce(Response.json({ devices: [] }))
     .mockResolvedValueOnce(Response.json({ error: "Unauthorized" }, { status: 401 }))
   vi.stubGlobal("fetch", fetch)
-  const output = vi.spyOn(console, "log").mockImplementation(() => undefined)
+  const output = vi.spyOn(commandOutput, "print").mockImplementation(() => undefined)
 
   await runCli("versions", [])
   expect(JSON.parse(String(output.mock.lastCall?.[0]))).toMatchObject({ devices: [] })
@@ -611,7 +612,7 @@ it("prints one compact JSON snapshot when a device watch is redirected", async (
     ]),
   )
   vi.stubGlobal("fetch", fetch)
-  const output = vi.spyOn(console, "log").mockImplementation(() => undefined)
+  const output = vi.spyOn(commandOutput, "print").mockImplementation(() => undefined)
   await runCli("devices", ["--watch"])
   expect(JSON.parse(String(output.mock.calls[0]?.[0]))).toMatchObject(overview)
   expect(String(output.mock.calls[0]?.[0])).not.toContain("\n")
@@ -875,7 +876,7 @@ it.each([
   async ({ stdout, stderr }) => {
     await temporary()
     const hint = terminalOutput(stdout, stderr)
-    const output = vi.spyOn(console, "log").mockImplementation(() => undefined)
+    const output = vi.spyOn(commandOutput, "print").mockImplementation(() => undefined)
     const queued = {
       id: taskId,
       threadId: crypto.randomUUID(),
@@ -955,7 +956,7 @@ it.each([true, false])(
       .fn<typeof globalThis.fetch>()
       .mockRejectedValue(new Error("Unexpected pairing"))
     vi.stubGlobal("fetch", fetch)
-    vi.spyOn(console, "log").mockImplementation(() => undefined)
+    vi.spyOn(commandOutput, "print").mockImplementation(() => undefined)
     if (clientOnly) {
       await runCli("init", ["--client-only"])
       expect(await readStoredConfiguration()).toEqual(configuration)
@@ -977,13 +978,13 @@ it.each([true, false])(
 it("preserves local skill edits on setup and refresh until a target is explicitly replaced", async () => {
   const home = await temporary()
   await storeWorkerConfiguration(home)
-  const log = vi.spyOn(console, "log").mockImplementation(() => undefined)
+  const log = vi.spyOn(commandOutput, "print").mockImplementation(() => undefined)
   const directory = join(home, ".agents", "skills", "cohall")
   const path = join(directory, "SKILL.md")
   await Filesystem.mkdir(directory, { recursive: true })
   await writeFile(path, "local edit")
   await runCli("init", ["--client-only"])
-  expect(JSON.parse(log.mock.calls.at(-1)?.[0])).toMatchObject({
+  expect(JSON.parse(String(log.mock.lastCall?.[0]))).toMatchObject({
     initialized: true,
     skipped_skills: [{ path, reason: expect.stringContaining("agents --replace") }],
   })
@@ -997,7 +998,7 @@ it("preserves local skill edits on setup and refresh until a target is explicitl
 
 it("leaves shared skill directories and linked files alone even with --replace", async () => {
   const home = await temporary()
-  const log = vi.spyOn(console, "log").mockImplementation(() => undefined)
+  const log = vi.spyOn(commandOutput, "print").mockImplementation(() => undefined)
   const shared = join(home, "shared")
   const original = join(shared, "SKILL.md")
   const other = join(home, "other.md")
@@ -1013,7 +1014,7 @@ it("leaves shared skill directories and linked files alone even with --replace",
   await runGuide("skill", ["install", "all", "--replace"])
   expect(await Filesystem.readFile(original, "utf8")).toBe("shared instructions")
   expect(await Filesystem.readFile(join(claude, "SKILL.md"), "utf8")).toBe("shared file")
-  const result = JSON.parse(log.mock.calls.at(-1)?.[0])
+  const result = JSON.parse(String(log.mock.lastCall?.[0]))
   expect(result.installed).toEqual([
     join(home, ".config", "opencode", "skills", "cohall", "SKILL.md"),
   ])
@@ -1024,9 +1025,9 @@ it("finishes setup when one agent cannot install its skill", async () => {
   const home = await temporary()
   const config = await storeWorkerConfiguration(home)
   await writeFile(join(home, ".claude"), "not a directory")
-  const log = vi.spyOn(console, "log").mockImplementation(() => undefined)
+  const log = vi.spyOn(commandOutput, "print").mockImplementation(() => undefined)
   await runCli("init", ["--client-only"])
-  expect(JSON.parse(log.mock.calls.at(-1)?.[0])).toMatchObject({
+  expect(JSON.parse(String(log.mock.lastCall?.[0]))).toMatchObject({
     initialized: true,
     skipped_skills: [{ path: join(home, ".claude", "skills", "cohall", "SKILL.md") }],
     skills: [
@@ -1073,7 +1074,7 @@ it.each(["init", "join"] as const)(
       ),
     )
     vi.stubGlobal("fetch", fetch)
-    vi.spyOn(console, "log").mockImplementation(() => undefined)
+    vi.spyOn(commandOutput, "print").mockImplementation(() => undefined)
     await runCli(command, ["--client-only", "--token-file", path])
     expect(fetch).toHaveBeenCalledOnce()
     expect(fetch).toHaveBeenCalledWith(
@@ -1159,7 +1160,7 @@ it.each([false, true])(
       }),
     )
     vi.stubGlobal("fetch", fetch)
-    const output = vi.spyOn(console, "log").mockImplementation(() => undefined)
+    const output = vi.spyOn(commandOutput, "print").mockImplementation(() => undefined)
     await runCli("pair", clientOnly ? ["--client-only"] : [])
     const report = z
       .object({
@@ -1230,7 +1231,7 @@ it.each([
 it("accepts option values that begin with a dash but not a missing value", async () => {
   await temporary()
   const reply = vi.spyOn(BotReplies, "writeBotReply").mockResolvedValue(undefined)
-  vi.spyOn(console, "log").mockImplementation(() => undefined)
+  vi.spyOn(commandOutput, "print").mockImplementation(() => undefined)
 
   await runCli("reply", [taskId, "--message", "- Tests pass\n- Ready to merge"])
   expect(reply).toHaveBeenCalledWith(
@@ -1382,7 +1383,7 @@ it("preserves UTF-8 short reads and closes the input file on Windows and Unix", 
     return originalRead.call(this, { ...options, length: Math.min(options?.length ?? 2, 2) })
   })
   const reply = vi.spyOn(BotReplies, "writeBotReply").mockResolvedValue(undefined)
-  vi.spyOn(console, "log").mockImplementation(() => undefined)
+  vi.spyOn(commandOutput, "print").mockImplementation(() => undefined)
   const handles = trackInputHandles(path)
 
   await runCli("reply", [taskId, "--message-file", path])

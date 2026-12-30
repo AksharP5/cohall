@@ -1,4 +1,5 @@
 import { allowOptions, noPositionals, parseArguments } from "./arguments.ts"
+import { commandOutput } from "./command-output.ts"
 import onboarding from "../../../docs/onboarding.md" with { type: "text" }
 import skill from "../../../skills/cohall/SKILL.md" with { type: "text" }
 
@@ -49,10 +50,10 @@ export const runGuide = async (
       arguments_.positionals[1] ?? "all",
       arguments_.options.has("replace") ? "replace" : "install",
     )
-    console.log(JSON.stringify(result, null, 2))
+    commandOutput.print(JSON.stringify(result, null, 2))
     return
   }
   allowOptions(arguments_, [])
   noPositionals(arguments_, command)
-  console.log(guides[command].trimEnd())
+  commandOutput.print(guides[command].trimEnd())
 }

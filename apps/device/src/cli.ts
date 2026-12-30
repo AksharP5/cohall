@@ -1,4 +1,4 @@
-import { RelayClient, outageRetry } from "@cohall/client"
+import { RelayClient, outageRetry, type CommandClient } from "@cohall/client"
 import {
   AuthSessionId,
   ClientScope,
@@ -16,12 +16,13 @@ import {
   ThreadId,
   assertDeviceOperationSupport,
   isSettledTask,
+  type TaskSnapshot,
   makeDeviceId,
   version,
 } from "@cohall/protocol"
 import { Effect, Schema } from "effect"
 import { isUtf8 } from "node:buffer"
-import { open, stat, writeFile } from "node:fs/promises"
+import { open, stat } from "node:fs/promises"
 import { hostname } from "node:os"
 import { resolve } from "node:path"
 import {
@@ -66,6 +67,8 @@ import {
 } from "./setup.ts"
 import { readInputAttachments } from "./task-attachments.ts"
 import { readBoundedFile } from "./bounded-file.ts"
+import { commandOutput } from "./command-output.ts"
+import { createPrivateFile } from "./private-file.ts"
 import {
   allowOptions,
   noPositionals,
@@ -85,8 +88,23 @@ const identifier = (arguments_: Arguments, label: string): string => {
   }
   return value
 }
-const print = (value: unknown): void => console.log(JSON.stringify(value, null, 2))
-const printLine = (value: unknown): void => console.log(JSON.stringify(value))
+const print = (value: unknown): void => commandOutput.print(JSON.stringify(value, null, 2))
+const printLine = (value: unknown): void => commandOutput.print(JSON.stringify(value))
+
+const collectResult = async (
+  relay: CommandClient,
+  task: TaskSnapshot | TaskId,
+  waitSeconds: number,
+): Promise<void> => {
+  const completed = await Effect.runPromise(waitForTask(relay, task, waitSeconds))
+  const result = await acknowledgedTaskResult(relay, completed)
+  try {
+    print(result)
+  } catch (cause) {
+    const reason = cause instanceof Error ? cause.message : String(cause)
+    throw new Error(`${reason}. Read the result with cohall status ${completed.id}`)
+  }
+}
 
 const inputText = (bytes: Buffer, label: string): string => {
   if (!isUtf8(bytes)) throw new Error(`${label} must contain valid UTF-8 text`)
@@ -975,8 +993,7 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
         `Task accepted. Ctrl-C stops waiting without cancelling the task.\nResume with cohall wait ${task.id}`,
       )
     }
-    const completed = await Effect.runPromise(waitForTask(relay, task, waitSeconds))
-    print(await acknowledgedTaskResult(relay, completed))
+    await collectResult(relay, task, waitSeconds)
     return
   }
   if (command === "tasks") {
@@ -1038,7 +1055,7 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
         ? undefined
         : Schema.decodeUnknownSync(AttachmentDirection)(directionInput)
     const data = await Effect.runPromise(relay.readAttachment(id, name, direction))
-    await writeFile(destination, data, { flag: "wx", mode: 0o600 })
+    await createPrivateFile(destination, data)
     print({ task_id: id, name, path: resolve(destination), bytes: data.length })
     return
   }
@@ -1055,12 +1072,7 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
   if (command === "wait") {
     allowOptions(arguments_, ["timeout"])
     const id = Schema.decodeUnknownSync(TaskId)(identifier(arguments_, "task id"))
-    print(
-      await acknowledgedTaskResult(
-        relay,
-        await Effect.runPromise(waitForTask(relay, id, timeout(arguments_))),
-      ),
-    )
+    await collectResult(relay, id, timeout(arguments_))
     return
   }
   if (command === "cancel") {

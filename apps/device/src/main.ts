@@ -2,17 +2,18 @@
 
 import { version } from "@cohall/protocol/version"
 import { commandHelp, isGuideCommand } from "./help.ts"
+import { commandOutput } from "./command-output.ts"
 
 const main = async (): Promise<void> => {
   const command = process.argv[2] ?? "help"
   if (command === "--version" || command === "version") {
-    console.log(version)
+    commandOutput.print(version)
     return
   }
   const commandArguments = process.argv.slice(3)
   const help = commandHelp(command, commandArguments)
   if (help !== undefined) {
-    console.log(help)
+    commandOutput.print(help)
     return
   }
   if (isGuideCommand(command)) {
@@ -30,7 +31,7 @@ const main = async (): Promise<void> => {
       return
     }
     const { runRelayCommand } = await import("./relay-command.ts")
-    console.log(JSON.stringify(await runRelayCommand(commandArguments), null, 2))
+    commandOutput.print(JSON.stringify(await runRelayCommand(commandArguments), null, 2))
     return
   }
   if (command === "device") {
