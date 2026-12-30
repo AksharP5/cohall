@@ -78,6 +78,17 @@ it.each([
   }
 })
 
+it("names an outdated Node.js when a command fails", async () => {
+  const entrypoint = fileURLToPath(new URL("../bin/cohall.js", import.meta.url))
+  const old =
+    "data:text/javascript,Object.defineProperty(process.versions,'node',{value:'20.19.0'})"
+  await expect(
+    execute(process.execPath, ["--import", old, entrypoint, "relay", "unknown"]),
+  ).rejects.toMatchObject({
+    stderr: expect.stringContaining("Cohall needs Node.js 24 or newer. This is 20.19.0."),
+  })
+})
+
 it("prints version, help, guides and local relay status without the client runtime", async () => {
   const directory = await mkdtemp(join(tmpdir(), "cohall-startup-"))
   const packaged = fileURLToPath(new URL("../bin/", import.meta.url))
