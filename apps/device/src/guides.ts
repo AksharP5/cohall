@@ -1,22 +1,26 @@
 import { allowOptions, noPositionals, parseArguments } from "./arguments.ts"
 import { commandOutput } from "./command-output.ts"
+import { isPackageRunnerPath } from "./package-runner.ts"
 import onboarding from "../../../docs/onboarding.md" with { type: "text" }
 import skill from "../../../skills/cohall/SKILL.md" with { type: "text" }
 
-const command = "npx"
-const args = ["-y", "@akshar5/cohall", "mcp"]
-const mcp = [command, ...args]
+// The installed command starts about four times faster than npx, which can also pick another copy.
+const cohall = isPackageRunnerPath(process.argv[1] ?? "")
+  ? ["npx", "-y", "@akshar5/cohall"]
+  : ["cohall"]
+const mcp = [...cohall, "mcp"]
+const [command, ...args] = mcp
 
 const guides = {
   onboard: onboarding,
   skill,
   integrations: JSON.stringify(
     {
-      cli_skill: "npx -y @akshar5/cohall skill install all",
+      cli_skill: `${cohall.join(" ")} skill install all`,
       codex_mcp: [
         "[mcp_servers.cohall]",
         `command = "${command}"`,
-        `args = ["${args.join('", "')}"]`,
+        `args = ${JSON.stringify(args).replaceAll(",", ", ")}`,
         'env_vars = ["COHALL_CONFIG", "COHALL_THREAD_ID", "COHALL_TASK_ID", "COHALL_TASK_RUN_ID"]',
         // Allow time for Cohall's default 900-second wait plus transport overhead.
         "tool_timeout_sec = 960",

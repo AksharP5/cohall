@@ -1,12 +1,21 @@
 import { execa } from "execa"
 import { spawn, type ChildProcess } from "node:child_process"
-import { mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises"
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  realpath,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises"
 import { startRelay, stop } from "../apps/relay/src/test-process.ts"
 import { tmpdir } from "node:os"
 import { delimiter, dirname, join, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
 import { gunzipSync } from "node:zlib"
-import { expect, it, vi } from "vitest"
+import { expect, it, onTestFinished, vi } from "vitest"
 import { z } from "zod"
 import metadata from "../package.json" with { type: "json" }
 
@@ -38,8 +47,17 @@ const extractTgz = async (archivePath: string, destination: string): Promise<voi
   }
 }
 
-it("prints the published npm package in each supported agent's launcher", async () => {
-  const { stdout } = await execa(process.execPath, ["bin/cohall.js", "integrations"])
+it.each([
+  ["the installed command", "installed", ["cohall"]],
+  ["npx when it runs from npx", "_npx", ["npx", "-y", metadata.name]],
+])("sets agents up with %s", async (_, folder, launcher) => {
+  const directory = await mkdtemp(join(tmpdir(), "cohall-launcher-"))
+  onTestFinished(() => rm(directory, { recursive: true, force: true }))
+  await symlink(resolve("bin"), join(directory, folder), "junction")
+  const { stdout } = await execa(process.execPath, [
+    join(directory, folder, "cohall.js"),
+    "integrations",
+  ])
   const configs = z
     .object({
       cli_skill: z.string(),
@@ -50,27 +68,14 @@ it("prints the published npm package in each supported agent's launcher", async 
       opencode_mcp: z.object({ command: z.array(z.string()) }),
     })
     .parse(JSON.parse(stdout))
-  const mcp = ["npx", "-y", metadata.name, "mcp"]
-  expect([configs.stdio_config.command, ...configs.stdio_config.args]).toEqual(mcp)
+  const mcp = [...launcher, "mcp"]
+  const [command, ...args] = mcp
+  expect(configs.stdio_config).toEqual({ command, args })
   expect(configs.opencode_mcp.command).toEqual(mcp)
-  expect(configs.opencode_mcp_add.split(" ")).toEqual([
-    "opencode",
-    "mcp",
-    "add",
-    "cohall",
-    "--",
-    ...mcp,
-  ])
-  expect(configs.claude_mcp).toContain(mcp.join(" "))
-  expect(configs.codex_mcp).toContain(`args = ["-y", "${metadata.name}", "mcp"]`)
-  expect(configs.cli_skill.split(" ")).toEqual([
-    "npx",
-    "-y",
-    metadata.name,
-    "skill",
-    "install",
-    "all",
-  ])
+  expect(configs.opencode_mcp_add).toBe(`opencode mcp add cohall -- ${mcp.join(" ")}`)
+  expect(configs.claude_mcp).toContain(` -- ${mcp.join(" ")}`)
+  expect(configs.codex_mcp).toContain(`command = "${command}"\nargs = ["${args.join('", "')}"]\n`)
+  expect(configs.cli_skill).toBe(`${launcher.join(" ")} skill install all`)
 })
 
 it("installs the bundled skill before pairing and replaces only the requested copy", async () => {

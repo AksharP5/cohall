@@ -65,7 +65,7 @@ cohall inbox ack <task-id>
 Muse does not hear about results by itself. Have it check the inbox on a later turn. See
 [Using Cohall](usage.md) for questions, deadlines, and follow-ups.
 
-If your Muse host can start local MCP servers, use `npx -y @akshar5/cohall mcp` with the
+If your Muse host can start local MCP servers, use `cohall mcp` with the
 same `COHALL_CONFIG` and proxy variables. See [MCP](integrations.md#mcp).
 
 ## Send work to Muse

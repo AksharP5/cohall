@@ -17,6 +17,7 @@ import {
 } from "node:path"
 import { homedir, platform as operatingSystem } from "node:os"
 import { configurationPath, writePrivateConfigurationFile } from "./config.ts"
+import { isPackageRunnerPath } from "./package-runner.ts"
 
 const packageName = "@akshar5/cohall"
 const minimumBunLookupVersion = "1.2.15"
@@ -165,14 +166,7 @@ export const packageInstallation = (
       "Upgrades and device services require a global npm, Bun, or pnpm installation of Cohall; package-runner and source-checkout executions cannot be used",
     )
   }
-  if (
-    [path, normalizePath(entrypoint)].some(
-      (candidate) =>
-        candidate.includes("/.npm/_npx/") ||
-        candidate.includes("/.bunx/") ||
-        candidate.includes("/dlx/"),
-    )
-  ) {
+  if ([path, entrypoint].some(isPackageRunnerPath)) {
     throw new Error(
       "This Cohall process is running from a temporary package-runner cache; install it globally before using cohall upgrade or cohall service install",
     )
