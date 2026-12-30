@@ -56,7 +56,7 @@ interface State {
   stopping: boolean
   supportsAttachments: boolean
   supportsClarification: boolean
-  rejection: string | undefined
+  connectionProblem: string | undefined
   processing: Promise<void>
   readonly terminal: Map<string, TaskTerminalEvent>
   readonly queue: Array<Task>
@@ -306,6 +306,12 @@ const send = (state: State, event: SocketEvent): void => {
 
 const taskRunKey = (taskId: TaskId, runId: TaskRunId | undefined): string =>
   `${taskId}:${runId ?? ""}`
+
+const reportConnectionProblem = (state: State, problem: string): void => {
+  if (state.stopping || problem === state.connectionProblem) return
+  state.connectionProblem = problem
+  console.error(problem)
+}
 
 const failureDetail = (cause: unknown, action: "Task" | "Upgrade"): string => {
   const message = cause instanceof Error ? cause.message : String(cause)
@@ -883,7 +889,7 @@ const connect = (
               )
               if (closed) return
               if (event._tag === "Connected") {
-                state.rejection = undefined
+                state.connectionProblem = undefined
                 state.supportsAttachments = event.taskAttachments === true
                 state.supportsClarification = event.taskClarification === true
                 state.socket = socket
@@ -959,14 +965,19 @@ const connect = (
         })
         socket.once("close", (code, reason) => {
           // The relay rejects credentials by closing the socket; say why the worker stays offline.
-          const rejection = code >= 4000 ? `${reason.toString()} (${code})` : undefined
-          if (rejection !== undefined && rejection !== state.rejection) {
-            state.rejection = rejection
-            console.error(`Relay connection closed: ${rejection}`)
-          }
+          if (code >= 4000)
+            reportConnectionProblem(
+              state,
+              `Relay connection closed: ${reason.toString()} (${code})`,
+            )
           close()
         })
-        socket.once("error", () => socket.close())
+        socket.once("error", (cause: NodeJS.ErrnoException) => {
+          // A host with several addresses, such as localhost, fails without a message.
+          if (!signal.aborted)
+            reportConnectionProblem(state, `Cannot reach the relay: ${cause.message || cause.code}`)
+          socket.close()
+        })
       }),
     catch: (cause) =>
       new DeviceConnectionError({
@@ -983,7 +994,7 @@ export const runDaemon = (
     stopping: false,
     supportsAttachments: false,
     supportsClarification: false,
-    rejection: undefined,
+    connectionProblem: undefined,
     processing: Promise.resolve(),
     terminal: new Map(),
     queue: [],
