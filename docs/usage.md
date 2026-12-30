@@ -74,7 +74,8 @@ Use [attachments](#send-and-receive-files) for binary data.
 In a terminal, `send` and `delegate` show a `cohall wait <task-id>` command
 when the relay accepts the task and the CLI starts waiting. Press Ctrl-C to
 stop waiting, then run that command to get the result without sending the
-task again. Cohall skips the hint if you redirect stdout or stderr.
+task again. If you redirect stdout or stderr, the hint appears on stderr only when
+something stops the wait early, such as an agent's shell reaching its time limit.
 
 The default wait for `send`, `delegate` and `wait` is 15 minutes. Use
 `--timeout <seconds>` to wait from 5 seconds to 24 hours. Like Ctrl-C, a timeout

@@ -8,7 +8,7 @@ import { expect, it, onTestFinished } from "vitest"
 
 const cli = join(process.cwd(), "bin/cohall.js")
 
-const finishedTask = async () => {
+const serveTask = async (status: "completed" | "running" = "completed") => {
   const id = "11111111-1111-4111-8111-111111111111"
   const at = "2026-01-01T00:00:00.000Z"
   const task = {
@@ -16,16 +16,17 @@ const finishedTask = async () => {
     threadId: id,
     targetDeviceId: id,
     provider: "codex",
-    status: "completed",
+    status,
     result: "r".repeat(100_000),
     createdAt: at,
     updatedAt: at,
-    completedAt: at,
-    inboxPending: false,
+    ...(status === "completed" ? { completedAt: at, inboxPending: false } : {}),
   }
-  const relay = createServer((request, response) =>
-    response.end(request.url?.endsWith("/report.txt") ? task.result : JSON.stringify(task)),
-  )
+  const polled = Promise.withResolvers<void>()
+  const relay = createServer((request, response) => {
+    if (request.url?.includes("wait=")) polled.resolve()
+    response.end(request.url?.endsWith("/report.txt") ? task.result : JSON.stringify(task))
+  })
   const directory = await mkdtemp(join(tmpdir(), "cohall-output-"))
   onTestFinished(async () => {
     relay.closeAllConnections()
@@ -39,13 +40,13 @@ const finishedTask = async () => {
     COHALL_RELAY_URL: `http://127.0.0.1:${(relay.address() as AddressInfo).port}`,
     COHALL_CLIENT_TOKEN: "output-test-token",
   }
-  return { id, directory, env }
+  return { id, directory, env, polled: polled.promise }
 }
 
 it.skipIf(process.platform === "win32")(
   "reports a full disk without losing the result or leaving half a file behind",
   async () => {
-    const { id, directory, env } = await finishedTask()
+    const { id, directory, env } = await serveTask()
     const path = join(directory, "output")
     const limited = (command: string) =>
       new Promise<{ code: unknown; error: string }>((resolve) =>
@@ -75,7 +76,7 @@ it.skipIf(process.platform === "win32")(
 )
 
 it("appends whole results to a file and exits quietly when its reader leaves", async () => {
-  const { id, directory, env } = await finishedTask()
+  const { id, directory, env } = await serveTask()
   const path = join(directory, "results.json")
   const file = await open(path, "a")
   const run = (stdout: number | "pipe") => {
@@ -100,3 +101,21 @@ it("appends whole results to a file and exits quietly when its reader leaves", a
   expect(JSON.parse(`${first}}`)).toMatchObject({ task_id: id, result: "r".repeat(100_000) })
   expect(second).toBe(first)
 })
+
+it.skipIf(process.platform === "win32")(
+  "says how to get the result when an agent's shell stops a waiting command",
+  async () => {
+    const { id, env, polled } = await serveTask("running")
+    const child = spawn(process.execPath, [cli, "send", "--target", id, "Run the tests"], {
+      env,
+      stdio: ["ignore", "ignore", "pipe"],
+    })
+    let stderr = ""
+    child.stderr.on("data", (chunk) => (stderr += String(chunk)))
+    const closed = new Promise((resolve) => child.once("close", (_, signal) => resolve(signal)))
+    await polled
+    child.kill("SIGTERM")
+    expect(await closed).toBe("SIGTERM")
+    expect(stderr).toContain(`Resume with cohall wait ${id}`)
+  },
+)
