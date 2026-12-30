@@ -207,6 +207,10 @@ the saved settings.
 | `COHALL_SANDBOX`                | Codex sandbox                                      |
 | `COHALL_GROK_GATEWAY`           | Gateway file for [named bots](usage.md#named-bots) |
 
+A worker doesn't pass these to its agents, so they can't read its credentials. If you
+give a worker its credential only through `COHALL_DEVICE_TOKEN`, its agents can't ask
+questions or report progress. Pair it with `cohall join` to allow both.
+
 These configure the relay:
 
 | Variable                                 | Purpose                                                                                                |
