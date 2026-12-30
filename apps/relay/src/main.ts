@@ -985,7 +985,12 @@ export const runRelay = async (): Promise<void> => {
         ...(principal === "owner" ? {} : { expiresAt: principal.expiresAt }),
       })
       if (!attached) {
-        socket.close(4008, "Credential connection limit reached")
+        socket.close(
+          4008,
+          principal === "owner"
+            ? "Credential connection limit reached"
+            : "This pairing already has a worker connected, or its last connection hasn't closed yet",
+        )
         return
       }
       socket.data.stageDeadline = setTimeout(() => {
