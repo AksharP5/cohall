@@ -4,7 +4,7 @@ import { execa } from "execa"
 import { accessSync, constants, statSync } from "node:fs"
 import { realpath } from "node:fs/promises"
 import { homedir, platform } from "node:os"
-import { delimiter, extname, isAbsolute, join, resolve } from "node:path"
+import { delimiter, dirname, extname, isAbsolute, join, resolve } from "node:path"
 import { execFile, type ChildProcess } from "node:child_process"
 import { finished } from "node:stream/promises"
 import {
@@ -99,6 +99,7 @@ const executableDirectories = (): ReadonlyArray<string> => {
           join(home, ".npm-global", "bin"),
           join(home, ".bun", "bin"),
           join(home, ".local", "share", "pnpm"),
+          join(home, ".opencode", "bin"),
           "/opt/homebrew/bin",
           "/usr/local/bin",
         ]
@@ -129,6 +130,12 @@ export const findExecutable = (command: string): string | undefined => {
   }
   return undefined
 }
+
+export const providerDirectories = (): ReadonlyArray<string> =>
+  Object.values(executables)
+    .map(findExecutable)
+    .filter((path) => path !== undefined)
+    .map((path) => dirname(path))
 
 export const availableProviders = (): ReadonlyArray<CliProvider> =>
   Provider.literals.filter(

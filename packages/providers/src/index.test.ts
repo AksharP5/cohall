@@ -452,6 +452,19 @@ it("preserves maximal whole-character prefixes for every UTF-8 width when announ
   }
 })
 
+it.skipIf(process.platform === "win32")(
+  "finds OpenCode where its installer puts it, without a login shell's PATH",
+  async () => {
+    const directory = await providerFixture("opencode", "")
+    const installed = join(directory, ".opencode", "bin", "opencode")
+    await mkdir(dirname(installed), { recursive: true })
+    await writeFile(installed, "#!/bin/sh\n", { mode: 0o755 })
+    vi.stubEnv("HOME", directory)
+    vi.stubEnv("PATH", "/nonexistent")
+    expect(findExecutable("opencode")).toBe(installed)
+  },
+)
+
 it("reports the reason a CLI failed even after pages of warnings", async () => {
   const directory = await providerFixture(
     "codex",
