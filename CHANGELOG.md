@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.17.9](https://github.com/AksharP5/cohall/compare/v0.17.8...v0.17.9) (2026-12-30)
+
+
+### Bug Fixes
+
+* **device:** stop rerunning a task that keeps taking its worker down ([#782](https://github.com/AksharP5/cohall/issues/782)) ([3ca780e](https://github.com/AksharP5/cohall/commit/3ca780e3f6694aa47928615b62b39a09902df806))
+
 ## [0.17.8](https://github.com/AksharP5/cohall/compare/v0.17.7...v0.17.8) (2026-12-30)
 
 
