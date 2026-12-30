@@ -1,5 +1,29 @@
 # Changelog
 
+## [0.17.0](https://github.com/AksharP5/cohall/compare/v0.16.18...v0.17.0) (2026-12-30)
+
+
+### Features
+
+* **cli:** list sent tasks and clear an inbox backlog in one command ([#720](https://github.com/AksharP5/cohall/issues/720)) ([a010745](https://github.com/AksharP5/cohall/commit/a01074598756e615a74f4c0b73d29c4a535f43c4))
+
+
+### Bug Fixes
+
+* **cli:** report a full disk instead of exiting successfully with missing output ([#725](https://github.com/AksharP5/cohall/issues/725)) ([29a05c7](https://github.com/AksharP5/cohall/commit/29a05c77a3a8bbae5217bf957644851e3e76a656))
+* **device:** log each relay outage once and say when the relay did not answer ([#731](https://github.com/AksharP5/cohall/issues/731)) ([e5e1462](https://github.com/AksharP5/cohall/commit/e5e1462b1c27be19930a3518f3aa5f0041117963))
+* **device:** return a finished answer when a leftover helper keeps the output open ([#727](https://github.com/AksharP5/cohall/issues/727)) ([5a33fb1](https://github.com/AksharP5/cohall/commit/5a33fb171e7a343640c7846d786e63740563b441))
+* explain a lost relay connection to the sender and in the worker's log ([#730](https://github.com/AksharP5/cohall/issues/730)) ([2efe1c5](https://github.com/AksharP5/cohall/commit/2efe1c5d39550ca5df10e24792c84e4b2c489ea7))
+* **mcp:** keep a long thread from filling an agent's context ([#723](https://github.com/AksharP5/cohall/issues/723)) ([5172d96](https://github.com/AksharP5/cohall/commit/5172d96e8c12ef323abbab1eec5565dbc2b08ae6))
+* **mcp:** reject misspelled arguments before they send work to the wrong device ([#724](https://github.com/AksharP5/cohall/issues/724)) ([747c698](https://github.com/AksharP5/cohall/commit/747c6980f77b25fcbf19e5044a3135baec27ebb9))
+* **relay:** keep working credentials in the session list after many newer pairings ([#728](https://github.com/AksharP5/cohall/issues/728)) ([a2f9850](https://github.com/AksharP5/cohall/commit/a2f9850092560ed15d495927c56761d89b0dca72))
+* **tasks:** let a follow-up continue after the first turn fails ([#726](https://github.com/AksharP5/cohall/issues/726)) ([6335246](https://github.com/AksharP5/cohall/commit/6335246b15e915ec515316d6931afba95c06054c))
+
+
+### Performance Improvements
+
+* **cli:** start commands that call the relay 25% faster ([#722](https://github.com/AksharP5/cohall/issues/722)) ([33f8d44](https://github.com/AksharP5/cohall/commit/33f8d448823b34e31df4236a03345112e18aa2d5))
+
 ## [0.16.18](https://github.com/AksharP5/cohall/compare/v0.16.17...v0.16.18) (2026-12-29)
 
 - **Check one upgrade.** As the relay owner, run `cohall upgrades <operation-id>` with the ID printed by `cohall upgrade`. You can look up any retained request, including ones outside the 50 most recent results. Check `cohall versions` to confirm the worker has restarted.
