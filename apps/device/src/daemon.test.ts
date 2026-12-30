@@ -970,7 +970,7 @@ describe("device relay connection", () => {
     expect(provider.mock.calls[1]?.[0].sessionId).toBeUndefined()
   })
 
-  it("gives up on a task that keeps stopping its worker", async () => {
+  it("tells the agent about interrupted attempts and gives up after three", async () => {
     const { server, relayUrl } = await startServer()
     const task = assignedTask("Restart Cohall", { runId: TaskRunId.make(crypto.randomUUID()) })
     const provider = vi.spyOn(Providers, "run").mockReturnValue(Effect.never)
@@ -996,6 +996,8 @@ describe("device relay connection", () => {
       error: expect.stringContaining("stopped 3 times while running this task"),
     })
     expect(provider).toHaveBeenCalledTimes(3)
+    const warned = provider.mock.calls.map(([{ prompt }]) => prompt.includes("earlier attempt"))
+    expect(warned).toEqual([false, true, true])
   })
 
   it("resumes queued follow-ups from relays that predate run IDs", async () => {

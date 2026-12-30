@@ -10,10 +10,12 @@ const LastTurn = Schema.fromJsonString(
 )
 
 /**
+ * Returns how many earlier starts of this turn were interrupted.
+ *
  * A worker runs each turn once, so being handed the last turn again means the worker stopped
  * during it. Work that keeps stopping its own worker would otherwise repeat forever.
  */
-export const recordTaskStart = async (task: Task): Promise<void> => {
+export const recordTaskStart = async (task: Task): Promise<number> => {
   const path = `${configurationPath()}.last-turn`
   const turn = task.runId ?? task.id
   const previous = await readFile(path, "utf8")
@@ -28,4 +30,5 @@ export const recordTaskStart = async (task: Task): Promise<void> => {
   await writePrivateFile(path, Schema.encodeSync(LastTurn)({ turn, starts: starts + 1 })).catch(
     () => undefined,
   )
+  return starts
 }
