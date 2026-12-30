@@ -122,7 +122,7 @@ export const terminalPrompter = (input: Readable = process.stdin): Prompter => {
   }
   return {
     answer: async (label, fallback) => {
-      const value = await question(`${label} [${fallback}]: `)
+      const value = await question(fallback === "" ? `${label}: ` : `${label} [${fallback}]: `)
       return value || fallback
     },
     secret: async (label) => {
