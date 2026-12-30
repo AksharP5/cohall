@@ -1,4 +1,4 @@
-import { RelayClient, RelayDecodeError, RelayRequestError } from "@cohall/client"
+import { RelayClient, RelayDecodeError, RelayRequestError, transport } from "@cohall/client"
 import { DeviceOverview, makeDeviceId, Timestamp } from "@cohall/protocol"
 import { Effect, Fiber } from "effect"
 import { TestClock } from "effect/testing"
@@ -268,9 +268,9 @@ it("refreshes again after the relay connection closes during a response body", a
     response.end(JSON.stringify([device]))
   })
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve))
-  const originalFetch = globalThis.fetch
-  const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async (...arguments_) => {
-    const response = await originalFetch(...arguments_)
+  const originalSend = transport.send
+  const fetch = vi.spyOn(transport, "send").mockImplementation(async (...arguments_) => {
+    const response = await originalSend(...arguments_)
     // Close only after the client receives headers, so this exercises body reading.
     disconnect?.()
     disconnect = undefined

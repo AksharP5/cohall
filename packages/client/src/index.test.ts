@@ -4,7 +4,7 @@ import { createServer } from "node:http"
 import { type AddressInfo } from "node:net"
 import { Effect } from "effect"
 import { expect, it, onTestFinished, vi } from "vitest"
-import { exchangePairing, make } from "./index.ts"
+import { exchangePairing, make, transport } from "./index.ts"
 import {
   AttachmentName,
   maxAttachmentBytes,
@@ -76,7 +76,7 @@ it("reads compact device status without fetching full rosters and rejects unsupp
     needsInput: 1,
     cancelling: 0,
   })
-  const fetch = vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json([overview]))
+  const fetch = vi.spyOn(transport, "send").mockResolvedValue(Response.json([overview]))
   try {
     const client = make({ baseUrl: "http://relay.test", token: "test" })
     expect(await Effect.runPromise(client.deviceOverview())).toEqual([overview])
@@ -132,7 +132,7 @@ it("explains why every address of a relay host refused the connection", async ()
     (address) => new Error(`connect ECONNREFUSED ${address}:8787`),
   )
   const fetch = vi
-    .spyOn(globalThis, "fetch")
+    .spyOn(transport, "send")
     .mockRejectedValue(new TypeError("fetch failed", { cause: new AggregateError(refused) }))
   try {
     const client = make({ baseUrl: "http://localhost:8787", token: "test" })
@@ -146,7 +146,7 @@ it("explains why every address of a relay host refused the connection", async ()
 
 it("says how to replace a credential the relay no longer accepts", async () => {
   const fetch = vi
-    .spyOn(globalThis, "fetch")
+    .spyOn(transport, "send")
     .mockResolvedValue(Response.json({ error: "Unauthorized" }, { status: 401 }))
   try {
     const client = make({ baseUrl: "http://relay.test", token: "revoked" })
@@ -329,7 +329,7 @@ it("assembles large device pages and restores name ordering", async () => {
   expect(Buffer.byteLength(JSON.stringify(first))).toBeLessThan(2 * 1024 * 1024)
 
   const paths: Array<string> = []
-  const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+  const fetch = vi.spyOn(transport, "send").mockImplementation(async (input) => {
     const url = new URL(String(input))
     paths.push(`${url.pathname}${url.search}`)
     if (url.pathname !== "/api/devices/page") throw new Error("Unexpected legacy request")
@@ -375,7 +375,7 @@ it("preserves the legacy SQLite device order for every page partition", async ()
   const ordered = db.prepare("SELECT id FROM devices ORDER BY name COLLATE NOCASE, id")
   let pages: DevicePage[] = []
   const fetch = vi
-    .spyOn(globalThis, "fetch")
+    .spyOn(transport, "send")
     .mockImplementation(async () => Response.json(pages.shift()))
   const client = make({ baseUrl: "http://relay.test", token: "test" })
   try {
@@ -420,7 +420,7 @@ it("preserves the legacy SQLite device order for every page partition", async ()
 it("falls back to the full legacy list only when the page route is missing", async () => {
   const devices = [pageDevice(1, "Zulu"), pageDevice(2, "Alpha")]
   const paths: Array<string> = []
-  const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+  const fetch = vi.spyOn(transport, "send").mockImplementation(async (input) => {
     const path = new URL(String(input)).pathname
     paths.push(path)
     return path === "/api/devices/page"
@@ -442,7 +442,7 @@ it("falls back to the full legacy list only when the page route is missing", asy
 
 it("does not hide a page failure by requesting the legacy list", async () => {
   const fetch = vi
-    .spyOn(globalThis, "fetch")
+    .spyOn(transport, "send")
     .mockResolvedValue(Response.json({ error: "Unavailable" }, { status: 500 }))
   try {
     const client = make({ baseUrl: "http://relay.test", token: "test" })
@@ -461,7 +461,7 @@ it("rejects a page that repeats the previous cursor", async () => {
     DevicePage.make({ devices: [first, second], nextCursor: second.id }),
   ]
   const fetch = vi
-    .spyOn(globalThis, "fetch")
+    .spyOn(transport, "send")
     .mockImplementation(async () => Response.json(pages.shift()))
   try {
     const client = make({ baseUrl: "http://relay.test", token: "test" })
@@ -480,7 +480,7 @@ it("accepts an empty terminal page if devices disappear between requests", async
     DevicePage.make({ devices: [] }),
   ]
   const fetch = vi
-    .spyOn(globalThis, "fetch")
+    .spyOn(transport, "send")
     .mockImplementation(async () => Response.json(pages.shift()))
   try {
     const client = make({ baseUrl: "http://relay.test", token: "test" })
@@ -498,7 +498,7 @@ it("rejects a later device page over its response limit", async () => {
     Response.json(DevicePage.make({ devices: [first], nextCursor: first.id })),
     new Response(oversized),
   ]
-  const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async () => {
+  const fetch = vi.spyOn(transport, "send").mockImplementation(async () => {
     const response = responses.shift()
     if (response === undefined) throw new Error("Unexpected page request")
     return response
@@ -578,7 +578,7 @@ it("reads a completed trace built from accepted device updates and clarification
   const payload = JSON.stringify(trace)
   expect(Buffer.byteLength(payload)).toBeGreaterThan(2 * 1024 * 1024)
   expect(Buffer.byteLength(payload)).toBeLessThan(4 * 1024 * 1024)
-  const fetch = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(payload))
+  const fetch = vi.spyOn(transport, "send").mockResolvedValue(new Response(payload))
   try {
     const client = make({ baseUrl: "http://relay.test", token: "test" })
     const received = await Effect.runPromise(client.traceTask(trace.taskId))
@@ -594,7 +594,7 @@ it("reads a completed trace built from accepted device updates and clarification
 it("enforces the route's byte limit independently of the last response chunk", async () => {
   const trace = largeTrace()
   const client = make({ baseUrl: "http://relay.test", token: "test" })
-  const fetch = vi.spyOn(globalThis, "fetch")
+  const fetch = vi.spyOn(transport, "send")
   try {
     for (const { value, read, mib } of [
       { value: trace, read: () => Effect.runPromise(client.traceTask(trace.taskId)), mib: 4 },
@@ -639,7 +639,7 @@ it("keeps the network cause when any response stream breaks after partial delive
       Effect.runPromise(client.readAttachment(makeTaskId(), AttachmentName.make("test.txt"))),
     exchangePairing: () => Effect.runPromise(exchangePairing(baseUrl, { token: "test" })),
   }
-  const fetch = vi.spyOn(globalThis, "fetch")
+  const fetch = vi.spyOn(transport, "send")
   try {
     await fc.assert(
       fc.asyncProperty(
@@ -677,7 +677,7 @@ it("rejects malformed UTF-8 in JSON responses", async () => {
   const payload = Buffer.from(JSON.stringify([pageDevice(1, "Label")]))
   payload[payload.indexOf("Label")] = 0xff
   const fetch = vi
-    .spyOn(globalThis, "fetch")
+    .spyOn(transport, "send")
     .mockImplementation(async (input) =>
       new URL(String(input)).pathname === "/api/devices/page"
         ? Response.json({ error: "Route not found" }, { status: 404 })
@@ -702,7 +702,8 @@ it.each(
   "closes a partial $status $operation response when its caller cancels",
   async ({ status, operation }) => {
     const headersReceived = Promise.withResolvers<void>()
-    const originalFetch = globalThis.fetch
+    const originalSend = transport.send
+    const send = vi.spyOn(transport, "send")
     let responseClosed = false
     const server = createServer((_request, response) => {
       response.once("close", () => {
@@ -716,8 +717,8 @@ it.each(
     try {
       const address = server.address()
       if (address === null || typeof address === "string") throw new Error("Missing test port")
-      vi.stubGlobal("fetch", async (...arguments_: Parameters<typeof fetch>) => {
-        const response = await originalFetch(...arguments_)
+      send.mockImplementation(async (...arguments_) => {
+        const response = await originalSend(...arguments_)
         headersReceived.resolve()
         return response
       })
@@ -741,7 +742,7 @@ it.each(
       await vi.waitFor(() => expect(responseClosed).toBe(true))
     } finally {
       controller.abort()
-      vi.unstubAllGlobals()
+      send.mockRestore()
       server.closeAllConnections()
       await new Promise<void>((resolve) => server.close(() => resolve()))
     }
@@ -766,7 +767,7 @@ it.each([
     error: { _tag: "RelayClient.DecodeError", message: "Relay response exceeded 2 MiB" },
   },
 ])("preserves the error for $name", async ({ status, body, error }) => {
-  const fetch = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(body, { status }))
+  const fetch = vi.spyOn(transport, "send").mockResolvedValue(new Response(body, { status }))
   try {
     await expect(
       Effect.runPromise(exchangePairing("http://relay.test", { token: "test" })),

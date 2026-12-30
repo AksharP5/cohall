@@ -54,6 +54,9 @@ import {
 } from "@cohall/protocol"
 import { Context, Effect, Layer, Schedule, Schema, Struct } from "effect"
 import { setImmediate } from "node:timers/promises"
+import { transport, type RelayRequest, type RelayResponse } from "./transport.ts"
+
+export { transport }
 
 export interface RelayClientOptions {
   readonly baseUrl: string
@@ -155,7 +158,7 @@ const maxJsonResponseBytes = 2 * 1024 * 1024
 const maxTraceResponseBytes = 4 * 1024 * 1024
 
 const responseBytes = async (
-  response: Response,
+  response: RelayResponse,
   operation: string,
   maxBytes: number,
   emptyMessage: string,
@@ -164,23 +167,12 @@ const responseBytes = async (
   if (response.body === null) {
     throw new RelayDecodeError({ operation, message: emptyMessage })
   }
-  const reader = response.body.getReader()
   const chunks: Array<Uint8Array> = []
   let size = 0
-  while (true) {
-    const chunk = await reader.read()
-    if (chunk.done) {
-      break
-    }
-    size += chunk.value.byteLength
-    if (size > maxBytes) {
-      await reader.cancel()
-      throw new RelayDecodeError({
-        operation,
-        message: limitMessage,
-      })
-    }
-    chunks.push(chunk.value)
+  for await (const chunk of response.body) {
+    size += chunk.byteLength
+    if (size > maxBytes) throw new RelayDecodeError({ operation, message: limitMessage })
+    chunks.push(chunk)
   }
   if (size === 0) throw new RelayDecodeError({ operation, message: emptyMessage })
   const bytes = new Uint8Array(size)
@@ -193,7 +185,7 @@ const responseBytes = async (
 }
 
 export const readJsonResponse = async (
-  response: Response,
+  response: RelayResponse,
   operation: string,
   maxBytes = maxJsonResponseBytes,
 ): Promise<unknown> => {
@@ -220,7 +212,7 @@ export const readJsonResponse = async (
 const ownerRoute = /\/api\/(?:auth|operations)\/|\/api\/operations$|\/forget$/
 
 const responseMessage = async (
-  response: Response,
+  response: RelayResponse,
   operation: string,
   url: string,
   credential: string | undefined,
@@ -251,7 +243,7 @@ const responseMessage = async (
 const requestError = (operation: string, cause: unknown): RelayClientError => {
   if (cause instanceof RelayRequestError || cause instanceof RelayDecodeError) return cause
   if (!(cause instanceof Error)) return new RelayRequestError({ operation, message: String(cause) })
-  // fetch reports every network failure as "fetch failed" and keeps the reason in its cause.
+  // The transport reports a network failure as "fetch failed" and keeps the reason in its cause.
   // A host with several addresses, such as localhost, fails with one error for each and no message.
   const failure = cause.cause
   const reason =
@@ -268,7 +260,7 @@ const requestError = (operation: string, cause: unknown): RelayClientError => {
   })
 }
 
-interface RelayRequestInit extends RequestInit {
+interface RelayRequestInit extends Omit<RelayRequest, "signal"> {
   readonly token?: string
   readonly pairingToken?: string
 }
@@ -277,7 +269,7 @@ const fetchBody = <A, Previous = never>(
   operation: string,
   url: string,
   { token, pairingToken, ...init }: RelayRequestInit,
-  read: (response: Response) => Promise<A>,
+  read: (response: RelayResponse) => Promise<A>,
   previous?: { readonly etag: string; readonly value: Previous },
 ): Effect.Effect<A | Previous, RelayClientError> =>
   Effect.tryPromise({
@@ -288,20 +280,22 @@ const fetchBody = <A, Previous = never>(
           operation,
           message: "Invalid Cohall credential. Check for whitespace or invalid header characters.",
         })
-      // Let Node return the previous connection to the fetch pool before the next request.
+      // Let Node return the previous connection to its pool before the next request.
       await setImmediate()
-      const response = await fetch(url, {
+      const response = await transport.send(url, {
         ...init,
         headers: {
           ...init.headers,
           ...(token === undefined ? {} : { authorization: `Bearer ${token}` }),
           ...(previous === undefined ? {} : { "if-none-match": previous.etag }),
         },
-        redirect: "manual",
         signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]),
       })
-      if (response.status >= 300 && response.status < 400 && response.headers.has("location")) {
-        await response.body?.cancel().catch(() => undefined)
+      if (
+        response.status >= 300 &&
+        response.status < 400 &&
+        response.headers.get("location") !== null
+      ) {
         throw new RelayRequestError({
           operation,
           status: response.status,
@@ -356,7 +350,7 @@ const makeClient = <Reply extends typeof Task | typeof TaskSnapshot>(
     operation: string,
     path: string,
     schema: S,
-    init?: RequestInit,
+    init?: Omit<RelayRequest, "signal">,
     maxBytes?: number,
   ) =>
     jsonRequest(

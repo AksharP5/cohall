@@ -1,3 +1,4 @@
+import { transport } from "@cohall/client"
 import { DeviceId } from "@cohall/protocol"
 import { createServer, type Server } from "node:http"
 import { mkdir, mkdtemp, readFile, realpath, rm } from "node:fs/promises"
@@ -303,7 +304,7 @@ it("rejects an invalid device name before exchanging credentials or replacing co
   await writeStoredConfiguration(configuration)
   const path = join(workspace, "config.json")
   const saved = await readFile(path, "utf8")
-  const exchange = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("Unexpected exchange"))
+  const exchange = vi.spyOn(transport, "send").mockRejectedValue(new Error("Unexpected exchange"))
   try {
     await expect(
       joinRelay({

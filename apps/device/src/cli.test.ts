@@ -1,3 +1,4 @@
+import { transport } from "@cohall/client"
 import Filesystem, { mkdtemp, open, rm, writeFile, type FileHandle } from "node:fs/promises"
 import { execFile } from "node:child_process"
 import { syncBuiltinESMExports } from "node:module"
@@ -309,9 +310,8 @@ it.each(
         deviceToken: "revoked-device-secret",
       }),
     )
-    vi.stubGlobal(
-      "fetch",
-      vi.fn<typeof globalThis.fetch>(async (input) => {
+    vi.spyOn(transport, "send").mockImplementation(
+      vi.fn<typeof transport.send>(async (input) => {
         const url = String(input)
         if (url.endsWith("/api/health")) return Response.json({ ok: true, version: "0.12.17" })
         if (url.endsWith("/api/device/credential"))
@@ -351,9 +351,8 @@ it.each(["registered", "new", "older relay"] as const)(
     const diagnostics = await import("./mcp-diagnostics.ts")
     vi.spyOn(diagnostics, "checkMcp").mockResolvedValue({ status: "ok", tool_count: 1 })
     const worker = { id: taskId, name: "worker", version: "0.14.5", status: "online" }
-    vi.stubGlobal(
-      "fetch",
-      vi.fn<typeof globalThis.fetch>(async (input) => {
+    vi.spyOn(transport, "send").mockImplementation(
+      vi.fn<typeof transport.send>(async (input) => {
         const url = String(input)
         if (url.endsWith("/api/health")) return Response.json({ ok: true, version: "0.16.5" })
         if (url.endsWith("/api/device/credential"))
@@ -396,9 +395,8 @@ it.each([
     const worker = { id: taskId, name: "worker", version: "0.16.5", status: "online" }
     const first = { ...worker, id: "00000000-0000-4000-8000-000000000001", status: "offline" }
     const pages: Array<Record<string, string>> = []
-    vi.stubGlobal(
-      "fetch",
-      vi.fn<typeof globalThis.fetch>(async (input) => {
+    vi.spyOn(transport, "send").mockImplementation(
+      vi.fn<typeof transport.send>(async (input) => {
         const url = new URL(String(input))
         if (url.pathname === "/api/health") return Response.json({ ok: true, version })
         if (url.pathname === "/api/device/credential")
@@ -434,9 +432,8 @@ it("warns when the relay cannot verify the credential of an online device", asyn
   vi.stubEnv("COHALL_DEVICE_WORKSPACES_JSON", JSON.stringify([directory]))
   const diagnostics = await import("./mcp-diagnostics.ts")
   vi.spyOn(diagnostics, "checkMcp").mockResolvedValue({ status: "ok", tool_count: 1 })
-  vi.stubGlobal(
-    "fetch",
-    vi.fn<typeof globalThis.fetch>(async (input) => {
+  vi.spyOn(transport, "send").mockImplementation(
+    vi.fn<typeof transport.send>(async (input) => {
       const url = String(input)
       if (url.endsWith("/api/health")) return Response.json({ ok: true, version: "0.16.5" })
       if (url.endsWith("/api/device/credential"))
@@ -478,9 +475,9 @@ it.each([undefined, "private proxy detail", "1.2.3+" + "x".repeat(200)])(
     vi.stubEnv("COHALL_TOKEN", undefined)
     vi.stubEnv("COHALL_DEVICE_TOKEN", "test-device-token")
     const fetch = vi
-      .fn<typeof globalThis.fetch>()
+      .fn<typeof transport.send>()
       .mockResolvedValue(Response.json({ ok: true, version }))
-    vi.stubGlobal("fetch", fetch)
+    vi.spyOn(transport, "send").mockImplementation(fetch)
     const output = vi.spyOn(commandOutput, "print").mockImplementation(() => undefined)
 
     await runCli("doctor", [])
@@ -504,8 +501,8 @@ it.each([
   vi.stubEnv("COHALL_DEVICE_TOKEN", "device-token")
   const diagnostics = await import("./mcp-diagnostics.ts")
   vi.spyOn(diagnostics, "checkMcp").mockResolvedValue({ status: "ok", tool_count: 1 })
-  const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(new Response(body))
-  vi.stubGlobal("fetch", fetch)
+  const fetch = vi.fn<typeof transport.send>().mockResolvedValue(new Response(body))
+  vi.spyOn(transport, "send").mockImplementation(fetch)
   const output = vi.spyOn(commandOutput, "print").mockImplementation(() => undefined)
 
   await runCli("doctor", [])
@@ -529,7 +526,9 @@ it("checks the workspace roots the worker will actually use", async () => {
   vi.stubEnv("COHALL_CLIENT_TOKEN", undefined)
   vi.stubEnv("COHALL_DATA_DIR", directory)
   vi.stubEnv("COHALL_TOKEN", undefined)
-  vi.stubGlobal("fetch", vi.fn<typeof globalThis.fetch>().mockResolvedValue(Response.error()))
+  vi.spyOn(transport, "send").mockImplementation(
+    vi.fn<typeof transport.send>().mockResolvedValue(Response.error()),
+  )
   const output = vi.spyOn(commandOutput, "print").mockImplementation(() => undefined)
   const worker = await Effect.runPromise(loadDeviceConfiguration)
 
@@ -557,13 +556,13 @@ it("uses the local relay owner's credential for client diagnostics", async () =>
     status: "ok",
     tool_count: 1,
   })
-  const fetch = vi.fn<typeof globalThis.fetch>(async (input, options) => {
+  const fetch = vi.fn<typeof transport.send>(async (input, options) => {
     if (String(input).endsWith("/api/health")) return Response.json({ ok: true })
     return new Headers(options?.headers).get("authorization") === `Bearer ${ownerToken}`
       ? Response.json({ devices: [] })
       : new Response(null, { status: 401 })
   })
-  vi.stubGlobal("fetch", fetch)
+  vi.spyOn(transport, "send").mockImplementation(fetch)
   const output = vi.spyOn(commandOutput, "print").mockImplementation(() => undefined)
 
   await runCli("doctor", [])
@@ -580,11 +579,11 @@ it("uses the local relay owner's credential for client diagnostics", async () =>
 it("reads versions after losing the first connection and stops on rejection", async () => {
   await temporary()
   const fetch = vi
-    .fn<typeof globalThis.fetch>()
+    .fn<typeof transport.send>()
     .mockRejectedValueOnce(new TypeError("connection reset"))
     .mockResolvedValueOnce(Response.json({ devices: [] }))
     .mockResolvedValueOnce(Response.json({ error: "Unauthorized" }, { status: 401 }))
-  vi.stubGlobal("fetch", fetch)
+  vi.spyOn(transport, "send").mockImplementation(fetch)
   const output = vi.spyOn(commandOutput, "print").mockImplementation(() => undefined)
 
   await runCli("versions", [])
@@ -596,7 +595,7 @@ it("reads versions after losing the first connection and stops on rejection", as
 it("prints one compact JSON snapshot when a device watch is redirected", async () => {
   await temporary()
   const overview = [{ name: "worker" }]
-  const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(
+  const fetch = vi.fn<typeof transport.send>().mockResolvedValue(
     Response.json([
       {
         id: taskId,
@@ -611,7 +610,7 @@ it("prints one compact JSON snapshot when a device watch is redirected", async (
       },
     ]),
   )
-  vi.stubGlobal("fetch", fetch)
+  vi.spyOn(transport, "send").mockImplementation(fetch)
   const output = vi.spyOn(commandOutput, "print").mockImplementation(() => undefined)
   await runCli("devices", ["--watch"])
   expect(JSON.parse(String(output.mock.calls[0]?.[0]))).toMatchObject(overview)
@@ -637,9 +636,8 @@ it("stops an in-flight terminal watch and removes its signal handlers", async ()
   const started = Promise.withResolvers<void>()
   let aborted = false
   vi.spyOn(stdout, "write").mockImplementation(() => true)
-  vi.stubGlobal(
-    "fetch",
-    vi.fn<typeof globalThis.fetch>().mockImplementation((_url, init) => {
+  vi.spyOn(transport, "send").mockImplementation(
+    vi.fn<typeof transport.send>().mockImplementation((_url, init) => {
       const signal = init?.signal
       if (signal === undefined || signal === null) throw new Error("Expected a cancellable request")
       started.resolve()
@@ -683,8 +681,8 @@ it.each(["init", "join"] as const)(
     await writeFile(path, "pairing-secret")
     const open = vi.spyOn(Filesystem, "open")
     syncBuiltinESMExports()
-    const fetch = vi.fn<typeof globalThis.fetch>().mockRejectedValue(new Error("Pairing started"))
-    vi.stubGlobal("fetch", fetch)
+    const fetch = vi.fn<typeof transport.send>().mockRejectedValue(new Error("Pairing started"))
+    vi.spyOn(transport, "send").mockImplementation(fetch)
     await expect(runCli(command, ["--client-only", "--token-file", path])).rejects.toThrow(
       "Relay URL is required",
     )
@@ -701,8 +699,8 @@ it.each(["init", "join"] as const)(
     await writeFile(path, "pairing-secret")
     const open = vi.spyOn(Filesystem, "open")
     syncBuiltinESMExports()
-    const fetch = vi.fn<typeof globalThis.fetch>().mockRejectedValue(new Error("Pairing started"))
-    vi.stubGlobal("fetch", fetch)
+    const fetch = vi.fn<typeof transport.send>().mockRejectedValue(new Error("Pairing started"))
+    vi.spyOn(transport, "send").mockImplementation(fetch)
     await expect(
       runCli(command, [
         "--client-only",
@@ -729,10 +727,8 @@ it.skipIf(process.platform === "win32").each(["init", "join"] as const)(
     await Filesystem.rename(path, join(directory, "first.json"))
     await writeFile(join(directory, "other.json"), JSON.stringify(other))
     await Filesystem.symlink("first.json", path)
-    const fetch = vi
-      .fn<typeof globalThis.fetch>()
-      .mockRejectedValue(new Error("Unexpected exchange"))
-    vi.stubGlobal("fetch", fetch)
+    const fetch = vi.fn<typeof transport.send>().mockRejectedValue(new Error("Unexpected exchange"))
+    vi.spyOn(transport, "send").mockImplementation(fetch)
     vi.spyOn(process.stdin, Symbol.asyncIterator).mockImplementation(async function* () {
       await rm(path)
       await Filesystem.symlink("other.json", path)
@@ -750,7 +746,7 @@ it.skipIf(process.platform === "win32").each(["init", "join"] as const)(
 it("prompts for a hidden join token in a terminal and submits it on Enter", async () => {
   await temporary()
   const exchanged = vi.fn()
-  vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
+  vi.spyOn(transport, "send").mockImplementation(async (_url: string, init: RequestInit) => {
     exchanged(JSON.parse(String(init.body)))
     return Response.json({ error: "Pairing credential is invalid" }, { status: 401 })
   })
@@ -787,7 +783,7 @@ it("validates the device name and workspace before reading a join token", async 
 it("rejects malformed timeouts and conflicting targets before looking up a bot", async () => {
   await temporary()
   const calls = vi.fn<typeof fetch>()
-  vi.stubGlobal("fetch", calls)
+  vi.spyOn(transport, "send").mockImplementation(calls)
   for (const command of ["send", "delegate"]) {
     for (const flags of [[], ["--no-wait"]]) {
       await expect(
@@ -804,7 +800,7 @@ it("rejects malformed timeouts and conflicting targets before looking up a bot",
 it("rejects invalid numeric waits before submitting either task command", async () => {
   await temporary()
   const calls = vi.fn<typeof fetch>()
-  vi.stubGlobal("fetch", calls)
+  vi.spyOn(transport, "send").mockImplementation(calls)
   await FastCheck.assert(
     FastCheck.asyncProperty(
       FastCheck.constantFrom("send", "delegate"),
@@ -885,10 +881,9 @@ it.each([
       status: "queued",
     }
     const poll = vi.fn(async () => Response.json({ error: "Wait interrupted" }, { status: 400 }))
-    vi.stubGlobal(
-      "fetch",
+    vi.spyOn(transport, "send").mockImplementation(
       vi
-        .fn<typeof globalThis.fetch>()
+        .fn<typeof transport.send>()
         .mockResolvedValueOnce(Response.json(queued))
         .mockImplementation(poll),
     )
@@ -913,10 +908,10 @@ it.each(["send", "delegate"])(
   "submits %s with zero or one workspace and rejects every duplicate before submission",
   async (command) => {
     await temporary()
-    const fetch = vi.fn<typeof globalThis.fetch>(async () =>
+    const fetch = vi.fn<typeof transport.send>(async () =>
       Response.json({ error: "Submitted" }, { status: 400 }),
     )
-    vi.stubGlobal("fetch", fetch)
+    vi.spyOn(transport, "send").mockImplementation(fetch)
     await FastCheck.assert(
       FastCheck.asyncProperty(
         FastCheck.array(
@@ -952,10 +947,8 @@ it.each([true, false])(
   async (clientOnly) => {
     const directory = await temporary()
     const configuration = await storeWorkerConfiguration(directory)
-    const fetch = vi
-      .fn<typeof globalThis.fetch>()
-      .mockRejectedValue(new Error("Unexpected pairing"))
-    vi.stubGlobal("fetch", fetch)
+    const fetch = vi.fn<typeof transport.send>().mockRejectedValue(new Error("Unexpected pairing"))
+    vi.spyOn(transport, "send").mockImplementation(fetch)
     vi.spyOn(commandOutput, "print").mockImplementation(() => undefined)
     if (clientOnly) {
       await runCli("init", ["--client-only"])
@@ -1054,7 +1047,7 @@ it.each(["init", "join"] as const)(
     const path = join(directory, "token.txt")
     await writeFile(path, "new-pairing-token")
     const timestamp = "2026-10-04T12:00:00.000Z"
-    const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(
+    const fetch = vi.fn<typeof transport.send>().mockResolvedValue(
       new Response(
         JSON.stringify({
           credentials: [
@@ -1073,7 +1066,7 @@ it.each(["init", "join"] as const)(
         }),
       ),
     )
-    vi.stubGlobal("fetch", fetch)
+    vi.spyOn(transport, "send").mockImplementation(fetch)
     vi.spyOn(commandOutput, "print").mockImplementation(() => undefined)
     await runCli(command, ["--client-only", "--token-file", path])
     expect(fetch).toHaveBeenCalledOnce()
@@ -1098,8 +1091,8 @@ it("validates explicit client-only join workspace changes before pairing", async
   const configuration = await storeWorkerConfiguration(directory)
   const path = join(directory, "token.txt")
   await writeFile(path, "pairing-secret")
-  const fetch = vi.fn<typeof globalThis.fetch>().mockRejectedValue(new Error("Pairing started"))
-  vi.stubGlobal("fetch", fetch)
+  const fetch = vi.fn<typeof transport.send>().mockRejectedValue(new Error("Pairing started"))
+  vi.spyOn(transport, "send").mockImplementation(fetch)
   await expect(
     runCli("join", [
       "--client-only",
@@ -1117,8 +1110,8 @@ it("rejects a client-only device service before changing configuration", async (
   const directory = await temporary()
   const path = join(directory, "token.txt")
   await writeFile(path, "pairing-secret")
-  const fetch = vi.fn<typeof globalThis.fetch>().mockRejectedValue(new Error("Pairing started"))
-  vi.stubGlobal("fetch", fetch)
+  const fetch = vi.fn<typeof transport.send>().mockRejectedValue(new Error("Pairing started"))
+  vi.spyOn(transport, "send").mockImplementation(fetch)
   await expect(
     runCli("init", [
       "--relay",
@@ -1137,9 +1130,9 @@ it("refuses to issue a broader pairing when a relay does not support restriction
   await temporary()
   vi.stubEnv("COHALL_TOKEN", "test-owner-token".padEnd(64, "0"))
   const fetch = vi
-    .fn<typeof globalThis.fetch>()
+    .fn<typeof transport.send>()
     .mockResolvedValue(new Response("{}", { status: 404 }))
-  vi.stubGlobal("fetch", fetch)
+  vi.spyOn(transport, "send").mockImplementation(fetch)
   await expect(runCli("pair", ["--worker-only", "--restricted"])).rejects.toThrow("--worker-only")
   await expect(runCli("pair", ["--allow-device", "worker-name"])).rejects.toThrow("device ID")
   const id = "11111111-1111-4111-8111-111111111111"
@@ -1154,12 +1147,12 @@ it.each([false, true])(
     await temporary()
     vi.stubEnv("COHALL_TOKEN", "test-owner-token".padEnd(64, "0"))
     const token = "private-one-time-pairing-token"
-    const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(
+    const fetch = vi.fn<typeof transport.send>().mockResolvedValue(
       new Response(JSON.stringify({ token, expiresAt: "2026-10-04T19:00:00.000Z" }), {
         headers: { "content-type": "application/json" },
       }),
     )
-    vi.stubGlobal("fetch", fetch)
+    vi.spyOn(transport, "send").mockImplementation(fetch)
     const output = vi.spyOn(commandOutput, "print").mockImplementation(() => undefined)
     await runCli("pair", clientOnly ? ["--client-only"] : [])
     const report = z
@@ -1216,8 +1209,8 @@ it.each([
     return metadata
   })
   syncBuiltinESMExports()
-  const fetch = vi.fn<typeof globalThis.fetch>().mockRejectedValue(new Error("Input reached relay"))
-  vi.stubGlobal("fetch", fetch)
+  const fetch = vi.fn<typeof transport.send>().mockRejectedValue(new Error("Input reached relay"))
+  vi.spyOn(transport, "send").mockImplementation(fetch)
   const reply = vi.spyOn(BotReplies, "writeBotReply").mockResolvedValue(undefined)
   const handles = trackInputHandles(path)
 
@@ -1246,10 +1239,10 @@ it("accepts option values that begin with a dash but not a missing value", async
 
 it("sends command-like text literally across positional, short and long prompt forms", async () => {
   await temporary()
-  const fetch = vi.fn<typeof globalThis.fetch>(async () =>
+  const fetch = vi.fn<typeof transport.send>(async () =>
     Response.json({ error: "Task submitted" }, { status: 400 }),
   )
-  vi.stubGlobal("fetch", fetch)
+  vi.spyOn(transport, "send").mockImplementation(fetch)
   await FastCheck.assert(
     FastCheck.asyncProperty(
       FastCheck.constantFrom("delegate", "send"),
@@ -1293,8 +1286,8 @@ it("names a mistyped command on a machine without client access", async () => {
 
 it("names the missing answer before contacting the relay", async () => {
   await temporary()
-  const fetch = vi.fn<typeof globalThis.fetch>()
-  vi.stubGlobal("fetch", fetch)
+  const fetch = vi.fn<typeof transport.send>()
+  vi.spyOn(transport, "send").mockImplementation(fetch)
   await expect(runCli("answer", [taskId, "--request-id", taskId])).rejects.toThrow(
     "--message or --message-file is required",
   )
@@ -1312,10 +1305,10 @@ it("reads a single UTF-8 stream for prompts, context and answers and preserves -
       yield bytes.subarray(8)
       return undefined
     })
-  const fetch = vi.fn<typeof globalThis.fetch>(async () =>
+  const fetch = vi.fn<typeof transport.send>(async () =>
     Response.json({ error: "Submitted" }, { status: 400 }),
   )
-  vi.stubGlobal("fetch", fetch)
+  vi.spyOn(transport, "send").mockImplementation(fetch)
   const submit = async (command: string, args: string[]) => {
     await expect(runCli(command, args)).rejects.toThrow("Submitted")
     return JSON.parse(String(fetch.mock.lastCall?.[1]?.body))
@@ -1361,9 +1354,9 @@ it("rejects a truncated UTF-8 prompt before sending any work", async () => {
   const path = join(directory, "prompt.txt")
   await writeFile(path, Buffer.from("Translate 東京").subarray(0, -1))
   const fetch = vi
-    .fn<typeof globalThis.fetch>()
+    .fn<typeof transport.send>()
     .mockResolvedValue(new Response(null, { status: 400 }))
-  vi.stubGlobal("fetch", fetch)
+  vi.spyOn(transport, "send").mockImplementation(fetch)
   await expect(runCli("send", ["--prompt-file", path])).rejects.toThrow(
     new Error("prompt file must contain valid UTF-8 text"),
   )
@@ -1408,8 +1401,8 @@ it.skipIf(process.platform === "win32")("bounds a finite token stream to 513 byt
     bytes += result.bytesRead
     return result
   })
-  const fetch = vi.fn<typeof globalThis.fetch>().mockRejectedValue(new Error("Input reached relay"))
-  vi.stubGlobal("fetch", fetch)
+  const fetch = vi.fn<typeof transport.send>().mockRejectedValue(new Error("Input reached relay"))
+  vi.spyOn(transport, "send").mockImplementation(fetch)
   await promisify(execFile)("mkfifo", [path])
   const handles = trackInputHandles(path)
   const input = runCli("join", [

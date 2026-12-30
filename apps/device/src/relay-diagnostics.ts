@@ -3,6 +3,7 @@ import {
   RelayDecodeError,
   RelayRequestError,
   type RelayClientError,
+  transport,
 } from "@cohall/client"
 import { SocketEvent, compareVersions, fitsAuthorizationHeader } from "@cohall/protocol"
 import { Effect, Option, Schema } from "effect"
@@ -83,23 +84,22 @@ export const checkRelay = async (
   clientToken: string | undefined,
   deviceToken: string | undefined,
 ) => {
-  const response = await fetch(`${relayUrl}/api/health`, {
-    redirect: "manual",
-    signal: AbortSignal.timeout(10_000),
-  }).catch(() => undefined)
+  const response = await transport
+    .send(`${relayUrl}/api/health`, { signal: AbortSignal.timeout(10_000) })
+    .catch(() => undefined)
   const relayRedirected =
     response !== undefined &&
     response.status >= 300 &&
     response.status < 400 &&
-    response.headers.has("location")
-  if (response && !response.ok) await response.body?.cancel().catch(() => undefined)
-  const body = response?.ok
-    ? await RelayClient.readJsonResponse(response, "doctor.health").catch(() => undefined)
-    : undefined
+    response.headers.get("location") !== null
+  // Read even an error body, since an unread one keeps the command from exiting.
+  const body =
+    response &&
+    (await RelayClient.readJsonResponse(response, "doctor.health").catch(() => undefined))
   const health = Option.getOrUndefined(
     Schema.decodeUnknownOption(
       Schema.Struct({ ok: Schema.Literal(true), version: Schema.optionalKey(Schema.String) }),
-    )(body),
+    )(response?.ok ? body : undefined),
   )
 
   const release = relayRelease(health?.version)
