@@ -174,8 +174,10 @@ of the prompt. A restricted client sees a title from its own first retained prom
 
 OpenCode resumes only sessions it can find in the original workspace.
 If Cohall detects a missing provider session, it starts a new one and
-includes a notice in the result. For Codex, this automatic retry only applies
-when the missing-session error arrives before Codex writes anything to stdout.
+includes a notice in the result. If the provider gives Cohall a new session ID
+before the turn fails, the error includes the notice and the next follow-up
+uses the new session. For Codex, this automatic retry only applies when the
+missing-session error arrives before Codex writes anything to stdout.
 
 ## Answer a question
 

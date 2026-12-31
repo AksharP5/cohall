@@ -663,24 +663,48 @@ export const withOmittedFilesNote = (result: string, reason: string): string => 
   )
 }
 
-const runFirstTurn = (options: RunOptions): Effect.Effect<RunResult, ProviderError> =>
+const startSession = ({
+  sessionId: previous,
+  ...options
+}: RunOptions): Effect.Effect<RunResult, ProviderError> =>
   Effect.suspend(() => {
+    const fresh =
+      previous === undefined
+        ? options
+        : {
+            ...options,
+            prompt: `Earlier turns of this thread are no longer available on this device. If this task depends on them, say so or request input instead of guessing.\n\n${options.prompt}`,
+          }
     let sessionId: string | undefined
-    return runOnce(options, (id) => {
+    return runOnce(fresh, (id) => {
       sessionId = id
     }).pipe(
-      Effect.mapError((error) =>
-        error._tag === "CohallProvider.RunError" &&
-        sessionId !== undefined &&
-        Buffer.byteLength(sessionId) <= maxSessionIdBytes
-          ? new ProviderRunError({
-              provider: error.provider,
-              message: error.message,
-              ...(error.exitCode === undefined ? {} : { exitCode: error.exitCode }),
-              sessionId,
-            })
-          : error,
-      ),
+      Effect.mapBoth({
+        onFailure: (error) => {
+          if (
+            error._tag !== "CohallProvider.RunError" ||
+            sessionId === undefined ||
+            Buffer.byteLength(sessionId) > maxSessionIdBytes
+          )
+            return error
+          return new ProviderRunError({
+            provider: error.provider,
+            message:
+              previous === undefined
+                ? error.message
+                : shortenWorkerError(error.message + sessionNotice(executables[options.provider])),
+            ...(error.exitCode === undefined ? {} : { exitCode: error.exitCode }),
+            sessionId,
+          })
+        },
+        onSuccess: (turn) =>
+          previous === undefined
+            ? turn
+            : {
+                ...turn,
+                result: withSessionNotice(turn.result, options.provider),
+              },
+      }),
     )
   })
 
@@ -691,17 +715,8 @@ const runFirstTurn = (options: RunOptions): Effect.Effect<RunResult, ProviderErr
  * failing every later turn of the thread.
  */
 export const run = (options: RunOptions): Effect.Effect<RunResult, ProviderError> => {
-  const { sessionId, ...fresh } = options
-  if (sessionId === undefined) return runFirstTurn(options)
-  const startOver = runOnce({
-    ...fresh,
-    prompt: `Earlier turns of this thread are no longer available on this device. If this task depends on them, say so or request input instead of guessing.\n\n${options.prompt}`,
-  }).pipe(
-    Effect.map((turn) => ({
-      ...turn,
-      result: withSessionNotice(turn.result, options.provider),
-    })),
-  )
+  const { sessionId } = options
+  if (sessionId === undefined) return startSession(options)
   const resumable =
     options.provider === "opencode" ? openCodeSessionIn(options, sessionId) : Effect.succeed(true)
   return resumable.pipe(
@@ -710,10 +725,10 @@ export const run = (options: RunOptions): Effect.Effect<RunResult, ProviderError
         ? runOnce(options).pipe(
             Effect.catchIf(
               (error) => error._tag === "CohallProvider.RunError" && error.sessionMissing === true,
-              () => startOver,
+              () => startSession(options),
             ),
           )
-        : startOver,
+        : startSession(options),
     ),
   )
 }

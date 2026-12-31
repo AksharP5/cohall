@@ -398,6 +398,25 @@ it.each([
   },
 )
 
+it("keeps a replacement session even when its first turn fails", async () => {
+  const directory = await providerFixture(
+    "codex",
+    `
+    if (process.argv.includes("gone")) {
+      process.stderr.write("Error: no rollout found for thread id gone")
+    } else {
+      console.log(JSON.stringify({type: "thread.started", thread_id: "replacement"}))
+      console.log(JSON.stringify({type: "turn.failed", error: {message: "Usage limit reached"}}))
+    }
+    process.exitCode = 1
+  `,
+  )
+  await expect(runIn("codex", directory, { sessionId: "gone" })).rejects.toMatchObject({
+    message: expect.stringMatching(/^Usage limit reached\n\n\[Started a new codex session/),
+    sessionId: "replacement",
+  })
+})
+
 it("keeps the recovery notice on a full-size Codex answer", async () => {
   const directory = await providerFixture(
     "codex",
