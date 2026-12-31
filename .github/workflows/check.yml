@@ -54,7 +54,7 @@ jobs:
             command: bun run --parallel --no-exit-on-error test:windows:commands test:windows:platform
           - os: macos
             name: storage and agents
-            command: bunx vitest run packages/providers/src/index.test.ts apps/device/src/relay-migration.test.ts tests/package.test.ts tests/relay-encryption.test.ts tests/cli-output.test.ts
+            command: bunx vitest run packages/providers/src apps/device/src/relay-migration.test.ts tests/package.test.ts tests/relay-encryption.test.ts tests/cli-output.test.ts
     runs-on: ${{ matrix.os }}-latest
     timeout-minutes: 10
     steps:
