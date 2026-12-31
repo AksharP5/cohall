@@ -373,6 +373,10 @@ If no devices are visible, check that a worker has
 Then check the client's [pairing permissions](security.md#choose-access-when-pairing).
 Workers stay on the list when they go offline.
 
+With an updated client and relay, `cohall devices`, `cohall doctor --all` and
+MCP `list_devices` fetch up to 4,096 computers per request. Large workspaces or
+bot lists can fill a page sooner.
+
 On updated relays, `cohall bots` and MCP `list_bots` fetch only computers with
 bots or gateway warnings. For a quick status check, `cohall versions` skips
 workspaces, capabilities and bot lists. With an updated CLI and relay, it

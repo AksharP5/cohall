@@ -12,7 +12,7 @@ import {
   SocketEvent,
   maxSocketPayloadBytes,
   maxDevicePageDevices,
-  maxVersionPageDevices,
+  largeDevicePageSize,
   pagedOverviewTagPrefix,
   defaultDevicePageSize,
   maxAuthTokenBytes,
@@ -1362,17 +1362,20 @@ export const runRelay = async (): Promise<void> => {
           })
         const hint = Schema.decodeUnknownOption(DeviceTargetHint)(request.headers["cohall-target"])
         const bots = url.searchParams.get("bots")
-        const pageSize =
-          view === "versions" && url.searchParams.get("large") === "1"
-            ? maxVersionPageDevices
-            : defaultDevicePageSize(view)
+        // Full profiles include the old maximum as a fallback for relays that ignore large=1.
+        const largeSize = largeDevicePageSize(view)
+        const large =
+          largeSize > maxDevicePageDevices &&
+          url.searchParams.get("large") === "1" &&
+          (limit === undefined || (view === "full" && limit === maxDevicePageDevices))
+        const pageSize = large ? largeSize : (limit ?? defaultDevicePageSize(view))
         return compressibleJson(
           yield* store.listDevicePage(
             after === null ? undefined : yield* pathId(DeviceId, after),
             view,
             {
               ...(bots === "omit" || bots === "only" ? { bots } : {}),
-              limit: limit ?? pageSize,
+              limit: pageSize,
               targets,
               ...(hint._tag === "Some" ? { target: hint.value } : {}),
             },

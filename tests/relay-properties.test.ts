@@ -752,6 +752,9 @@ it.concurrent("sends only the requested inventory fields and keeps cached bot ta
     expect(await page(`${view}&limit=256`)).toMatchObject({ nextCursor: expected[255] })
   }
   expect(await page("full&limit=2")).toMatchObject({ nextCursor: expected[1] })
+  expect(await page("full&limit=256&large=1")).not.toHaveProperty("nextCursor")
+  expect(await page("health&large=1")).not.toHaveProperty("nextCursor")
+  expect(await page("full&limit=2&large=1")).toMatchObject({ nextCursor: expected[1] })
   for (const rows of [
     await Effect.runPromise(client.devices()),
     await Effect.runPromise(client.deviceVersions()),

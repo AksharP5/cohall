@@ -377,8 +377,8 @@ it("assembles large device pages and restores name ordering", async () => {
       Array.from({ length: 15 }, (_, index) => `machine-${String(index + 1).padStart(2, "0")}`),
     )
     const fullPages = [
-      "/api/devices/page?limit=256",
-      `/api/devices/page?limit=256&after=${firstCursor}`,
+      "/api/devices/page?limit=256&large=1",
+      `/api/devices/page?limit=256&large=1&after=${firstCursor}`,
     ]
     expect(paths).toEqual(fullPages)
     // Older paginated relays ignore the view and send full rows on every page.
