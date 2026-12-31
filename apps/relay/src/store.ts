@@ -659,6 +659,12 @@ const requesterIdFor = (principal: AuthSession | "owner") =>
 
 type InboxState = Pick<TaskRow, "requester_id" | "completion_seen_at">
 
+export interface TaskSettlement {
+  readonly id: TaskId
+  task?: Task
+  statusFor?: (principal: AuthSession | "owner") => TaskSnapshot
+}
+
 const inboxPending = (row: InboxState, principal: AuthSession | "owner") =>
   row.requester_id === requesterIdFor(principal) && row.completion_seen_at === null
 
@@ -1006,7 +1012,10 @@ const makeService = (
       Schema.is(TaskStatus)(kind) &&
       isSettledTask({ status: kind })
     )
-      setImmediate(() => taskSettlements.emit(taskId))
+      setImmediate(() => {
+        const shared = taskSettlements.listenerCount(taskId) > 1 ? { id: taskId } : undefined
+        taskSettlements.emit(taskId, shared)
+      })
   }
 
   const activeAncestors = `ancestors(id) AS (
@@ -1208,10 +1217,14 @@ const makeService = (
     }
   })
 
-  const getTask = Effect.fn("RelayStore.getTask")(function* (taskId: TaskId) {
+  const getTask = Effect.fn("RelayStore.getTask")(function* (key: TaskId | TaskSettlement) {
+    if (typeof key !== "string" && key.task) return key.task
+    const taskId = typeof key === "string" ? key : key.id
     const row = yield* persist("RelayStore.getTask", () => queryTask(taskId))
     if (row === null) return yield* unknownTask(taskId)
-    return yield* taskFromRow(db, row)
+    const task = yield* taskFromRow(db, row)
+    if (typeof key !== "string" && isTerminalTask(task)) key.task = task
+    return task
   })
 
   const getTaskTurn = Effect.fn("RelayStore.getTaskTurn")(function* (taskId: TaskId) {
@@ -1228,9 +1241,11 @@ const makeService = (
   })
 
   const getTaskStatus = Effect.fn("RelayStore.getTaskStatus")(function* (
-    taskId: TaskId,
+    key: TaskId | TaskSettlement,
     principal: AuthSession | "owner",
   ) {
+    if (typeof key !== "string" && key.statusFor) return key.statusFor(principal)
+    const taskId = typeof key === "string" ? key : key.id
     const row = yield* persist("RelayStore.getTaskStatus", () =>
       db
         .query<TaskSnapshotRow & InboxState, [string]>(
@@ -1247,7 +1262,13 @@ const makeService = (
       ...taskCoreFields(row),
       ...(row.result === null ? {} : { result: row.result }),
     })
-    return isTerminalTask(task) ? { ...task, inboxPending: inboxPending(row, principal) } : task
+    if (!isTerminalTask(task)) return task
+    if (typeof key === "string") return { ...task, inboxPending: inboxPending(row, principal) }
+    // Hold these two views only for requests woken by this event. Later waits must see receipts.
+    const unread = { ...task, inboxPending: true }
+    const read = { ...task, inboxPending: false }
+    key.statusFor = (caller) => (inboxPending(row, caller) ? unread : read)
+    return key.statusFor(principal)
   })
 
   // Older relays could prune a link in the chain. UNION also bounds cycles.
@@ -1297,18 +1318,19 @@ const makeService = (
       .digest("hex")
 
   const awaitTaskChange = (taskId: TaskId, seconds: number, signal: AbortSignal, after?: string) =>
-    Effect.callback<void>((resume) => {
+    Effect.callback<TaskSettlement | undefined>((resume) => {
       const changes = after === undefined ? taskSettlements : traceChanges
+      const abort = () => finish()
       // Effect runs the returned cleanup only when the wait is interrupted, not when it finishes.
       const stopListening = () => {
         changes.off(taskId, check)
-        signal.removeEventListener("abort", finish)
+        signal.removeEventListener("abort", abort)
       }
-      const finish = () => {
+      const finish = (settlement?: TaskSettlement) => {
         stopListening()
-        resume(Effect.void)
+        resume(Effect.succeed(settlement))
       }
-      const check = () => {
+      const check = (settlement?: TaskSettlement) => {
         try {
           if (after !== undefined) {
             const row = db
@@ -1334,14 +1356,14 @@ const makeService = (
           const task = db
             .query<Pick<Task, "status">, [string]>("SELECT status FROM tasks WHERE id = ?")
             .get(taskId)
-          if (task === null || isSettledTask(task)) finish()
+          if (task === null || isSettledTask(task)) finish(settlement)
         } catch {
           // The caller reads the task next and reports the storage failure.
           finish()
         }
       }
       changes.on(taskId, check)
-      signal.addEventListener("abort", finish, { once: true })
+      signal.addEventListener("abort", abort, { once: true })
       if (signal.aborted) finish()
       else check()
       return Effect.sync(stopListening)

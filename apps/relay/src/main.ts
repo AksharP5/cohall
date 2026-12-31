@@ -52,6 +52,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import type { ListenOptions } from "node:net"
 import { platform } from "node:os"
 import { posix, win32 } from "node:path"
+import { promisify } from "node:util"
 import { constants, gzip } from "node:zlib"
 import { WebSocketServer, type RawData } from "ws"
 import { loadEnvironmentConfiguration, type RelayConfiguration } from "./config.ts"
@@ -65,6 +66,7 @@ import {
   type RoutingDevice,
   type RoutingMatch,
   type RoutingTool,
+  type TaskSettlement,
 } from "./store.ts"
 
 export type PendingTaskLoad<T> =
@@ -154,7 +156,10 @@ export const relayListenOptions = (
 interface RelayResponse {
   readonly status: number
   readonly body: string | Uint8Array
-  readonly gzipThreshold?: number
+  readonly compression?: {
+    readonly bytes: number
+    pending?: Promise<Buffer | undefined>
+  }
   readonly etag?: string
 }
 
@@ -167,10 +172,11 @@ const compressibleJson = (
   value: unknown,
   status = 200,
   gzipThreshold = 64 * 1024,
-): RelayResponse => ({
-  ...json(value, status),
-  gzipThreshold,
-})
+): RelayResponse => {
+  const response = json(value, status)
+  const bytes = Buffer.byteLength(response.body)
+  return bytes < gzipThreshold ? response : { ...response, compression: { bytes } }
+}
 
 // Following a task repeats the same workspace paths and lifecycle events on every update.
 const traceResponse = (trace: TaskTrace) => compressibleJson(trace, 200, 4 * 1024)
@@ -260,11 +266,14 @@ const bodyLimit = (pathname: string): number => {
   return pathname === "/api/tasks" ? maxTaskRequestBodyBytes : maxAttachmentBytes
 }
 
-const sendResponse = (
+const compress = promisify(gzip)
+
+const sendResponse = async (
   target: ServerResponse,
-  { status, body, gzipThreshold, etag }: RelayResponse,
+  response: RelayResponse,
   stopping: AbortSignal,
-): void => {
+): Promise<void> => {
+  const { status, body, compression, etag } = response
   target.statusCode = status
   if (etag !== undefined) target.setHeader("etag", etag)
   target.setHeader("cache-control", "no-store")
@@ -278,19 +287,17 @@ const sendResponse = (
     if (stopping.aborted) target.setHeader("connection", "close")
     target.end(payload)
   }
-  const size = gzipThreshold === undefined ? 0 : Buffer.byteLength(body)
-  const largeBody = gzipThreshold !== undefined && size >= gzipThreshold
   // Keep Vary on both the snapshot and its 304. Avoid extra headers on small one-shot reads.
-  if (largeBody || etag !== undefined) target.setHeader("vary", "Accept-Encoding")
-  if (!largeBody) return end()
+  if (compression || etag !== undefined) target.setHeader("vary", "Accept-Encoding")
+  if (!compression) return end()
   const accepted = target.req.headers["accept-encoding"]
   if (!accepted?.split(",").some((item) => item.trim().toLowerCase() === "gzip")) return end()
-  gzip(body, { level: constants.Z_BEST_SPEED }, (error, compressed) => {
-    if (target.destroyed) return
-    if (error || compressed.length >= size) return end()
-    target.setHeader("content-encoding", "gzip")
-    end(compressed)
-  })
+  compression.pending ??= compress(body, { level: constants.Z_BEST_SPEED }).catch(() => undefined)
+  const compressed = await compression.pending
+  if (target.destroyed) return
+  if (!compressed || compressed.length >= compression.bytes) return end()
+  target.setHeader("content-encoding", "gzip")
+  end(compressed)
 }
 
 const socketText = (message: RawData): string => {
@@ -766,6 +773,7 @@ export const runRelay = async (): Promise<void> => {
   const stopping = new AbortController()
   // Sessions with a target list have their own view. Only retain validators, never device rows.
   const watches = new Map<AuthSession["id"] | undefined, { revision: string; etag: string }>()
+  const taskResponses = new WeakMap<TaskSnapshot | Task, RelayResponse>()
   let connections = 0
   const unauthenticated = new Set<ConnectionSocket>()
   const dropOldestUnauthenticated = (): boolean => {
@@ -1588,6 +1596,8 @@ export const runRelay = async (): Promise<void> => {
       if (request.method === "GET" && task?.[1] !== undefined) {
         const id = yield* pathId(TaskId, task[1])
         const trace = task[2] !== undefined
+        const view = url.searchParams.get("view")
+        let key: TaskIdType | TaskSettlement = id
         const wait = url.searchParams.get("wait")
         const traceOptions = {
           includeRevision: wait !== null,
@@ -1616,18 +1626,19 @@ export const runRelay = async (): Promise<void> => {
             if (current !== "owner" && current.scope !== undefined)
               yield* store.requireOwnTask(id, current.id)
           }
-          if (
-            change._tag === "None" &&
-            after !== undefined &&
-            url.searchParams.get("view") === "changes"
-          )
-            return json(null)
+          if (change._tag === "None" && after !== undefined && view === "changes") return json(null)
+          if (change._tag === "Some" && change.value) key = change.value
         }
         if (trace) return traceResponse(yield* store.traceTask(id, traceOptions))
-        const view = url.searchParams.get("view")
         if (view === "turn") return json(yield* store.getTaskTurn(id))
-        if (view === "status") return compressibleJson(yield* store.getTaskStatus(id, principal))
-        return compressibleJson(yield* store.getTask(id))
+        const result =
+          view === "status" ? yield* store.getTaskStatus(key, principal) : yield* store.getTask(key)
+        if (typeof key === "string") return compressibleJson(result)
+        const previous = taskResponses.get(result)
+        if (previous) return previous
+        const response = compressibleJson(result)
+        taskResponses.set(result, response)
+        return response
       }
       const progress = url.pathname.match(/^\/api\/tasks\/([^/]+)\/progress$/)
       if (request.method === "POST" && progress?.[1] !== undefined) {
