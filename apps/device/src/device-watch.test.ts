@@ -48,6 +48,20 @@ it("fits the empty client view in a narrow terminal", () => {
   expect(view.render().text).toContain("No devices visible.")
 })
 
+it("keeps the refresh error visible on a short terminal without losing the current page", () => {
+  const update = {
+    error: "Connection refused\nCheck your relay settings and make sure the relay is running.",
+  }
+  const { text, page } = layoutDeviceWatch(update, "0.12.0", { columns: 24, rows: 4 }).render(2)
+  expect(page).toBe(2)
+  expect(text).toContain("Unable to refresh")
+  expect(text).toContain("Connection refused")
+  expect(text).toMatch(/Check\s+your relay/)
+  const lines = text.split("\n")
+  expect(lines.length).toBeLessThanOrEqual(4)
+  for (const line of lines) expect(line.length).toBeLessThanOrEqual(24)
+})
+
 it("refreshes on its cadence, recovers from a network error, and stops when interrupted", async () => {
   await Effect.runPromise(
     Effect.gen(function* () {

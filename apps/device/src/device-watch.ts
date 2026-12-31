@@ -93,8 +93,22 @@ export const layoutDeviceWatch = (
   previous?: ReturnType<typeof paginateDevices>,
 ) => {
   const line = (text: string) => cell(text, Math.min(columns, 160)).trimEnd()
+  const compact = rows < 10
+  // A newline on the bottom row would scroll the heading out of view.
+  const frame = (lines: string[]) => lines.join("\n") + (lines.length < rows ? "\n" : "")
   if ("error" in update) {
-    const text = `Cohall devices\n\nUnable to refresh: ${cell(update.error, 160).trimEnd()}\n`
+    const lines = compact ? [] : [line("Cohall devices"), ""]
+    if (rows > 1) lines.push(line("Unable to refresh:"))
+    let message = ""
+    for (const word of cell(update.error, 160).trim().split(/\s+/)) {
+      const next = message ? `${message} ${word}` : word
+      if (message && lines.length + 1 < rows && displayWidth(next) > columns) {
+        lines.push(line(message))
+        message = word
+      } else message = next
+    }
+    lines.push(line(message))
+    const text = frame(lines)
     return { pages: 1, pagination: undefined, render: (page = 0) => ({ text, page }) }
   }
 
@@ -103,7 +117,6 @@ export const layoutDeviceWatch = (
   const showAge = columns >= 58
   const showVersion = columns >= 67
   // The full header and footer must leave room for a pinned worker and a paged one.
-  const compact = rows < 10
   const capacity = Math.max(1, rows - (compact ? 2 : 6))
   // A 304 keeps the same array. Queue ages and the clock still change.
   const pagination =
@@ -180,8 +193,7 @@ export const layoutDeviceWatch = (
         if (showVersion) help += ` * differs from CLI ${localVersion}.`
         lines.push(line(help))
       }
-      // A newline on the bottom row would scroll the heading out of view.
-      return { text: lines.join("\n") + (lines.length < rows ? "\n" : ""), page }
+      return { text: frame(lines), page }
     },
   }
 }
