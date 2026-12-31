@@ -259,11 +259,17 @@ export const writeBotReply = async (
   }
 }
 
-export const cleanupBotReply = async (taskId: TaskId, runId?: TaskRunId): Promise<void> => {
+export const cleanupBotReply = async (
+  taskId: TaskId,
+  runId?: TaskRunId,
+  outcome: "delivered" | "cancelled" = "delivered",
+): Promise<void> => {
   const files = paths(taskId, runId)
-  const reply = await readBotReply(taskId, runId).catch(() => undefined)
-  if (reply !== undefined) {
-    await publish(files.delivered, { taskId, digest: replyDigest(reply), settledAt: Date.now() })
+  if (outcome === "delivered") {
+    const reply = await readBotReply(taskId, runId).catch(() => undefined)
+    if (reply !== undefined) {
+      await publish(files.delivered, { taskId, digest: replyDigest(reply), settledAt: Date.now() })
+    }
   }
   for (const path of [files.pending, files.receipt, files.dispatch]) await removeRecord(path)
 }

@@ -30,6 +30,7 @@ import { basename, dirname, join, resolve } from "node:path"
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest"
 import { WebSocketServer, type WebSocket } from "ws"
 import { DeviceConfiguration } from "./config.ts"
+import { writeBotReply } from "./bot-replies.ts"
 import {
   allowedWorkspace,
   openAllowedWorkspace,
@@ -1470,10 +1471,14 @@ describe("device relay connection", () => {
       expect(cancelled).toEqual([other])
       release.resolve()
       await vi.waitFor(() => expect(cancelled).toEqual([other, task.id]))
+      // A bot can still submit its answer locally before the relay acknowledges cancellation.
+      const late = { result: "Ready" }
+      await writeBotReply(task.id, late)
       socket.send(JSON.stringify({ _tag: "TaskSettled", taskId: task.id }))
       await vi.waitFor(async () =>
         expect(Filesystem.stat(pending)).rejects.toMatchObject({ code: "ENOENT" }),
       )
+      await expect(writeBotReply(task.id, late)).rejects.toThrow("No pending")
     } finally {
       release.resolve()
       controllers.at(-1)?.abort()
