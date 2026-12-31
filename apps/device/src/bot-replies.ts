@@ -229,25 +229,31 @@ export const writeBotReply = async (
       "Provide a result of at most 131072 characters, a nonempty error of at most 16384 characters, or a clarification question of at most 4096 UTF-8 bytes",
     )
   }
-  const pending = await pendingReply(taskId, runId)
-  if (pending === undefined) {
-    const delivered = await readDelivery(paths(taskId, runId).delivered)
+  const files = paths(taskId, runId)
+  const checkDelivery = async () => {
+    const delivered = await readDelivery(files.delivered)
     if (delivered?.taskId === taskId && !delivered.expired) {
       if (delivered.digest === replyDigest(decoded.success)) return
       throw new Error("This task already finished with a different reply")
     }
     throw new Error("No pending bot reply for this task")
   }
-  const existing = await readBotReply(taskId, runId)
-  if (existing !== undefined) {
-    if (JSON.stringify(existing) === JSON.stringify(decoded.success)) return
-    throw new Error("A different reply has already been submitted for this task")
+  const pending = await pendingReply(taskId, runId)
+  if (pending === undefined) return checkDelivery()
+  let winner = await readBotReply(taskId, runId)
+  if (winner === undefined) {
+    const submittedAt = Date.now()
+    if (submittedAt >= pending.deadline) throw new Error("Bot reply deadline has expired")
+    if (await publish(files.receipt, { taskId, submittedAt, reply: decoded.success })) {
+      // The worker removes the manifest before the receipt. If cleanup finished
+      // while we were writing, only this caller can remove the late plaintext.
+      if ((await pendingReply(taskId, runId)) !== undefined) return
+      await removeRecord(files.receipt)
+      return checkDelivery()
+    }
+    winner = await readBotReply(taskId, runId)
+    if (winner === undefined) return checkDelivery()
   }
-  const submittedAt = Date.now()
-  if (submittedAt >= pending.deadline) throw new Error("Bot reply deadline has expired")
-  if (await publish(paths(taskId, runId).receipt, { taskId, submittedAt, reply: decoded.success }))
-    return
-  const winner = await readBotReply(taskId, runId)
   if (JSON.stringify(winner) !== JSON.stringify(decoded.success)) {
     throw new Error("A different reply has already been submitted for this task")
   }
