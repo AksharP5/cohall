@@ -966,26 +966,29 @@ const makeService = (
          RETURNING id, thread_id, ${promptPrefix} AS prefix`,
       )
       .all(...parameters)
-    // Only threads that just lost a task can have become empty; scanning every thread grows with history.
-    for (const task of pruned) {
-      db.query("DELETE FROM messages WHERE task_id = ?").run(task.id)
+    // A lower history limit can remove thousands of turns from the same thread at once.
+    const threads = Map.groupBy(pruned, (task) => task.thread_id)
+    for (const [threadId, tasks] of threads) {
+      for (const task of tasks) db.query("DELETE FROM messages WHERE task_id = ?").run(task.id)
       const removed = db
         .query(
           `DELETE FROM threads WHERE id = ?
            AND NOT EXISTS (SELECT 1 FROM tasks WHERE thread_id = threads.id)
            AND NOT EXISTS (SELECT 1 FROM messages WHERE thread_id = threads.id)`,
         )
-        .run(task.thread_id)
-      if (removed.changes === 0) {
-        const next = firstPromptPrefix(task.thread_id)
-        db.query("UPDATE threads SET title = ? WHERE id = ? AND title = ?").run(
-          next === undefined ? "Earlier task removed" : storedTitle(next),
-          task.thread_id,
-          storedTitle(task.prefix),
-        )
-      }
+        .run(threadId)
+      if (removed.changes > 0) continue
+      const title = db
+        .query<Pick<ThreadRow, "title">>("SELECT title FROM threads WHERE id = ?")
+        .get(threadId)?.title
+      if (!tasks.some((task) => storedTitle(task.prefix) === title)) continue
+      const next = firstPromptPrefix(threadId)
+      db.query("UPDATE threads SET title = ? WHERE id = ?").run(
+        next === undefined ? "Earlier task removed" : storedTitle(next),
+        threadId,
+      )
     }
-    return pruned
+    return { count: pruned.length, threadIds: threads.keys() }
   }
 
   const pruneTerminalHistory = (preserveTaskId?: TaskId): void => {
@@ -1037,7 +1040,7 @@ const makeService = (
           cutoff,
           batchSize,
         )
-        for (const threadId of new Set(removed.map((task) => task.thread_id))) {
+        for (const threadId of removed.threadIds) {
           db.query(
             `DELETE FROM provider_sessions WHERE thread_id = ? AND NOT EXISTS (
                SELECT 1 FROM tasks WHERE thread_id = provider_sessions.thread_id
@@ -1046,7 +1049,7 @@ const makeService = (
              )`,
           ).run(threadId)
         }
-        return removed.length === batchSize
+        return removed.count === batchSize
       })()
     }),
   )

@@ -1601,6 +1601,34 @@ it("keeps generated titles recognizable to older relays and leaves custom titles
   expect(run(store.threadHistory(custom.threadId)).thread.title).toBe(title)
 })
 
+it("checks every expired prompt in a thread before replacing its title", () => {
+  const { store } = openTestRelay()
+  const run = Effect.runSync
+  const device = testDevice()
+  run(store.upsertDevice(device))
+  vi.useFakeTimers({ toFake: ["Date"] })
+  onTestFinished(() => {
+    vi.useRealTimers()
+  })
+  const start = (title: string) => {
+    const first = run(store.createDelegation({ prompt: "First", title }, device.id, "owner"))
+    const { threadId } = first
+    run(store.requestCancellation(first.id))
+    const second = run(store.createDelegation({ threadId, prompt: "Second" }, device.id, "owner"))
+    run(store.requestCancellation(second.id))
+    run(store.createDelegation({ threadId, prompt: "Kept" }, device.id, "owner"))
+    return threadId
+  }
+  const matching = start("Second")
+  const custom = start("Project notes")
+  vi.setSystemTime(Date.now() + 86_400_000)
+  run(store.pruneExpiredHistory(1))
+  const history = run(store.threadHistory(matching))
+  expect(history.thread.title).toBe("Kept")
+  expect(history.messages.map((message) => message.content)).toEqual(["Kept"])
+  expect(run(store.threadHistory(custom)).thread.title).toBe("Project notes")
+})
+
 it("expires finished tasks by completion time, retaining active work and used request IDs", () => {
   const { store } = openTestRelay()
   vi.useFakeTimers({ toFake: ["Date"], now: new Date("2030-01-01T00:00:00Z") })
