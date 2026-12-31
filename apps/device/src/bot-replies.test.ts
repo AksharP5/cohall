@@ -86,6 +86,24 @@ describe("local bot replies", () => {
     )
   })
 
+  it("accepts retries of the new answer when a restored relay repeats a settled run", async () => {
+    const runId = TaskRunId.make(crypto.randomUUID())
+    const turn = Task.make({ ...task, runId })
+    const original = { result: "Before restore" }
+    const restored = { result: "After restore" }
+    for (const reply of [original, restored]) {
+      await prepareBotReply(turn)
+      await writeBotReply(task.id, reply, runId)
+      await cleanupBotReply(task.id, runId)
+      await expect(writeBotReply(task.id, reply, runId)).resolves.toBeUndefined()
+    }
+    await expect(writeBotReply(task.id, original, runId)).rejects.toThrow("different reply")
+
+    await prepareBotReply(turn)
+    await cleanupBotReply(task.id, runId)
+    await expect(writeBotReply(task.id, restored, runId)).rejects.toThrow("No pending")
+  })
+
   it("persists the original deadline and dispatch intent across resumed tasks", async () => {
     const clock = vi.spyOn(Date, "now").mockReturnValue(1_000)
     const prepared = await prepareBotReply(Task.make({ ...task, expiresAt: timestamp }))
