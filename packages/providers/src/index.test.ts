@@ -4,7 +4,13 @@ import { mkdir, readFile, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { delimiter, dirname, join, relative } from "node:path"
 import { afterEach, expect, it, vi } from "vitest"
-import { findExecutable, run, withOmittedFilesNote, type CliProvider } from "./index.ts"
+import {
+  findExecutable,
+  run,
+  withOmittedFilesNote,
+  withSessionNotice,
+  type CliProvider,
+} from "./index.ts"
 import { providerFixture, runIn, testDirectory } from "./test-fixtures.ts"
 
 afterEach(() => {
@@ -392,7 +398,7 @@ it.each([
   },
 )
 
-it("preserves maximal whole-character prefixes for every UTF-8 width when announcing session recovery", async () => {
+it("keeps the recovery notice on a full-size Codex answer", async () => {
   const directory = await providerFixture(
     "codex",
     `
@@ -400,10 +406,17 @@ it("preserves maximal whole-character prefixes for every UTF-8 width when announ
       process.stderr.write("Error: no rollout found for thread id gone")
       process.exit(1)
     }
-    const text = require("node:fs").readFileSync("answer.txt", "utf8")
+    const text = "界".repeat(43_690) + "ab"
     console.log(JSON.stringify({ type: "item.completed", item: { type: "agent_message", text } }))
   `,
   )
+  const { result } = await runIn("codex", directory, { sessionId: "gone" })
+  expect(result).toMatch(/^界+\n\n\[Started a new codex session: .+ did not see earlier turns\.\]$/)
+  expect(Buffer.byteLength(result)).toBeLessThanOrEqual(131_072)
+  expect(Buffer.byteLength(result + "界")).toBeGreaterThan(131_072)
+})
+
+it("preserves maximal whole-character prefixes for every UTF-8 width when announcing session recovery", () => {
   for (const character of ["a", "é", "界", "\u{1D11E}"]) {
     for (let offset = 0; offset < Buffer.byteLength(character); offset++) {
       const prefix = "\uFEFF" + "x".repeat(offset)
@@ -411,8 +424,7 @@ it("preserves maximal whole-character prefixes for every UTF-8 width when announ
         (131_072 - Buffer.byteLength(prefix)) / Buffer.byteLength(character),
       )
       const answer = prefix + character.repeat(length)
-      await writeFile(join(directory, "answer.txt"), answer)
-      const { result } = await runIn("codex", directory, { sessionId: "gone" })
+      const result = withSessionNotice(answer, "codex")
       const boundary = result.indexOf("\n\n[Started a new codex session:")
       expect(boundary).toBeGreaterThan(0)
       const received = result.slice(0, boundary)
