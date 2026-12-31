@@ -472,7 +472,7 @@ const prefetchPackage = async (
   target: string,
   onRetry: UpgradeOptions["onDownloadRetry"],
 ) => {
-  const delays = [5_000, 15_000, 30_000, 45_000, 45_000, 45_000, 45_000]
+  const delays = [5_000, 15_000, 30_000, 45_000, 45_000, 45_000, 45_000, 60_000, 60_000]
   for (let attempt = 0; ; attempt++) {
     try {
       await checked(runner, download)

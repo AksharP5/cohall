@@ -1091,7 +1091,7 @@ describe("package installation", () => {
     },
   )
 
-  it.each(["recovers after three minutes", "stays unavailable", "denies access"] as const)(
+  it.each(["recovers after five minutes", "stays unavailable", "denies access"] as const)(
     "only retries the pinned download when the registry %s",
     async (outcome) => {
       const { root, entrypoint, metadata } = await installation("1.2.3", "npm", "linux")
@@ -1119,7 +1119,7 @@ describe("package installation", () => {
                 await writeFile(metadata, JSON.stringify({ name: packageName, version: "1.2.4" }))
                 return success()
               }
-              if (outcome === "recovers after three minutes" && Date.now() - startedAt >= 180_000) {
+              if (outcome === "recovers after five minutes" && Date.now() - startedAt >= 320_000) {
                 return success()
               }
               const status = outcome === "denies access" ? "403 Forbidden" : "404 Not Found"
@@ -1129,9 +1129,7 @@ describe("package installation", () => {
                 stderr: [
                   "npm warn deprecated dependency\n".repeat(700),
                   `npm error ${status} - GET https://registry.npmjs.org/@akshar5/cohall/-/cohall-1.2.4.tgz`,
-                  outcome === "recovers after three minutes"
-                    ? "npm verbose log\n".repeat(1200)
-                    : "",
+                  outcome === "recovers after five minutes" ? "npm verbose log\n".repeat(1200) : "",
                 ].join("\n"),
               }
             },
@@ -1145,12 +1143,12 @@ describe("package installation", () => {
         }
         await vi.waitFor(() => expect(onDownloadRetry).toHaveBeenCalledWith("1.2.4", 5_000))
         await vi.runAllTimersAsync()
-        expect(Date.now() - startedAt).toBeLessThanOrEqual(240_000)
+        expect(Date.now() - startedAt).toBeLessThanOrEqual(360_000)
         const download = "cache @akshar5/cohall@1.2.4"
         expect(onDownloadRetry).toHaveBeenCalledTimes(
           commands.filter((c) => c === download).length - 1,
         )
-        if (outcome === "recovers after three minutes") {
+        if (outcome === "recovers after five minutes") {
           await expect(operation).resolves.toMatchObject({ installed_version: "1.2.4" })
           expect(commands.at(-1)).toBe("install @akshar5/cohall@1.2.4")
           expect(new Set(commands.slice(0, -1))).toEqual(new Set([download]))
