@@ -1024,10 +1024,10 @@ it("reports a failed encrypted session commit without hiding the next disconnect
     setup.close()
   }
 
-  const online = run(store.overviewRevision)
+  const online = run(store.overviewRevisions)?.watch
   expect.soft(() => run(store.renewAuthSession(worker.session.id))).toThrow(/FOREIGN KEY/)
   run(store.markDeviceOffline(worker.session.deviceId))
-  expect(run(store.overviewRevision)).not.toBe(online)
+  expect(run(store.overviewRevisions)?.watch).not.toBe(online)
 })
 
 it.each([

@@ -123,27 +123,29 @@ it("keeps a watch current across heartbeats until the worker changes status", ()
   const { session } = pair(store).device
   if (!session.deviceId) throw new Error("Expected a paired worker")
   run(store.upsertDevice(testDevice({ id: session.deviceId })))
-  const online = run(store.overviewRevision)
+  const online = run(store.overviewRevisions)
 
   vi.setSystemTime("2030-01-01T00:00:15.000Z")
   run(store.renewAuthSession(session.id))
   run(store.heartbeat(session.deviceId, "online"))
-  expect(run(store.overviewRevision)).toBe(online)
+  const heartbeat = run(store.overviewRevisions)
+  expect(heartbeat?.watch).toBe(online?.watch)
+  expect(heartbeat?.page).not.toBe(online?.page)
   expect(run(store.deviceOverview())).toMatchObject([{ lastSeenAt: "2030-01-01T00:00:15.000Z" }])
 
   vi.setSystemTime("2030-01-01T00:01:00.000Z")
   expect(run(store.renewAuthSession(session.id))?.lastSeenAt).toBe("2030-01-01T00:01:00.000Z")
-  expect(run(store.overviewRevision)).toBe(online)
+  expect(run(store.overviewRevisions)?.watch).toBe(online?.watch)
 
   run(store.heartbeat(session.deviceId, "busy"))
-  expect(run(store.overviewRevision)).not.toBe(online)
+  expect(run(store.overviewRevisions)?.watch).not.toBe(online?.watch)
   expect(run(store.deviceOverview())).toMatchObject([{ status: "busy" }])
 
   run(store.revokeAuthSession(session.id))
-  const revoked = run(store.overviewRevision)
+  const revoked = run(store.overviewRevisions)?.watch
   expect(run(store.renewAuthSession(session.id))).toBeUndefined()
   run(store.markDeviceOffline(session.deviceId))
-  expect(run(store.overviewRevision)).not.toBe(revoked)
+  expect(run(store.overviewRevisions)?.watch).not.toBe(revoked)
 })
 
 it("leaves last-seen and expiry intact for wrong-role and revoked credentials of either role", () => {

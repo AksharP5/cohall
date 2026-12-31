@@ -4085,15 +4085,18 @@ const makeService = (
     deviceOverview,
     deviceOverviewPage,
     // total_changes() tracks this connection. data_version tracks commits from other connections.
-    overviewRevision: persist(
-      "RelayStore.overviewRevision",
-      () =>
-        db
-          .query<{ revision: string }>(
-            "SELECT (total_changes() - ?) || ':' || data_version AS revision FROM pragma_data_version",
-          )
-          .get(nonOverviewUpdates)?.revision,
-    ),
+    overviewRevisions: persist("RelayStore.overviewRevisions", () => {
+      const row = db
+        .query<{ writes: number; data_version: number }>(
+          "SELECT total_changes() AS writes, data_version FROM pragma_data_version",
+        )
+        .get()
+      if (!row) return undefined
+      return {
+        page: `${row.writes}:${row.data_version}`,
+        watch: `${row.writes - nonOverviewUpdates}:${row.data_version}`,
+      }
+    }),
     listDevicePage,
     usage,
     usagePage,

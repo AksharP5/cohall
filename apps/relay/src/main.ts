@@ -184,6 +184,66 @@ const traceResponse = (trace: TaskTrace) => compressibleJson(trace, 200, 4 * 102
 // Heartbeats change lastSeenAt even when the terminal would show the same list.
 const watchFields = Object.keys(DeviceOverview.fields).filter((key) => key !== "lastSeenAt")
 
+const makeOverviewReader = (store: RelayStore.Interface) => {
+  const watches = new Map<AuthSessionId | undefined, { revision: string; etag: string }>()
+  const pending = new Map<string, Effect.Effect<RelayResponse, RelayStore.PersistenceError>>()
+
+  return Effect.fn("Relay.overviewPage")(function* (
+    url: URL,
+    validator: string | undefined,
+    client: AuthSession | undefined,
+  ) {
+    const targets = client?.scope?.targets
+    const cursor = url.searchParams.get("after")
+    const after = cursor === null ? undefined : yield* pathId(DeviceId, cursor)
+    const watch = after === undefined && url.searchParams.get("watch") === "1"
+    const revisions = yield* store.overviewRevisions
+    const scope = targets === undefined ? undefined : client?.id
+    const currentTag = () => {
+      const entry = watches.get(scope)
+      return entry && entry.revision === revisions?.watch ? entry.etag : undefined
+    }
+    if (watch && validator && validator === currentTag())
+      return { status: 304, body: "", etag: validator }
+
+    // A heartbeat changes lastSeenAt even when a terminal can reuse its view.
+    // Restricted lists fit in one batch. Keep those reads separate for each session.
+    const key =
+      targets === undefined && revisions
+        ? `${revisions.page}:${after ?? (watch ? "watch" : "first")}`
+        : undefined
+    let read = key === undefined ? undefined : pending.get(key)
+    if (!read) {
+      read = store.deviceOverviewPage(targets, after).pipe(
+        Effect.map((page) => {
+          if (!watch) return compressibleJson(page)
+          // A change on a later page leaves the first page's hash untouched.
+          const etag = page.nextCursor
+            ? (currentTag() ?? `${pagedOverviewTagPrefix}${crypto.randomUUID()}"`)
+            : `W/"${hash("sha256", JSON.stringify(page.devices, watchFields), "base64url")}"`
+          if (revisions) {
+            if (watches.size >= 256 && !watches.has(scope)) watches.clear()
+            watches.set(scope, { revision: revisions.watch, etag })
+          }
+          return { ...compressibleJson(page), etag }
+        }),
+      )
+      if (key !== undefined) {
+        // Keep just the tag once the last batch has been read.
+        read = yield* read.pipe(
+          Effect.ensuring(Effect.sync(() => pending.delete(key))),
+          Effect.cached,
+        )
+        pending.set(key, read)
+      }
+    }
+    const response = yield* read
+    return response.etag && validator === response.etag
+      ? { status: 304, body: "", etag: validator }
+      : response
+  })
+}
+
 const taskResponse = (
   url: URL,
   task: Task,
@@ -771,8 +831,7 @@ export const runRelay = async (): Promise<void> => {
 
   const hub = new Hub()
   const stopping = new AbortController()
-  // Sessions with a target list have their own view. Only retain validators, never device rows.
-  const watches = new Map<AuthSession["id"] | undefined, { revision: string; etag: string }>()
+  const overviewPage = makeOverviewReader(store)
   const taskResponses = new WeakMap<TaskSnapshot | Task, RelayResponse>()
   let connections = 0
   const unauthenticated = new Set<ConnectionSocket>()
@@ -1361,34 +1420,7 @@ export const runRelay = async (): Promise<void> => {
       }
       if (url.pathname === "/api/devices/overview" && request.method === "GET") {
         if (url.searchParams.get("view") === "page") {
-          const after = url.searchParams.get("after")
-          const watch = after === null && url.searchParams.get("watch") === "1"
-          const validator = request.headers["if-none-match"]
-          const scope = targets === undefined ? undefined : restricted?.id
-          const revision = watch ? yield* store.overviewRevision : undefined
-          const previous = revision === undefined ? undefined : watches.get(scope)
-          const currentTag = previous && previous.revision === revision ? previous.etag : undefined
-          if (currentTag && validator === currentTag)
-            return { status: 304, body: "", etag: validator }
-
-          const page = yield* store.deviceOverviewPage(
-            targets,
-            after === null ? undefined : yield* pathId(DeviceId, after),
-          )
-          if (watch) {
-            // A change on a later page leaves the first page's hash untouched. Give the
-            // whole revision a fresh tag, shared by terminals until a write or restart.
-            const etag = page.nextCursor
-              ? (currentTag ?? `${pagedOverviewTagPrefix}${crypto.randomUUID()}"`)
-              : `W/"${hash("sha256", JSON.stringify(page.devices, watchFields), "base64url")}"`
-            if (revision !== undefined) {
-              if (watches.size >= 256 && !previous) watches.clear()
-              watches.set(scope, { revision, etag })
-            }
-            if (validator === etag) return { status: 304, body: "", etag }
-            return { ...compressibleJson(page), etag }
-          }
-          return compressibleJson(page)
+          return yield* overviewPage(url, request.headers["if-none-match"], restricted)
         }
         return json(yield* store.deviceOverview(targets))
       }
