@@ -4,11 +4,12 @@ import { createServer } from "node:http"
 import type { AddressInfo } from "node:net"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { promisify } from "node:util"
 import { expect, it, onTestFinished } from "vitest"
 
 const cli = join(process.cwd(), "bin/cohall.js")
 
-const serveTask = async (status: "completed" | "running" = "completed") => {
+const serveTask = async (status: "completed" | "running" = "completed", receiptStatus = 200) => {
   const id = "11111111-1111-4111-8111-111111111111"
   const at = "2026-01-01T00:00:00.000Z"
   const task = {
@@ -20,10 +21,19 @@ const serveTask = async (status: "completed" | "running" = "completed") => {
     result: "r".repeat(100_000),
     createdAt: at,
     updatedAt: at,
-    ...(status === "completed" ? { completedAt: at, inboxPending: false } : {}),
+    ...(status === "completed" ? { completedAt: at, inboxPending: true } : {}),
   }
   const polled = Promise.withResolvers<void>()
+  let receipts = 0
   const relay = createServer((request, response) => {
+    if (request.url?.startsWith(`/api/inbox/${id}/ack`)) {
+      receipts++
+      response.statusCode = receiptStatus
+      response.end(
+        JSON.stringify(receiptStatus === 200 ? { id, status } : { error: "Unavailable" }),
+      )
+      return
+    }
     if (request.url?.includes("wait=")) polled.resolve()
     response.end(request.url?.endsWith("/report.txt") ? task.result : JSON.stringify(task))
   })
@@ -40,13 +50,25 @@ const serveTask = async (status: "completed" | "running" = "completed") => {
     COHALL_RELAY_URL: `http://127.0.0.1:${(relay.address() as AddressInfo).port}`,
     COHALL_CLIENT_TOKEN: "output-test-token",
   }
-  return { id, directory, env, polled: polled.promise }
+  return { id, directory, env, polled: polled.promise, receipts: () => receipts }
 }
+
+it("keeps the full result on stdout when its inbox receipt fails", async () => {
+  const { id, env } = await serveTask("completed", 403)
+  const { stdout, stderr } = await promisify(execFile)(process.execPath, [cli, "wait", id], { env })
+  const result = JSON.parse(stdout)
+  expect(result).toMatchObject({ task_id: id, result: "r".repeat(100_000) })
+  expect(result).not.toHaveProperty("inbox_warning")
+  expect(JSON.parse(stderr)).toEqual({
+    task_id: id,
+    inbox_warning: expect.stringContaining("Unavailable"),
+  })
+})
 
 it.skipIf(process.platform === "win32")(
   "reports a full disk without losing the result or leaving half a file behind",
   async () => {
-    const { id, directory, env } = await serveTask()
+    const { id, directory, env, receipts } = await serveTask()
     const path = join(directory, "output")
     const limited = async (command: string): Promise<unknown> => {
       const { code, stderr } = await new Promise<{ code: unknown; stderr: string }>((resolve) =>
@@ -74,15 +96,16 @@ it.skipIf(process.platform === "win32")(
     expect(await limited(`wait ${id} > "$2"`)).toEqual({
       error: expect.stringMatching(new RegExp(`EFBIG.*cohall status ${id}`)),
     })
+    expect(receipts()).toBe(0)
   },
 )
 
 it("appends whole results to a file and exits quietly when its reader leaves", async () => {
-  const { id, directory, env } = await serveTask()
+  const { id, directory, env, receipts } = await serveTask()
   const path = join(directory, "results.json")
   const file = await open(path, "a")
-  const run = (stdout: number | "pipe") => {
-    const child = spawn(process.execPath, [cli, "status", id], {
+  const run = (command: string, stdout: number | "pipe") => {
+    const child = spawn(process.execPath, [cli, command, id], {
       env,
       stdio: ["ignore", stdout, "pipe"],
     })
@@ -93,9 +116,11 @@ it("appends whole results to a file and exits quietly when its reader leaves", a
   }
   const quiet = { code: 0, stderr: "" }
   try {
-    expect(await run(file.fd)).toEqual(quiet)
-    expect(await run(file.fd)).toEqual(quiet)
-    expect(await run("pipe")).toEqual(quiet)
+    expect(await run("status", file.fd)).toEqual(quiet)
+    expect(await run("wait", "pipe")).toEqual(quiet)
+    expect(receipts()).toBe(0)
+    expect(await run("wait", file.fd)).toEqual(quiet)
+    expect(receipts()).toBe(1)
   } finally {
     await file.close()
   }

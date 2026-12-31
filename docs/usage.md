@@ -119,11 +119,14 @@ On older relays without `nextCursor`, handle earlier entries and check again.
   entry, including ones you haven't read. Agents on the same computer usually
   share one inbox, so check for their results first. Open questions stay.
   An older relay asks you to upgrade it.
-- When a wait returns a finished result, the CLI and MCP spend up to two
-  seconds clearing your inbox entry. They skip this step when the relay
-  confirms the result is no longer in your inbox or another client requested it.
-  If you get `inbox_warning`, keep the result and check `cohall inbox`.
-  If the entry remains, run `cohall inbox ack <task-id>`.
+- `send`, `delegate` and `wait` write the full result to stdout before clearing
+  your inbox entry. If the write fails, check `cohall inbox` and retry with
+  `cohall wait <task-id>`. Keep stdout and stderr separate when saving JSON.
+  If clearing it fails, the CLI writes a JSON warning with `task_id` and
+  `inbox_warning` to stderr. MCP includes `inbox_warning` in the result.
+  Keep the result and run `cohall inbox ack <task-id>` if the entry remains.
+  Both clients allow up to two seconds for the update and skip it when the
+  relay confirms the entry was already cleared or belongs to another client.
 - For `needs_input`, [answer the question](#answer-a-question) or cancel the task.
 
 If the target is offline, the task waits on the relay until it reconnects.

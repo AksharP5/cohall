@@ -98,7 +98,8 @@ cohall status <task-id>
 - Ctrl-C, a timeout or your shell's time limit ends the wait. The task can still be
   pending. Use `cohall wait <task-id> --timeout 1800` to resume without resending.
 - `wait` and `wait_task` clear finished entries. `status` and `task_status` leave them
-  in place. If you get `inbox_warning`, keep the result and don't resend the task.
+  in place. Check for `inbox_warning` on CLI stderr or in the MCP result.
+  If you see it, keep the result and don't resend the task.
   After handling the result, check `cohall inbox` and use `cohall inbox ack <task-id>`
   if it remains. In MCP, pass the `completion_inbox` entry's `id` as `task_id` to
   `acknowledge_completion`. Both inbox tools return previews.
