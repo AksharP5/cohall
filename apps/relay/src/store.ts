@@ -95,6 +95,7 @@ import {
 import { Context, Effect, Layer, Schema, Struct } from "effect"
 import { createHash, randomBytes } from "node:crypto"
 import { EventEmitter } from "node:events"
+import { posix } from "node:path"
 import { scheduler } from "node:timers/promises"
 import { Database, lockRelay } from "./database.ts"
 import type { RelayConfiguration } from "./config.ts"
@@ -426,6 +427,16 @@ export interface AdvertisedTools {
   readonly browser: boolean
 }
 export type RoutingMatch = (device: RoutingDevice, tools?: AdvertisedTools) => boolean
+
+// A worker with a single canonical Unix root can only match an ancestor of
+// the requested path. Pass other layouts to the platform-aware matcher.
+const firstRootSql = "json_extract(workspaces_json, '$[0].path')"
+const workspaceRootSql = `CASE
+  WHEN platform = 'windows' OR json_array_length(workspaces_json) > 1
+    OR instr(${firstRootSql}, '//') OR instr(${firstRootSql} || '/', '/./')
+    OR instr(${firstRootSql} || '/', '/../') THEN ''
+  ELSE rtrim(${firstRootSql}, '/')
+END`
 
 const routingOrder = {
   all: {
@@ -879,7 +890,7 @@ const scopedSessionSql = (source: "task" | "input") => `
     AND prior.requester_id <> 'owner' AND prior.started_at IS NOT NULL AND prior.provider_session_id IS NOT NULL
   ORDER BY prior.updated_at DESC, prior.rowid DESC LIMIT 1`
 
-const deviceFilter = (targets: ClientScope["targets"]) =>
+const deviceFilter = (targets: ReadonlyArray<DeviceId> | undefined) =>
   targets === undefined
     ? { sql: "", parameters: [] }
     : {
@@ -1608,8 +1619,35 @@ const makeService = (
   // A registration or connection change can introduce a tool into either group.
   const routingTools = new Map<`${RoutingAvailability}:${Provider}`, AdvertisedTools>()
 
+  const workspaceTargets = (workspace: string) =>
+    persist("RelayStore.workspaceTargets", () => {
+      const roots = [""]
+      if (posix.isAbsolute(workspace)) {
+        for (let root = posix.resolve(workspace); root !== "/"; root = posix.dirname(root)) {
+          roots.push(root)
+        }
+      }
+      // Shared roots can match the entire fleet. Keep the normal ordered scan
+      // in that case so the first idle worker can win without a sort.
+      const limit = defaultDevicePageSize("targets")
+      const rows = db
+        .query<{ id: string }>(
+          `SELECT id FROM devices WHERE forgotten_at IS NULL
+             AND ${workspaceRootSql} IN (SELECT value FROM json_each(?)) LIMIT ${limit + 1}`,
+        )
+        .all(JSON.stringify(roots))
+      if (rows.length > limit) return undefined
+      // Leave an empty fleet to the usual "no visible devices" error.
+      if (
+        rows.length === 0 &&
+        !db.query("SELECT 1 FROM devices WHERE forgotten_at IS NULL LIMIT 1").get()
+      )
+        return undefined
+      return rows.map(({ id }) => DeviceId.make(id))
+    })
+
   // A failed search only needs the distinct providers and any relevant workspace roots.
-  const routingOptions = (targets: ClientScope["targets"], workspace?: string) =>
+  const routingOptions = (targets: ReadonlyArray<DeviceId> | undefined, workspace?: string) =>
     persist("RelayStore.routingOptions", () => {
       const filter = deviceFilter(targets)
       return db
@@ -1633,7 +1671,7 @@ const makeService = (
   // After a restart all workers are offline, so keep the most recently seen first.
   const routingDevices = (
     input: CreateTaskInput,
-    targets?: ClientScope["targets"],
+    targets?: ReadonlyArray<DeviceId>,
     availability: RoutingAvailability = "all",
     bestMatch?: RoutingMatch,
   ) =>
@@ -3961,6 +3999,7 @@ const makeService = (
     pruneExpiredHistory,
     findRoutingDevice,
     routingDevices,
+    workspaceTargets,
     routingOptions,
     listDevices,
     deviceOverview,
@@ -4250,6 +4289,8 @@ const migrate = (db: Database): Effect.Effect<void, PersistenceError> =>
       db.exec("ALTER TABLE devices ADD COLUMN description TEXT")
     }
     db.exec(`
+      CREATE INDEX IF NOT EXISTS devices_workspace_root ON devices(${workspaceRootSql})
+        WHERE forgotten_at IS NULL;
       CREATE INDEX IF NOT EXISTS devices_offline_routing
         ON devices(last_seen_at DESC, name COLLATE NOCASE, id, providers_json)
         WHERE status = 'offline' AND forgotten_at IS NULL;

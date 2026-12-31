@@ -360,6 +360,9 @@ const providerHint = (devices: ReadonlyArray<Pick<RoutingDevice, "providers">>):
     : "Run cohall doctor on the worker to check installed providers."
 }
 
+const missingWorkspace =
+  "No worker advertises this workspace. Use an absolute path under a root from cohall devices, or name the worker with --target for a symlink."
+
 const workspaceMatcher = (workspace: string) => {
   const unixPath = posix.isAbsolute(workspace) ? posix.resolve(workspace) : undefined
   const isAbsoluteWindowsPath = win32.isAbsolute(workspace)
@@ -494,7 +497,7 @@ export const resolveDelegation = (
     )
     const allowed = restricted?.scope?.targets
     const lookup = (
-      targets: typeof allowed,
+      targets: ReadonlyArray<DeviceIdType> | undefined,
       availability?: RoutingAvailability,
       bestMatch?: RoutingMatch,
     ) =>
@@ -577,6 +580,16 @@ export const resolveDelegation = (
       }
       return { input: resolvedInput, targetDeviceId: target.id }
     }
+    const targets =
+      allowed !== undefined || input.workspace === undefined
+        ? allowed
+        : yield* store
+            .workspaceTargets(input.workspace)
+            .pipe(
+              Effect.mapError((cause) => new RequestError({ status: 500, message: cause.message })),
+            )
+    if (targets?.length === 0)
+      return yield* new RequestError({ status: 409, message: missingWorkspace })
     const matchesWorkspace =
       input.workspace === undefined ? () => true : workspaceMatcher(input.workspace)
     const supportsProvider = (device: RoutingDevice) =>
@@ -599,7 +612,7 @@ export const resolveDelegation = (
       const [previous] = yield* lookup([threadTurn.deviceId])
       if (previous !== undefined && eligible(previous)) {
         if (previous.status === "offline") {
-          const alternatives = yield* lookup(allowed, "connected", canAccept)
+          const alternatives = yield* lookup(targets, "connected", canAccept)
           if (alternatives.some(canAccept))
             return yield* new RequestError({
               status: 409,
@@ -614,7 +627,7 @@ export const resolveDelegation = (
     const { score: scoreDevice, max } = deviceScorer(input, sourceDeviceId)
     const ranked = (state: "connected" | "offline") =>
       lookup(
-        allowed,
+        targets,
         state,
         (device, tools) => scoreDevice(device) === max(state, tools) && canAccept(device),
       )
@@ -628,17 +641,13 @@ export const resolveDelegation = (
     const devices = input.workspace === undefined ? visible : visible.filter(matchesWorkspace)
     if (devices.length === 0) {
       const options = yield* store
-        .routingOptions(allowed, input.workspace)
+        .routingOptions(targets, input.workspace)
         .pipe(Effect.mapError((cause) => new RequestError({ status: 500, message: cause.message })))
       if (options.length === 0)
         return yield* new RequestError({ status: 409, message: noVisibleDevicesError })
       const matches = options.filter(matchesWorkspace)
       if (matches.length === 0)
-        return yield* new RequestError({
-          status: 409,
-          message:
-            "No worker advertises this workspace. Use an absolute path under a root from cohall devices, or name the worker with --target for a symlink.",
-        })
+        return yield* new RequestError({ status: 409, message: missingWorkspace })
       return yield* new RequestError({
         status: 409,
         message: `No matching Cohall device advertises the ${provider} provider. ${providerHint(matches)}`,
