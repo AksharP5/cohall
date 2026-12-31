@@ -26,6 +26,10 @@ Run `cohall --version` to see what you installed. Package managers such as
 releases until they reach a minimum age. If you need a newer version, wait until
 it qualifies and install again.
 
+To speed up repeated commands, the CLI lets Node.js cache compiled JavaScript in
+the system temporary directory. Set `NODE_DISABLE_COMPILE_CACHE=1` to turn it off
+or `NODE_COMPILE_CACHE` to choose another directory.
+
 **Before hosting a relay**, use Cohall 0.15.0 or newer. Earlier releases create
 plaintext databases that [stay plaintext after an upgrade](security.md#encrypt-an-existing-relay).
 

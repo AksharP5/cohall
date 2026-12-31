@@ -63,6 +63,10 @@ const main = async (): Promise<void> => {
     await runMcp(configuration)
     return
   }
+  // Reuse compiled modules across short-lived CLI processes. Node falls back
+  // to normal compilation when its cache is disabled or unwritable.
+  const { enableCompileCache } = await import("node:module")
+  enableCompileCache?.()
   const { runCli } = await import("./cli.ts")
   await runCli(command, commandArguments)
 }
