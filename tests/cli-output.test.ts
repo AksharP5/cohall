@@ -48,11 +48,12 @@ it.skipIf(process.platform === "win32")(
   async () => {
     const { id, directory, env } = await serveTask()
     const path = join(directory, "output")
-    const limited = (command: string) =>
-      new Promise<{ code: unknown; error: string }>((resolve) =>
+    const limited = async (command: string): Promise<unknown> => {
+      const { code, stderr } = await new Promise<{ code: unknown; stderr: string }>((resolve) =>
         execFile(
           "bash",
           [
+            "--norc",
             "-c",
             `trap '' XFSZ; ulimit -f 8; exec "$0" "$1" ${command}`,
             process.execPath,
@@ -60,16 +61,17 @@ it.skipIf(process.platform === "win32")(
             path,
           ],
           { env },
-          (error, _stdout, stderr) => resolve({ code: error?.code, ...JSON.parse(stderr) }),
+          (error, _stdout, stderr) => resolve({ code: error?.code, stderr }),
         ),
       )
+      expect(code).toBe(1)
+      return JSON.parse(stderr)
+    }
     expect(await limited(`download ${id} report.txt --output "$2"`)).toEqual({
-      code: 1,
       error: expect.stringContaining("EFBIG"),
     })
     await expect(readFile(path)).rejects.toMatchObject({ code: "ENOENT" })
     expect(await limited(`wait ${id} > "$2"`)).toEqual({
-      code: 1,
       error: expect.stringMatching(new RegExp(`EFBIG.*cohall status ${id}`)),
     })
   },
