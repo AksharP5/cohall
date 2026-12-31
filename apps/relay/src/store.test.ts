@@ -496,7 +496,7 @@ it("keeps ambiguous names and hostnames across filtered target pages", () => {
   // JavaScript lowercases the Kelvin sign to ASCII k.
   const byHost = testDevice({ id: orderedDeviceId(4), hostname: "\u212AIT" })
   for (const device of [
-    testDevice({ id: orderedDeviceId(1), providers: ["grok-bot"], bots: [] }),
+    testDevice({ id: orderedDeviceId(1), name: "工作站", providers: ["grok-bot"], bots: [] }),
     byName,
     alias,
     byHost,
@@ -514,6 +514,23 @@ it("keeps ambiguous names and hostnames across filtered target pages", () => {
     store.listDevicePage(undefined, "targets", { ...options, targets: [byHost.id] }),
   )
   expect(limited.devices.map(({ id }) => id)).toEqual([byHost.id])
+})
+
+it("finds renamed Unicode targets before and after reopening an encrypted relay", async () => {
+  const database = await temporaryStore()
+  const store = await database.open()
+  const run = Effect.runSync
+  const device = testDevice({ id: orderedDeviceId(2), name: "İstanbul", hostname: "İSTANBUL" })
+  run(store.upsertDevice(testDevice({ id: orderedDeviceId(1) })))
+  run(store.upsertDevice(device))
+  const lookup = (relay: RelayStore.Interface, target: string) =>
+    run(relay.listDevicePage(undefined, "targets", { target })).devices.map(({ id }) => id)
+  expect(lookup(store, "i\u0307stanbul")).toEqual([device.id])
+  run(store.upsertDevice({ ...device, name: "ΟΣ", hostname: "КИТ" }))
+  expect(lookup(store, "ος")).toEqual([device.id])
+  const reopened = await database.open()
+  expect(lookup(reopened, "кит")).toEqual([device.id])
+  expect(lookup(reopened, "ος")).toEqual([device.id])
 })
 
 it("pages Bot rosters by UUID without skipping a renamed device", async () => {
