@@ -469,7 +469,7 @@ export const waitForTask = Effect.fn("Cohall.waitForTask")(function* (
 export const followTaskTrace = Effect.fn("Cohall.followTaskTrace")(function* (
   client: CommandClient,
   taskId: TaskId,
-  onTrace: (trace: TaskTrace) => void,
+  onTrace: (trace: TaskTrace) => Promise<void>,
 ) {
   const snapshot = client.traceTask(taskId, { waitSeconds: heldPollSeconds })
   let current: TaskTrace | null = yield* snapshot
@@ -483,7 +483,7 @@ export const followTaskTrace = Effect.fn("Cohall.followTaskTrace")(function* (
       const { revision: cursor, ...trace }: TaskTrace = current
       revision = cursor
       const key = JSON.stringify([trace.status, trace.events, trace.progress, trace.clarifications])
-      if (key !== shown) onTrace(trace)
+      if (key !== shown) yield* Effect.promise(() => onTrace(trace))
       if (terminalTaskStatuses.has(trace.status)) return trace
       shown = key
     }
