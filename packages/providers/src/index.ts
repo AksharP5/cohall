@@ -353,6 +353,12 @@ const settlePromise = <A>(promise: Promise<A>, onError?: () => void) =>
 
 const outputDrainMs = 2_000
 
+const endPipe = (pipe: ChildProcess["stdout"]): void => {
+  if (pipe === null || pipe.readableEnded || pipe.destroyed) return
+  pipe.once("end", () => pipe.destroy())
+  pipe.push(null)
+}
+
 const monitorProcess = (
   child: Pick<ChildProcess, "pid" | "stdin" | "stdout" | "stderr"> & {
     readonly nodeChildProcess: Pick<ChildProcess, "once">
@@ -364,11 +370,8 @@ const monitorProcess = (
   // A helper the provider left behind can hold these pipes open long after the answer.
   child.nodeChildProcess.once("exit", () => {
     drainTimer = setTimeout(() => {
-      for (const pipe of [child.stdout, child.stderr]) {
-        if (pipe === null || pipe.readableEnded || pipe.destroyed) continue
-        pipe.once("end", () => pipe.destroy())
-        pipe.push(null)
-      }
+      endPipe(child.stdout)
+      endPipe(child.stderr)
     }, outputDrainMs)
   })
   const terminate = (): void => {
@@ -483,15 +486,28 @@ const runOnce = (
             cause === undefined || cause === null ? resolve() : reject(cause),
           )
         })
-        const [output, stderrResult, exit, input] = await Promise.all([
+        const completion = Promise.all([
+          settlePromise(exited),
+          settlePromise(captureTail(child.stderr, maxStderrBytes)),
+        ])
+        const [output, input] = await Promise.all([
           settlePromise(
             readOutput(options.provider, child.stdout, options.sessionId, onSession),
             terminate,
           ),
-          settlePromise(captureTail(child.stderr, maxStderrBytes)),
-          settlePromise(exited),
           settlePromise(written, terminate),
         ])
+        // A helper can inherit stderr. Once the prompt and answer are complete, only a
+        // failed exit needs diagnostics. The launcher can exit before or after stdout ends.
+        if (input._tag === "Success" && output._tag === "Success" && output.value !== undefined) {
+          const onExit = (code: number | null) => {
+            if (code === 0 && !signal.aborted) endPipe(child.stderr)
+          }
+          const launcher = child.nodeChildProcess
+          if (launcher.exitCode === null) launcher.once("exit", onExit)
+          else onExit(launcher.exitCode)
+        }
+        const [exit, stderrResult] = await completion
         const stderr: CapturedText =
           stderrResult._tag === "Success" ? stderrResult.value : { text: "", truncated: false }
         if (output._tag === "Failure" && output.error instanceof ProviderRunError)

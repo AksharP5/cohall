@@ -52,18 +52,37 @@ it.each([
     const directory = await providerFixture(
       provider,
       `const stdio = ["ignore", ${held === "stdout" ? 1 : '"ignore"'}, ${held === "stderr" ? 2 : '"ignore"'}]
-      const helper = require("node:child_process").spawn(process.execPath, ["-e", ${JSON.stringify(program)}], { stdio, detached: true })
+      const helper = require("node:child_process").spawn(process.execPath, ["-e", ${JSON.stringify(program)}],
+        { stdio, detached: true, cwd: require("node:os").tmpdir() })
       helper.unref()
       require("node:fs").writeFileSync("helper.pid", String(helper.pid))
       for (const event of ${JSON.stringify(events)}) console.log(JSON.stringify(event))`,
     )
+    // With stderr alone held open the answer must arrive without advancing the clock.
+    if (held === "stderr") vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
     try {
       await expect(runIn(provider, directory)).resolves.toMatchObject({ result: "Done" })
     } finally {
+      vi.useRealTimers()
       process.kill(Number(await readFile(join(directory, "helper.pid"), "utf8")), "SIGKILL")
     }
   },
 )
+
+it("keeps a late diagnostic when a provider prints an answer but exits unsuccessfully", async () => {
+  const directory = await providerFixture(
+    "codex",
+    `console.log(JSON.stringify({ type: "item.completed", item: { type: "agent_message", text: "Draft" } }))
+    const helper = require("node:child_process").spawn(process.execPath,
+      ["-e", 'setTimeout(() => process.stderr.write("Upload failed"), 100)'],
+      { stdio: ["ignore", "ignore", 2], detached: true, cwd: require("node:os").tmpdir() })
+    helper.unref()
+    process.exitCode = 2`,
+  )
+  await expect(runIn("codex", directory)).rejects.toMatchObject({
+    message: "Upload failed\ncodex exited with status 2",
+  })
+})
 
 // OpenCode runs shell commands in their own session, outside the provider's process group.
 it.skipIf(process.platform === "win32").each([
