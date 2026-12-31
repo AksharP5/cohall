@@ -3,7 +3,7 @@ import { Effect } from "effect"
 import { createServer } from "node:http"
 import type { AddressInfo } from "node:net"
 import type { Duplex } from "node:stream"
-import { afterEach, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { WebSocket, WebSocketServer } from "ws"
 import { DeviceConfiguration } from "./config.ts"
 import { runDaemon } from "./daemon.ts"
@@ -117,18 +117,31 @@ const startRelay = async (
   }
 }
 
+beforeEach(() => {
+  vi.useFakeTimers({
+    toFake: ["Date", "setTimeout", "clearTimeout", "setInterval", "clearInterval"],
+  })
+})
+
 afterEach(async () => {
   await Promise.all(cleanups.splice(0).map((cleanup) => cleanup()))
   vi.restoreAllMocks()
   vi.useRealTimers()
 })
 
+// Advance the retry clock in short steps so real socket handshakes can finish between attempts.
+const waitForAttempts = (attempts: () => number, count: number) =>
+  vi.waitFor(
+    async () => {
+      await vi.advanceTimersByTimeAsync(100)
+      expect(attempts()).toBe(count)
+    },
+    { interval: 5, timeout: 5000 },
+  )
+
 it.each(["upgrade", "authentication"] as const)(
   "retries a stalled %s without waiting for the peer to close",
   async (phase) => {
-    vi.useFakeTimers({
-      toFake: ["Date", "setTimeout", "clearTimeout", "setInterval", "clearInterval"],
-    })
     const errors = vi.spyOn(console, "error").mockImplementation(() => undefined)
     const relay = await startRelay(phase)
     if (phase === "authentication") {
@@ -156,17 +169,11 @@ it.each([
   [4008, "Device limit reached", true],
   [1001, "Server restarting", false],
 ] as const)("reports application close %i once across retries", async (code, reason, rejected) => {
-  vi.useFakeTimers({
-    toFake: ["Date", "setTimeout", "clearTimeout", "setInterval", "clearInterval"],
-  })
   const errors = vi.spyOn(console, "error").mockImplementation(() => undefined)
   const relay = await startRelay({ code, reason })
   await waitFor(relay.firstClosed)
-  for (let attempt = 2; attempt <= 3; attempt += 1) {
-    await new Promise<void>((resolve) => setImmediate(resolve))
-    await vi.advanceTimersByTimeAsync(2_000)
-    await vi.waitFor(() => expect(relay.attempts()).toBe(attempt))
-  }
+  await waitForAttempts(relay.attempts, 2)
+  await waitForAttempts(relay.attempts, 3)
   await relay.stop()
   expect(errors.mock.calls).toEqual(
     rejected ? [[`Relay connection closed: ${reason} (${code})`]] : [],
@@ -200,9 +207,12 @@ it("explains an outage once, even when each retry fails differently, and stays q
       signal: controller.signal,
     },
   ).catch(() => undefined)
-  await vi.waitFor(() => expect(attempts).toBeGreaterThan(2), { timeout: 10_000 })
-  controller.abort()
-  await daemon
+  try {
+    await waitForAttempts(() => attempts, 3)
+  } finally {
+    controller.abort()
+    await daemon
+  }
   expect(errors.mock.calls).toEqual([["Cannot reach the relay: Unexpected server response: 502"]])
 })
 
@@ -248,18 +258,15 @@ it("says when it connects and when an outage ends, but not on every reconnect", 
     await daemon
     await new Promise<void>((resolve) => server.close(() => resolve()))
   })
-  await vi.waitFor(() => expect(attempts).toBeGreaterThan(4), { timeout: 15_000 })
+  await waitForAttempts(() => attempts, 5)
   expect(lines).toEqual([
     `Connected to ${relayUrl} as test-device`,
     "Cannot reach the relay: Unexpected server response: 502",
     `Connected to ${relayUrl} as test-device`,
   ])
-}, 20_000)
+})
 
 it("replaces a silent connection within seconds", async () => {
-  vi.useFakeTimers({
-    toFake: ["Date", "setTimeout", "clearTimeout", "setInterval", "clearInterval"],
-  })
   const relay = await startRelay("pongs")
   await waitFor(relay.firstConnected)
   await vi.advanceTimersByTimeAsync(16_000)
@@ -271,9 +278,6 @@ it("replaces a silent connection within seconds", async () => {
 })
 
 it("gives a result on a slow uplink time to arrive before replacing the connection", async () => {
-  vi.useFakeTimers({
-    toFake: ["Date", "setTimeout", "clearTimeout", "setInterval", "clearInterval"],
-  })
   const relay = await startRelay("pongs")
   const socket = await waitFor(relay.firstConnected)
   const settled = new Promise<void>((resolve) =>
@@ -294,9 +298,6 @@ it.each([
   ["waking from sleep", 120_000],
   ["its clock moving back an hour", -3_600_000],
 ])("reconnects within seconds of %s", async (_case, clockChange) => {
-  vi.useFakeTimers({
-    toFake: ["Date", "setTimeout", "clearTimeout", "setInterval", "clearInterval"],
-  })
   const relay = await startRelay()
   await waitFor(relay.firstConnected)
   vi.setSystemTime(Date.now() + clockChange)
@@ -309,9 +310,6 @@ it.each([
 })
 
 it("keeps a healthy connection open and clears its watchdog on shutdown", async () => {
-  vi.useFakeTimers({
-    toFake: ["Date", "setTimeout", "clearTimeout", "setInterval", "clearInterval"],
-  })
   const relay = await startRelay()
   const socket = await waitFor(relay.firstConnected)
   for (let elapsed = 0; elapsed < 60; elapsed += 6) {
