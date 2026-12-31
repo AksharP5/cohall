@@ -58,7 +58,15 @@ jobs:
     runs-on: ${{ matrix.os }}-latest
     timeout-minutes: 10
     steps:
+      # Public Windows jobs can fetch the exact merge commit without configuring Git credentials.
+      - name: Check out the workflow commit
+        if: runner.os == 'Windows' && github.event.repository.visibility == 'public'
+        id: clone
+        continue-on-error: true
+        shell: cmd
+        run: git -c advice.detachedHead=false clone --quiet --depth 1 --no-tags --revision "%GITHUB_SHA%" "%GITHUB_SERVER_URL%/%GITHUB_REPOSITORY%.git" .
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        if: steps.clone.outcome != 'success'
         with:
           persist-credentials: false
       - name: Use the runner's cached Node 24 on Windows
