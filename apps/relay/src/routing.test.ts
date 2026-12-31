@@ -269,7 +269,10 @@ it("offers only visible coding providers without switching a new task away from 
 it("checks bot ambiguity only among visible workers, even after a wider lookup", () => {
   const { store, runtime } = openTestRelay()
   const run = Effect.runSync
-  const studio = device("studio")
+  const studio = Device.make({
+    ...device("studio"),
+    capabilities: [{ id: "bot-cancellation", label: "Bot cancellation" }],
+  })
   const backup = device("backup")
   for (const worker of [studio, device("other"), backup]) run(store.upsertDevice(worker))
   run(store.markDeviceOffline(backup.id))
@@ -279,11 +282,16 @@ it("checks bot ambiguity only among visible workers, even after a wider lookup",
     { id: backup.id, bots: backup.bots },
     { id: studio.id, bots: studio.bots },
   ])
-  expect(runtime.runSync(Effect.flip(resolveDelegation(input))).message).toContain("more than one")
   const client = restrictedClient(store, studio)
-  expect(runtime.runSync(resolveDelegation(input, undefined, client)).targetDeviceId).toBe(
-    studio.id,
-  )
+  const expiresAt = Timestamp.make(new Date(Date.now() + 60_000).toISOString())
+  for (const request of [input, { ...input, expiresAt }]) {
+    expect(runtime.runSync(Effect.flip(resolveDelegation(request))).message).toContain(
+      "more than one",
+    )
+    expect(runtime.runSync(resolveDelegation(request, undefined, client)).targetDeviceId).toBe(
+      studio.id,
+    )
+  }
 })
 
 it("distinguishes a missing bot from an empty client scope without revealing other workers", () => {
@@ -932,6 +940,14 @@ it("gives a bot request a deadline only on a worker that can stop waiting for th
   run(store.upsertDevice(older))
   const expiresAt = Timestamp.make(new Date(Date.now() + 60_000).toISOString())
   const request = { prompt: "Ask", botId, expiresAt }
+  const missing = { ...request, botId: BotId.make("removed") }
+  expect(runtime.runSync(Effect.flip(resolveDelegation(missing)))).toMatchObject({
+    status: 409,
+    message: expect.stringContaining("advertises bot removed"),
+  })
+  expect(
+    runtime.runSync(Effect.flip(resolveDelegation({ ...missing, targetDeviceId: older.id }))),
+  ).toMatchObject({ status: 404, message: expect.stringContaining("advertise bot removed") })
   for (const input of [request, { ...request, targetDeviceId: older.id }])
     expect(runtime.runSync(Effect.flip(resolveDelegation(input)))).toMatchObject({
       status: 409,

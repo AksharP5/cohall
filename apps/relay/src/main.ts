@@ -493,13 +493,24 @@ export const resolveDelegation = (
         .map((task) => task.targetDeviceId),
     )
     const allowed = restricted?.scope?.targets
+    const lookup = (
+      targets: typeof allowed,
+      availability?: RoutingAvailability,
+      bestMatch?: RoutingMatch,
+    ) =>
+      store
+        .routingDevices(resolvedInput, targets, availability, bestMatch)
+        .pipe(Effect.mapError((cause) => new RequestError({ status: 500, message: cause.message })))
+    const advertisesBot = (device: RoutingDevice) =>
+      device.bots?.some((bot) => bot.id === input.botId) === true
+    let target: RoutingDevice | undefined
     if (input.targetDeviceId !== undefined) {
       if (allowed !== undefined && !allowed.includes(input.targetDeviceId))
         return yield* new RequestError({
           status: 403,
           message: "This client cannot send work to that device",
         })
-      const target = yield* store
+      target = yield* store
         .findRoutingDevice(input.targetDeviceId, input.botId)
         .pipe(Effect.mapError((cause) => new RequestError({ status: 500, message: cause.message })))
       if (target === undefined) {
@@ -514,6 +525,33 @@ export const resolveDelegation = (
           message: `${target.name} does not advertise the ${provider} provider. ${input.botId === undefined ? providerHint([target]) : "Run cohall bots to update the bot list."}`,
         })
       }
+      if (input.botId !== undefined && !advertisesBot(target)) {
+        return yield* new RequestError({
+          status: 404,
+          message: `${target.name} does not advertise bot ${input.botId}; refresh the bot list`,
+        })
+      }
+    } else if (input.botId !== undefined) {
+      // A deadline must never choose between distinct conversations with the same bot ID.
+      const visible = yield* lookup(allowed)
+      if (visible.length === 0)
+        return yield* new RequestError({ status: 409, message: noVisibleDevicesError })
+      const hosts = visible.filter(
+        (device) => device.providers.includes(provider) && advertisesBot(device),
+      )
+      target = hosts[0]
+      if (target === undefined)
+        return yield* new RequestError({
+          status: 409,
+          message: `No Cohall device advertises bot ${input.botId}; refresh the bot list`,
+        })
+      if (hosts.length > 1)
+        return yield* new RequestError({
+          status: 409,
+          message: `Bot ${input.botId} is advertised by more than one device; select a device`,
+        })
+    }
+    if (target !== undefined) {
       if (
         expiresAt !== undefined &&
         !target.capabilities.some((capability) => capability.id === deadlineCapability(provider))
@@ -531,12 +569,6 @@ export const resolveDelegation = (
           message: `${target.name} does not support file attachments; upgrade its Cohall worker`,
         })
       }
-      if (input.botId !== undefined && !target.bots?.some((bot) => bot.id === input.botId)) {
-        return yield* new RequestError({
-          status: 404,
-          message: `${target.name} does not advertise bot ${input.botId}; refresh the bot list`,
-        })
-      }
       if (blocked.has(target.id)) {
         return yield* new RequestError({
           status: 409,
@@ -545,21 +577,12 @@ export const resolveDelegation = (
       }
       return { input: resolvedInput, targetDeviceId: target.id }
     }
-    const lookup = (
-      targets: typeof allowed,
-      availability?: RoutingAvailability,
-      bestMatch?: RoutingMatch,
-    ) =>
-      store
-        .routingDevices(resolvedInput, targets, availability, bestMatch)
-        .pipe(Effect.mapError((cause) => new RequestError({ status: 500, message: cause.message })))
     const matchesWorkspace =
       input.workspace === undefined ? () => true : workspaceMatcher(input.workspace)
     const supportsProvider = (device: RoutingDevice) =>
       device.providers.includes(provider) &&
       (expiresAt === undefined ||
-        device.capabilities.some((capability) => capability.id === deadlineCapability(provider))) &&
-      (input.botId === undefined || device.bots?.some((bot) => bot.id === input.botId) === true)
+        device.capabilities.some((capability) => capability.id === deadlineCapability(provider)))
     const supportsFiles = (device: RoutingDevice) =>
       !hasAttachments ||
       device.capabilities.some((capability) => capability.id === "task-attachments")
@@ -587,7 +610,7 @@ export const resolveDelegation = (
       }
     }
     // Only read sleeping workers' capabilities and workspaces when no connected worker
-    // can take the job. Bot IDs must still be unique across all visible hosts.
+    // can take the job.
     const { score: scoreDevice, max } = deviceScorer(input, sourceDeviceId)
     const ranked = (state: "connected" | "offline") =>
       lookup(
@@ -595,9 +618,9 @@ export const resolveDelegation = (
         state,
         (device, tools) => scoreDevice(device) === max(state, tools) && canAccept(device),
       )
-    let visible = input.botId === undefined ? yield* ranked("connected") : yield* lookup(allowed)
+    let visible = yield* ranked("connected")
     let hasRoom = visible.some(canAccept)
-    if (!hasRoom && input.botId === undefined) {
+    if (!hasRoom) {
       const offline = yield* ranked("offline")
       hasRoom = offline.some(canAccept)
       visible = [...offline, ...visible]
@@ -623,12 +646,6 @@ export const resolveDelegation = (
     }
     const providerDevices = devices.filter(supportsProvider)
     const candidates = hasAttachments ? providerDevices.filter(supportsFiles) : providerDevices
-    if (input.botId !== undefined && candidates.length > 1) {
-      return yield* new RequestError({
-        status: 409,
-        message: `Bot ${input.botId} is advertised by more than one device; select a device`,
-      })
-    }
     let selected: RoutingDevice | undefined
     let highestScore = -Infinity
     for (const device of candidates) {
@@ -647,9 +664,7 @@ export const resolveDelegation = (
             ? "No available delegation target avoids an unfinished parent's worker slot; select another device or bot"
             : hasAttachments && providerDevices.length > 0
               ? `No Cohall device advertising the ${provider} provider supports file attachments; upgrade a Cohall worker`
-              : expiresAt !== undefined
-                ? `No Cohall device advertising the ${provider} provider supports task deadlines${deadlineSource}; upgrade a Cohall worker`
-                : `No Cohall device advertises bot ${input.botId}; refresh the bot list`,
+              : `No Cohall device advertising the ${provider} provider supports task deadlines${deadlineSource}; upgrade a Cohall worker`,
       })
     }
     return { input: resolvedInput, targetDeviceId: selected.id }
