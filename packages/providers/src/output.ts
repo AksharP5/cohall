@@ -321,10 +321,8 @@ const parseOpenCode = async (
       }
     | undefined
   let recovered = false
-  // Some streams omit step_finish entirely. Once present it must close the resumed step.
-  let stepCompleted: boolean | undefined
-  // OpenCode starts another step after a tool call unless it gave up, such as on a refused one.
-  let stoppedAtTool = false
+  // Older streams omit step_finish entirely. Once present it must close the last step.
+  let step: "finished" | "unfinished" | "length" | "tool-calls" | undefined
   let toolFailure: string | undefined
   const selectMessage = (id: string | undefined): void => {
     messageId = id
@@ -356,8 +354,14 @@ const parseOpenCode = async (
       if (event.type === "step_finish") {
         if (overflow && nextMessageId && nextMessageId !== overflow.messageId)
           overflow.summaryId ??= nextMessageId
-        stepCompleted = part?.reason === undefined || part.reason === "stop"
-        stoppedAtTool = part?.reason === "tool-calls"
+        const reason = part?.reason
+        if (reason === undefined || reason === "stop") step = "finished"
+        else if (reason === "tool-calls") step = "tool-calls"
+        else {
+          // An empty final step must never fall back to a cut-off answer.
+          selectMessage(undefined)
+          step = reason === "length" ? "length" : "unfinished"
+        }
         return
       }
       if (event.type === "tool_use") {
@@ -366,8 +370,7 @@ const parseOpenCode = async (
         return
       }
       if (event.type === "step_start") {
-        if (stepCompleted !== undefined) stepCompleted = false
-        stoppedAtTool = false
+        if (step !== undefined) step = "unfinished"
         toolFailure = undefined
         if (nextMessageId !== startedMessageId && nextMessageId !== messageId) {
           intactMessageId = nextMessageId
@@ -378,8 +381,7 @@ const parseOpenCode = async (
       if (event.type !== "text" || part?.synthetic === true) return
       const content = textFromPart(part) ?? textFromPart(event) ?? text(event.result)
       if (content === undefined) return
-      if (stepCompleted !== undefined) stepCompleted = false
-      stoppedAtTool = false
+      if (step !== undefined) step = "unfinished"
       if (overflow !== undefined) {
         // OpenCode can flush the interrupted message, then prints a summary before resuming.
         if (!content || !nextMessageId || nextMessageId === overflow.messageId) return
@@ -423,16 +425,20 @@ const parseOpenCode = async (
   )
   if (
     overflow?.summaryId !== undefined ||
-    (recovered && !(stepCompleted ?? startedMessageId === messageId))
+    (recovered && (step === undefined ? startedMessageId !== messageId : step !== "finished"))
   ) {
     throw new MissingProviderResult("OpenCode stopped after compaction without an answer")
   }
   if (overflow !== undefined)
     throw new ProviderRunError({ provider: "opencode", message: overflow.message })
-  if (stoppedAtTool)
+  if (step === "length")
     throw new MissingProviderResult(
-      `OpenCode stopped before finishing the task${toolFailure === undefined ? "" : `. ${toolFailure}`}`,
+      "OpenCode reached the model's output limit before finishing the task",
     )
+  if (step === "tool-calls" || step === "unfinished") {
+    const detail = step === "tool-calls" && toolFailure ? `. ${toolFailure}` : ""
+    throw new MissingProviderResult(`OpenCode stopped before finishing the task${detail}`)
+  }
   if (discardedEvent) {
     throw new Error("Provider JSON event exceeded 1 MiB without a later text response")
   }
@@ -447,7 +453,7 @@ const parseOpenCode = async (
   return {
     result,
     ...(sessionId === undefined ? {} : { sessionId }),
-    ...(recovered ? { recovered: stepCompleted ? "finished" : "text" } : {}),
+    ...(recovered ? { recovered: step === "finished" ? "finished" : "text" } : {}),
   }
 }
 
