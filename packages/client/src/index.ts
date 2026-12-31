@@ -138,6 +138,17 @@ const matchesTask = (taskId: TaskId) =>
       : `Relay returned a different task than ${taskId}`,
   )
 
+const matchesThread = (threadId: ThreadId) =>
+  Schema.makeFilter<ThreadHistory | Pick<Task, "threadId">>((reply) => {
+    const matches =
+      "threadId" in reply
+        ? reply.threadId === threadId
+        : reply.thread.id === threadId &&
+          reply.tasks.every((task) => task.threadId === threadId) &&
+          reply.messages.every((message) => message.threadId === threadId)
+    return matches ? undefined : `Relay returned a different thread than ${threadId}`
+  })
+
 type NamedDevice = Pick<Device, "id" | "name">
 type Page<D extends NamedDevice> = ReturnType<typeof devicePageSchema<Schema.Decoder<D>>>["Type"]
 const overviewPage = devicePageSchema(DeviceOverview, maxOverviewPageDevices)
@@ -665,7 +676,11 @@ const makeClient = <Reply extends typeof Task | typeof TaskSnapshot>(
         }
         const requestId = input.requestId ?? makeTaskRequestId()
         let mayHaveArrived = false
-        const submit = request("RelayClient.createTask", `/api/tasks${taskView}`, taskResponse, {
+        const schema =
+          input.threadId === undefined
+            ? taskResponse
+            : taskResponse.check(matchesThread(input.threadId))
+        const submit = request("RelayClient.createTask", `/api/tasks${taskView}`, schema, {
           method: "POST",
           body: JSON.stringify({ ...input, requestId }),
         }).pipe(
@@ -851,14 +866,14 @@ const makeClient = <Reply extends typeof Task | typeof TaskSnapshot>(
         request(
           "RelayClient.threadHistory",
           `/api/threads/${encodeURIComponent(threadId)}?view=history${results === "preview" ? "&results=preview" : ""}`,
-          ThreadHistory,
+          ThreadHistory.check(matchesThread(threadId)),
         ),
       ),
     threadContext: (threadId: ThreadId, view: "full" | "target" = "full"): Result<ThreadContext> =>
       request(
         "RelayClient.threadContext",
         `/api/threads/${encodeURIComponent(threadId)}${view === "target" ? "?view=target" : ""}`,
-        ThreadContext,
+        ThreadContext.check(matchesThread(threadId)),
       ),
     createPairing: (input: CreatePairingInput): Result<PairingCredential> => {
       // Old relays discard unknown fields. A separate route makes them refuse restricted tokens.
