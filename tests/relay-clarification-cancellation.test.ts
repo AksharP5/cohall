@@ -1,4 +1,4 @@
-import { testDevice } from "../apps/relay/src/test-fixtures.ts"
+import { makeDeadlineDue, testDevice } from "../apps/relay/src/test-fixtures.ts"
 import { startRelay, stop } from "../apps/relay/src/test-process.ts"
 import { RelayClient } from "../packages/client/src/index.ts"
 import {
@@ -51,36 +51,32 @@ it("settles cancellation and deadlines for paused and queued clarification turns
     await vi.waitFor(async () => {
       expect((await Effect.runPromise(client.devices()))[0]?.status).toBe("online")
     })
-    const expiresAt = Timestamp.make(new Date(Date.now() + 5_000).toISOString())
+    const expiresAt = Timestamp.make(new Date(Date.now() + 60_000).toISOString())
+    const ask = (prompt: string, deadline?: Timestamp) =>
+      client
+        .createTask({
+          targetDeviceId: device.id,
+          prompt,
+          ...(deadline ? { expiresAt: deadline } : {}),
+        })
+        .pipe(Effect.flatMap((task) => client.getTask(task.id, 10)))
     const [cancelAfterAnswer, expireAfterAnswer, cancelPaused, expirePaused] =
       await Effect.runPromise(
         Effect.all([
-          client.createTask({ targetDeviceId: device.id, prompt: "Cancel after answering" }),
-          client.createTask({
-            targetDeviceId: device.id,
-            prompt: "Expire after answering",
-            expiresAt,
-          }),
-          client.createTask({ targetDeviceId: device.id, prompt: "Cancel while paused" }),
-          client.createTask({
-            targetDeviceId: device.id,
-            prompt: "Expire while paused",
-            expiresAt,
-          }),
+          ask("Cancel after answering"),
+          ask("Expire after answering", expiresAt),
+          ask("Cancel while paused"),
+          ask("Expire while paused", expiresAt),
         ]),
       )
-    for (const task of [cancelAfterAnswer, expireAfterAnswer, cancelPaused, expirePaused]) {
-      await vi.waitFor(async () => {
-        expect((await Effect.runPromise(client.getTask(task.id))).status).toBe("needs_input")
-      })
-    }
+    for (const task of [cancelAfterAnswer, expireAfterAnswer, cancelPaused, expirePaused])
+      expect(task.status).toBe("needs_input")
     socket.close()
     await vi.waitFor(async () => {
       expect((await Effect.runPromise(client.devices()))[0]?.status).toBe("offline")
     })
     for (const task of [cancelAfterAnswer, expireAfterAnswer]) {
-      const paused = await Effect.runPromise(client.getTask(task.id))
-      const question = paused.clarifications?.at(-1)
+      const question = task.clarifications?.at(-1)
       if (question === undefined) throw new Error("Expected a clarification question")
       const answered = await Effect.runPromise(
         client.answerTaskInput(task.id, {
@@ -89,6 +85,7 @@ it("settles cancellation and deadlines for paused and queued clarification turns
         }),
       )
       expect(answered.status).toBe("queued")
+      expect(answered.expiresAt).toBe(task.expiresAt)
     }
 
     for (const task of [cancelAfterAnswer, cancelPaused]) {
@@ -97,18 +94,15 @@ it("settles cancellation and deadlines for paused and queued clarification turns
         completedAt: expect.any(String),
       })
     }
-    await vi.waitFor(
-      async () => {
-        for (const task of [expireAfterAnswer, expirePaused]) {
-          expect(await Effect.runPromise(client.getTask(task.id))).toMatchObject({
-            status: "failed",
-            error: taskDeadlineError,
-            completedAt: expect.any(String),
-          })
-        }
-      },
-      { timeout: 10_000 },
-    )
+    expect(makeDeadlineDue(directory, expiresAt)).toBe(2)
+    // A paused task already counts as settled. Wait on the queued turn first.
+    for (const task of [expireAfterAnswer, expirePaused]) {
+      expect(await Effect.runPromise(client.getTask(task.id, 10))).toMatchObject({
+        status: "failed",
+        error: taskDeadlineError,
+        completedAt: expect.any(String),
+      })
+    }
     expect((await Effect.runPromise(client.inbox())).items).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ id: cancelAfterAnswer.id, status: "cancelled" }),

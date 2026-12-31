@@ -1,4 +1,4 @@
-import { testDevice } from "../apps/relay/src/test-fixtures.ts"
+import { makeDeadlineDue, testDevice } from "../apps/relay/src/test-fixtures.ts"
 import { startRelay, stop } from "../apps/relay/src/test-process.ts"
 import { RelayClient, exchangePairing } from "../packages/client/src/index.ts"
 import {
@@ -138,25 +138,22 @@ it("expires undispatched offline work and delivers interrupted-task cancellation
     await vi.waitFor(async () => {
       expect((await Effect.runPromise(client.devices()))[0]?.status).toBe("offline")
     })
+    const expiresAt = Timestamp.make(new Date(Date.now() + 60_000).toISOString())
     const offline = await Effect.runPromise(
       client.createTask({
         targetDeviceId: device.id,
         provider: "codex",
         prompt: "Expire without dispatch",
-        expiresAt: Timestamp.make(new Date(Date.now() + 2_000).toISOString()),
+        expiresAt,
       }),
     )
     expect(offline.status).toBe("queued")
     expect(offline.runId).toBeUndefined()
-    await vi.waitFor(
-      async () => {
-        expect(await Effect.runPromise(client.getTask(offline.id))).toMatchObject({
-          status: "failed",
-          error: taskDeadlineError,
-        })
-      },
-      { timeout: 10_000 },
-    )
+    expect(makeDeadlineDue(directory, expiresAt)).toBe(1)
+    expect(await Effect.runPromise(client.getTask(offline.id, 10))).toMatchObject({
+      status: "failed",
+      error: taskDeadlineError,
+    })
     const unsent = await Effect.runPromise(
       client.createTask({ targetDeviceId: device.id, provider: "codex", prompt: "Cancel unsent" }),
     )
@@ -175,9 +172,7 @@ it("expires undispatched offline work and delivers interrupted-task cancellation
       })
     })
     resumed.send({ _tag: "TaskCancelled", taskId: coding.id, runId: coding.runId })
-    await vi.waitFor(async () => {
-      expect((await Effect.runPromise(client.getTask(coding.id))).status).toBe("cancelled")
-    })
+    expect((await Effect.runPromise(client.getTask(coding.id, 10))).status).toBe("cancelled")
     await resumed.waitForEvent((event) => event._tag === "TaskAssigned" && event.task.id === bot.id)
     expect(resumed.events.some((event) => event._tag === "OperationAssigned")).toBe(false)
     const child = await Effect.runPromise(
@@ -276,13 +271,9 @@ it("expires undispatched offline work and delivers interrupted-task cancellation
     })
     expect((await Effect.runPromise(client.getTask(questionTask.id))).status).toBe("cancelling")
     reconnected.send({ _tag: "TaskCancelled", taskId: questionTask.id, runId })
-    await vi.waitFor(async () => {
-      expect((await Effect.runPromise(client.getTask(questionTask.id))).status).toBe("cancelled")
-    })
+    expect((await Effect.runPromise(client.getTask(questionTask.id, 10))).status).toBe("cancelled")
     reconnected.send({ _tag: "TaskFinished", taskId: followup.id, result: "Follow-up done" })
-    await vi.waitFor(async () => {
-      expect((await Effect.runPromise(client.getTask(followup.id))).status).toBe("completed")
-    })
+    expect((await Effect.runPromise(client.getTask(followup.id, 10))).status).toBe("completed")
     const offlineQuestion = await Effect.runPromise(
       client.createTask({ targetDeviceId: device.id, botId, prompt: "Ask while disconnected" }),
     )
@@ -382,9 +373,7 @@ it("replays the active coding turn before an older answered task on reconnect", 
       ),
     )
     original.send({ _tag: "TaskFinished", taskId: older.id, runId: older.runId, result: "Asked" })
-    await vi.waitFor(async () => {
-      expect((await Effect.runPromise(client.getTask(older.id))).status).toBe("needs_input")
-    })
+    expect((await Effect.runPromise(client.getTask(older.id, 10))).status).toBe("needs_input")
     const newer = await Effect.runPromise(
       client.createTask({ targetDeviceId: device.id, provider: "codex", prompt: "Keep working" }),
     )
