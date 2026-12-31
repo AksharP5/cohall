@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.17.26](https://github.com/AksharP5/cohall/compare/v0.17.25...v0.17.26) (2026-12-31)
+
+
+### Bug Fixes
+
+* **cli:** keep accepted task IDs recoverable when stdout fails ([#906](https://github.com/AksharP5/cohall/issues/906)) ([016e99f](https://github.com/AksharP5/cohall/commit/016e99f9f606a22c12f858e8d60e537e462bce03))
+* **cli:** let skill installs retry after running out of disk space ([#903](https://github.com/AksharP5/cohall/issues/903)) ([3badba4](https://github.com/AksharP5/cohall/commit/3badba4895a5bc34245b29b9a11217d8fb79dd8d))
+* **relay:** stop overdue tasks when workers lose file support ([#899](https://github.com/AksharP5/cohall/issues/899)) ([7a67fa9](https://github.com/AksharP5/cohall/commit/7a67fa9a5245bd4ffbbb7fb53434f5299f556aaa))
+
+
+### Performance Improvements
+
+* **bots:** cut round trips for bot lists and named sends ([#896](https://github.com/AksharP5/cohall/issues/896)) ([34d5cbc](https://github.com/AksharP5/cohall/commit/34d5cbcae0ba338b363e2269480421232e28806d))
+* **relay:** resolve Unicode worker names without paging the whole fleet ([#902](https://github.com/AksharP5/cohall/issues/902)) ([0a92fa0](https://github.com/AksharP5/cohall/commit/0a92fa0df1069f0fe4edac25ed33f5948cbe07fc))
+* **relay:** skip unrelated workers when listing and routing bots ([#901](https://github.com/AksharP5/cohall/issues/901)) ([f3ae9d3](https://github.com/AksharP5/cohall/commit/f3ae9d3def294624c81e3b625384fc9bf232195f))
+* **relay:** stop repeating cancellations as other tasks finish ([#898](https://github.com/AksharP5/cohall/issues/898)) ([abc6c2a](https://github.com/AksharP5/cohall/commit/abc6c2a5c4a8bac31945d4e8a65529f0e17859f7))
+
 ## [0.17.25](https://github.com/AksharP5/cohall/compare/v0.17.24...v0.17.25) (2026-12-31)
 
 
