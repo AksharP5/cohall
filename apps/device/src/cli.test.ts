@@ -955,6 +955,44 @@ it.each([
   },
 )
 
+it("only warns about a failed held poll if the immediate status check also fails", async () => {
+  await temporary()
+  const hint = terminalOutput(true, true)
+  const output = vi.spyOn(commandOutput, "print").mockImplementation(() => undefined)
+  const task = {
+    id: taskId,
+    threadId: crypto.randomUUID(),
+    targetDeviceId: crypto.randomUUID(),
+    provider: "codex",
+    status: "running",
+  }
+  const outage = () => Response.json({ error: "Proxy timeout" }, { status: 502 })
+  const firstRetry = Promise.withResolvers<void>()
+  vi.spyOn(transport, "send")
+    .mockResolvedValueOnce(Response.json(task))
+    .mockResolvedValueOnce(outage())
+    .mockImplementationOnce(async () => {
+      firstRetry.resolve()
+      return Response.json(task)
+    })
+    .mockResolvedValueOnce(outage())
+    .mockResolvedValueOnce(outage())
+    .mockResolvedValueOnce(Response.json({ ...task, status: "completed", inboxPending: false }))
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] })
+  try {
+    const waiting = runCli("wait", [taskId])
+    await firstRetry.promise
+    await vi.advanceTimersByTimeAsync(750)
+    expect(hint).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(1_500)
+    await waiting
+    expect(hint).toHaveBeenCalledExactlyOnceWith("Cannot reach the relay. Retrying.")
+    expect(output).toHaveBeenCalledOnce()
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
 it("requires a value before the positional argument separator", async () => {
   await expect(runCli("delegate", ["--prompt", "--", "literal"])).rejects.toThrow(
     "--prompt requires a value",
