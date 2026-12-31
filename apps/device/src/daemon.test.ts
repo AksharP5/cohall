@@ -1112,14 +1112,42 @@ describe("device relay connection", () => {
     })
   })
 
+  const runOutputTask = async (
+    prompt: string,
+    features: Parameters<typeof sendConnected>[1] = { taskAttachments: true },
+  ) => {
+    const { server, relayUrl } = await startServer()
+    const task = assignedTask(prompt)
+    const finished = Promise.withResolvers<{ event: SocketEvent; bytes: number }>()
+    server.once("connection", (socket) => {
+      socket.once("message", () => sendConnected(socket, features))
+      socket.on("message", (message) => {
+        const frame = message.toString()
+        const event = Schema.decodeUnknownSync(SocketEvent)(JSON.parse(frame))
+        if (event._tag === "DeviceHello")
+          socket.send(JSON.stringify({ _tag: "TaskAssigned", task }))
+        if (
+          event._tag === "TaskFinished" ||
+          event._tag === "TaskFailed" ||
+          event._tag === "TaskCancelled"
+        )
+          finished.resolve({ event, bytes: Buffer.byteLength(frame) })
+      })
+    })
+    run(relayUrl)
+    const { event, bytes } = await finished.promise
+    if (event._tag === "TaskFailed") throw new Error(event.error)
+    if (event._tag !== "TaskFinished") throw new Error(`Expected TaskFinished, got ${event._tag}`)
+    expect(event.taskId).toBe(task.id)
+    return { event, bytes }
+  }
+
   it.each([
     { secondBytes: 256 * 1024, expected: undefined },
     { secondBytes: 64, expected: "two.bin" },
   ])(
     "only omits files that cannot fit alongside the answer ($secondBytes byte second file)",
     async ({ secondBytes, expected }) => {
-      const { server, relayUrl } = await startServer()
-      const task = assignedTask("Return files")
       vi.spyOn(Providers, "run").mockImplementation((options) =>
         Effect.promise(async () => {
           const output = options.prompt.match(/^Output directory: (.+)$/m)?.[1]
@@ -1132,41 +1160,16 @@ describe("device relay connection", () => {
           return { result: "\0".repeat(119_999) + "界".repeat(3_691) }
         }),
       )
-      const finished: Array<{
-        readonly result: string
-        readonly attachments?: unknown
-        readonly bytes: number
-      }> = []
-      server.once("connection", (socket) => {
-        socket.once("message", () => sendConnected(socket, { taskAttachments: true }))
-        socket.on("message", (message) => {
-          const event = JSON.parse(message.toString()) as {
-            readonly _tag: string
-            readonly result?: string
-            readonly attachments?: unknown
-          }
-          if (event._tag === "DeviceHello")
-            socket.send(JSON.stringify({ _tag: "TaskAssigned", task }))
-          if (event._tag === "TaskFinished" && event.result !== undefined) {
-            finished.push({
-              result: event.result,
-              attachments: event.attachments,
-              bytes: Buffer.byteLength(message.toString()),
-            })
-          }
-        })
-      })
-      run(relayUrl)
-      await vi.waitFor(() => expect(finished).toHaveLength(1))
-      expect(finished[0]?.result).toContain("Output files omitted")
-      expect(finished[0]?.result).toContain("界")
-      expect(Buffer.byteLength(finished[0]?.result ?? "")).toBeLessThanOrEqual(131_072)
-      expect(finished[0]?.attachments).toEqual(
+      const { event, bytes } = await runOutputTask("Return files")
+      expect(event.result).toContain("Output files omitted")
+      expect(event.result).toContain("界")
+      expect(Buffer.byteLength(event.result)).toBeLessThanOrEqual(131_072)
+      expect(event.attachments).toEqual(
         expected === undefined
           ? undefined
           : [{ name: expected, data: Buffer.alloc(64, 42).toString("base64") }],
       )
-      expect(finished[0]?.bytes).toBeLessThan(maxSocketPayloadBytes)
+      expect(bytes).toBeLessThan(maxSocketPayloadBytes)
     },
   )
 
@@ -1175,8 +1178,6 @@ describe("device relay connection", () => {
     ["empty file", "must be a regular file of 1 to"],
     ["directory", "must be a regular file"],
   ] as const)("keeps the answer and session when outputs include %s", async (problem, reason) => {
-    const { server, relayUrl } = await startServer()
-    const task = assignedTask("Return files")
     vi.spyOn(Providers, "run").mockImplementation((options) =>
       Effect.promise(async () => {
         const output = options.prompt.match(/^Output directory: (.+)$/m)?.[1]
@@ -1192,25 +1193,13 @@ describe("device relay connection", () => {
         return { result: "Done", sessionId: "provider-session" }
       }),
     )
-    const terminal: Array<Record<string, unknown>> = []
-    server.once("connection", (socket) => {
-      socket.once("message", () => sendConnected(socket, { taskAttachments: true }))
-      socket.on("message", (message) => {
-        const event = JSON.parse(message.toString()) as Record<string, unknown>
-        if (event._tag === "DeviceHello")
-          socket.send(JSON.stringify({ _tag: "TaskAssigned", task }))
-        if (event._tag === "TaskFinished" || event._tag === "TaskFailed") terminal.push(event)
-      })
-    })
-    run(relayUrl)
-    await vi.waitFor(() => expect(terminal).toHaveLength(1), { timeout: 8_000 })
-    expect(terminal[0]).toMatchObject({
-      _tag: "TaskFinished",
+    const { event } = await runOutputTask("Return files")
+    expect(event).toMatchObject({
       result: expect.stringContaining("Done\n\n[Output files omitted:"),
       providerSessionId: "provider-session",
     })
-    expect(terminal[0]?.result).toContain(reason)
-    expect(terminal[0]?.attachments).toEqual(
+    expect(event.result).toContain(reason)
+    expect(event.attachments).toEqual(
       problem === "directory"
         ? [{ name: "summary.txt", data: Buffer.from("answer").toString("base64") }]
         : undefined,
@@ -1221,8 +1210,6 @@ describe("device relay connection", () => {
   it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
     "keeps the answer and session when the task's temporary files cannot be removed",
     async () => {
-      const { server, relayUrl } = await startServer()
-      const task = assignedTask("Extract the archive")
       let locked: string | undefined
       vi.spyOn(Providers, "run").mockImplementation((options) =>
         Effect.promise(async () => {
@@ -1236,21 +1223,9 @@ describe("device relay connection", () => {
         }),
       )
       const logged = vi.spyOn(console, "error").mockImplementation(() => undefined)
-      const terminal: Array<Record<string, unknown>> = []
-      server.once("connection", (socket) => {
-        socket.once("message", () => sendConnected(socket, { taskAttachments: true }))
-        socket.on("message", (message) => {
-          const event = JSON.parse(message.toString()) as Record<string, unknown>
-          if (event._tag === "DeviceHello")
-            socket.send(JSON.stringify({ _tag: "TaskAssigned", task }))
-          if (event._tag === "TaskFinished" || event._tag === "TaskFailed") terminal.push(event)
-        })
-      })
       try {
-        run(relayUrl)
-        await vi.waitFor(() => expect(terminal).toHaveLength(1), { timeout: 8_000 })
-        expect(terminal[0]).toMatchObject({
-          _tag: "TaskFinished",
+        const { event } = await runOutputTask("Extract the archive")
+        expect(event).toMatchObject({
           result: expect.stringContaining("Done"),
           providerSessionId: "provider-session",
         })
@@ -1267,8 +1242,6 @@ describe("device relay connection", () => {
   )
 
   it("does not invite file output when an older relay omits attachment support", async () => {
-    const { server, relayUrl } = await startServer()
-    const task = assignedTask("Answer")
     let prompt = ""
     vi.spyOn(Providers, "run").mockImplementation((options) =>
       Effect.sync(() => {
@@ -1276,25 +1249,10 @@ describe("device relay connection", () => {
         return { result: "Done" }
       }),
     )
-    const finished: Array<{ readonly result?: string; readonly attachments?: unknown }> = []
-    server.once("connection", (socket) => {
-      socket.once("message", () => sendConnected(socket, { serverVersion: "old" }))
-      socket.on("message", (message) => {
-        const event = JSON.parse(message.toString()) as {
-          readonly _tag: string
-          readonly result?: string
-          readonly attachments?: unknown
-        }
-        if (event._tag === "DeviceHello")
-          socket.send(JSON.stringify({ _tag: "TaskAssigned", task }))
-        if (event._tag === "TaskFinished") finished.push(event)
-      })
-    })
-    run(relayUrl)
-    await vi.waitFor(() => expect(finished).toHaveLength(1))
+    const { event } = await runOutputTask("Answer", { serverVersion: "old" })
     expect(prompt).not.toContain("Output directory:")
-    expect(finished[0]).toMatchObject({ result: "Done" })
-    expect(finished[0]?.attachments).toBeUndefined()
+    expect(event).toMatchObject({ result: "Done" })
+    expect(event.attachments).toBeUndefined()
   })
 
   it.skipIf(process.platform === "win32")(
