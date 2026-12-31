@@ -582,6 +582,22 @@ const execute = (configuration: DeviceConfiguration, state: State, task: Task): 
     }),
   )
 
+  const finish = (event: TaskTerminalEvent) => {
+    if (
+      legacySessionKey !== undefined &&
+      "providerSessionId" in event &&
+      event.providerSessionId !== undefined
+    ) {
+      state.legacySessions.delete(legacySessionKey)
+      state.legacySessions.set(legacySessionKey, event.providerSessionId)
+      if (state.legacySessions.size > 1_000) {
+        const oldest = state.legacySessions.keys().next()
+        if (!oldest.done) state.legacySessions.delete(oldest.value)
+      }
+    }
+    sendTerminal(state, event)
+  }
+
   const done = Effect.runPromise(workflow, { signal: controller.signal })
     .finally(() => {
       // Both results and errors can arrive before the deadline timer runs after sleep.
@@ -613,19 +629,10 @@ const execute = (configuration: DeviceConfiguration, state: State, task: Task): 
             : { attachments: result.attachments }),
         })
       }
-      if (legacySessionKey !== undefined && result.sessionId !== undefined) {
-        state.legacySessions.delete(legacySessionKey)
-        state.legacySessions.set(legacySessionKey, result.sessionId)
-        if (state.legacySessions.size > 1_000) {
-          const oldest = state.legacySessions.keys().next()
-          if (!oldest.done) state.legacySessions.delete(oldest.value)
-        }
-      }
-      sendTerminal(state, finished)
+      finish(finished)
     })
     .catch((cause: unknown) => {
-      sendTerminal(
-        state,
+      finish(
         controller.signal.aborted
           ? SocketEvent.cases.TaskCancelled.make({
               _tag: "TaskCancelled",

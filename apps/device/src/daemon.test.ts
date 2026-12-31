@@ -1009,9 +1009,20 @@ describe("device relay connection", () => {
     const { server, relayUrl } = await startServer()
     const first = assignedTask("Start")
     const followUp = Task.make({ ...first, id: makeTaskId(), prompt: "Continue" })
+    const retry = Task.make({ ...first, id: makeTaskId(), prompt: "Try again" })
     const provider = vi
       .spyOn(Providers, "run")
-      .mockReturnValue(Effect.succeed({ result: "Done", sessionId: "first-session" }))
+      .mockReturnValueOnce(Effect.succeed({ result: "Done", sessionId: "first-session" }))
+      .mockReturnValueOnce(
+        Effect.fail(
+          new Providers.ProviderRunError({
+            provider: "codex",
+            message: "Usage limit reached",
+            sessionId: "replacement",
+          }),
+        ),
+      )
+      .mockReturnValue(Effect.succeed({ result: "Recovered" }))
     server.once("connection", (socket) => {
       socket.once("message", () => sendConnected(socket))
       socket.on("message", (message) => {
@@ -1020,11 +1031,14 @@ describe("device relay connection", () => {
           socket.send(JSON.stringify({ _tag: "TaskAssigned", task: first }))
         if (event._tag === "TaskFinished" && event.taskId === first.id)
           socket.send(JSON.stringify({ _tag: "TaskAssigned", task: followUp }))
+        if (event._tag === "TaskFailed" && event.taskId === followUp.id)
+          socket.send(JSON.stringify({ _tag: "TaskAssigned", task: retry }))
       })
     })
     run(relayUrl)
-    await vi.waitFor(() => expect(provider).toHaveBeenCalledTimes(2))
+    await vi.waitFor(() => expect(provider).toHaveBeenCalledTimes(3))
     expect(provider.mock.calls[1]?.[0].sessionId).toBe("first-session")
+    expect(provider.mock.calls[2]?.[0].sessionId).toBe("replacement")
   })
 
   it("replays files only while the reconnected relay supports them", async () => {
