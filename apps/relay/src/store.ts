@@ -1399,6 +1399,16 @@ const makeService = (
     })
   })
 
+  // Subtract only successful writes outside the device overview from total_changes().
+  // Count them in the same synchronous step so a watch never misses the next status change.
+  let nonOverviewUpdates = 0
+  const writeTaskMetadata = (operation: string, write: () => { readonly changes: number }) =>
+    persist(operation, () => {
+      const { changes } = write()
+      nonOverviewUpdates += changes
+      return changes
+    })
+
   const acknowledgeCompletion = Effect.fn("RelayStore.acknowledgeCompletion")(function* (
     taskId: TaskId,
     principal: AuthSession | "owner",
@@ -1427,7 +1437,7 @@ const makeService = (
             : `Task ${taskId} has not finished; acknowledge it after it completes`,
       })
     }
-    yield* persist("RelayStore.acknowledgeCompletion.write", () =>
+    yield* writeTaskMetadata("RelayStore.acknowledgeCompletion.write", () =>
       db
         .query(
           "UPDATE tasks SET completion_seen_at = ? WHERE id = ? AND completion_seen_at IS NULL",
@@ -1441,7 +1451,7 @@ const makeService = (
   const clearInbox = Effect.fn("RelayStore.clearInbox")(function* (
     principal: AuthSession | "owner",
   ) {
-    const { changes } = yield* persist("RelayStore.clearInbox", () =>
+    const cleared = yield* writeTaskMetadata("RelayStore.clearInbox", () =>
       db
         .query(
           `UPDATE tasks SET completion_seen_at = ?
@@ -1449,7 +1459,7 @@ const makeService = (
         )
         .run(now(), requesterIdFor(principal)),
     )
-    return ClearedInbox.make({ cleared: Number(changes) })
+    return ClearedInbox.make({ cleared })
   })
 
   const deviceColumnsWithoutBots = `id, name, description, hostname, platform, architecture, status,
@@ -1694,9 +1704,6 @@ const makeService = (
     )
     return yield* Effect.forEach(rows, deviceFromRow)
   })
-
-  // Subtract only successful timestamp writes. Counting a missed update could hide the next change.
-  let timestampUpdates = 0
 
   const deviceOverview = (
     targets?: ClientScope["targets"],
@@ -2388,7 +2395,7 @@ const makeService = (
             .query("UPDATE devices SET last_seen_at = ? WHERE id = ? AND status = ?")
             .run(timestamp, deviceId, status)
           if (heartbeat.changes === 1) {
-            timestampUpdates++
+            nonOverviewUpdates++
             return heartbeat
           }
         }
@@ -3059,17 +3066,15 @@ const makeService = (
   ): Effect.fn.Return<TaskProgress, PersistenceError | TaskProgressError> {
     if (deviceId !== undefined) {
       const progress = TaskProgress.make({ note, at: now() })
-      const changed = yield* persist("RelayStore.reportTaskProgress", () =>
-        db.withoutSync(
-          () =>
-            db
-              .query(
-                `UPDATE tasks SET progress_note = ?, progress_at = ?, updated_at = ?
+      const changed = yield* writeTaskMetadata("RelayStore.reportTaskProgress", () =>
+        db.withoutSync(() =>
+          db
+            .query(
+              `UPDATE tasks SET progress_note = ?, progress_at = ?, updated_at = ?
                WHERE id = ? AND target_device_id = ? AND status = 'running'
                  AND (? IS NULL OR run_id = ?)`,
-              )
-              .run(note, progress.at, progress.at, taskId, deviceId, runId ?? null, runId ?? null)
-              .changes,
+            )
+            .run(note, progress.at, progress.at, taskId, deviceId, runId ?? null, runId ?? null),
         ),
       )
       if (changed === 1) {
@@ -3770,7 +3775,7 @@ const makeService = (
              RETURNING *`,
           )
           .all(timestamp, expiresAt, sessionId, timestamp)
-        if (updated !== undefined) timestampUpdates++
+        if (updated !== undefined) nonOverviewUpdates++
         return updated
       }),
     )
@@ -3892,7 +3897,7 @@ const makeService = (
           .query<{ revision: string }>(
             "SELECT (total_changes() - ?) || ':' || data_version AS revision FROM pragma_data_version",
           )
-          .get(timestampUpdates)?.revision,
+          .get(nonOverviewUpdates)?.revision,
     ),
     listDevicePage,
     usage,
