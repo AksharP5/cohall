@@ -48,20 +48,26 @@ it.each([
     const program =
       helper === "quiet"
         ? "setTimeout(() => {}, 60000)"
-        : "setInterval(() => process.stdout.write('\\n'), 1); process.stdout.on('error', () => {})"
+        : `process.stdout.on("error", () => {})
+           process.stdout.write("\\n", () => process.send("writing"))
+           setInterval(() => process.stdout.write("\\n"), 1)`
     const directory = await providerFixture(
       provider,
       `const stdio = ["ignore", ${held === "stdout" ? 1 : '"ignore"'}, ${held === "stderr" ? 2 : '"ignore"'}]
+      if (${held === "stdout"}) stdio.push("ipc")
       const helper = require("node:child_process").spawn(process.execPath, ["-e", ${JSON.stringify(program)}],
         { stdio, detached: true, cwd: require("node:os").tmpdir() })
       helper.unref()
       require("node:fs").writeFileSync("helper.pid", String(helper.pid))
-      for (const event of ${JSON.stringify(events)}) console.log(JSON.stringify(event))`,
+      for (const event of ${JSON.stringify(events)}) console.log(JSON.stringify(event))
+      if (helper.connected) helper.once("message", () => helper.disconnect())`,
     )
-    // With stderr alone held open the answer must arrive without advancing the clock.
-    if (held === "stderr") vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] })
     try {
+      const start = Date.now()
+      if (held === "stdout") vi.setTimerTickMode("nextTimerAsync")
       await expect(runIn(provider, directory)).resolves.toMatchObject({ result: "Done" })
+      expect(Date.now() - start).toBe(held === "stdout" ? 2_000 : 0)
     } finally {
       vi.useRealTimers()
       process.kill(Number(await readFile(join(directory, "helper.pid"), "utf8")), "SIGKILL")
