@@ -46,15 +46,18 @@ export class Database {
   constructor(path: string, options: { readonly initializeRelay?: boolean } = {}) {
     const kind = path === ":memory:" ? "plaintext" : databaseKind(path)
     this.encrypted = kind === "encrypted" || (kind === "new" && options.initializeRelay === true)
+    const lower = (text: unknown) => (typeof text === "string" ? text.toLowerCase() : null)
     if (this.encrypted) {
       const key = relayKey(dirname(path), kind === "new")
       this.keyFile = key.path
       this.#database = openCipher(path, key, {
         fileMustExist: kind !== "new",
       })
+      this.#database.function("cohall_lower", lower)
     } else {
       this.#database = new DatabaseSync(path)
       this.#database.exec("PRAGMA temp_store=MEMORY")
+      this.#database.function("cohall_lower", lower)
     }
   }
 

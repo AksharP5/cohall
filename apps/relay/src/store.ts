@@ -1609,13 +1609,14 @@ const makeService = (
   const routingDevice = (row: RoutingRow, botId?: BotId) => {
     const device = decodeRoutingProfile(routingFields(row))
     if (botId === undefined) return device
-    const { bots } = targetRoster(device.id, row).roster
+    const { bots } = targetRoster(device.id, row)
     return bots === undefined ? device : { ...device, bots }
   }
 
   // An explicit destination needs no workspace scoring. Only bot selection needs its roster.
   const findRoutingDevice = (id: DeviceId, botId?: BotId) =>
     persist("RelayStore.findRoutingDevice", () => {
+      if (botId !== undefined) refreshTargets()
       const roster =
         botId !== undefined && !targetRosters.has(id) ? "bots_json, bots_unavailable" : noRoster
       const row = db
@@ -1732,32 +1733,23 @@ const makeService = (
       // A bot must match exactly one host. It has its own slot and no workspace.
       // A parent can supply a deadline even when the child didn't specify one.
       if (input.botId !== undefined) {
+        refreshTargets()
         const hosts = db
           .query<RoutingRow, [number, string, ...string[]]>(
             `SELECT id, name, platform, status, providers_json,
                CASE WHEN ? THEN capabilities_json ELSE '[]' END AS capabilities_json,
                '[]' AS workspaces_json, ${uncachedRosters}
-             ${fromBotHosts} ${filter.sql}
+             FROM devices WHERE forgotten_at IS NULL ${filter.sql}
+               AND id IN (SELECT device_id FROM device_bots WHERE bot_alias = cohall_lower(json_extract(?, '$')))
              ORDER BY name COLLATE NOCASE, id`,
           )
           .iterate(
             Number(input.expiresAt !== undefined || input.parentTaskId !== undefined),
             cachedRosterIds(),
             ...filter.parameters,
+            JSON.stringify(input.botId),
           )
-        const devices: RoutingDevice[] = []
-        const needle = JSON.stringify(input.botId)
-        for (const row of hosts) {
-          // Once the cache fills, skip parsing rosters that cannot contain this ID.
-          // botsJson uses JSON.stringify. A matching name still needs the exact ID check.
-          if (
-            row.bots_json !== null &&
-            targetRosters.size >= defaultDevicePageSize("targets") &&
-            !row.bots_json.includes(needle)
-          )
-            continue
-          devices.push(routingDevice(row, input.botId))
-        }
+        const devices = Array.from(hosts, (row) => routingDevice(row, input.botId))
         if (devices.length > 0) return devices
         // Distinguish an unknown bot from a client with no visible devices.
         const first = db
@@ -1890,12 +1882,19 @@ const makeService = (
       overviewFromRow,
     )
 
-  // Only the relay writes rosters. Keep at most a page of IDs and names across lookups.
-  const targetRosters = new Map<
-    DeviceId,
-    { roster: ReturnType<typeof decodeTargetRoster>; aliases: Set<string> }
-  >()
-  // Load all missing rosters in the same query, including fleets larger than the cache.
+  // Normally only this connection writes. Discard derived data if another writer commits.
+  const dataVersion = db.query<{ data_version: number }>("PRAGMA data_version")
+  let indexedVersion = dataVersion.get()?.data_version
+  const refreshTargets = () => {
+    const version = dataVersion.get()?.data_version
+    if (version === indexedVersion) return
+    targetRosters.clear()
+    indexTargetAliases(db)
+    indexedVersion = version
+  }
+
+  // Keep at most a page of IDs and names across lookups.
+  const targetRosters = new Map<DeviceId, ReturnType<typeof decodeTargetRoster>>()
   const uncachedRosters = `bots_unavailable,
     CASE WHEN id NOT IN (SELECT value FROM json_each(?)) THEN bots_json END AS bots_json`
   const cachedRosterIds = () => JSON.stringify([...targetRosters.keys()])
@@ -1903,14 +1902,9 @@ const makeService = (
     const cached = targetRosters.get(id)
     if (cached) return cached
     const roster = decodeTargetRoster(rosterFields(row))
-    const aliases = new Set<string>()
-    for (const bot of roster.bots ?? []) {
-      aliases.add(bot.id.toLowerCase())
-      aliases.add(bot.name.toLowerCase())
-    }
-    const entry = { roster, aliases }
-    if (targetRosters.size < defaultDevicePageSize("targets")) targetRosters.set(id, entry)
-    return entry
+    if (roster.bots?.length && targetRosters.size < defaultDevicePageSize("targets"))
+      targetRosters.set(id, roster)
+    return roster
   }
 
   const listDevicePage = Effect.fn("RelayStore.listDevicePage")(function* (
@@ -1966,9 +1960,20 @@ const makeService = (
         return readDevicePage(rows, limit, decodeDeviceVersion)
       })
     const name = target?.toLowerCase()
+    // A slash can belong to either name. A suffix can only match on its own host.
+    const suffixes = new Map<string, string>()
+    if (target !== undefined) {
+      for (let i = target.indexOf("/"); i >= 0; i = target.indexOf("/", i + 1)) {
+        suffixes.set(target.slice(0, i).toLowerCase(), target.slice(i + 1).toLowerCase())
+      }
+    }
+    // A single equality keeps the name indexes in cursor order without a per-page sort.
+    const match = suffixes.size ? "IN hosts" : "= (SELECT value FROM hosts)"
+    const hostNames = JSON.stringify([name, ...suffixes.keys()])
     const select = `SELECT id, name, hostname, status, ${uncachedRosters}`
     // Merge in cursor order. A worker can match on more than one alias.
     const rows = (cursor: DeviceId | undefined, batch: number) => {
+      refreshTargets()
       const parameters = [cursor ?? "", ...filter.parameters]
       return name === undefined
         ? db
@@ -1977,34 +1982,27 @@ const makeService = (
         : db
             .query<BotHostRow>(
               `${select} FROM devices WHERE id IN (
-                 WITH visible AS NOT MATERIALIZED (SELECT * ${visible})
-                 SELECT id FROM visible WHERE name = ? COLLATE NOCASE
-                 UNION SELECT id FROM visible WHERE hostname = ? COLLATE NOCASE
-                 UNION SELECT unicode_aliases.id FROM visible JOIN unicode_aliases USING(id) WHERE alias = ?
-                 UNION SELECT id FROM visible WHERE ${botHostsSql}
+                 WITH visible AS NOT MATERIALIZED (SELECT * ${visible}),
+                   hosts AS (SELECT value FROM json_each(?))
+                 SELECT id FROM visible WHERE name COLLATE NOCASE ${match}
+                 UNION SELECT id FROM visible WHERE hostname COLLATE NOCASE ${match}
+                 UNION SELECT unicode_aliases.id FROM visible JOIN unicode_aliases USING(id) WHERE alias ${match}
+                 UNION SELECT id FROM visible WHERE bots_unavailable = 1
+                 UNION SELECT device_id FROM visible JOIN device_bots ON device_id = visible.id WHERE bot_alias = ?
                  ORDER BY id LIMIT ?
                ) ORDER BY id`,
             )
-            .iterate(cachedRosterIds(), ...parameters, name, name, name, batch + 1)
-    }
-    // A slash can belong to either name. A suffix can only match on its own host.
-    const suffixes = new Map<string, string>()
-    if (target !== undefined) {
-      for (let i = target.indexOf("/"); i >= 0; i = target.indexOf("/", i + 1)) {
-        suffixes.set(target.slice(0, i).toLowerCase(), target.slice(i + 1).toLowerCase())
-      }
+            .iterate(cachedRosterIds(), ...parameters, hostNames, name, batch + 1)
     }
     const page = yield* readBatchedPage("RelayStore.listDevicePage", after, limit, rows, (row) => {
       const host = decodeBotHost(row)
-      const { roster, aliases } = targetRoster(host.id, row)
+      const roster = targetRoster(host.id, row)
       if (!roster.bots || name === undefined) return { ...host, ...roster }
       const hints = [
         name,
         suffixes.get(host.name.toLowerCase()),
         suffixes.get(host.hostname.toLowerCase()),
       ]
-      if (!hints.some((hint) => hint !== undefined && aliases.has(hint)))
-        return { ...host, ...roster, bots: [] }
       const bots = roster.bots.filter(
         (bot) => hints.includes(bot.id.toLowerCase()) || hints.includes(bot.name.toLowerCase()),
       )
@@ -2025,9 +2023,11 @@ const makeService = (
     if (page.devices.length > 0) return { ...page, devices: page.devices.slice(0, 1) }
     return yield* persist("RelayStore.listDevicePage", () => {
       const first = db
-        .query(`SELECT id, name, hostname, status ${visible} ORDER BY id LIMIT 1`)
+        .query(`SELECT id, name, hostname, status, bots_json IS NOT NULL AS has_bots
+                ${visible} ORDER BY id LIMIT 1`)
         .get("", ...filter.parameters)
-      return first === null ? page : { ...page, devices: [decodeBotHost(first)] }
+      if (first === null) return page
+      return { ...page, devices: [decodeBotHost(first.has_bots ? { ...first, bots: [] } : first)] }
     })
   })
 
@@ -4221,6 +4221,50 @@ const terminalCountSql = (table: "tasks" | "device_operations") => {
   `
 }
 
+// Match the CLI's Unicode casing without requiring older relays to know cohall_lower.
+const indexTargetAliases = (db: Database) => {
+  const botAliases = (source: "devices" | "NEW" | "OLD") =>
+    `json_each(${source}.bots_json) bot, json_each('["id","name"]') field`
+  const add = `
+    INSERT INTO device_bots (bot_alias, device_id)
+    SELECT cohall_lower(bot.value ->> field.value), NEW.id FROM ${botAliases("NEW")}
+    WHERE NEW.forgotten_at IS NULL ON CONFLICT DO NOTHING;`
+  db.transaction(() => {
+    db.exec(`
+      DROP TABLE IF EXISTS temp.unicode_aliases;
+      CREATE TEMP TABLE unicode_aliases (
+        alias TEXT NOT NULL, id TEXT NOT NULL, PRIMARY KEY(alias, id)
+      ) WITHOUT ROWID;
+      INSERT OR IGNORE INTO unicode_aliases
+        SELECT cohall_lower(name), id FROM devices INDEXED BY devices_multibyte
+        WHERE forgotten_at IS NULL AND (${multibyteAliases}) AND cohall_lower(name) <> lower(name)
+        UNION ALL
+        SELECT cohall_lower(hostname), id FROM devices INDEXED BY devices_multibyte
+        WHERE forgotten_at IS NULL AND (${multibyteAliases}) AND cohall_lower(hostname) <> lower(hostname);
+      CREATE INDEX temp.unicode_aliases_id ON unicode_aliases(id);
+      DROP TABLE IF EXISTS temp.device_bots;
+      CREATE TEMP TABLE device_bots (
+        bot_alias TEXT NOT NULL, device_id TEXT NOT NULL,
+        PRIMARY KEY(bot_alias, device_id)
+      ) WITHOUT ROWID;
+      INSERT OR IGNORE INTO device_bots (bot_alias, device_id)
+        SELECT cohall_lower(bot.value ->> field.value), devices.id
+        FROM devices INDEXED BY devices_bot_hosts, ${botAliases("devices")}
+        WHERE forgotten_at IS NULL AND (${botHostsSql});
+      CREATE TEMP TRIGGER IF NOT EXISTS device_bots_insert AFTER INSERT ON main.devices
+      WHEN NEW.bots_json IS NOT NULL
+      BEGIN ${add} END;
+      CREATE TEMP TRIGGER IF NOT EXISTS device_bots_update AFTER UPDATE OF bots_json, forgotten_at ON main.devices
+      WHEN NEW.bots_json IS NOT OLD.bots_json OR NEW.forgotten_at IS NOT OLD.forgotten_at
+      BEGIN
+        DELETE FROM device_bots WHERE device_id = OLD.id AND bot_alias IN (
+          SELECT cohall_lower(bot.value ->> field.value) FROM ${botAliases("OLD")}
+        );
+        ${add}
+      END;`)
+  })()
+}
+
 const migrate = (db: Database): Effect.Effect<void, PersistenceError> =>
   persist("RelayStore.migrate", () => {
     db.exec("PRAGMA journal_mode = WAL")
@@ -4371,27 +4415,10 @@ const migrate = (db: Database): Effect.Effect<void, PersistenceError> =>
       DROP INDEX IF EXISTS devices_extra_targets;
       CREATE INDEX IF NOT EXISTS devices_multibyte ON devices(id)
         WHERE forgotten_at IS NULL AND (${multibyteAliases});
-      DROP TABLE IF EXISTS temp.unicode_aliases;
-      CREATE TEMP TABLE unicode_aliases (
-        alias TEXT NOT NULL, id TEXT NOT NULL, PRIMARY KEY(alias, id)
-      ) WITHOUT ROWID;
+      CREATE INDEX IF NOT EXISTS devices_unavailable ON devices(id)
+        WHERE forgotten_at IS NULL AND bots_unavailable = 1;
     `)
-    const aliases = db.query<Pick<DeviceRow, "id" | "name" | "hostname">>(
-      `SELECT id, name, hostname FROM devices INDEXED BY devices_multibyte WHERE forgotten_at IS NULL
-       AND (${multibyteAliases}) AND id > ? ORDER BY id LIMIT ?`,
-    )
-    // The encrypted driver cannot write until the read cursor closes.
-    db.transaction(() => {
-      let cursor = ""
-      for (;;) {
-        const rows = aliases.all(cursor, maxDevicePageDevices)
-        for (const device of rows) indexAliases(db, device)
-        const last = rows.at(-1)
-        if (!last || rows.length < maxDevicePageDevices) break
-        cursor = last.id
-      }
-      db.exec("CREATE INDEX temp.unicode_aliases_id ON unicode_aliases(id)")
-    })()
+    indexTargetAliases(db)
     const taskColumns = db.query<{ readonly name: string }, []>("PRAGMA table_info(tasks)").all()
     if (!taskColumns.some((column) => column.name === "expires_at"))
       db.exec("ALTER TABLE tasks ADD COLUMN expires_at TEXT")
