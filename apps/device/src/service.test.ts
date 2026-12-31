@@ -81,18 +81,18 @@ describe("device service plans", () => {
     )
   })
 
-  it.skipIf(process.platform !== "win32").each([false, true])(
+  it.runIf(process.platform === "win32").concurrent.each([false, true])(
     "installs a Windows task that keeps its configuration and restarts a crashed worker (custom pnpm: %s)",
     async (customPnpm) => {
       const directory = await mkdtemp(join(tmpdir(), "cohall Windows ' \u2019 & 100%-"))
-      for (const variable of [
-        "PNPM_HOME",
-        "COHALL_PNPM_EXECUTABLE",
-        "COHALL_PNPM_STORE_DIR",
-        "COHALL_PNPM_GLOBAL_DIR",
-        "COHALL_PNPM_GLOBAL_BIN_DIR",
-      ])
-        vi.stubEnv(variable, undefined)
+      const env = {
+        ...process.env,
+        PNPM_HOME: undefined,
+        COHALL_PNPM_EXECUTABLE: undefined,
+        COHALL_PNPM_STORE_DIR: undefined,
+        COHALL_PNPM_GLOBAL_DIR: undefined,
+        COHALL_PNPM_GLOBAL_BIN_DIR: undefined,
+      }
       const entrypoint = join(directory, "cohall.cjs")
       const config = join(directory, "chosen config.json")
       const pnpmHome = join(directory, "custom tools")
@@ -172,7 +172,7 @@ Invoke-Expression $Inspection
             "-SettingsFile",
             settingsFile,
           ],
-          { env: { ...process.env, COHALL_UNRELATED_SECRET: "not-service-state" } },
+          { env: { ...env, COHALL_UNRELATED_SECRET: "not-service-state" } },
         )
         expect(JSON.parse(await readFile(settingsFile, "utf8"))).toEqual({
           DisallowStartIfOnBatteries: false,
@@ -199,20 +199,9 @@ Invoke-Expression $Inspection
         expect(Buffer.from(encoded ?? "", "base64").toString("utf16le")).not.toContain(
           "not-service-state",
         )
-        const executed = await new Promise<{ exitCode: number; stdout: string; stderr: string }>(
-          (resolveResult) => {
-            execFile(executable, arguments_, (error: ExecFileException | null, stdout, stderr) => {
-              resolveResult({
-                exitCode: typeof error?.code === "number" ? error.code : error === null ? 0 : 1,
-                stdout,
-                stderr,
-              })
-            })
-          },
-        )
+        const executed = await promisify(execFile)(executable, arguments_, { env, timeout: 20_000 })
         // PowerShell writes a progress record here when Start-Sleep first loads its module.
         expect(executed.stderr).not.toContain('S="Error"')
-        expect(executed.exitCode).toBe(0)
         const output: unknown = JSON.parse(executed.stdout)
         expect(output).toEqual({
           config,
