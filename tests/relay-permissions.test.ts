@@ -210,7 +210,12 @@ it("keeps a client's task history, files, mutations and routing scoped across a 
   expect((await run(owner.authSessions())).find((s) => s.id === limited.session.id)?.scope).toEqual(
     scope,
   )
-  expect((await run(client.usage())).retainedTasks).toBe(1)
+  const summary = await run(client.usage())
+  expect(summary).toMatchObject({
+    retainedTasks: 1,
+    devices: [{ deviceId: allowed.id, tasks: 1 }],
+  })
+  expect(await (await http(limited.token, "usage")).json()).toEqual(summary)
   await expect(run(client.getTask(foreign.id))).rejects.toMatchObject({ status: 404 })
   expect((await run(client.cancelTask(own.id))).status).toBe("cancelled")
   expect((await run(client.inbox())).items.map((task) => task.id)).toEqual([own.id])

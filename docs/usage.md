@@ -358,6 +358,10 @@ on every refresh.
 If an older installation rejects a snapshot over 2 MiB,
 [update the relay and CLI](upgrade.md).
 
+`cohall usage` counts retained tasks, including work on forgotten computers.
+Restricted clients see only their own tasks. The CLI combines large reports
+from several pages. Update both the relay and CLI if a report exceeds 2 MiB.
+
 `cohall doctor --all` checks only computers your client can see. Its `warnings`
 list counts the computers affected by each problem. One computer can have
 several problems. See `devices[].warnings` for details.
@@ -394,9 +398,9 @@ tasks first.
 
 ## Limits
 
-The relay can gzip device pages, session lists, task and inbox responses, traces and thread
-history of 64 KiB or more when the client accepts gzip. Size limits apply to
-the uncompressed JSON.
+The relay can gzip device pages, session lists, usage reports, task and inbox
+responses, traces and thread history of 64 KiB or more when the client accepts
+gzip. Size limits apply to the uncompressed JSON.
 
 | What                                      | Limit                                                 |
 | ----------------------------------------- | ----------------------------------------------------- |
