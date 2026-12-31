@@ -217,16 +217,25 @@ it("looks up a restricted follow-up without reading turns from other providers o
   const runtime = ManagedRuntime.make(RelayStore.layerFromDatabase(database))
   try {
     const store = runtime.runSync(RelayStore.Service)
-    const lookup = [makeThreadId(), "opencode", makeAuthSessionId()] as const
+    const thread = makeThreadId()
+    const requester = makeAuthSessionId()
+    const lookup = [thread, "opencode", requester] as const
+    const session = [thread, makeDeviceId(), "opencode", requester] as const
     const queries = vi.spyOn(database, "query")
     Effect.runSync(store.threadTurn(...lookup))
-    const sql = queries.mock.calls[0]?.[0]
+    Effect.runSync(store.sessionFor(...session))
+    const [turnQuery, sessionQuery] = queries.mock.calls
     queries.mockRestore()
-    if (!sql) throw new Error("Expected a thread lookup")
-    const plan = queryPlan(database, sql, ...lookup)
-    for (const field of ["requester_id", "thread_id", "provider"]) {
-      expect(plan).toContainEqual(expect.stringContaining(`${field}=?`))
+    if (!turnQuery || !sessionQuery) throw new Error("Expected a thread and session lookup")
+    const turns = queryPlan(database, turnQuery[0], ...lookup)
+    const sessions = queryPlan(database, sessionQuery[0], ...session)
+    for (const plan of [turns, sessions]) {
+      for (const field of ["requester_id", "thread_id", "provider"]) {
+        expect(plan).toContainEqual(expect.stringContaining(`${field}=?`))
+      }
     }
+    expect(sessions).toContainEqual(expect.stringContaining("target_device_id=?"))
+    expect(sessions).not.toContainEqual(expect.stringContaining("TEMP B-TREE"))
   } finally {
     await runtime.dispose()
     database.close()

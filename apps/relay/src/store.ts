@@ -823,7 +823,7 @@ const scopedSessionSql = (source: "task" | "input") => `
   SELECT prior.provider_session_id AS session_id FROM tasks prior
   WHERE (prior.thread_id, prior.target_device_id, prior.provider, prior.requester_id) =
     (${source === "task" ? "tasks.thread_id, tasks.target_device_id, tasks.provider, tasks.requester_id" : "?, ?, ?, ?"})
-    AND prior.started_at IS NOT NULL AND prior.provider_session_id IS NOT NULL
+    AND prior.requester_id <> 'owner' AND prior.started_at IS NOT NULL AND prior.provider_session_id IS NOT NULL
   ORDER BY prior.updated_at DESC, prior.rowid DESC LIMIT 1`
 
 const deviceFilter = (targets: ClientScope["targets"]) =>
@@ -4164,6 +4164,10 @@ const migrate = (db: Database): Effect.Effect<void, PersistenceError> =>
     db.exec(`CREATE INDEX IF NOT EXISTS tasks_requester_activity
         ON tasks(requester_id, thread_id, updated_at, target_device_id, status, provider)
         WHERE requester_id IS NOT NULL`)
+    // A restricted follow-up may have no saved session, even on a long thread.
+    db.exec(`CREATE INDEX IF NOT EXISTS tasks_requester_session
+        ON tasks(requester_id, thread_id, target_device_id, provider, updated_at)
+        WHERE requester_id <> 'owner' AND started_at IS NOT NULL AND provider_session_id IS NOT NULL`)
     // Find this client's turns in creation order and check message ownership
     // without loading other clients' prompts or messages from a shared thread.
     db.exec(`CREATE INDEX IF NOT EXISTS tasks_requester_created
