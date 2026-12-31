@@ -19,6 +19,7 @@ import {
   AttachmentName,
   BotId,
   type Device,
+  makeDeviceId,
   now,
   Provider,
   RequestTaskInput,
@@ -31,6 +32,7 @@ import {
   taskDeadlineError,
   type Task,
   TaskId,
+  version,
 } from "../packages/protocol/src/index.ts"
 
 const capabilities = [
@@ -483,6 +485,19 @@ const liveRelay = async (onTestFinished: TestContext["onTestFinished"]) => {
   return { store, database, url, token, post, directory }
 }
 
+// Seed each inventory in one commit so other live tests can service their sockets.
+const seedDevices = (database: Database, names: ReadonlyArray<string>, description?: string) => {
+  const devices = names.map((name) => ({ id: makeDeviceId(), name }))
+  database
+    .query(`INSERT INTO devices
+      (id, name, description, hostname, platform, architecture, status,
+       providers_json, capabilities_json, workspaces_json, version, last_seen_at)
+      SELECT value ->> 'id', value ->> 'name', ?, 'localhost', 'linux', 'x64', 'online',
+             '["codex"]', '[]', '[]', ?, ? FROM json_each(?)`)
+    .run(description ?? null, version, now(), JSON.stringify(devices))
+  return devices.map(({ id }) => id)
+}
+
 it.concurrent("confirms an automatic inbox update without returning the prompt or result a second time", async ({
   onTestFinished,
 }) => {
@@ -633,12 +648,9 @@ it.concurrent("keeps every device in order when the live overview exceeds one re
   onTestFinished,
 }) => {
   const { store, database, url, token, post } = await liveRelay(onTestFinished)
-  database.exec("PRAGMA synchronous = NORMAL")
   const description = "测试站".repeat(170)
-  for (let i = 0; i < 1_300; i++) {
-    const device = testDevice({ name: i % 2 ? "worker" : "builder", description })
-    Effect.runSync(store.upsertDevice(device))
-  }
+  const names = Array.from({ length: 1_300 }, (_, index) => (index % 2 ? "worker" : "builder"))
+  seedDevices(database, names, description)
   const client = RelayClient.make({ baseUrl: url, token })
   const snapshot = await Effect.runPromise(client.deviceOverview())
   expect(snapshot).toHaveLength(1_300)
@@ -733,16 +745,8 @@ it.concurrent("sends only the requested inventory fields and keeps cached bot ta
   }
 
   const client = RelayClient.make({ baseUrl: url, token })
-  const ids = [device.id]
-  // Only the fixture writer seeds 256 peers. A disk flush per row can block
-  // this process past the relay's HTTP keep-alive timeout on slow runners.
-  database.exec("PRAGMA synchronous = NORMAL")
-  for (let index = 0; index < 256; index++) {
-    const peer = testDevice({ name: "peer" })
-    run(store.upsertDevice(peer))
-    ids.push(peer.id)
-  }
-  const expected = ids.sort()
+  const peers = seedDevices(database, Array<string>(256).fill("peer"))
+  const expected = [device.id, ...peers].sort()
   expect(await Effect.runPromise(client.deviceTargets("worker/research"))).toEqual([
     { ...gateway, bots: [{ id: bot.id, name: bot.name }] },
   ])
