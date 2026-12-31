@@ -186,9 +186,13 @@ it("does not quote credential fragments from bad headers or malformed pairing re
   const { port } = server.address() as AddressInfo
   const baseUrl = `http://127.0.0.1:${port}`
   const client = make({ baseUrl, token: "private-value\nother" })
-  await expect(Effect.runPromise(client.inbox())).rejects.toMatchObject({
+  const invalidCredential = {
     message: "Invalid Cohall credential. Check for whitespace or invalid header characters.",
-  })
+  }
+  await expect(Effect.runPromise(client.inbox())).rejects.toMatchObject(invalidCredential)
+  await expect(Effect.runPromise(client.createTask({ prompt: "Build" }))).rejects.toMatchObject(
+    invalidCredential,
+  )
   await expect(
     Effect.runPromise(exchangePairing(baseUrl, { token: "example" })),
   ).rejects.toMatchObject({
@@ -1087,6 +1091,35 @@ it("warns that a task may be running when the relay's reply is lost", async ({
   await expect(
     Effect.runPromise(client.createTask({ prompt: "Deploy", targetDeviceId: makeDeviceId() })),
   ).rejects.toThrow("Bad gateway. The relay may have accepted this task. Check cohall tasks")
+})
+
+it("keeps the lost submission warning when a retry is rejected", async ({ onTestFinished }) => {
+  const { client, requests } = await relayAnswering(
+    onTestFinished,
+    [
+      [502, { error: "Bad gateway" }],
+      [401, { error: "Session expired" }],
+    ],
+    { taskIdempotency: true },
+  )
+  await expect(Effect.runPromise(client.createTask({ prompt: "Deploy" }))).rejects.toMatchObject({
+    status: 401,
+    message: expect.stringContaining("Session expired. The relay may have accepted this task"),
+  })
+  expect(requests).toHaveLength(2)
+})
+
+it("warns without resubmitting when an accepted task cannot be decoded", async ({
+  onTestFinished,
+}) => {
+  const { client, requests } = await relayAnswering(onTestFinished, [[201, {}]], {
+    taskIdempotency: true,
+  })
+  await expect(Effect.runPromise(client.createTask({ prompt: "Deploy" }))).rejects.toMatchObject({
+    _tag: "RelayClient.DecodeError",
+    message: expect.stringContaining("Check cohall tasks or the list_tasks tool"),
+  })
+  expect(requests).toHaveLength(1)
 })
 
 it.each([

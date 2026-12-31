@@ -240,8 +240,11 @@ The deadline includes time spent queued or waiting for an answer. Work past it f
 
 ## Retry safely
 
-Cohall retries submissions during brief outages (about 15 seconds). To recover
-a lost response, generate a UUID v4 once per task. Set `device_id` to the full
+Cohall retries submissions during brief outages (about 15 seconds). If the
+relay may have accepted a task but you got no task ID, check `cohall tasks`
+or the MCP `list_tasks` tool before sending it again.
+
+To recover a lost response, generate a UUID v4 once per task. Set `device_id` to the full
 ID from `cohall devices`.
 
 ```bash
