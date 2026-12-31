@@ -1997,6 +1997,33 @@ it("keeps input files across relay recovery before completion", async () => {
   ).toEqual(new Uint8Array(Buffer.from("report")))
 })
 
+it("counts only the client's work after a usage cursor, including forgotten workers", () => {
+  const { store } = openTestRelay()
+  const run = Effect.runSync
+  const invite = run(
+    store.createPairing({ label: "CI", roles: ["client"], scope: { tasks: "own" } }),
+  )
+  const client = run(store.exchangePairing(invite.token)).credentials[0]?.session
+  if (!client) throw new Error("Missing client session")
+  const first = testDevice({ id: orderedDeviceId(1), name: "studio" })
+  const second = testDevice({ id: orderedDeviceId(2), name: "builder", status: "offline" })
+  for (const worker of [first, second]) {
+    run(store.upsertDevice(worker))
+    for (const requester of [client, "owner"] as const) {
+      const task = run(store.createDelegation({ prompt: "Review" }, worker.id, requester))
+      run(store.requestCancellation(task.id))
+    }
+  }
+  run(store.forgetDevice(second.id))
+  expect(run(store.usagePage(client.id, first.id)).devices).toEqual([
+    {
+      id: second.id,
+      name: "builder",
+      counts: [{ provider: "codex", status: "cancelled", tasks: 1 }],
+    },
+  ])
+})
+
 it("retains all forgotten-device usage on both sides of the 256-device discovery limit", async () => {
   const { store } = openTestRelay()
   const devices = Array.from({ length: 258 }, (_, index) =>
