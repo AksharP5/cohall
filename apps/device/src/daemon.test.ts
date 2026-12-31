@@ -462,7 +462,11 @@ describe("device relay connection", () => {
           })
         })
         void run(relayUrl, provider === "grok-bot" ? "/fake/gateway.json" : undefined)
-        await vi.waitFor(() => expect(accepted).toHaveLength(1))
+        // TaskAccepted precedes local setup. Disconnect during the provider call.
+        await vi.waitFor(() => {
+          expect(accepted).toHaveLength(1)
+          expect(runner).toHaveBeenCalledOnce()
+        })
         const original = await Effect.runPromise(store.getTask(task.id))
         expect(original.status).toBe("running")
         expect(original.startedAt).toBeDefined()
