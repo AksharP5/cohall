@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.17.25](https://github.com/AksharP5/cohall/compare/v0.17.24...v0.17.25) (2026-12-31)
+
+
+### Bug Fixes
+
+* **cli:** leave results in the inbox when writing them fails ([#893](https://github.com/AksharP5/cohall/issues/893)) ([2acb77d](https://github.com/AksharP5/cohall/commit/2acb77d2c8413f0a76003cf3a17f27a2cf0e1d11))
+
 ## [0.17.24](https://github.com/AksharP5/cohall/compare/v0.17.23...v0.17.24) (2026-12-31)
 
 
