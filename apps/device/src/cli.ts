@@ -238,22 +238,27 @@ const pairingToken = async (arguments_: Arguments): Promise<string> => {
   return token
 }
 
-let outageShown = false
-const showOutage = () => {
-  if (outageShown || process.stderr.isTTY !== true) return
-  outageShown = true
-  // A command that gives up at once exits with its own error before this is due.
-  setTimeout(() => console.error("Cannot reach the relay. Retrying."), 500).unref()
-}
-
-const client = async (load = loadClientConfiguration, onOutage = () => {}) => {
+const client = async (load = loadClientConfiguration, showOutages = false) => {
   const configuration = await Effect.runPromise(load)
+  let warning: NodeJS.Timeout | undefined
+  let shown = false
   return {
     configuration,
     relay: RelayClient.makeForCommands({
       baseUrl: configuration.relayUrl,
       token: configuration.token,
-      onOutage,
+      onOutage() {
+        if (!showOutages || shown || warning !== undefined || !process.stderr.isTTY) return
+        // Give an immediate retry time to confirm the relay is still reachable.
+        warning = setTimeout(() => {
+          shown = true
+          console.error("Cannot reach the relay. Retrying.")
+        }, 500).unref()
+      },
+      onResponse() {
+        clearTimeout(warning)
+        warning = undefined
+      },
     }),
   }
 }
@@ -935,7 +940,7 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
   const { configuration, relay } = await client(
     loadClientConfiguration,
     // The live device view redraws the screen and shows outages itself.
-    command === "devices" ? undefined : showOutage,
+    command !== "devices",
   )
   if (command === "answer") {
     allowOptions(arguments_, ["request-id", "message", "message-file"])

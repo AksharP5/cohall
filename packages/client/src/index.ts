@@ -63,6 +63,8 @@ export interface RelayClientOptions {
   readonly token: string
   /** Runs after each request that found the relay unavailable, including ones that are retried. */
   readonly onOutage?: () => void
+  /** A successful response can arrive immediately after a proxy drops a held request. */
+  readonly onResponse?: () => void
 }
 
 export class RelayRequestError extends Schema.TaggedError<RelayRequestError>()(
@@ -365,8 +367,8 @@ const makeClient = <Reply extends typeof Task | typeof TaskSnapshot>(
     schema: S,
     init?: Omit<RelayRequest, "signal">,
     maxBytes?: number,
-  ) =>
-    jsonRequest(
+  ) => {
+    const response = jsonRequest(
       operation,
       baseUrl + path,
       schema,
@@ -376,13 +378,17 @@ const makeClient = <Reply extends typeof Task | typeof TaskSnapshot>(
         headers: { "content-type": "application/json", ...init?.headers },
       },
       maxBytes,
-    ).pipe(
+    )
+    if (options.onOutage === undefined && options.onResponse === undefined) return response
+    return response.pipe(
+      Effect.tap(() => Effect.sync(() => options.onResponse?.())),
       Effect.tapError((cause) =>
         Effect.sync(() => {
           if (isRelayOutage(cause)) options.onOutage?.()
         }),
       ),
     )
+  }
 
   const acknowledge = <S extends typeof TaskInboxItem | typeof completionReceipt>(
     taskId: TaskId,
