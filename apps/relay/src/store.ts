@@ -427,7 +427,8 @@ const routingOrder = {
     order: "CASE WHEN devices.status = 'offline' THEN last_seen_at END DESC, queue_depth,",
   },
   connected: { filter: "AND devices.status <> 'offline'", order: "" },
-  offline: { filter: "AND devices.status = 'offline'", order: "last_seen_at DESC, queue_depth," },
+  // Offline queues are either full or eligible. Capacity is checked before ranking.
+  offline: { filter: "AND devices.status = 'offline'", order: "last_seen_at DESC," },
 }
 export type RoutingAvailability = keyof typeof routingOrder
 
@@ -1579,6 +1580,9 @@ const makeService = (
       // A thread can switch providers. Only a single destination needs no ranking.
       const balanceQueues = targets?.length !== 1
       const { filter: available, order } = routingOrder[availability]
+      // SQLite otherwise scans the whole name index, even when no worker is connected.
+      const index =
+        availability === "connected" && targets === undefined ? "INDEXED BY devices_connected" : ""
       const rows = db
         .query<RoutingRow & { readonly queue_depth: number | null }, [number, number, ...string[]]>(
           `SELECT ${routingColumns}, ${noRoster},
@@ -1594,7 +1598,7 @@ const makeService = (
                   END FROM tasks WHERE target_device_id = devices.id
                     AND status IN ${outstandingStatusesSql}
                 ) END AS queue_depth
-           FROM devices WHERE forgotten_at IS NULL ${filter.sql} ${available}
+           FROM devices ${index} WHERE forgotten_at IS NULL ${filter.sql} ${available}
            ORDER BY ${order} name COLLATE NOCASE, id`,
         )
         .iterate(Number(input.workspace !== undefined), Number(balanceQueues), ...filter.parameters)
