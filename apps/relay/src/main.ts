@@ -166,7 +166,10 @@ const json = (value: unknown, status = 200): RelayResponse => ({
   body: JSON.stringify(value),
 })
 
-const devicePage = (page: unknown): RelayResponse => ({ ...json(page), compressible: true })
+const compressibleJson = (value: unknown, status = 200): RelayResponse => ({
+  ...json(value, status),
+  compressible: true,
+})
 
 // Heartbeats change lastSeenAt even when the terminal would show the same list.
 const watchFields = Object.keys(DeviceOverview.fields).filter((key) => key !== "lastSeenAt")
@@ -177,9 +180,9 @@ const taskResponse = (
   status = 200,
   inboxPending?: boolean,
 ): RelayResponse => {
-  if (url.searchParams.get("view") !== "status") return json(task, status)
+  if (url.searchParams.get("view") !== "status") return compressibleJson(task, status)
   const { clarifications, ...fields } = task
-  return json(
+  return compressibleJson(
     TaskSnapshot.make({
       ...fields,
       ...(inboxPending === undefined ? {} : { inboxPending }),
@@ -272,10 +275,10 @@ const sendResponse = (
     target.end(payload)
   }
   const size = compressible ? Buffer.byteLength(body) : 0
-  const largePage = size >= 64 * 1024
+  const largeBody = size >= 64 * 1024
   // Keep Vary on both the snapshot and its 304. Avoid extra headers on small one-shot reads.
-  if (largePage || etag !== undefined) target.setHeader("vary", "Accept-Encoding")
-  if (!largePage) return end()
+  if (largeBody || etag !== undefined) target.setHeader("vary", "Accept-Encoding")
+  if (!largeBody) return end()
   const accepted = target.req.headers["accept-encoding"]
   if (!accepted?.split(",").some((item) => item.trim().toLowerCase() === "gzip")) return end()
   gzip(body, { level: constants.Z_BEST_SPEED }, (error, compressed) => {
@@ -1323,9 +1326,9 @@ export const runRelay = async (): Promise<void> => {
             const etag = `W/"${digest}"`
             if (revision !== undefined) lastWatch = { revision, etag }
             if (validator === etag) return { status: 304, body: "", etag }
-            return { ...devicePage(page), etag }
+            return { ...compressibleJson(page), etag }
           }
-          return devicePage(page)
+          return compressibleJson(page)
         }
         return json(yield* store.deviceOverview(targets))
       }
@@ -1350,7 +1353,7 @@ export const runRelay = async (): Promise<void> => {
           view === "versions" && url.searchParams.get("large") === "1"
             ? maxVersionPageDevices
             : defaultDevicePageSize(view)
-        return devicePage(
+        return compressibleJson(
           yield* store.listDevicePage(
             after === null ? undefined : yield* pathId(DeviceId, after),
             view,
@@ -1466,9 +1469,10 @@ export const runRelay = async (): Promise<void> => {
         const after = url.searchParams.get("after") ?? undefined
         if (after !== undefined && !Schema.is(TaskCursor)(after))
           return yield* new RequestError({ status: 400, message: "Invalid page cursor" })
-        if (url.pathname === "/api/inbox") return json(yield* store.inboxFor(principal, after))
+        if (url.pathname === "/api/inbox")
+          return compressibleJson(yield* store.inboxFor(principal, after))
         const active = url.searchParams.get("active") === "1"
-        return json(yield* store.listTasks(principal, { active, after }))
+        return compressibleJson(yield* store.listTasks(principal, { active, after }))
       }
       if (url.pathname === "/api/inbox/ack" && request.method === "POST")
         return json(yield* store.clearInbox(principal))
@@ -1530,7 +1534,7 @@ export const runRelay = async (): Promise<void> => {
             ),
           )
           const after = trace ? url.searchParams.get("after") : undefined
-          if (after === null) return json(yield* store.traceTask(id, traceOptions))
+          if (after === null) return compressibleJson(yield* store.traceTask(id, traceOptions))
           const change = yield* store.awaitTaskChange(
             id,
             seconds,
@@ -1553,11 +1557,11 @@ export const runRelay = async (): Promise<void> => {
           )
             return json(null)
         }
-        if (trace) return json(yield* store.traceTask(id, traceOptions))
+        if (trace) return compressibleJson(yield* store.traceTask(id, traceOptions))
         const view = url.searchParams.get("view")
         if (view === "turn") return json(yield* store.getTaskTurn(id))
-        if (view === "status") return json(yield* store.getTaskStatus(id, principal))
-        return json(yield* store.getTask(id))
+        if (view === "status") return compressibleJson(yield* store.getTaskStatus(id, principal))
+        return compressibleJson(yield* store.getTask(id))
       }
       const progress = url.pathname.match(/^\/api\/tasks\/([^/]+)\/progress$/)
       if (request.method === "POST" && progress?.[1] !== undefined) {
@@ -1611,8 +1615,9 @@ export const runRelay = async (): Promise<void> => {
       if (request.method === "GET" && thread?.[1] !== undefined) {
         const id = yield* pathId(ThreadId, thread[1])
         const view = url.searchParams.get("view")
-        if (view === "history") return json(yield* store.threadHistory(id, restricted?.id))
-        return json(
+        if (view === "history")
+          return compressibleJson(yield* store.threadHistory(id, restricted?.id))
+        return compressibleJson(
           yield* store.threadContext(id, view === "target" ? "target" : "full", restricted?.id),
         )
       }

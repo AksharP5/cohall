@@ -351,8 +351,6 @@ the watch fetches all pages each time.
 
 If an older installation rejects a snapshot over 2 MiB,
 [update the relay and CLI](upgrade.md).
-The relay can compress large device pages with gzip. Response size limits
-apply to the uncompressed JSON.
 
 `cohall doctor --all` checks only computers your client can see. Its `warnings`
 list counts the computers affected by each problem. One computer can have
@@ -388,6 +386,10 @@ removes an offline computer along with its credentials. Cancel its unfinished
 tasks first.
 
 ## Limits
+
+The relay can gzip device pages, task and inbox responses, traces and thread
+history of 64 KiB or more when the client accepts gzip. Size limits apply to
+the uncompressed JSON.
 
 | What                                      | Limit                                                 |
 | ----------------------------------------- | ----------------------------------------------------- |
