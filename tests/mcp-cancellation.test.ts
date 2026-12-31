@@ -139,7 +139,7 @@ const withRelay = async (
 }
 
 for (const tool of ["delegate", "wait_task", "task_status"] as const) {
-  it.each(["cancel", "complete"] as const)(
+  it.concurrent.each(["cancel", "complete"] as const)(
     `preserves the completion inbox until ${tool} delivers a waited-for result (%s)`,
     async (outcome) => {
       await withRelay(
@@ -200,7 +200,7 @@ for (const tool of ["delegate", "wait_task", "task_status"] as const) {
 }
 
 for (const partial of [false, true]) {
-  it.each([false, true])(
+  it.concurrent.each([false, true])(
     `cancelled downloads preserve the destination after ${partial ? "partial data" : "headers"} (existing: %s)`,
     async (existing) => {
       const directory = await mkdtemp(join(tmpdir(), "cohall-mcp-download-cancel-"))
