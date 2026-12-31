@@ -1892,8 +1892,7 @@ export const runRelay = async (): Promise<void> => {
   let nextHistorySweep = 0
   const enforceDeadlines = Effect.gen(function* () {
     const store = yield* RelayStore.Service
-    const overdue = yield* store.expireTasks()
-    for (const task of overdue) if (task.status === "cancelling") sendCancellation(task)
+    yield* store.expireTasks(sendCancellation)
     // Snapshot the set so a device that still fails is retried once per tick, not re-visited immediately.
     for (const deviceId of Array.from(retryDispatchDevices)) {
       yield* Effect.tryPromise(() => dispatchPending(deviceId)).pipe(

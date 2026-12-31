@@ -117,7 +117,8 @@ it("keeps the cause of a stop through retries, recovery and clock changes", () =
           run(store.acceptTask(task.id, device.id, work.runId))
           if (cause === "relay deadline") {
             vi.setSystemTime(deadline)
-            expect(run(store.expireTasks()).map((item) => item.status)).toEqual(["cancelling"])
+            run(store.expireTasks())
+            expect(run(store.getTask(task.id)).status).toBe("cancelling")
           }
           if (cause === "requester") run(store.requestCancellation(task.id))
           if (recover) run(store.recover())

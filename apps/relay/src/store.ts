@@ -2983,15 +2983,16 @@ const makeService = (
     return updated ?? (yield* getTask(task.id))
   })
 
-  const expireTasks = Effect.fn("RelayStore.expireTasks")(() =>
+  const deadlineBatchSize = 100
+  const expireBatch = (cutoff: Timestamp) =>
     persist("RelayStore.expireTasks", () => {
       const rows = db
         .query<{ id: string; status: TaskStatus; dispatched_at: string | null }, [string]>(
           `SELECT id, status, dispatched_at FROM tasks
            WHERE expires_at <= ? AND status IN ${deadlineStatusesSql}
-           ORDER BY expires_at, id LIMIT 100`,
+           ORDER BY expires_at, id LIMIT ${deadlineBatchSize}`,
         )
-        .all(now())
+        .all(cutoff)
       if (rows.length === 0) return []
       // The relay sends cancellations only after this batch returns. Roll back the whole
       // batch on failure so every overdue turn is still eligible on the next tick.
@@ -3007,8 +3008,20 @@ const makeService = (
         if (expired.some(isTerminalTask)) pruneTerminalHistory()
         return expired
       })()
-    }),
-  )
+    })
+
+  const expireTasks = Effect.fn("RelayStore.expireTasks")(function* (
+    notify?: (task: Task) => void,
+  ) {
+    // Use one cutoff so new deadlines can't keep this sweep running indefinitely.
+    const cutoff = now()
+    for (;;) {
+      const expired = yield* expireBatch(cutoff)
+      for (const task of expired) if (task.status === "cancelling") notify?.(task)
+      if (expired.length < deadlineBatchSize) return
+      yield* Effect.promise(() => scheduler.yield())
+    }
+  })
 
   const assignTask = Effect.fn("RelayStore.assignTask")(function* (
     taskId: TaskId,
