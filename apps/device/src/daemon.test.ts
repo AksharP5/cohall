@@ -990,8 +990,14 @@ describe("device relay connection", () => {
       })
     })
     for (const starts of [1, 2, 3]) {
+      const started = Promise.withResolvers<void>()
+      provider.mockImplementationOnce(() => {
+        started.resolve()
+        return Effect.never
+      })
       const { controller, stopped } = run(relayUrl)
-      await vi.waitFor(() => expect(provider).toHaveBeenCalledTimes(starts))
+      await started.promise
+      expect(provider).toHaveBeenCalledTimes(starts)
       controller.abort()
       await stopped
     }
