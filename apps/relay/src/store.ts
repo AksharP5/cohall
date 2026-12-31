@@ -62,6 +62,7 @@ import {
   maxAttachmentBytes,
   maxDeviceCapabilities,
   maxDeviceWorkspaces,
+  maxErrorMessageLength,
   maxSocketPayloadBytes,
   defaultDevicePageSize,
   maxDevicePageResponseBytes,
@@ -2178,29 +2179,33 @@ const makeService = (
           >(
             `SELECT id, status, error, provider, started_at IS NOT NULL AS started,
                  dispatched_at IS NOT NULL AS dispatched FROM tasks
-               WHERE target_device_id = ? AND status NOT IN ${terminalStatusesSql}`,
+               WHERE target_device_id = ? AND status IN ${outstandingStatusesSql}`,
           )
           .all(deviceId)
         // Only the forgotten worker could have confirmed these cancellations or answered these Bot requests.
-        const unanswerable = outstanding.filter(
+        const blockers = outstanding.filter(
           (task) =>
-            task.status === "cancelling" ||
-            botRequestInFlight(
+            task.status !== "cancelling" &&
+            !botRequestInFlight(
               task.provider,
               task.status,
               task.started === 1,
               task.dispatched === 1,
             ),
         )
-        const unsettled = outstanding.filter((task) => !unanswerable.includes(task))
-        if (unsettled.length > 0) {
+        if (blockers.length > 0) {
+          const ids = blockers.map((task) => task.id).join(", ")
+          const message = `Device ${deviceId} still has outstanding tasks (${blockers.length}). Cancel these with cohall cancel <task-id> and retry: ${ids}`
+          // End on a complete task ID even when the queue fills the error response.
           throw new Error(
-            `Device ${deviceId} still has outstanding tasks; cancel them first: ${unsettled.map((task) => task.id).join(", ")}`,
+            message.length <= maxErrorMessageLength
+              ? message
+              : message.slice(0, message.lastIndexOf(", ", maxErrorMessageLength)),
           )
         }
         const timestamp = now()
         const forgotten = "Target device was forgotten by the relay owner"
-        for (const task of unanswerable) {
+        for (const task of outstanding) {
           const status =
             task.status !== "cancelling" || task.error === taskDeadlineError
               ? "failed"
@@ -2217,7 +2222,7 @@ const makeService = (
           )
           recordTaskTraceEvent(task.id, status, forgotten, timestamp)
         }
-        if (unanswerable.length > 0) pruneTerminalHistory()
+        if (outstanding.length > 0) pruneTerminalHistory()
         db.query(
           `UPDATE device_operations
              SET status = 'failed', error = ?, updated_at = ?, completed_at = ?

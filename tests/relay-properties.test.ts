@@ -30,7 +30,7 @@ import {
   Timestamp,
   taskDeadlineError,
   type Task,
-  type TaskId,
+  TaskId,
 } from "../packages/protocol/src/index.ts"
 
 const capabilities = [
@@ -936,23 +936,31 @@ it.concurrent("names exactly the incompatible devices and returns a conflict for
   }
 })
 
-it.concurrent("still explains which tasks block forgetting a device whose queue is nearly full", async ({
+it.concurrent("lists complete task IDs until a full queue no longer blocks forgetting a device", async ({
   onTestFinished,
 }) => {
   const { store, url, token } = await liveRelay(onTestFinished)
   const device = testDevice({ status: "offline" })
   Effect.runSync(store.upsertDevice(device))
-  for (let index = 0; index < 100; index += 1)
-    Effect.runSync(
+  const pending = new Set<TaskId>()
+  for (let index = 0; index < 100; index += 1) {
+    const task = Effect.runSync(
       store.createDelegation({ prompt: "Wait for the lost device" }, device.id, "owner"),
     )
-  const error = await Effect.runPromise(
-    Effect.flip(RelayClient.make({ baseUrl: url, token }).forgetDevice(device.id)),
-  )
-  expect(error).toMatchObject({
-    status: 409,
-    message: expect.stringContaining("still has outstanding tasks; cancel them first: "),
-  })
+    pending.add(task.id)
+  }
+  const client = RelayClient.make({ baseUrl: url, token })
+  while (pending.size > 0) {
+    const error = await Effect.runPromise(Effect.flip(client.forgetDevice(device.id)))
+    expect(error).toMatchObject({ status: 409 })
+    expect(error.message).toContain(`(${pending.size})`)
+    const ids = error.message.slice(error.message.lastIndexOf(": ") + 2).split(", ")
+    for (const id of Schema.decodeUnknownSync(Schema.Array(TaskId))(ids)) {
+      expect(pending.delete(id)).toBe(true)
+      Effect.runSync(store.requestCancellation(id))
+    }
+  }
+  expect((await Effect.runPromise(client.forgetDevice(device.id))).id).toBe(device.id)
 })
 
 it.concurrent("keeps all recent task IDs in thread history when handoff context fills the full response", async ({
