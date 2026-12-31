@@ -3,6 +3,7 @@ import {
   AnswerTaskInput,
   RequestTaskInput,
   makeDeviceId,
+  type TaskId,
   Timestamp,
   taskDeadlineError,
 } from "@cohall/protocol"
@@ -187,6 +188,30 @@ it("preserves deadlines through clarification and restart, expires queued work, 
     await runtime.dispose()
     await rm(directory, { recursive: true, force: true })
   }
+})
+
+it("settles a burst of deadlines in one sweep and sends stops only for dispatched work", async () => {
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date("2030-01-01") })
+  const { store } = openTestRelay()
+  const run = Effect.runSync
+  const queue = (deadline: string) => {
+    const target = worker()
+    run(store.upsertDevice(target))
+    const expiresAt = Timestamp.make(deadline)
+    const submit = () =>
+      run(store.createDelegation({ prompt: "Build", expiresAt }, target.id, "owner")).id
+    const active = submit()
+    run(store.assignTask(active, { markDispatched: true }))
+    return { active, waiting: Array.from({ length: 99 }, submit) }
+  }
+  const first = queue("2030-01-01T00:00:01.000Z")
+  const second = queue("2030-01-01T00:00:02.000Z")
+  vi.setSystemTime("2030-01-01T00:00:02Z")
+  const stops: TaskId[] = []
+  await Effect.runPromise(store.expireTasks((task) => stops.push(task.id)))
+  expect(stops).toEqual([first.active, second.active])
+  for (const id of [...first.waiting, ...second.waiting])
+    expect(run(store.getTask(id))).toMatchObject({ status: "failed", error: taskDeadlineError })
 })
 
 it("refuses a queued task at its deadline before the next expiry sweep", () => {

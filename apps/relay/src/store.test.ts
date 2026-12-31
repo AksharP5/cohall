@@ -122,10 +122,11 @@ it.each(["parent cancellation", "deadline"] as const)(
       })
       const sent: Array<Task> = []
       vi.setSystemTime("2030-01-01T00:00:02Z")
+      const notify = (task: Task) => sent.push(task)
       const stop = () =>
         reason === "deadline"
-          ? store.expireTasks()
-          : store.requestCancellation(root.id, (task) => sent.push(task)).pipe(Effect.as(sent))
+          ? store.expireTasks(notify).pipe(Effect.asVoid)
+          : store.requestCancellation(root.id, notify).pipe(Effect.asVoid)
       database.exec(`CREATE TEMP TRIGGER fail_second BEFORE UPDATE OF status ON tasks
         WHEN (SELECT count(*) FROM tasks WHERE status = 'cancelling') = 1
         BEGIN SELECT RAISE(FAIL, 'storage unavailable'); END`)
@@ -137,14 +138,15 @@ it.each(["parent cancellation", "deadline"] as const)(
         "running",
       ])
       database.exec("DROP TRIGGER fail_second")
-      const retried = run(stop())
-      expect(retried.map((task) => task.id).sort()).toEqual(children.map((task) => task.id).sort())
-      for (const task of retried) {
+      run(stop())
+      expect(sent.map((task) => task.id).sort()).toEqual(children.map((task) => task.id).sort())
+      for (const task of sent) {
         expect(task.status).toBe("cancelling")
         expect(task.completedAt).toBeUndefined()
         expect(task.error).toBe(reason === "deadline" ? taskDeadlineError : undefined)
       }
-      expect(run(store.expireTasks())).toEqual([])
+      run(store.expireTasks(notify))
+      expect(sent).toHaveLength(2)
     } finally {
       vi.useRealTimers()
       await runtime.dispose()
@@ -172,11 +174,14 @@ it("trims expired queued work without losing stops for dispatched tasks in the s
   queue("First")
   queue("Second")
   vi.setSystemTime("2030-01-01T00:00:04Z")
-  const expired = run(store.expireTasks())
-  expect(expired.map((task) => task.status).sort()).toEqual(["cancelling", "failed", "failed"])
+  const stops: Task[] = []
+  const expire = () => run(store.expireTasks((task) => stops.push(task)))
+  expire()
+  expect(stops.map((task) => task.id)).toEqual([active.id])
   expect(run(store.getTask(active.id)).status).toBe("cancelling")
   expect(run(store.inboxFor("owner")).items).toHaveLength(1)
-  expect(run(store.expireTasks())).toEqual([])
+  expire()
+  expect(stops).toHaveLength(1)
 })
 
 it("checks connected workers and the newest offline candidates in index order", async () => {
