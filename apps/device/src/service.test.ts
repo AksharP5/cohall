@@ -15,14 +15,14 @@ import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import { promisify } from "node:util"
 import * as fc from "fast-check"
-import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { deviceServicePlan, installDeviceService, restartDeviceService } from "./service.ts"
 import { restartScheduledTask, serviceCandidates, type CommandRunner } from "./upgrade.ts"
 import { findExecutable } from "@cohall/providers"
 
-afterEach(() => vi.unstubAllEnvs())
-
 describe("device service plans", () => {
+  afterEach(() => vi.unstubAllEnvs())
+
   beforeEach(() => {
     vi.stubEnv("PNPM_HOME", undefined)
     vi.stubEnv("XDG_DATA_HOME", undefined)
@@ -80,154 +80,6 @@ describe("device service plans", () => {
       }),
     )
   })
-
-  it.runIf(process.platform === "win32").concurrent.each([false, true])(
-    "installs a Windows task that keeps its configuration and restarts a crashed worker (custom pnpm: %s)",
-    async (customPnpm) => {
-      const directory = await mkdtemp(join(tmpdir(), "cohall Windows ' \u2019 & 100%-"))
-      const env = {
-        ...process.env,
-        PNPM_HOME: undefined,
-        COHALL_PNPM_EXECUTABLE: undefined,
-        COHALL_PNPM_STORE_DIR: undefined,
-        COHALL_PNPM_GLOBAL_DIR: undefined,
-        COHALL_PNPM_GLOBAL_BIN_DIR: undefined,
-      }
-      const entrypoint = join(directory, "cohall.cjs")
-      const config = join(directory, "chosen config.json")
-      const pnpmHome = join(directory, "custom tools")
-      const pnpmExecutable = join(pnpmHome, "pnpm.cmd")
-      const pnpmStoreDir = join(directory, "custom store", "v10")
-      const pnpmGlobalDir = join(directory, "custom packages")
-      const pnpmGlobalBinDir = join(directory, "user tools", "bin")
-      const harness = join(directory, "scheduler-fixture.ps1")
-      const settingsFile = join(directory, "settings.json")
-      const powerShell = join(
-        process.env.SystemRoot ?? "C:\\Windows",
-        "System32",
-        "WindowsPowerShell",
-        "v1.0",
-        "powershell.exe",
-      )
-      const inspection = serviceCandidates("win32", undefined)[0]?.entrypoint
-      if (inspection === undefined) throw new Error("Missing Windows task inspection")
-      try {
-        await writeFile(
-          entrypoint,
-          `const { existsSync, writeFileSync } = require('node:fs')
-const crashed = __filename + '.crashed'
-if (!existsSync(crashed)) {
-  writeFileSync(crashed, '')
-  process.exit(7)
-}
-process.stdout.write(JSON.stringify({ config: process.env.COHALL_CONFIG, args: process.argv.slice(2), node: process.execPath, pnpmHome: process.env.PNPM_HOME, pnpmExecutable: process.env.COHALL_PNPM_EXECUTABLE, pnpmStoreDir: process.env.COHALL_PNPM_STORE_DIR, pnpmGlobalDir: process.env.COHALL_PNPM_GLOBAL_DIR, pnpmGlobalBinDir: process.env.COHALL_PNPM_GLOBAL_BIN_DIR, path: process.env.PATH, unrelated: process.env.COHALL_UNRELATED_SECRET }))`,
-        )
-        await writeFile(
-          harness,
-          `param($Installer, $NodeExecutable, $Entrypoint, $Config, $PnpmHome, $PnpmExecutable, $PnpmStoreDir, $PnpmGlobalDir, $PnpmGlobalBinDir, $Inspection, $SettingsFile)
-$ErrorActionPreference = 'Stop'
-Import-Module ScheduledTasks
-function New-ScheduledTaskTrigger { param([switch]$AtLogOn, $User) return @{} }
-function Register-ScheduledTask {
-  param($TaskName, $Description, $Action, $Trigger, $Settings, [switch]$Force)
-  $global:CohallTestAction = $Action
-  $Settings | Select-Object DisallowStartIfOnBatteries, StopIfGoingOnBatteries, Priority | ConvertTo-Json | Set-Content -LiteralPath $SettingsFile -Encoding ASCII
-}
-function Get-ScheduledTask { param($TaskName, $TaskPath, $ErrorAction) return @{ Actions = @($global:CohallTestAction) } }
-& $Installer -NodeExecutable $NodeExecutable -Entrypoint $Entrypoint -ConfigurationPath $Config -PnpmHome $PnpmHome -PnpmExecutable $PnpmExecutable -PnpmStoreDir $PnpmStoreDir -PnpmGlobalDir $PnpmGlobalDir -PnpmGlobalBinDir $PnpmGlobalBinDir | Out-Null
-Invoke-Expression $Inspection
-`,
-        )
-        const installed = await promisify(execFile)(
-          powerShell,
-          [
-            "-NoProfile",
-            "-NonInteractive",
-            "-File",
-            harness,
-            "-Installer",
-            resolve("deploy/windows/install-device.ps1"),
-            "-NodeExecutable",
-            process.execPath,
-            "-Entrypoint",
-            entrypoint,
-            "-Config",
-            config,
-            ...(customPnpm
-              ? [
-                  "-PnpmHome",
-                  pnpmHome,
-                  "-PnpmExecutable",
-                  pnpmExecutable,
-                  "-PnpmStoreDir",
-                  pnpmStoreDir,
-                  "-PnpmGlobalDir",
-                  pnpmGlobalDir,
-                  "-PnpmGlobalBinDir",
-                  pnpmGlobalBinDir,
-                ]
-              : []),
-            "-Inspection",
-            inspection.inspect.arguments.at(-1) ?? "",
-            "-SettingsFile",
-            settingsFile,
-          ],
-          { env: { ...env, COHALL_UNRELATED_SECRET: "not-service-state" } },
-        )
-        expect(JSON.parse(await readFile(settingsFile, "utf8"))).toEqual({
-          DisallowStartIfOnBatteries: false,
-          StopIfGoingOnBatteries: false,
-          Priority: 4,
-        })
-        const action: unknown = JSON.parse(installed.stdout)
-        if (
-          typeof action !== "object" ||
-          action === null ||
-          !("Execute" in action) ||
-          typeof action.Execute !== "string" ||
-          !("Arguments" in action) ||
-          typeof action.Arguments !== "string"
-        ) {
-          throw new Error("Installer did not register a runnable task")
-        }
-        expect(action.Execute.toLowerCase()).toBe(powerShell.toLowerCase())
-        expect(inspection.parse(installed.stdout)).toBe(entrypoint)
-        const executable = action.Execute
-        const arguments_ = action.Arguments.split(" ")
-        const encoded = arguments_.at(-1)
-        expect(encoded).toBeDefined()
-        expect(Buffer.from(encoded ?? "", "base64").toString("utf16le")).not.toContain(
-          "not-service-state",
-        )
-        const executed = await promisify(execFile)(executable, arguments_, { env, timeout: 20_000 })
-        // PowerShell writes a progress record here when Start-Sleep first loads its module.
-        expect(executed.stderr).not.toContain('S="Error"')
-        const output: unknown = JSON.parse(executed.stdout)
-        expect(output).toEqual({
-          config,
-          args: ["device"],
-          node: process.execPath,
-          ...(customPnpm && {
-            pnpmHome,
-            pnpmExecutable,
-            pnpmStoreDir,
-            pnpmGlobalDir,
-            pnpmGlobalBinDir,
-          }),
-          path: expect.stringContaining(dirname(process.execPath) + ";"),
-        })
-        if (customPnpm) {
-          expect(JSON.parse(executed.stdout).path).toContain(`${pnpmGlobalBinDir};`)
-          expect(JSON.parse(executed.stdout).path).toContain(
-            `${join(pnpmHome, "bin")};${pnpmHome};`,
-          )
-        }
-      } finally {
-        await rm(directory, { recursive: true, force: true })
-      }
-    },
-    30_000,
-  )
 
   it.each(["linux", "darwin"] as const)(
     "keeps the selected configuration and Node runtime in an installed %s service",
@@ -674,84 +526,6 @@ Invoke-Expression $Inspection
     ).toThrow("supports Linux and macOS")
   })
 
-  it.runIf(process.platform === "win32")(
-    "stops only the worker belonging to the running Windows task",
-    async () => {
-      const startWorker = async (command: (worker: string) => ReturnType<typeof spawn>) => {
-        const directory = await mkdtemp(join(tmpdir(), "cohall-task-worker-"))
-        const worker = join(directory, "cohall.js")
-        const pidFile = join(directory, "pid")
-        await writeFile(
-          worker,
-          `require("node:fs").writeFileSync(${JSON.stringify(pidFile)}, String(process.pid))
-setInterval(() => {}, 1000)`,
-        )
-        const parent = command(worker)
-        const pid = await vi.waitFor(
-          async () => {
-            const written = Number(await readFile(pidFile, "utf8"))
-            expect(written).toBeGreaterThan(0)
-            return written
-          },
-          { timeout: 20_000 },
-        )
-        onTestFinished(async () => {
-          if (isRunning(pid)) process.kill(pid)
-          await vi.waitFor(() => expect(isRunning(pid)).toBe(false))
-          await rm(directory, { recursive: true, force: true })
-        })
-        return { parent, pid }
-      }
-      const isRunning = (pid: number): boolean => {
-        try {
-          return process.kill(pid, 0)
-        } catch {
-          return false
-        }
-      }
-      const wrappedWorker = (worker: string) => {
-        const script = `& '${process.execPath.replaceAll("'", "''")}' '${worker.replaceAll("'", "''")}' device`
-        return spawn("powershell.exe", [
-          "-NoLogo",
-          "-NoProfile",
-          "-NonInteractive",
-          "-EncodedCommand",
-          Buffer.from(script, "utf16le").toString("base64"),
-        ])
-      }
-      const byHand = await startWorker((worker) => spawn(process.execPath, [worker, "device"]))
-      const unrelated = await startWorker(wrappedWorker)
-      const orphan = await startWorker(wrappedWorker)
-      const wrapperStopped = once(orphan.parent, "exit")
-      orphan.parent.kill()
-      await wrapperStopped
-      expect(isRunning(orphan.pid)).toBe(true)
-      const managed = await startWorker(wrappedWorker)
-
-      const taskScheduler = `
-class SchedulerFixture {
-  [void] Connect() {}
-  [object] GetFolder([string]$path) { return $this }
-  [object] GetTask([string]$name) { return $this }
-  [object] GetInstances([int]$flags) { return @{ EnginePID = ${managed.parent.pid} } }
-}
-function New-Object { [SchedulerFixture]::new() }
-function Stop-ScheduledTask { Stop-Process -Id ${managed.parent.pid} -Force }
-function Start-ScheduledTask {}
-function Get-ScheduledTask { @{ State = 'Ready' } }
-`
-      await promisify(execFile)(restartScheduledTask.command, [
-        ...restartScheduledTask.arguments.slice(0, -1),
-        `${taskScheduler}${restartScheduledTask.arguments.at(-1)}`,
-      ])
-      await vi.waitFor(() => expect(isRunning(managed.pid)).toBe(false))
-      expect(isRunning(byHand.pid)).toBe(true)
-      expect(isRunning(unrelated.pid)).toBe(true)
-      expect(isRunning(orphan.pid)).toBe(true)
-    },
-    60_000,
-  )
-
   for (const platform of ["linux", "darwin", "win32"] as const) {
     const inactiveExitCode = { linux: 3, darwin: 113, win32: 3 }[platform]
     it(`only restarts an active ${platform} worker when the relay changes`, async () => {
@@ -864,89 +638,6 @@ function Get-ScheduledTask { @{ State = 'Ready' } }
     },
   )
 
-  it.skipIf(process.platform !== "win32")(
-    "checks Windows task state through PowerShell before restarting",
-    async () => {
-      const directory = await mkdtemp(join(tmpdir(), "cohall-Windows-task-state-"))
-      const harness = join(directory, "task-state.ps1")
-      try {
-        await writeFile(
-          harness,
-          `param($Check, $State)
-function Get-ScheduledTask {
-  [CmdletBinding()]
-  param($TaskName, $TaskPath)
-  if ($State -eq 'missing') { return $null }
-  if ($State -eq 'not-found') {
-    Write-Error -Message 'No MSFT_ScheduledTask objects found' -Category ObjectNotFound
-    return
-  }
-  if ($State -eq 'error') {
-    Write-Error -Message 'Access is denied' -Category PermissionDenied
-    return
-  }
-  return @{ State = $State }
-}
-Invoke-Expression $Check
-`,
-        )
-        const checkState = async (state: string) => {
-          const restarts: Array<ReadonlyArray<string>> = []
-          const runner: CommandRunner = {
-            run: async (command, arguments_) => {
-              if (arguments_ === restartScheduledTask.arguments) {
-                restarts.push(arguments_)
-                return { exitCode: 0, stdout: "", stderr: "" }
-              }
-              return new Promise((resolveResult) => {
-                execFile(
-                  command,
-                  [
-                    "-NoProfile",
-                    "-NonInteractive",
-                    "-File",
-                    harness,
-                    "-Check",
-                    arguments_.at(-1) ?? "",
-                    "-State",
-                    state,
-                  ],
-                  (error: ExecFileException | null, stdout, stderr) =>
-                    resolveResult({
-                      exitCode:
-                        typeof error?.code === "number" ? error.code : error === null ? 0 : -1,
-                      stdout,
-                      stderr,
-                    }),
-                )
-              })
-            },
-          }
-
-          if (state === "error") {
-            await expect(restartDeviceService({ platform: "win32", runner })).rejects.toThrow(
-              "Could not inspect",
-            )
-            expect(restarts).toHaveLength(0)
-            return
-          }
-          const result = await restartDeviceService({ platform: "win32", runner })
-          expect(result.running).toBe(state === "Running")
-          expect(result.restarted).toBe(state === "Running")
-          expect(restarts).toHaveLength(state === "Running" ? 1 : 0)
-        }
-        const states = ["Running", "Ready", "Disabled", "missing", "not-found", "error"]
-        // Give every PowerShell process time to release the shared script, even on failure.
-        const checks = await Promise.allSettled(states.map(checkState))
-        for (const check of checks) {
-          if (check.status === "rejected") throw check.reason
-        }
-      } finally {
-        await rm(directory, { recursive: true })
-      }
-    },
-  )
-
   it.skipIf(process.platform === "win32")(
     "rejects a service manager in a world-writable directory",
     async () => {
@@ -967,4 +658,308 @@ Invoke-Expression $Check
       }
     },
   )
+})
+
+describe.runIf(process.platform === "win32").concurrent("Windows scheduled tasks", () => {
+  it.each([false, true])(
+    "installs a Windows task that keeps its configuration and restarts a crashed worker (custom pnpm: %s)",
+    async (customPnpm) => {
+      const directory = await mkdtemp(join(tmpdir(), "cohall Windows ' \u2019 & 100%-"))
+      const env = {
+        ...process.env,
+        PNPM_HOME: undefined,
+        COHALL_PNPM_EXECUTABLE: undefined,
+        COHALL_PNPM_STORE_DIR: undefined,
+        COHALL_PNPM_GLOBAL_DIR: undefined,
+        COHALL_PNPM_GLOBAL_BIN_DIR: undefined,
+      }
+      const entrypoint = join(directory, "cohall.cjs")
+      const config = join(directory, "chosen config.json")
+      const pnpmHome = join(directory, "custom tools")
+      const pnpmExecutable = join(pnpmHome, "pnpm.cmd")
+      const pnpmStoreDir = join(directory, "custom store", "v10")
+      const pnpmGlobalDir = join(directory, "custom packages")
+      const pnpmGlobalBinDir = join(directory, "user tools", "bin")
+      const harness = join(directory, "scheduler-fixture.ps1")
+      const settingsFile = join(directory, "settings.json")
+      const powerShell = join(
+        process.env.SystemRoot ?? "C:\\Windows",
+        "System32",
+        "WindowsPowerShell",
+        "v1.0",
+        "powershell.exe",
+      )
+      const inspection = serviceCandidates("win32", undefined)[0]?.entrypoint
+      if (inspection === undefined) throw new Error("Missing Windows task inspection")
+      try {
+        await writeFile(
+          entrypoint,
+          `const { existsSync, writeFileSync } = require('node:fs')
+const crashed = __filename + '.crashed'
+if (!existsSync(crashed)) {
+  writeFileSync(crashed, '')
+  process.exit(7)
+}
+process.stdout.write(JSON.stringify({ config: process.env.COHALL_CONFIG, args: process.argv.slice(2), node: process.execPath, pnpmHome: process.env.PNPM_HOME, pnpmExecutable: process.env.COHALL_PNPM_EXECUTABLE, pnpmStoreDir: process.env.COHALL_PNPM_STORE_DIR, pnpmGlobalDir: process.env.COHALL_PNPM_GLOBAL_DIR, pnpmGlobalBinDir: process.env.COHALL_PNPM_GLOBAL_BIN_DIR, path: process.env.PATH, unrelated: process.env.COHALL_UNRELATED_SECRET }))`,
+        )
+        await writeFile(
+          harness,
+          `param($Installer, $NodeExecutable, $Entrypoint, $Config, $PnpmHome, $PnpmExecutable, $PnpmStoreDir, $PnpmGlobalDir, $PnpmGlobalBinDir, $Inspection, $SettingsFile)
+$ErrorActionPreference = 'Stop'
+Import-Module ScheduledTasks
+function New-ScheduledTaskTrigger { param([switch]$AtLogOn, $User) return @{} }
+function Register-ScheduledTask {
+  param($TaskName, $Description, $Action, $Trigger, $Settings, [switch]$Force)
+  $global:CohallTestAction = $Action
+  $Settings | Select-Object DisallowStartIfOnBatteries, StopIfGoingOnBatteries, Priority | ConvertTo-Json | Set-Content -LiteralPath $SettingsFile -Encoding ASCII
+}
+function Get-ScheduledTask { param($TaskName, $TaskPath, $ErrorAction) return @{ Actions = @($global:CohallTestAction) } }
+& $Installer -NodeExecutable $NodeExecutable -Entrypoint $Entrypoint -ConfigurationPath $Config -PnpmHome $PnpmHome -PnpmExecutable $PnpmExecutable -PnpmStoreDir $PnpmStoreDir -PnpmGlobalDir $PnpmGlobalDir -PnpmGlobalBinDir $PnpmGlobalBinDir | Out-Null
+Invoke-Expression $Inspection
+`,
+        )
+        const installed = await promisify(execFile)(
+          powerShell,
+          [
+            "-NoProfile",
+            "-NonInteractive",
+            "-File",
+            harness,
+            "-Installer",
+            resolve("deploy/windows/install-device.ps1"),
+            "-NodeExecutable",
+            process.execPath,
+            "-Entrypoint",
+            entrypoint,
+            "-Config",
+            config,
+            ...(customPnpm
+              ? [
+                  "-PnpmHome",
+                  pnpmHome,
+                  "-PnpmExecutable",
+                  pnpmExecutable,
+                  "-PnpmStoreDir",
+                  pnpmStoreDir,
+                  "-PnpmGlobalDir",
+                  pnpmGlobalDir,
+                  "-PnpmGlobalBinDir",
+                  pnpmGlobalBinDir,
+                ]
+              : []),
+            "-Inspection",
+            inspection.inspect.arguments.at(-1) ?? "",
+            "-SettingsFile",
+            settingsFile,
+          ],
+          { env: { ...env, COHALL_UNRELATED_SECRET: "not-service-state" } },
+        )
+        expect(JSON.parse(await readFile(settingsFile, "utf8"))).toEqual({
+          DisallowStartIfOnBatteries: false,
+          StopIfGoingOnBatteries: false,
+          Priority: 4,
+        })
+        const action: unknown = JSON.parse(installed.stdout)
+        if (
+          typeof action !== "object" ||
+          action === null ||
+          !("Execute" in action) ||
+          typeof action.Execute !== "string" ||
+          !("Arguments" in action) ||
+          typeof action.Arguments !== "string"
+        ) {
+          throw new Error("Installer did not register a runnable task")
+        }
+        expect(action.Execute.toLowerCase()).toBe(powerShell.toLowerCase())
+        expect(inspection.parse(installed.stdout)).toBe(entrypoint)
+        const executable = action.Execute
+        const arguments_ = action.Arguments.split(" ")
+        const encoded = arguments_.at(-1)
+        expect(encoded).toBeDefined()
+        expect(Buffer.from(encoded ?? "", "base64").toString("utf16le")).not.toContain(
+          "not-service-state",
+        )
+        const executed = await promisify(execFile)(executable, arguments_, { env, timeout: 20_000 })
+        // PowerShell writes a progress record here when Start-Sleep first loads its module.
+        expect(executed.stderr).not.toContain('S="Error"')
+        const output: unknown = JSON.parse(executed.stdout)
+        expect(output).toEqual({
+          config,
+          args: ["device"],
+          node: process.execPath,
+          ...(customPnpm && {
+            pnpmHome,
+            pnpmExecutable,
+            pnpmStoreDir,
+            pnpmGlobalDir,
+            pnpmGlobalBinDir,
+          }),
+          path: expect.stringContaining(dirname(process.execPath) + ";"),
+        })
+        if (customPnpm) {
+          expect(JSON.parse(executed.stdout).path).toContain(`${pnpmGlobalBinDir};`)
+          expect(JSON.parse(executed.stdout).path).toContain(
+            `${join(pnpmHome, "bin")};${pnpmHome};`,
+          )
+        }
+      } finally {
+        await rm(directory, { recursive: true, force: true })
+      }
+    },
+    30_000,
+  )
+
+  it("stops only the worker belonging to the running Windows task", async ({ onTestFinished }) => {
+    const startWorker = async (command: (worker: string) => ReturnType<typeof spawn>) => {
+      const directory = await mkdtemp(join(tmpdir(), "cohall-task-worker-"))
+      const worker = join(directory, "cohall.js")
+      const pidFile = join(directory, "pid")
+      await writeFile(
+        worker,
+        `require("node:fs").writeFileSync(${JSON.stringify(pidFile)}, String(process.pid))
+setInterval(() => {}, 1000)`,
+      )
+      const parent = command(worker)
+      const pid = await vi.waitFor(
+        async () => {
+          const written = Number(await readFile(pidFile, "utf8"))
+          expect(written).toBeGreaterThan(0)
+          return written
+        },
+        { timeout: 20_000 },
+      )
+      onTestFinished(async () => {
+        if (isRunning(pid)) process.kill(pid)
+        await vi.waitFor(() => expect(isRunning(pid)).toBe(false))
+        await rm(directory, { recursive: true, force: true })
+      })
+      return { parent, pid }
+    }
+    const isRunning = (pid: number): boolean => {
+      try {
+        return process.kill(pid, 0)
+      } catch {
+        return false
+      }
+    }
+    const wrappedWorker = (worker: string) => {
+      const script = `& '${process.execPath.replaceAll("'", "''")}' '${worker.replaceAll("'", "''")}' device`
+      return spawn("powershell.exe", [
+        "-NoLogo",
+        "-NoProfile",
+        "-NonInteractive",
+        "-EncodedCommand",
+        Buffer.from(script, "utf16le").toString("base64"),
+      ])
+    }
+    const byHand = await startWorker((worker) => spawn(process.execPath, [worker, "device"]))
+    const unrelated = await startWorker(wrappedWorker)
+    const orphan = await startWorker(wrappedWorker)
+    const wrapperStopped = once(orphan.parent, "exit")
+    orphan.parent.kill()
+    await wrapperStopped
+    expect(isRunning(orphan.pid)).toBe(true)
+    const managed = await startWorker(wrappedWorker)
+
+    const taskScheduler = `
+class SchedulerFixture {
+  [void] Connect() {}
+  [object] GetFolder([string]$path) { return $this }
+  [object] GetTask([string]$name) { return $this }
+  [object] GetInstances([int]$flags) { return @{ EnginePID = ${managed.parent.pid} } }
+}
+function New-Object { [SchedulerFixture]::new() }
+function Stop-ScheduledTask { Stop-Process -Id ${managed.parent.pid} -Force }
+function Start-ScheduledTask {}
+function Get-ScheduledTask { @{ State = 'Ready' } }
+`
+    await promisify(execFile)(restartScheduledTask.command, [
+      ...restartScheduledTask.arguments.slice(0, -1),
+      `${taskScheduler}${restartScheduledTask.arguments.at(-1)}`,
+    ])
+    await vi.waitFor(() => expect(isRunning(managed.pid)).toBe(false))
+    expect(isRunning(byHand.pid)).toBe(true)
+    expect(isRunning(unrelated.pid)).toBe(true)
+    expect(isRunning(orphan.pid)).toBe(true)
+  }, 60_000)
+
+  it("checks Windows task state through PowerShell before restarting", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "cohall-Windows-task-state-"))
+    const harness = join(directory, "task-state.ps1")
+    try {
+      await writeFile(
+        harness,
+        `param($Check, $State)
+function Get-ScheduledTask {
+  [CmdletBinding()]
+  param($TaskName, $TaskPath)
+  if ($State -eq 'missing') { return $null }
+  if ($State -eq 'not-found') {
+    Write-Error -Message 'No MSFT_ScheduledTask objects found' -Category ObjectNotFound
+    return
+  }
+  if ($State -eq 'error') {
+    Write-Error -Message 'Access is denied' -Category PermissionDenied
+    return
+  }
+  return @{ State = $State }
+}
+Invoke-Expression $Check
+`,
+      )
+      const checkState = async (state: string) => {
+        const restarts: Array<ReadonlyArray<string>> = []
+        const runner: CommandRunner = {
+          run: async (command, arguments_) => {
+            if (arguments_ === restartScheduledTask.arguments) {
+              restarts.push(arguments_)
+              return { exitCode: 0, stdout: "", stderr: "" }
+            }
+            return new Promise((resolveResult) => {
+              execFile(
+                command,
+                [
+                  "-NoProfile",
+                  "-NonInteractive",
+                  "-File",
+                  harness,
+                  "-Check",
+                  arguments_.at(-1) ?? "",
+                  "-State",
+                  state,
+                ],
+                (error: ExecFileException | null, stdout, stderr) =>
+                  resolveResult({
+                    exitCode:
+                      typeof error?.code === "number" ? error.code : error === null ? 0 : -1,
+                    stdout,
+                    stderr,
+                  }),
+              )
+            })
+          },
+        }
+
+        if (state === "error") {
+          await expect(restartDeviceService({ platform: "win32", runner })).rejects.toThrow(
+            "Could not inspect",
+          )
+          expect(restarts).toHaveLength(0)
+          return
+        }
+        const result = await restartDeviceService({ platform: "win32", runner })
+        expect(result.running).toBe(state === "Running")
+        expect(result.restarted).toBe(state === "Running")
+        expect(restarts).toHaveLength(state === "Running" ? 1 : 0)
+      }
+      const states = ["Running", "Ready", "Disabled", "missing", "not-found", "error"]
+      // Give every PowerShell process time to release the shared script, even on failure.
+      const checks = await Promise.allSettled(states.map(checkState))
+      for (const check of checks) {
+        if (check.status === "rejected") throw check.reason
+      }
+    } finally {
+      await rm(directory, { recursive: true })
+    }
+  })
 })
