@@ -1,82 +1,15 @@
 import { Effect } from "effect"
 import * as FastCheck from "fast-check"
-import { chmod, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises"
+import { mkdir, readFile, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { delimiter, dirname, join, relative } from "node:path"
 import { afterEach, expect, it, vi } from "vitest"
-import {
-  findExecutable,
-  run,
-  withOmittedFilesNote,
-  type CliProvider,
-  type RunOptions,
-} from "./index.ts"
+import { findExecutable, run, withOmittedFilesNote, type CliProvider } from "./index.ts"
+import { providerFixture, runIn, testDirectory } from "./test-fixtures.ts"
 
-const directories: Array<string> = []
-const originalPath = process.env.PATH
-
-afterEach(async () => {
+afterEach(() => {
   vi.unstubAllEnvs()
-  process.env.PATH = originalPath
-  delete process.env.PROVIDER_CHILD_PID
-  await Promise.all(directories.splice(0).map((path) => rm(path, { recursive: true, force: true })))
 })
-
-const waitFor = async <A>(read: () => Promise<A | undefined>): Promise<A> => {
-  const deadline = Date.now() + 5_000
-  while (Date.now() < deadline) {
-    const value = await read()
-    if (value !== undefined) {
-      return value
-    }
-    await new Promise((resolve) => setTimeout(resolve, 25))
-  }
-  throw new Error("Timed out waiting for provider fixture")
-}
-
-const isRunning = (pid: number): boolean => {
-  try {
-    process.kill(pid, 0)
-    return true
-  } catch {
-    return false
-  }
-}
-
-const providerFixture = async (provider: CliProvider, script: string): Promise<string> => {
-  const directory = await realpath(await mkdtemp(join(tmpdir(), "cohall-provider-")))
-  directories.push(directory)
-  const command = provider === "claude-code" ? "claude" : provider
-  const program = `let input = ""
-process.stdin.setEncoding("utf8")
-process.stdin.on("data", (chunk) => input += chunk)
-process.stdin.on("end", () => {
-${script}
-})`
-  if (process.platform === "win32") {
-    await writeFile(join(directory, "provider.cjs"), program)
-    await writeFile(
-      join(directory, command + ".cmd"),
-      `@ECHO off\r\n"${process.execPath}" "%~dp0provider.cjs" %*\r\n`,
-    )
-  } else {
-    await writeFile(
-      join(directory, command),
-      `#!${process.execPath}
-${program}
-`,
-      { mode: 0o755 },
-    )
-  }
-  process.env.PATH = directory
-  return directory
-}
-
-const runIn = (
-  provider: CliProvider,
-  cwd: string,
-  options: Partial<Omit<RunOptions, "provider" | "cwd">> = {},
-) => Effect.runPromise(run({ provider, threadId: "test", prompt: "test", cwd, ...options }))
 
 it.each([
   ["codex", "", 0, "", "Codex did not confirm completion. Check the workspace before retrying."],
@@ -641,40 +574,6 @@ it("validates the workspace before launching OpenCode's session lookup", async (
   })
 })
 
-it.each([
-  ["codex", "stderr", "quiet"],
-  ["opencode", "stdout", "noisy"],
-] as const)(
-  "returns the %s answer while a helper it left behind holds %s open (%s)",
-  async (provider, held, helper) => {
-    const events = {
-      codex: [
-        { type: "turn.started" },
-        { type: "item.completed", item: { type: "agent_message", text: "Done" } },
-        { type: "turn.completed" },
-      ],
-      opencode: [{ type: "text", part: { text: "Done" } }],
-    }[provider]
-    const program =
-      helper === "quiet"
-        ? "setTimeout(() => {}, 60000)"
-        : "setInterval(() => process.stdout.write('\\n'), 1); process.stdout.on('error', () => {})"
-    const directory = await providerFixture(
-      provider,
-      `const stdio = ["ignore", ${held === "stdout" ? 1 : '"ignore"'}, ${held === "stderr" ? 2 : '"ignore"'}]
-      const helper = require("node:child_process").spawn(process.execPath, ["-e", ${JSON.stringify(program)}], { stdio, detached: true })
-      helper.unref()
-      require("node:fs").writeFileSync("helper.pid", String(helper.pid))
-      for (const event of ${JSON.stringify(events)}) console.log(JSON.stringify(event))`,
-    )
-    try {
-      await expect(runIn(provider, directory)).resolves.toMatchObject({ result: "Done" })
-    } finally {
-      process.kill(Number(await readFile(join(directory, "helper.pid"), "utf8")), "SIGKILL")
-    }
-  },
-)
-
 const runWithEvents = async (provider: CliProvider, events: ReadonlyArray<unknown>) => {
   const directory = await providerFixture(
     provider,
@@ -688,8 +587,7 @@ const runWithEvents = async (provider: CliProvider, events: ReadonlyArray<unknow
 }
 
 it("selects the first runnable provider in any ordered subset of PATH entries", async () => {
-  const directory = await mkdtemp(join(tmpdir(), "cohall-provider-discovery-"))
-  directories.push(directory)
+  const directory = await testDirectory(join(tmpdir(), "cohall-provider-discovery-"))
   const command = "cohall-property-provider"
   const filename = process.platform === "win32" ? command + ".cmd" : command
   if (process.platform === "win32") vi.stubEnv("PATHEXT", ".CMD")
@@ -707,7 +605,7 @@ it("selects the first runnable provider in any ordered subset of PATH entries", 
   expect(findExecutable(join(directory, "directory", filename))).toBeUndefined()
   FastCheck.assert(
     FastCheck.property(FastCheck.shuffledSubarray(cases), (order) => {
-      process.env.PATH = order.map((name) => join(directory, name)).join(delimiter)
+      vi.stubEnv("PATH", order.map((name) => join(directory, name)).join(delimiter))
       const selected = order.find((name) => name === "first-bin" || name === "second-bin")
       expect(findExecutable(command)).toBe(
         selected === undefined ? undefined : join(directory, selected, filename),
@@ -718,8 +616,7 @@ it("selects the first runnable provider in any ordered subset of PATH entries", 
 })
 
 it("runs providers from relative PATH entries in another workspace, including Windows shims", async () => {
-  const directory = await mkdtemp(join(dirname(process.cwd()), ".cohall-provider-relative-"))
-  directories.push(directory)
+  const directory = await testDirectory(join(dirname(process.cwd()), ".cohall-provider-relative-"))
   const bin = join(directory, "bin")
   const helpers = join(directory, "helper tooling")
   await mkdir(helpers)
@@ -764,7 +661,7 @@ process.stdin.on("end", () => {
   }
   for (const providerPath of [bin, relative(process.cwd(), bin)]) {
     for (const helperPath of [helpers, relative(process.cwd(), helpers)]) {
-      process.env.PATH = [providerPath, helperPath].join(delimiter)
+      vi.stubEnv("PATH", [providerPath, helperPath].join(delimiter))
       await expect(runIn("codex", workspace)).resolves.toEqual({
         result: JSON.stringify({ cwd: workspace, helper: "helper-ok" }),
       })
@@ -1072,246 +969,10 @@ process.exitCode = 1`,
   else expect(outcome).toMatchObject(expected)
 })
 
-// OpenCode runs shell commands in their own session, outside the provider's process group.
-it.skipIf(process.platform === "win32").each([
-  { provider: "codex", detached: false },
-  { provider: "codex", detached: true },
-  { provider: "opencode", detached: true },
-] as const)(
-  "cancellation waits for the $provider process tree to terminate (detached child: $detached)",
-  async ({ provider, detached }) => {
-    const directory = await mkdtemp(join(tmpdir(), "cohall-provider-tree-"))
-    directories.push(directory)
-    const childPidPath = join(directory, "child.pid")
-    const executable = join(directory, provider)
-    // Linux lists a process by its name, which can look like the fields that follow it.
-    const child = `
-process.title = "a) S 1 1"
-require("node:fs").writeFileSync(process.env.PROVIDER_CHILD_PID, JSON.stringify({ parent: process.ppid, child: process.pid }))
-setInterval(() => {}, 1000)
-`
-    await writeFile(
-      executable,
-      `#!${process.execPath}
-if ("${provider}" === "opencode" && !process.argv.includes("list")) process.exit(1)
-process.on("SIGTERM", () => setTimeout(() => process.exit(0), 100))
-require("node:child_process").spawn(process.execPath, ["-e", ${JSON.stringify(child)}], { stdio: "ignore", detached: ${detached} })
-setInterval(() => {}, 1000)
-`,
-    )
-    await chmod(executable, 0o755)
-    process.env.PATH = directory
-    process.env.PROVIDER_CHILD_PID = childPidPath
-
-    const controller = new AbortController()
-    const running = Effect.runPromise(
-      run({
-        provider,
-        threadId: "test",
-        prompt: "test",
-        cwd: directory,
-        ...(provider === "opencode" ? { sessionId: "resume" } : {}),
-      }),
-      { signal: controller.signal },
-    ).catch(() => undefined)
-    const pids = await waitFor(() =>
-      readFile(childPidPath, "utf8")
-        .then((value) => JSON.parse(value) as { parent: number; child: number })
-        .catch(() => undefined),
-    )
-    expect(isRunning(pids.child)).toBe(true)
-    controller.abort()
-    await running
-    expect(isRunning(pids.parent)).toBe(false)
-    expect(isRunning(pids.child)).toBe(false)
-  },
-  10_000,
-)
-
-it.skipIf(process.platform === "win32")(
-  "waits for an OpenCode helper holding the lookup pipes after the launcher exits",
-  async () => {
-    const cwd = await providerFixture(
-      "opencode",
-      `
-const { spawn } = require("node:child_process")
-const helper = spawn(process.execPath, ["-e", 'setTimeout(() => require("node:fs").writeFileSync("done", "yes"), 500)'],
-  { stdio: ["ignore", 1, 2], detached: true })
-helper.unref()
-require("node:fs").writeFileSync("launcher", String(process.pid))
-console.log("[]")
-`,
-    )
-    const controller = new AbortController()
-    const running = Effect.runPromise(
-      run({ provider: "opencode", cwd, threadId: "test", sessionId: "resume", prompt: "test" }),
-      { signal: controller.signal },
-    ).catch(() => undefined)
-    await waitFor(async () => {
-      const pid = await readFile(join(cwd, "launcher"), "utf8").catch(() => undefined)
-      return pid && !isRunning(Number(pid)) ? true : undefined
-    })
-    controller.abort()
-    await running
-    expect(await readFile(join(cwd, "done"), "utf8")).toBe("yes")
-  },
-)
-
-// `sudo` with use_pty runs its command as root in a new session the worker cannot signal.
-it.skipIf(process.platform === "win32")(
-  "cancellation still force-stops the provider when a descendant group cannot be signaled",
-  async () => {
-    const directory = await mkdtemp(join(tmpdir(), "cohall-provider-eperm-"))
-    directories.push(directory)
-    const childPidPath = join(directory, "child.pid")
-    const executable = join(directory, "codex")
-    await writeFile(
-      executable,
-      `#!${process.execPath}
-const { spawn } = require("node:child_process")
-const { writeFileSync } = require("node:fs")
-process.on("SIGTERM", () => {})
-const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: ["ignore", 1, 2], detached: true })
-writeFileSync(process.env.PROVIDER_CHILD_PID, JSON.stringify({ parent: process.pid, child: child.pid }))
-setInterval(() => {}, 1000)
-`,
-      { mode: 0o755 },
-    )
-    process.env.PATH = directory
-    process.env.PROVIDER_CHILD_PID = childPidPath
-
-    const controller = new AbortController()
-    const running = Effect.runPromise(
-      run({ provider: "codex", threadId: "test", prompt: "test", cwd: directory }),
-      { signal: controller.signal },
-    ).catch(() => undefined)
-    const pids = await waitFor(() =>
-      readFile(childPidPath, "utf8")
-        .then((value) => JSON.parse(value) as { parent: number; child: number })
-        .catch(() => undefined),
-    )
-    const kill = process.kill.bind(process)
-    const signal = vi.spyOn(process, "kill").mockImplementation((pid, sig) => {
-      if (pid === -pids.child) throw Object.assign(new Error("kill EPERM"), { code: "EPERM" })
-      return kill(pid, sig)
-    })
-    const grace = new AbortController()
-    const timeout = AbortSignal.timeout
-    const timer = vi
-      .spyOn(AbortSignal, "timeout")
-      .mockImplementation((ms) => (ms === 5_000 ? grace.signal : timeout(ms)))
-    try {
-      controller.abort()
-      await vi.waitFor(() => expect(signal).toHaveBeenCalledWith(-pids.child, "SIGTERM"), {
-        timeout: 5_000,
-      })
-      expect(isRunning(pids.parent)).toBe(true)
-      vi.useFakeTimers({ toFake: ["Date"], now: Date.now() - 60_000 })
-      grace.abort()
-      await vi.waitFor(() => expect(isRunning(pids.parent)).toBe(false), { timeout: 2_000 })
-    } finally {
-      vi.useRealTimers()
-      grace.abort()
-      timer.mockRestore()
-      signal.mockRestore()
-      process.kill(-pids.child, "SIGKILL")
-      await running
-    }
-  },
-  15_000,
-)
-
-it.skipIf(process.platform === "win32").each(["codex", "claude-code"] as const)(
-  "retains the most specific diagnostic when %s closes stdin early",
-  async (provider) => {
-    const directory = await mkdtemp(join(tmpdir(), "cohall-provider-input-"))
-    directories.push(directory)
-    const executable = join(directory, provider === "claude-code" ? "claude" : provider)
-    await writeFile(
-      executable,
-      `#!${process.execPath}
-const { closeSync, readFileSync, writeSync } = require("node:fs")
-const { stdout, stderr } = JSON.parse(readFileSync("diagnostic.json", "utf8"))
-writeSync(2, stderr)
-writeSync(1, stdout)
-closeSync(0)
-setInterval(() => {}, 1000)
-`,
-      { mode: 0o755 },
-    )
-    process.env.PATH = directory
-    for (const structured of [false, true]) {
-      for (const hasStderr of [false, true]) {
-        const detail = "Provider explanation"
-        const stderr = hasStderr ? "CLI diagnostic" : ""
-        const event =
-          provider === "codex"
-            ? { type: "turn.failed", error: { message: detail } }
-            : { is_error: true, result: detail }
-        await writeFile(
-          join(directory, "diagnostic.json"),
-          JSON.stringify({ stdout: structured ? JSON.stringify(event) + "\n" : "", stderr }),
-        )
-        await expect(
-          runIn(provider, directory, { prompt: "中".repeat(131_072) }),
-        ).rejects.toMatchObject({
-          _tag: "CohallProvider.RunError",
-          message: structured
-            ? detail
-            : hasStderr
-              ? stderr
-              : expect.stringMatching(/EPIPE|ECONNRESET/),
-        })
-      }
-    }
-  },
-)
-
-it.skipIf(process.platform === "win32")(
-  "waits for pending preparation before finishing cancellation",
-  async () => {
-    const directory = await mkdtemp(join(tmpdir(), "cohall-provider-preparation-"))
-    directories.push(directory)
-    await writeFile(join(directory, "codex"), `#!${process.execPath}\nprocess.exit(0)\n`, {
-      mode: 0o755,
-    })
-    process.env.PATH = directory
-    const ready = Promise.withResolvers<void>()
-    const release = Promise.withResolvers<void>()
-    const controller = new AbortController()
-    let settled = false
-    const running = Effect.runPromise(
-      run({
-        provider: "codex",
-        threadId: "test",
-        prompt: "test",
-        cwd: directory,
-        beforeSpawn: () => {
-          ready.resolve()
-          return release.promise
-        },
-      }),
-      { signal: controller.signal },
-    )
-      .catch(() => undefined)
-      .finally(() => {
-        settled = true
-      })
-    await ready.promise
-    controller.abort()
-    await new Promise<void>((resolve) => setImmediate(resolve))
-    const settledBeforeRelease = settled
-    release.resolve()
-    await running
-    expect(settledBeforeRelease).toBe(false)
-  },
-)
-
 it.skipIf(process.platform !== "win32")(
   "runs Windows provider shims with literal arguments and prompts on stdin",
   async () => {
-    const directory = await mkdtemp(join(tmpdir(), "cohall provider & args-"))
-    directories.push(directory)
+    const directory = await testDirectory(join(tmpdir(), "cohall provider & args-"))
     await writeFile(
       join(directory, "codex.cmd"),
       `@ECHO off\r\n"${process.execPath}" "%~dp0provider.cjs" %*\r\n`,
@@ -1327,7 +988,7 @@ process.stdin.on("end", () => console.log(JSON.stringify({
 })))
 `,
     )
-    process.env.PATH = directory
+    vi.stubEnv("PATH", directory)
     vi.stubEnv("cohall_token", "fixture token")
     expect(Object.keys(process.env)).toContain("cohall_token")
     expect(process.env.COHALL_TOKEN).toBe("fixture token")
