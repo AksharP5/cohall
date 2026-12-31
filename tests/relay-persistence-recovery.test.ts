@@ -212,18 +212,28 @@ it("reconnects to replay terminal replies after temporary persistence failures",
       )
     })
 
+    const input = {
+      requestId: TaskRequestId.make(crypto.randomUUID()),
+      targetDeviceId: device.id,
+      prompt: "Run when storage recovers",
+    }
+    database.exec(`CREATE TRIGGER fail_create BEFORE INSERT ON tasks BEGIN
+      SELECT RAISE(FAIL, 'injected task creation failure');
+    END`)
+    await expect(Effect.runPromise(client.createTask(input))).rejects.toMatchObject({
+      status: 500,
+      message: expect.stringContaining("The relay may have accepted this task"),
+    })
+    database.exec("DROP TRIGGER fail_create")
     database.exec(`CREATE TRIGGER fail_api_assignment BEFORE UPDATE ON tasks
       WHEN NEW.status = 'assigned' AND NEW.provider = 'codex' BEGIN
         SELECT RAISE(FAIL, 'injected task assignment failure');
       END`)
-    const input = {
-      requestId: TaskRequestId.make(crypto.randomUUID()),
-      targetDeviceId: device.id,
-      prompt: "Recover the submitted task on retry",
-    }
-    await expect(Effect.runPromise(client.createTask(input))).rejects.toMatchObject({
-      status: 500,
-      message: expect.stringContaining("The relay may have accepted this task"),
+    const saved = await Effect.runPromise(client.createTask(input))
+    expect(saved.status).toBe("queued")
+    await expect(Effect.runPromise(client.createTask(input))).resolves.toMatchObject({
+      id: saved.id,
+      status: "queued",
     })
     // Retrying the failed CLI slot must not make an unrelated bot submission look unsuccessful.
     const bot = await Effect.runPromise(
@@ -232,13 +242,15 @@ it("reconnects to replay terminal replies after temporary persistence failures",
     expect(bot.status).toBe("assigned")
     await vi.waitFor(() => expect(events).toContainEqual({ _tag: "TaskAssigned", task: bot }))
     database.exec("DROP TRIGGER fail_api_assignment")
-    const saved = database
-      .query<{ task_id: string }>("SELECT task_id FROM task_requests WHERE request_id = ?")
-      .get(input.requestId)
-    expect(saved).not.toBeNull()
-    const retried = await Effect.runPromise(client.createTask(input))
-    expect(retried).toMatchObject({ id: saved?.task_id, status: "assigned" })
-    await vi.waitFor(() => expect(events).toContainEqual({ _tag: "TaskAssigned", task: retried }))
+    await vi.waitFor(
+      () => {
+        expect(events).toContainEqual({
+          _tag: "TaskAssigned",
+          task: expect.objectContaining({ id: saved.id, status: "assigned" }),
+        })
+      },
+      { timeout: 3_000 },
+    )
   } finally {
     for (const socket of sockets) socket.terminate()
     await stop(relay)
