@@ -4316,6 +4316,8 @@ const migrate = (db: Database): Effect.Effect<void, PersistenceError> =>
         -- UNIQUE already indexes token_hash.
         DROP INDEX IF EXISTS auth_sessions_token;
         CREATE INDEX IF NOT EXISTS auth_sessions_recent ON auth_sessions(created_at DESC, id, expires_at, revoked_at);
+        CREATE INDEX IF NOT EXISTS auth_sessions_bound ON auth_sessions(bound_device_id)
+          WHERE bound_device_id IS NOT NULL AND revoked_at IS NULL;
       `)
     for (const table of ["auth_pairings", "auth_sessions"]) {
       const columns = db.query<{ name: string }>(`PRAGMA table_info(${table})`).all()
