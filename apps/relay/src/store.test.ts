@@ -1058,11 +1058,17 @@ it("lists only the caller's tasks, newest first, and pages past simultaneous sub
 
   const queries = vi.spyOn(database, "query")
   const first = run(store.listTasks("owner", { active: false }))
-  const listQuery = queries.mock.calls.find(([sql]) => sql.includes("AS prompt_preview"))?.[0]
+  const active = run(store.listTasks("owner", { active: true }))
+  const [listQuery, activeQuery] = queries.mock.calls
+    .map(([sql]) => sql)
+    .filter((sql) => sql.includes("AS prompt_preview"))
   queries.mockRestore()
-  if (listQuery === undefined) throw new Error("Expected a task list query")
+  if (!listQuery || !activeQuery) throw new Error("Expected both task list queries")
   expect(queryPlan(database, listQuery, "owner")).toContainEqual(
     expect.stringContaining("USING COVERING INDEX tasks_requester_recent (requester_id=?)"),
+  )
+  expect(queryPlan(database, activeQuery, "owner")).toContainEqual(
+    expect.stringContaining("tasks_requester_active (requester_id=?)"),
   )
 
   expect(first.items[0]).toEqual({
@@ -1083,8 +1089,11 @@ it("lists only the caller's tasks, newest first, and pages past simultaneous sub
     [newest.id, ...sent].sort(),
   )
 
-  const active = run(store.listTasks("owner", { active: true }))
   expect(active.items.map((item) => item.id)).toEqual([newest.id, running.id])
+  run(store.finishTask(newest.id, device.id, "Done"))
+  expect(run(store.listTasks("owner", { active: true })).items.map((item) => item.id)).toEqual([
+    running.id,
+  ])
   expect(run(store.listTasks(laptop, { active: false })).items.map((item) => item.id)).toEqual([
     other.id,
   ])
