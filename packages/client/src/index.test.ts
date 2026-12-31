@@ -119,6 +119,34 @@ it("reuses only a confirmed snapshot of the same watch and refreshes after a bad
   expect(requests).toEqual([undefined, etag, undefined, etag, undefined])
 })
 
+it("does not let an ordinary first-page ETag hide changes on later watch pages", async () => {
+  const first = DeviceOverview.make({
+    ...pageDevice(1, "first"),
+    queued: 0,
+    active: 0,
+    needsInput: 0,
+    cancelling: 0,
+  })
+  const last = { ...first, id: makeDeviceId(), name: "last" }
+  let queued = 0
+  const server = createServer((request, response) => {
+    if (request.url?.includes("after=")) {
+      response.end(JSON.stringify({ devices: [{ ...last, queued }] }))
+      return
+    }
+    response.setHeader("etag", '"page-one"')
+    if (request.headers["if-none-match"]) response.writeHead(304).end()
+    else response.end(JSON.stringify({ devices: [first], nextCursor: first.id }))
+  })
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve))
+  onTestFinished(() => new Promise<void>((resolve) => server.close(() => resolve())))
+  const { port } = server.address() as AddressInfo
+  const watch = make({ baseUrl: `http://127.0.0.1:${port}`, token: "test" }).deviceOverview("watch")
+  expect(await Effect.runPromise(watch)).toEqual([first, last])
+  queued = 1
+  expect(await Effect.runPromise(watch)).toEqual([first, { ...last, queued: 1 }])
+})
+
 it("explains why the relay could not be reached", async () => {
   const server = createServer()
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve))

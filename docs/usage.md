@@ -348,12 +348,12 @@ Pipe `cohall devices --watch` to another command for one JSON snapshot of
 every computer you can access, across all pages. This includes each worker's
 latest `lastSeenAt`.
 
-In a terminal, each refresh checks your access. If the workers you can see
-fit in one response, the relay can confirm the list is unchanged
-when only heartbeat or session timestamps change. The terminal keeps the
-same pages and updates the clock and queue ages. A worker status or queue
-change shows up on the next refresh. If the list needs multiple responses,
-the watch fetches all pages each time.
+In a terminal, each refresh checks your access. The relay can confirm the
+whole list is unchanged when only heartbeat or session timestamps change.
+The terminal keeps the same pages and updates the clock and queue ages.
+A worker status or queue change shows up on the next refresh. With an older
+relay or CLI, a list that needs multiple responses is downloaded again
+on every refresh.
 
 If an older installation rejects a snapshot over 2 MiB,
 [update the relay and CLI](upgrade.md).

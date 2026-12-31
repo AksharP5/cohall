@@ -273,6 +273,8 @@ export const maxVersionPageDevices = 2_048
 // A watch snapshot omits capabilities, workspaces and bots. Keep thousands of
 // short rows in one refresh when they fit within the same byte budget.
 export const maxOverviewPageDevices = 8_192
+// A normal ETag on the first page alone cannot validate the rest of the list.
+export const pagedOverviewTagPrefix = 'W/"cohall-pages:'
 // Clients predating the limit parameter reject full and bot pages larger than 16.
 export const defaultDevicePageSize = (view: DeviceView) =>
   view === "full" || view === "bots" ? 16 : maxDevicePageDevices
