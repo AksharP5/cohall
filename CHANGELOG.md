@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.17.15](https://github.com/AksharP5/cohall/compare/v0.17.14...v0.17.15) (2026-12-31)
+
+
+### Bug Fixes
+
+* **device:** finish bot startup writes before confirming cancellation ([#811](https://github.com/AksharP5/cohall/issues/811)) ([f7d839e](https://github.com/AksharP5/cohall/commit/f7d839e782b37a5422546e671d8a8b4576f9792d))
+* **device:** stop counting finished turns as crashes after a restore ([#812](https://github.com/AksharP5/cohall/issues/812)) ([9eb5528](https://github.com/AksharP5/cohall/commit/9eb55287ca4c05a4338907a9c343609cf3e723a6))
+
+
+### Performance Improvements
+
+* **cli:** speed up repeated commands with Node’s compile cache ([#813](https://github.com/AksharP5/cohall/issues/813)) ([86f6516](https://github.com/AksharP5/cohall/commit/86f6516ac93d0fb958a3655b78b0aaed480b8c68))
+* **relay:** cut transfer size for large results and conversations ([#814](https://github.com/AksharP5/cohall/issues/814)) ([383f3c6](https://github.com/AksharP5/cohall/commit/383f3c6c54cdfd292235e65ba8b2d0378134ee85))
+* **relay:** skip unrelated messages after the first page of tasks ([#809](https://github.com/AksharP5/cohall/issues/809)) ([430418e](https://github.com/AksharP5/cohall/commit/430418e38e7d8be2fa3c57948c69236c1909b09d))
+* **relay:** skip unrelated turns when resuming client sessions ([#807](https://github.com/AksharP5/cohall/issues/807)) ([6b33027](https://github.com/AksharP5/cohall/commit/6b330272487cf739f258e24aca1c17d98d9a20e5))
+
 ## [0.17.14](https://github.com/AksharP5/cohall/compare/v0.17.13...v0.17.14) (2026-12-31)
 
 
