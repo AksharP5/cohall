@@ -105,6 +105,20 @@ it("returns Claude's small answer independently of large denied-write records", 
   }
 })
 
+it("reports Claude's document limit even when stderr contains a warning", async () => {
+  const directory = await providerFixture(
+    "claude-code",
+    `
+    process.stderr.write("provider warning")
+    process.stdout.write(Buffer.alloc(32 * 1024 * 1024 + 1, 32))
+    process.exitCode = 1
+  `,
+  )
+  await expect(runIn("claude-code", directory)).rejects.toMatchObject({
+    message: "Claude Code output exceeded 32 MiB including tool records",
+  })
+})
+
 it("prefers Claude's structured explanation on nonzero exits for every diagnostic field", async () => {
   const directory = await providerFixture(
     "claude-code",

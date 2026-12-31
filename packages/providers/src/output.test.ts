@@ -1,7 +1,13 @@
 import * as FastCheck from "fast-check"
 import { Readable } from "node:stream"
 import { expect, it } from "vitest"
-import { captureTail, captureText, missingSession, parseClaude, readOutput } from "./output.ts"
+import {
+  captureClaudeOutput,
+  captureTail,
+  missingSession,
+  parseClaude,
+  readOutput,
+} from "./output.ts"
 
 const answer = FastCheck.string({ minLength: 1, unit: "binary" })
 const chunkWidth = FastCheck.integer({ min: 1, max: 127 })
@@ -175,7 +181,7 @@ it("stdout and stderr enforce byte budgets independently of the size of each rea
           text: bytes.subarray(Math.max(0, bytes.length - limit)).toString("utf8"),
           truncated: bytes.length > limit,
         })
-        const bounded = captureText(chunks(bytes, width), limit)
+        const bounded = captureClaudeOutput(chunks(bytes, width), limit)
         if (bytes.length > limit) await expect(bounded).rejects.toThrow(/exceeded/)
         else await expect(bounded).resolves.toBe(value)
       },
