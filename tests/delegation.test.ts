@@ -12,7 +12,6 @@ import {
   TaskTrace,
   ThreadId,
   Timestamp,
-  isTerminalTask,
   taskDeadlineError,
   type AuthSession,
   type PairingResult,
@@ -29,16 +28,17 @@ import { createServer as createHttpServer } from "node:http"
 import { tmpdir } from "node:os"
 import { join, relative } from "node:path"
 import { promisify } from "node:util"
-import { afterEach, describe, expect, it } from "vitest"
+import { describe, expect, it, type TestContext } from "vitest"
 
-const children: Array<ChildProcess> = []
-const directories: Array<string> = []
+const baseEnvironment = Object.fromEntries(
+  Object.entries(process.env).filter(([name]) => !name.startsWith("COHALL_")),
+)
 const executeFile = promisify(execFile)
 const root = process.cwd()
 
 const runCohall = async (
   args: ReadonlyArray<string>,
-  env: NodeJS.ProcessEnv = process.env,
+  env: NodeJS.ProcessEnv = baseEnvironment,
 ): Promise<string> => {
   const result = await executeFile("node", ["bin/cohall.js", ...args], {
     cwd: root,
@@ -48,16 +48,28 @@ const runCohall = async (
   return result.stdout
 }
 
-const startDevice = (env: NodeJS.ProcessEnv) => {
-  children.push(spawn("node", ["bin/cohall.js", "device"], { cwd: root, env, stdio: "ignore" }))
-}
-
-const startTestRelay = async (directory: string, ownerToken: string, env = process.env) => {
-  const { relay, baseUrl: relayUrl } = await startRelay(join(directory, "relay"), ownerToken, {
-    env: { ...env, COHALL_RELAY_KEY_DIR: join(directory, "keys") },
+const setup = async ({ onTestFinished }: TestContext) => {
+  const directory = await mkdtemp(join(tmpdir(), "cohall-delegation-"))
+  const children: Array<ChildProcess> = []
+  onTestFinished(async () => {
+    await Promise.all(children.map(stop))
+    await rm(directory, { recursive: true, force: true })
   })
-  children.push(relay)
-  return { owner: RelayClient.make({ baseUrl: relayUrl, token: ownerToken }), relayUrl }
+  const startDevice = (env: NodeJS.ProcessEnv) => {
+    children.push(spawn("node", ["bin/cohall.js", "device"], { cwd: root, env, stdio: "ignore" }))
+  }
+  const startTestRelay = async (ownerToken: string) => {
+    const { relay, baseUrl: relayUrl } = await startRelay(join(directory, "relay"), ownerToken, {
+      env: {
+        ...baseEnvironment,
+        COHALL_RELAY_KEY_DIR: join(directory, "keys"),
+        COHALL_CONFIG: join(directory, "relay-config.json"),
+      },
+    })
+    children.push(relay)
+    return { owner: RelayClient.make({ baseUrl: relayUrl, token: ownerToken }), relayUrl }
+  }
+  return { directory, startDevice, startTestRelay }
 }
 
 const mcpTransport = (configPath: string, relayUrl: string, token: string) =>
@@ -99,17 +111,9 @@ const pollUntil = <A, E>(read: Effect.Effect<A, E>, until: (value: A) => boolean
     ),
   )
 
-afterEach(async () => {
-  await Promise.all(children.splice(0).map(stop))
-  await Promise.all(
-    directories.splice(0).map((directory) => rm(directory, { recursive: true, force: true })),
-  )
-})
-
-describe("headless Cohall", () => {
-  it("lists multiple bots and targets them through the CLI and MCP", async () => {
-    const directory = await mkdtemp(join(tmpdir(), "cohall-bots-"))
-    directories.push(directory)
+describe.concurrent("headless Cohall", () => {
+  it("lists multiple bots and targets them through the CLI and MCP", async (ctx) => {
+    const { directory } = await setup(ctx)
     const configPath = join(directory, "config.json")
     const timestamp = Timestamp.make("2026-08-09T12:00:00.000Z")
     const device = Device.make({
@@ -166,7 +170,7 @@ describe("headless Cohall", () => {
       throw new Error("Missing HTTP test address")
     const relayUrl = `http://127.0.0.1:${address.port}`
     const environment = {
-      ...process.env,
+      ...baseEnvironment,
       COHALL_CONFIG: configPath,
       COHALL_RELAY_URL: relayUrl,
       COHALL_CLIENT_TOKEN: "bot-test-token",
@@ -264,9 +268,8 @@ describe("headless Cohall", () => {
     }
   })
 
-  it("pairs, delegates through every provider, resumes, cancels, and revokes", async () => {
-    const directory = await mkdtemp(join(tmpdir(), "cohall-e2e-"))
-    directories.push(directory)
+  it("pairs, delegates through every provider, resumes, cancels, and revokes", async (ctx) => {
+    const { directory, startDevice, startTestRelay } = await setup(ctx)
     const bin = join(directory, "bin")
     const fakeLog = join(directory, "provider-args.log")
     const configPath = join(directory, "config", "config.json")
@@ -339,14 +342,14 @@ printf '%s\n' '{"type":"text","sessionID":"44444444-4444-4444-8444-444444444444"
     expect(await runCohall(["delegate", "--help"])).toContain("cohall delegate")
     expect(await runCohall(["upgrade", "--help"])).toContain("cohall upgrade")
 
-    const { owner, relayUrl } = await startTestRelay(directory, ownerToken)
+    const { owner, relayUrl } = await startTestRelay(ownerToken)
 
-    const ownerEnvironment: NodeJS.ProcessEnv = {
-      ...process.env,
+    const ownerEnvironment = {
+      ...baseEnvironment,
+      COHALL_CONFIG: join(directory, "owner.json"),
       COHALL_RELAY_URL: relayUrl,
       COHALL_TOKEN: ownerToken,
     }
-    delete ownerEnvironment.COHALL_CLIENT_TOKEN
     const pairingJson: unknown = JSON.parse(
       await runCohall(["pair", "--label", "Test machine"], ownerEnvironment),
     )
@@ -386,7 +389,7 @@ printf '%s\n' '{"type":"text","sessionID":"44444444-4444-4444-8444-444444444444"
     await runCohall(
       ["join", "--token-file", pairingTokenPath, "--relay", relayUrl, "--client-only"],
       {
-        ...process.env,
+        ...baseEnvironment,
         COHALL_CONFIG: configPath,
       },
     )
@@ -401,18 +404,18 @@ printf '%s\n' '{"type":"text","sessionID":"44444444-4444-4444-8444-444444444444"
     expect(issued[0]).not.toHaveProperty("deviceId")
     await expect(
       runCohall(["devices"], {
-        ...process.env,
+        ...baseEnvironment,
         COHALL_CONFIG: configPath,
         COHALL_RELAY_URL: "http://127.0.0.1:1",
       }),
     ).rejects.toMatchObject({ stderr: expect.stringContaining("No client credential") })
     await runCohall(["configure", "--name", "same-relay"], {
-      ...process.env,
+      ...baseEnvironment,
       COHALL_CONFIG: configPath,
     })
     expect(JSON.parse(await readFile(configPath, "utf8"))).toHaveProperty("clientToken")
     await runCohall(["configure", "--relay", "http://127.0.0.1:1"], {
-      ...process.env,
+      ...baseEnvironment,
       COHALL_CONFIG: configPath,
     })
     const moved = JSON.parse(await readFile(configPath, "utf8")) as Record<string, unknown>
@@ -421,7 +424,7 @@ printf '%s\n' '{"type":"text","sessionID":"44444444-4444-4444-8444-444444444444"
 
     const client = RelayClient.make({ baseUrl: relayUrl, token: clientCredential.token })
     startDevice({
-      ...process.env,
+      ...baseEnvironment,
       PATH: `${bin}:${process.env.PATH ?? ""}`,
       PROVIDER_FAKE_LOG: fakeLog,
       COHALL_CONFIG: configPath,
@@ -443,7 +446,8 @@ printf '%s\n' '{"type":"text","sessionID":"44444444-4444-4444-8444-444444444444"
     expect(browser?.label).toContain("sign-in unverified")
 
     const cliEnvironment = {
-      ...process.env,
+      ...baseEnvironment,
+      COHALL_CONFIG: join(directory, "client.json"),
       COHALL_RELAY_URL: relayUrl,
       COHALL_CLIENT_TOKEN: clientCredential.token,
     }
@@ -452,11 +456,12 @@ printf '%s\n' '{"type":"text","sessionID":"44444444-4444-4444-8444-444444444444"
       Schema.decodeUnknownSync(TaskResult)(
         JSON.parse(await cli("delegate", "--target", "test-device", "--workspace", root, ...args)),
       )
-    const waitForTerminal = (id: TaskId) => pollUntil(client.getTask(id), isTerminalTask)
+    const waitForTerminal = (id: TaskId) => Effect.runPromise(client.getTask(id, 10))
     const listed: unknown = JSON.parse(await cli("devices"))
     expect(Schema.decodeUnknownSync(Schema.Array(Device))(listed)).toHaveLength(1)
 
     const mcp = new McpClient({ name: "cohall-test", version: "0.2.0" })
+    ctx.onTestFinished(() => mcp.close())
     await mcp.connect(
       mcpTransport(join(directory, "mcp-client.json"), relayUrl, clientCredential.token),
     )
@@ -635,7 +640,6 @@ printf '%s\n' '{"type":"text","sessionID":"44444444-4444-4444-8444-444444444444"
     expect(JSON.parse(await cli("tasks", "--active"))).toEqual({ items: [], hasMore: false })
     const mcpTasks = await mcp.callTool({ name: "list_tasks", arguments: {} })
     expect(mcpTasks.content).toMatchObject([{ text: JSON.stringify(recent) }])
-    await mcp.close()
     await expect(
       Effect.runPromise(owner.acknowledgeCompletion(completed.id)),
     ).rejects.toMatchObject({
@@ -770,15 +774,11 @@ printf '%s\n' '{"type":"text","sessionID":"44444444-4444-4444-8444-444444444444"
     expect(sessions.filter((session) => session.label === "Test machine")).toHaveLength(2)
   }, 40_000)
 
-  it("pauses for a worker question after client-only re-pairing and resumes through MCP", async () => {
-    const directory = await mkdtemp(join(tmpdir(), "cohall-task-input-"))
-    directories.push(directory)
+  it("pauses for a worker question after client-only re-pairing and resumes through MCP", async (ctx) => {
+    const { directory, startDevice, startTestRelay } = await setup(ctx)
     const configPath = join(directory, "worker.json")
     const runsPath = join(directory, "runs.jsonl")
     const bin = join(directory, "bin")
-    const baseEnvironment = Object.fromEntries(
-      Object.entries(process.env).filter(([name]) => !name.startsWith("COHALL_")),
-    )
     await mkdir(bin)
     const codex = join(bin, "codex")
     await writeFile(
@@ -806,10 +806,7 @@ if (!process.argv.includes('resume')) {
     )
     await chmod(codex, 0o755)
     const ownerToken = "clarification-test-owner".padEnd(64, "0")
-    const { owner, relayUrl } = await startTestRelay(directory, ownerToken, {
-      ...baseEnvironment,
-      COHALL_CONFIG: join(directory, "relay-config.json"),
-    })
+    const { owner, relayUrl } = await startTestRelay(ownerToken)
     const pairing = await Effect.runPromise(
       owner.createPairing({ label: "Worker", roles: ["client", "device"] }),
     )
