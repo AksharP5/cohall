@@ -1349,6 +1349,39 @@ describe("device relay connection", () => {
     )
   })
 
+  it("keeps every bot addressable when escaped descriptions overflow a frame, including on reconnect", async () => {
+    const { server, relayUrl } = await startServer()
+    const bots = Array.from({ length: 256 }, (_, index) => ({
+      id: BotId.make(String(index).padStart(3, "0") + "台".repeat(253)),
+      name: "研".repeat(128),
+      description: "\0".repeat(512),
+    }))
+    vi.spyOn(Grok, "discoverGrokBots").mockResolvedValue(bots)
+    const reports: Array<{ bytes: number; bots: Device["bots"] }> = []
+    const expected = bots.map(({ id, name }) => ({ id, name }))
+    server.on("connection", (socket) => {
+      socket.once("message", () => sendConnected(socket))
+      socket.on("message", (message) => {
+        const event = Schema.decodeUnknownSync(SocketEvent)(JSON.parse(message.toString()))
+        const roster =
+          event._tag === "DeviceHello"
+            ? event.device.bots
+            : event._tag === "DeviceHeartbeat"
+              ? event.bots
+              : undefined
+        if (!roster) return
+        reports.push({ bytes: Buffer.byteLength(message.toString()), bots: roster })
+        if (reports.length === 1) socket.close()
+      })
+    })
+    run(relayUrl, "/fake/gateway.json")
+    await vi.waitFor(() => expect(reports.length).toBe(2), { timeout: 5_000 })
+    for (const report of reports) {
+      expect(report.bytes).toBeLessThanOrEqual(maxSocketPayloadBytes)
+      expect(report.bots).toEqual(expected)
+    }
+  })
+
   it("omits unchanged rosters but resends them after relay errors and gateway changes", async () => {
     vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] })
     const { server, relayUrl } = await startServer()

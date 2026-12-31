@@ -117,6 +117,8 @@ answer back. A supervisor that restarts on clean exits can also
 
 From an authorized client, check `cohall bots` for the [targets](usage.md#named-bots).
 If a bot is missing, check `cohall doctor` on its computer for a gateway warning.
+The worker can list up to 256 bots. If the encoded list exceeds 1 MiB, the
+worker leaves out descriptions and keeps every name and ID.
 
 ## Have a Bot do the setup
 

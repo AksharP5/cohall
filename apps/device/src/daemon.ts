@@ -872,15 +872,21 @@ const connect = (
         }
         const sendHeartbeat = (roster?: BotRoster): void => {
           reportedStatus = deviceStatus(state)
-          send(
-            state,
-            SocketEvent.make({
-              _tag: "DeviceHeartbeat",
-              deviceId: configuration.id,
-              status: reportedStatus,
-              ...(resendRoster ? state.roster : roster),
-            }),
-          )
+          if (state.socket !== socket || socket.readyState !== WebSocket.OPEN) return
+          const event = SocketEvent.cases.DeviceHeartbeat.make({
+            _tag: "DeviceHeartbeat",
+            deviceId: configuration.id,
+            status: reportedStatus,
+            ...(resendRoster ? state.roster : roster),
+          })
+          let payload = JSON.stringify(event)
+          if (event.bots && Buffer.byteLength(payload) > maxSocketPayloadBytes) {
+            // All 256 names and IDs fit even at maximum JSON expansion.
+            const bots = event.bots.map(({ id, name }) => ({ id, name }))
+            payload = JSON.stringify({ ...event, bots })
+            console.error("Bot list exceeded 1 MiB. Sending names and IDs without descriptions.")
+          }
+          socket.send(payload)
           resendRoster = false
         }
         // A link can die without closing when the computer sleeps or changes networks.
@@ -963,14 +969,17 @@ const connect = (
                 }
                 clearTimeout(connectionDeadline)
                 reportedStatus = deviceStatus(state)
-                socket.send(
-                  JSON.stringify(
-                    SocketEvent.make({
-                      _tag: "DeviceHello",
-                      device: describeDevice(configuration, reportedStatus, state.roster),
-                    }),
-                  ),
-                )
+                const hello = SocketEvent.cases.DeviceHello.make({
+                  _tag: "DeviceHello",
+                  device: describeDevice(configuration, reportedStatus, state.roster),
+                })
+                const payload = JSON.stringify(hello)
+                if (hello.device.bots && Buffer.byteLength(payload) > maxSocketPayloadBytes) {
+                  // A cached roster can fit on its own but not alongside workspace paths.
+                  const { bots, botsUnavailable: _unavailable, ...device } = hello.device
+                  socket.send(JSON.stringify({ ...hello, device }))
+                  sendHeartbeat({ bots })
+                } else socket.send(payload)
                 for (const pending of state.terminal.values()) sendTerminal(state, pending)
                 for (const payload of state.operationTerminal.values()) {
                   socket.send(payload)
