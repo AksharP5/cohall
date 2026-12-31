@@ -244,14 +244,18 @@ it("preserves submission order when queued tasks and thread messages share a tim
   try {
     const device = testDevice({ name: "ordered-worker", status: "offline" })
     await Effect.runPromise(store.upsertDevice(device))
-    const invite = await Effect.runPromise(
-      store.createPairing({ label: "CI", roles: ["client"], scope: { tasks: "own" } }),
-    )
-    const client = (await Effect.runPromise(store.exchangePairing(invite.token))).credentials[0]
-      ?.session
-    if (!client) throw new Error("Missing client session")
+    const pair = (label: string) => {
+      const invite = Effect.runSync(
+        store.createPairing({ label, roles: ["client"], scope: { tasks: "own" } }),
+      )
+      const session = Effect.runSync(store.exchangePairing(invite.token)).credentials[0]?.session
+      if (!session) throw new Error("Missing client session")
+      return session
+    }
+    const client = pair("CI")
+    const desktop = pair("Desktop")
     const first = await Effect.runPromise(
-      store.createDelegation({ prompt: "First" }, device.id, "owner"),
+      store.createDelegation({ prompt: "First" }, device.id, desktop),
     )
     const tasks = [first]
     for (let index = 1; index < 25; index += 1) {
@@ -260,7 +264,7 @@ it("preserves submission order when queued tasks and thread messages share a tim
           store.createDelegation(
             { prompt: `Follow-up ${index}`, threadId: first.threadId },
             device.id,
-            index === 1 || index === 3 ? client : "owner",
+            index === 1 || index === 3 ? client : desktop,
           ),
         ),
       )
@@ -275,6 +279,7 @@ it("preserves submission order when queued tasks and thread messages share a tim
     )
     expect(context.truncated).toBe(true)
 
+    await Effect.runPromise(store.finishTask(first.id, device.id, "Late reply"))
     const history = await Effect.runPromise(store.threadHistory(first.threadId, client.id))
     expect(history.thread.title).toBe("Follow-up 1")
     expect(history.tasks.map((task) => task.id)).toEqual([tasks[1]?.id, tasks[3]?.id])
@@ -283,6 +288,11 @@ it("preserves submission order when queued tasks and thread messages share a tim
       "Follow-up 3",
     ])
     expect(history.truncated).toBe(false)
+
+    const longer = await Effect.runPromise(store.threadHistory(first.threadId, desktop.id))
+    expect(longer.truncated).toBe(true)
+    expect(longer.tasks.map((task) => task.id)).not.toContain(first.id)
+    expect(longer.messages.at(-1)).toMatchObject({ taskId: first.id, content: "Late reply" })
   } finally {
     ids.mockRestore()
     vi.useRealTimers()
