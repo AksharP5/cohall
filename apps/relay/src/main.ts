@@ -31,6 +31,7 @@ import {
   decodeExchangePairingInput,
   decodeSocketEvent,
   noVisibleDevicesError,
+  previewThreadResults,
   relayStorageUnavailable,
   now,
   isSettledTask,
@@ -157,7 +158,7 @@ export const relayListenOptions = (
 interface RelayResponse {
   readonly status: number
   readonly body: string | Uint8Array
-  readonly compressible?: boolean
+  readonly gzipThreshold?: number
   readonly etag?: string
 }
 
@@ -166,9 +167,13 @@ const json = (value: unknown, status = 200): RelayResponse => ({
   body: JSON.stringify(value),
 })
 
-const compressibleJson = (value: unknown, status = 200): RelayResponse => ({
+const compressibleJson = (
+  value: unknown,
+  status = 200,
+  gzipThreshold = 64 * 1024,
+): RelayResponse => ({
   ...json(value, status),
-  compressible: true,
+  gzipThreshold,
 })
 
 // Heartbeats change lastSeenAt even when the terminal would show the same list.
@@ -258,7 +263,7 @@ const bodyLimit = (pathname: string): number => {
 
 const sendResponse = (
   target: ServerResponse,
-  { status, body, compressible, etag }: RelayResponse,
+  { status, body, gzipThreshold, etag }: RelayResponse,
   stopping: AbortSignal,
 ): void => {
   target.statusCode = status
@@ -274,8 +279,8 @@ const sendResponse = (
     if (stopping.aborted) target.setHeader("connection", "close")
     target.end(payload)
   }
-  const size = compressible ? Buffer.byteLength(body) : 0
-  const largeBody = size >= 64 * 1024
+  const size = gzipThreshold === undefined ? 0 : Buffer.byteLength(body)
+  const largeBody = gzipThreshold !== undefined && size >= gzipThreshold
   // Keep Vary on both the snapshot and its 304. Avoid extra headers on small one-shot reads.
   if (largeBody || etag !== undefined) target.setHeader("vary", "Accept-Encoding")
   if (!largeBody) return end()
@@ -1680,8 +1685,13 @@ export const runRelay = async (): Promise<void> => {
       if (request.method === "GET" && thread?.[1] !== undefined) {
         const id = yield* pathId(ThreadId, thread[1])
         const view = url.searchParams.get("view")
-        if (view === "history")
-          return compressibleJson(yield* store.threadHistory(id, restricted?.id))
+        if (view === "history") {
+          const history = yield* store.threadHistory(id, restricted?.id)
+          // Shortening a large repetitive result can otherwise make the transfer larger.
+          if (url.searchParams.get("results") === "preview")
+            return compressibleJson(previewThreadResults(history), 200, 4 * 1024)
+          return compressibleJson(history)
+        }
         return compressibleJson(
           yield* store.threadContext(id, view === "target" ? "target" : "full", restricted?.id),
         )

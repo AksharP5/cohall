@@ -817,6 +817,19 @@ export const ThreadHistory = Schema.Struct({
 })
 export interface ThreadHistory extends Schema.Schema.Type<typeof ThreadHistory> {}
 
+const maxThreadResultPreview = 4_000
+export const previewThreadResults = (history: ThreadHistory): ThreadHistory => ({
+  ...history,
+  messages: history.messages.map((message) =>
+    message.role === "human" || message.content.length <= maxThreadResultPreview
+      ? message
+      : {
+          ...message,
+          content: `${message.content.slice(0, maxThreadResultPreview).toWellFormed()}\n[Shortened. Read the full result with task_status.]`,
+        },
+  ),
+})
+
 export const CreateTaskInput = Schema.Struct({
   requestId: Schema.optionalKey(TaskRequestId),
   threadId: Schema.optionalKey(ThreadId),

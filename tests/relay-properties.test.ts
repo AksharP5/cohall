@@ -995,7 +995,8 @@ it.concurrent("keeps all recent task IDs in thread history when handoff context 
   const root = run(store.createDelegation({ prompt: "Start", context }, target.id, "owner"))
   const { work } = run(store.assignTask(root.id))
   run(store.acceptTask(root.id, target.id, work.runId))
-  const result = "Review complete. ".repeat(7000)
+  const excerpt = "First part".repeat(400)
+  const result = excerpt + "Review complete. ".repeat(6500)
   run(store.finishTask(root.id, target.id, result))
   const tasks = [run(store.getTask(root.id))]
   for (let i = 1; i < 19; i++) {
@@ -1023,6 +1024,14 @@ it.concurrent("keeps all recent task IDs in thread history when handoff context 
     messages: full.messages,
     tasks: tasks.map(({ prompt: _prompt, context: _context, result: _result, ...task }) => task),
     truncated: false,
+  })
+  const preview = await Effect.runPromise(client.threadHistory(root.threadId, "preview"))
+  expect(preview).toEqual({
+    ...history,
+    messages: full.messages.with(1, {
+      ...full.messages[1]!,
+      content: `${excerpt}\n[Shortened. Read the full result with task_status.]`,
+    }),
   })
   const { stdout } = await execa(process.execPath, ["bin/cohall.js", "thread", root.threadId], {
     env: {

@@ -162,14 +162,17 @@ it("shortens long results in a thread but keeps every prompt whole", async () =>
     },
   ]
   const history = JSON.stringify({ thread, messages, tasks: [], truncated: false })
-  await withMcp({ [`/api/threads/${id}?view=history`]: history }, async (client) => {
-    const result = await client.callTool({ name: "thread_context", arguments: { thread_id: id } })
-    const { text } = (result.content as [{ text: string }])[0]
-    expect(JSON.parse(text)).toMatchObject({
-      messages: [
-        { content: "p".repeat(9_000) },
-        { content: expect.stringMatching(/^r{3999}\ufffd\n\[Shortened.*task_status/) },
-      ],
-    })
-  })
+  await withMcp(
+    { [`/api/threads/${id}?view=history&results=preview`]: history },
+    async (client) => {
+      const result = await client.callTool({ name: "thread_context", arguments: { thread_id: id } })
+      const { text } = (result.content as [{ text: string }])[0]
+      expect(JSON.parse(text)).toMatchObject({
+        messages: [
+          { content: "p".repeat(9_000) },
+          { content: expect.stringMatching(/^r{3999}\ufffd\n\[Shortened.*task_status/) },
+        ],
+      })
+    },
+  )
 })
