@@ -18,7 +18,7 @@ const result: CallToolResult = {
   _meta: { source: "test" },
 }
 
-describe("MCP build notices", () => {
+describe.concurrent("MCP build notices", () => {
   it("checks periodically and reports each replaced version once without changing the result", async () => {
     const directory = await mkdtemp(join(tmpdir(), "cohall-mcp-build-"))
     const entrypoint = join(directory, "cohall.mjs")
