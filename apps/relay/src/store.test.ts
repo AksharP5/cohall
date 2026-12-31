@@ -1221,6 +1221,15 @@ it("pages past simultaneous completions even if an earlier entry is acknowledged
     expect(nextPage.hasMore).toBe(false)
     expect(nextPage.items).not.toContainEqual(expect.objectContaining({ id: first.id }))
     expect(await Effect.runPromise(store.inboxFor("owner", cursor))).toEqual(tail)
+
+    const updates = vi.spyOn(database, "query")
+    expect(await Effect.runPromise(store.clearInbox("owner"))).toEqual({ cleared: 20 })
+    const clearQuery = updates.mock.calls[0]?.[0]
+    updates.mockRestore()
+    if (!clearQuery) throw new Error("Expected an inbox update")
+    expect(queryPlan(database, clearQuery, new Date().toISOString(), "owner")).toContainEqual(
+      expect.stringContaining("tasks_unseen_inbox (requester_id=?)"),
+    )
   } finally {
     await runtime.dispose()
     database.close()
