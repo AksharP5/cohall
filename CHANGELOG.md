@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.17.24](https://github.com/AksharP5/cohall/compare/v0.17.23...v0.17.24) (2026-12-31)
+
+
+### Bug Fixes
+
+* **providers:** return finished answers when helpers keep stderr open ([#891](https://github.com/AksharP5/cohall/issues/891)) ([cf8d248](https://github.com/AksharP5/cohall/commit/cf8d2480fe0c6906811b9737040d4aa73dd567a8))
+
+
+### Performance Improvements
+
+* **mcp:** reuse compiled modules across agent sessions ([#890](https://github.com/AksharP5/cohall/issues/890)) ([4b1c887](https://github.com/AksharP5/cohall/commit/4b1c887d8478fbf6cad589c5bc546652a8828206))
+* **relay:** skip repeated sorting when tasks share a deadline ([#888](https://github.com/AksharP5/cohall/issues/888)) ([0f2ee75](https://github.com/AksharP5/cohall/commit/0f2ee75cc785785909bd11469d065643097ee420))
+
 ## [0.17.23](https://github.com/AksharP5/cohall/compare/v0.17.22...v0.17.23) (2026-12-31)
 
 
