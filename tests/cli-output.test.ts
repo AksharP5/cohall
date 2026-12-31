@@ -53,8 +53,8 @@ const serveTask = async (status: "completed" | "running" = "completed", receiptS
   return { id, directory, env, polled: polled.promise, receipts: () => receipts }
 }
 
-it("keeps the full result on stdout when its inbox receipt fails", async () => {
-  const { id, env } = await serveTask("completed", 403)
+it.each([403, 404])("warns on stderr when a pending inbox receipt returns %i", async (status) => {
+  const { id, env } = await serveTask("completed", status)
   const { stdout, stderr } = await promisify(execFile)(process.execPath, [cli, "wait", id], { env })
   const result = JSON.parse(stdout)
   expect(result).toMatchObject({ task_id: id, result: "r".repeat(100_000) })
