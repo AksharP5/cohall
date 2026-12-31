@@ -9,14 +9,13 @@ import { execFile, type ChildProcess } from "node:child_process"
 import { finished } from "node:stream/promises"
 import {
   captureTail,
-  claudeFailureMessage,
+  claudeResult,
   decodeProviderText,
   failureMessage,
   maxResultBytes,
   maxStderrBytes,
   MissingProviderResult,
   missingSession,
-  parseClaude,
   parseProviderJson,
   ProviderRunError,
   readOutput,
@@ -508,18 +507,17 @@ const runOnce = (
           throw exit.error
         }
         const exitCode = exit._tag === "Success" ? exit.value : undefined
+        const value = output._tag === "Success" ? output.value : undefined
         const recovered =
           exitCode === 1 &&
-          output._tag === "Success" &&
-          typeof output.value !== "string" &&
-          (output.value?.recovered === "finished" ||
-            (output.value?.recovered === "text" && stderr.text.trim() === ""))
+          value !== undefined &&
+          "recovered" in value &&
+          (value.recovered === "finished" ||
+            (value.recovered === "text" && stderr.text.trim() === ""))
         if ((exitCode !== 0 && !recovered) || input._tag === "Failure") {
           // Claude Code's JSON explains the failure; its stderr holds an internal error code.
           const claudeMessage =
-            output._tag === "Success" && typeof output.value === "string"
-              ? claudeFailureMessage(output.value)
-              : undefined
+            value !== undefined && "claude" in value ? value.claude.message : undefined
           let diagnostic: CapturedText = stderr
           const io = output._tag === "Failure" ? output : input
           if (!diagnostic.text.trim() && io._tag === "Failure") {
@@ -545,14 +543,11 @@ const runOnce = (
         }
         if (output._tag === "Failure") throw output.error
         // Wait for exit and stderr before reporting an incomplete Codex stream.
-        if (output.value === undefined)
+        if (value === undefined)
           throw new MissingProviderResult(
             "Codex did not confirm completion. Check the workspace before retrying.",
           )
-        const result =
-          typeof output.value === "string"
-            ? parseClaude(output.value, options.sessionId)
-            : output.value
+        const result = "claude" in value ? claudeResult(value.claude, options.sessionId) : value
         if (Buffer.byteLength(result.result) > maxResultBytes) {
           throw new ProviderRunError({
             provider: options.provider,

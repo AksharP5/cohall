@@ -45,22 +45,34 @@ export const record = (value: unknown): JsonRecord | undefined =>
   isRecord(value) ? value : undefined
 const text = (value: unknown): string | undefined => (typeof value === "string" ? value : undefined)
 
-const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true })
-export const decodeProviderText = (bytes: Uint8Array): string => {
-  try {
-    return utf8.decode(bytes)
-  } catch {
-    throw new Error("Provider returned invalid UTF-8. Check the CLI on the worker.")
+const providerDecoder = () => {
+  const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true })
+  return (bytes?: Uint8Array, stream = false): string => {
+    try {
+      return decoder.decode(bytes, { stream })
+    } catch {
+      throw new Error("Provider returned invalid UTF-8. Check the CLI on the worker.")
+    }
   }
 }
 
-export const parseProviderJson = (value: string): unknown => {
+export const decodeProviderText = providerDecoder()
+
+const tryProviderJson = (value: string): unknown => {
   try {
     return JSON.parse(value) as unknown
   } catch {
     // A JSON.parse error can quote private stdout in the task's error message.
-    throw new Error("Provider returned invalid JSON. Check the CLI on the worker.")
+    return undefined
   }
+}
+
+const invalidProviderJson = "Provider returned invalid JSON. Check the CLI on the worker."
+
+export const parseProviderJson = (value: string): unknown => {
+  const parsed = tryProviderJson(value)
+  if (parsed === undefined) throw new Error(invalidProviderJson)
+  return parsed
 }
 
 export interface CapturedText {
@@ -72,7 +84,8 @@ export const captureClaudeOutput = async (
   stream: Readable,
   limit = maxClaudeDocumentBytes,
 ): Promise<string> => {
-  const chunks: Buffer[] = []
+  const decode = providerDecoder()
+  let document = ""
   let captured = 0
   for await (const chunk of stream) {
     const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk))
@@ -82,9 +95,9 @@ export const captureClaudeOutput = async (
         provider: "claude-code",
         message: `Claude Code output exceeded ${limit / 1024 / 1024} MiB including tool records`,
       })
-    chunks.push(bytes)
+    document += decode(bytes, true)
   }
-  return decodeProviderText(Buffer.concat(chunks, captured))
+  return document + decode()
 }
 
 /** Keeps the end, because a CLI prints the reason it failed last. */
@@ -241,48 +254,40 @@ const parseCodex = async (
   }
 }
 
-const claudeSession = (value: JsonRecord | undefined): string | undefined =>
-  text(value?.session_id) || text(value?.sessionId)
+// Claude can report a failed exit after closing stdout. Keep only the answer,
+// diagnostic and session until we know which one to use.
+export const parseClaude = (stdout: string, onSession?: OnSession) => {
+  const parsed = tryProviderJson(stdout)
+  if (parsed === undefined) return { invalid: true } as const
+  const value = record(parsed)
+  const sessionId = text(value?.session_id) || text(value?.sessionId)
+  if (sessionId) onSession?.(sessionId)
+  const result = text(value?.result) ?? text(value?.content)
+  let message = result
+  if (!message?.trim()) {
+    const errors = value?.errors
+    const detail = Array.isArray(errors)
+      ? errors.filter((error) => typeof error === "string").join("\n")
+      : text(errors)
+    message = detail?.trim() ? detail : undefined
+  }
+  return { result, sessionId, message, failed: value?.is_error === true }
+}
 
-export const parseClaude = (stdout: string, existingSession?: string): RunResult => {
-  const value = record(parseProviderJson(stdout))
-  if (value?.is_error === true) {
+type ClaudeOutput = ReturnType<typeof parseClaude>
+
+export const claudeResult = (output: ClaudeOutput, existingSession?: string): RunResult => {
+  if (output.invalid) throw new Error(invalidProviderJson)
+  if (output.failed) {
     throw new ProviderRunError({
       provider: "claude-code",
-      message: shortenWorkerError(claudeResultError(value) ?? "Claude Code reported an error"),
+      message: shortenWorkerError(output.message ?? "Claude Code reported an error"),
     })
   }
-  const result = text(value?.result) ?? text(value?.content)
-  if (result === undefined) {
-    throw new Error("Claude Code returned JSON without a result")
-  }
-  const sessionId = claudeSession(value) || existingSession
-  return { result, ...(sessionId === undefined ? {} : { sessionId }) }
+  if (output.result === undefined) throw new Error("Claude Code returned JSON without a result")
+  const sessionId = output.sessionId || existingSession
+  return { result: output.result, ...(sessionId === undefined ? {} : { sessionId }) }
 }
-
-const claudeResultError = (value: JsonRecord | undefined): string | undefined => {
-  const result = text(value?.result) ?? text(value?.content)
-  if (result?.trim()) return result
-  const errors = value?.errors
-  const detail = Array.isArray(errors)
-    ? errors
-        .map(text)
-        .filter((error) => error !== undefined)
-        .join("\n")
-    : text(errors)
-  return detail?.trim() ? detail : undefined
-}
-
-const claudeDocument = (stdout: string): JsonRecord | undefined => {
-  try {
-    return record(JSON.parse(stdout) as unknown)
-  } catch {
-    return undefined
-  }
-}
-
-export const claudeFailureMessage = (stdout: string): string | undefined =>
-  claudeResultError(claudeDocument(stdout))
 
 const textFromPart = (part: JsonRecord | undefined): string | undefined =>
   text(part?.text) ?? text(part?.content) ?? text(record(part?.part)?.text)
@@ -468,16 +473,14 @@ export const readOutput = (
   stdout: Readable,
   sessionId?: string,
   onSession?: OnSession,
-): Promise<ProviderOutput | string | undefined> => {
+): Promise<ProviderOutput | { readonly claude: ClaudeOutput } | undefined> => {
   switch (provider) {
     case "codex":
       return parseCodex(stdout, sessionId, onSession)
     case "claude-code":
-      return captureClaudeOutput(stdout).then((document) => {
-        const sessionId = onSession && claudeSession(claudeDocument(document))
-        if (sessionId) onSession?.(sessionId)
-        return document
-      })
+      return captureClaudeOutput(stdout).then((document) => ({
+        claude: parseClaude(document, onSession),
+      }))
     case "opencode":
       return parseOpenCode(stdout, sessionId, onSession)
   }
