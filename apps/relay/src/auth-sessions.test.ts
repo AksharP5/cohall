@@ -166,6 +166,27 @@ it("leaves last-seen and expiry intact for wrong-role and revoked credentials of
   }
 })
 
+it("lists current sessions first, then revoked and expired sessions in creation order", () => {
+  vi.useFakeTimers({ toFake: ["Date"] })
+  const { store } = openTestRelay()
+  const start = Date.parse("2030-01-01T00:00:00.000Z")
+  vi.setSystemTime(start)
+  const expired = pair(store)
+  vi.setSystemTime(start + day)
+  const { client, device } = pair(store)
+  vi.setSystemTime(start + 2 * day)
+  const latest = pair(store)
+  Effect.runSync(store.revokeAuthSession(latest.device.session.id))
+  vi.setSystemTime(start + lifetime)
+  const sessions = Effect.runSync(store.listAuthSessions())
+  expect(sessions.map(({ id }) => id)).toEqual([
+    latest.client.session.id,
+    ...[client.session.id, device.session.id].sort(),
+    latest.device.session.id,
+    ...[expired.client.session.id, expired.device.session.id].sort(),
+  ])
+})
+
 it("lists an old working credential after 1,000 newer ones were revoked", () => {
   vi.useFakeTimers({ toFake: ["Date"] })
   vi.setSystemTime("2030-01-01T00:00:00.000Z")
