@@ -804,6 +804,9 @@ const outstandingStatusesSql = "('queued', 'assigned', 'running', 'needs_input',
 const pendingStatusesSql = "('queued', 'cancelling')"
 const occupiedStatusesSql = "('assigned', 'running', 'cancelling')"
 const terminalStatusesSql = "('completed', 'failed', 'cancelled')"
+// SQLite needs the same predicate for the partial index and both inbox queries.
+const unseenInboxSql = `completion_seen_at IS NULL
+  AND status IN ('needs_input', 'completed', 'failed', 'cancelled')`
 const activeOperationsSql = "('queued', 'assigned', 'running')"
 const terminalOperationsSql = "('completed', 'failed')"
 const codingProviders = Provider.literals.filter((provider) => provider !== "grok-bot")
@@ -1338,8 +1341,7 @@ const makeService = (
       return db
         .query<InboxRow & { readonly inbox_at: string }>(
           `SELECT ${inboxColumns}, ${time} AS inbox_at FROM tasks
-             WHERE requester_id = ? AND completion_seen_at IS NULL ${range}
-             AND status IN ('needs_input', 'completed', 'failed', 'cancelled')
+             WHERE requester_id = ? AND ${unseenInboxSql} ${range}
              ORDER BY ${time}, id LIMIT ${inboxPageSize + 1}`,
         )
         .all(...parameters)
@@ -1438,7 +1440,7 @@ const makeService = (
       db
         .query(
           `UPDATE tasks SET completion_seen_at = ?
-           WHERE requester_id = ? AND completion_seen_at IS NULL AND status IN ${terminalStatusesSql}`,
+           WHERE requester_id = ? AND ${unseenInboxSql} AND status <> 'needs_input'`,
         )
         .run(now(), requesterIdFor(principal)),
     )
@@ -4184,8 +4186,7 @@ const migrate = (db: Database): Effect.Effect<void, PersistenceError> =>
     }
     db.exec(`CREATE INDEX IF NOT EXISTS tasks_unseen_inbox
         ON tasks(requester_id, COALESCE(completed_at, updated_at), id)
-        WHERE completion_seen_at IS NULL
-          AND status IN ('needs_input', 'completed', 'failed', 'cancelled')`)
+        WHERE ${unseenInboxSql}`)
     db.exec("DROP INDEX IF EXISTS tasks_inbox")
     if (!taskColumns.some((column) => column.name === "dispatched_at")) {
       db.transaction(() => {
