@@ -872,10 +872,20 @@ const botHostsSql = "octet_length(bots_json) > octet_length('[]') OR bots_unavai
 // SQLite otherwise scans unrelated workers in name or ID order.
 const fromBotHosts = `FROM devices INDEXED BY devices_bot_hosts
   WHERE forgotten_at IS NULL AND (${botHostsSql})`
-// SQLite NOCASE only folds ASCII, so multibyte names also need JavaScript's case conversion.
-const extraTargetsSql = `${botHostsSql}
-  OR length(name) <> length(CAST(name AS BLOB))
-  OR length(hostname) <> length(CAST(hostname AS BLOB))`
+const multibyteAliases = `length(name) <> octet_length(name)
+  OR length(hostname) <> octet_length(hostname)`
+
+// SQLite NOCASE handles ASCII. Only keep aliases that JavaScript folds differently
+// in the connection's temporary index, so an older relay can still edit the database.
+const indexAliases = (db: Database, device: Pick<DeviceRow, "id" | "name" | "hostname">) => {
+  for (const alias of [device.name, device.hostname]) {
+    if (!/[\p{Changes_When_Lowercased}--\p{ASCII}]/v.test(alias)) continue
+    db.query("INSERT OR IGNORE INTO unicode_aliases (alias, id) VALUES (?, ?)").run(
+      alias.toLowerCase(),
+      device.id,
+    )
+  }
+}
 
 // Keep the same slot keys as taskSlot. All coding providers share a single worker slot.
 const slotColumn =
@@ -1957,7 +1967,7 @@ const makeService = (
       })
     const name = target?.toLowerCase()
     const select = `SELECT id, name, hostname, status, ${uncachedRosters}`
-    // Merge the three indexes in cursor order. A worker can match on more than one alias.
+    // Merge in cursor order. A worker can match on more than one alias.
     const rows = (cursor: DeviceId | undefined, batch: number) => {
       const parameters = [cursor ?? "", ...filter.parameters]
       return name === undefined
@@ -1970,11 +1980,12 @@ const makeService = (
                  WITH visible AS NOT MATERIALIZED (SELECT * ${visible})
                  SELECT id FROM visible WHERE name = ? COLLATE NOCASE
                  UNION SELECT id FROM visible WHERE hostname = ? COLLATE NOCASE
-                 UNION SELECT id FROM visible WHERE ${extraTargetsSql}
+                 UNION SELECT unicode_aliases.id FROM visible JOIN unicode_aliases USING(id) WHERE alias = ?
+                 UNION SELECT id FROM visible WHERE ${botHostsSql}
                  ORDER BY id LIMIT ?
                ) ORDER BY id`,
             )
-            .iterate(cachedRosterIds(), ...parameters, name, name, batch + 1)
+            .iterate(cachedRosterIds(), ...parameters, name, name, name, batch + 1)
     }
     // A slash can belong to either name. A suffix can only match on its own host.
     const suffixes = new Map<string, string>()
@@ -2384,6 +2395,7 @@ const makeService = (
         ).run("Target device was forgotten by the relay owner", timestamp, timestamp, deviceId)
         pruneTerminalOperations()
         db.query("UPDATE devices SET forgotten_at = ? WHERE id = ?").run(timestamp, deviceId)
+        db.query("DELETE FROM unicode_aliases WHERE id = ?").run(deviceId)
         routingTools.clear()
         targetRosters.delete(deviceId)
         db.query(
@@ -2523,6 +2535,8 @@ const makeService = (
               ? 1
               : 0,
         )
+        if (previous) db.query("DELETE FROM unicode_aliases WHERE id = ?").run(device.id)
+        indexAliases(db, device)
       })(),
     )
     return device
@@ -4354,9 +4368,30 @@ const migrate = (db: Database): Effect.Effect<void, PersistenceError> =>
         WHERE forgotten_at IS NULL;
       CREATE INDEX IF NOT EXISTS devices_bot_hosts ON devices(id)
         WHERE forgotten_at IS NULL AND (${botHostsSql});
-      CREATE INDEX IF NOT EXISTS devices_extra_targets ON devices(id)
-        WHERE forgotten_at IS NULL AND (${extraTargetsSql});
+      DROP INDEX IF EXISTS devices_extra_targets;
+      CREATE INDEX IF NOT EXISTS devices_multibyte ON devices(id)
+        WHERE forgotten_at IS NULL AND (${multibyteAliases});
+      DROP TABLE IF EXISTS temp.unicode_aliases;
+      CREATE TEMP TABLE unicode_aliases (
+        alias TEXT NOT NULL, id TEXT NOT NULL, PRIMARY KEY(alias, id)
+      ) WITHOUT ROWID;
     `)
+    const aliases = db.query<Pick<DeviceRow, "id" | "name" | "hostname">>(
+      `SELECT id, name, hostname FROM devices INDEXED BY devices_multibyte WHERE forgotten_at IS NULL
+       AND (${multibyteAliases}) AND id > ? ORDER BY id LIMIT ?`,
+    )
+    // The encrypted driver cannot write until the read cursor closes.
+    db.transaction(() => {
+      let cursor = ""
+      for (;;) {
+        const rows = aliases.all(cursor, maxDevicePageDevices)
+        for (const device of rows) indexAliases(db, device)
+        const last = rows.at(-1)
+        if (!last || rows.length < maxDevicePageDevices) break
+        cursor = last.id
+      }
+      db.exec("CREATE INDEX temp.unicode_aliases_id ON unicode_aliases(id)")
+    })()
     const taskColumns = db.query<{ readonly name: string }, []>("PRAGMA table_info(tasks)").all()
     if (!taskColumns.some((column) => column.name === "expires_at"))
       db.exec("ALTER TABLE tasks ADD COLUMN expires_at TEXT")
