@@ -350,7 +350,7 @@ const connectedStatus = (status: Device["status"]) => (status === "busy" ? "busy
 const deadlineCapability = (provider: Task["provider"]) =>
   provider === "grok-bot" ? "bot-cancellation" : "task-deadlines"
 
-const providerHint = (devices: ReadonlyArray<RoutingDevice>): string => {
+const providerHint = (devices: ReadonlyArray<Pick<RoutingDevice, "providers">>): string => {
   const providers = new Set(devices.flatMap((device) => device.providers))
   const choices = [...providers].filter((name) => name !== "grok-bot")
   if (choices.length > 0)
@@ -364,8 +364,9 @@ const workspaceMatcher = (workspace: string) => {
   const unixPath = posix.isAbsolute(workspace) ? posix.resolve(workspace) : undefined
   const isAbsoluteWindowsPath = win32.isAbsolute(workspace)
   // Ranking and error reporting can both need the same path comparison.
-  const matches = new WeakMap<RoutingDevice, boolean>()
-  return (device: RoutingDevice): boolean => {
+  type Location = Pick<RoutingDevice, "platform" | "workspaces">
+  const matches = new WeakMap<Location, boolean>()
+  return (device: Location): boolean => {
     const known = matches.get(device)
     if (known !== undefined) return known
     const found = device.workspaces.some(({ path }) => {
@@ -550,7 +551,7 @@ export const resolveDelegation = (
       bestMatch?: RoutingMatch,
     ) =>
       store
-        .routingDevices(input, targets, availability, bestMatch)
+        .routingDevices(resolvedInput, targets, availability, bestMatch)
         .pipe(Effect.mapError((cause) => new RequestError({ status: 500, message: cause.message })))
     const matchesWorkspace =
       input.workspace === undefined ? () => true : workspaceMatcher(input.workspace)
@@ -601,15 +602,25 @@ export const resolveDelegation = (
       hasRoom = offline.some(canAccept)
       visible = [...offline, ...visible]
     }
-    if (visible.length === 0)
-      return yield* new RequestError({ status: 409, message: noVisibleDevicesError })
     const devices = input.workspace === undefined ? visible : visible.filter(matchesWorkspace)
-    if (devices.length === 0)
+    if (devices.length === 0) {
+      const options = yield* store
+        .routingOptions(allowed, input.workspace)
+        .pipe(Effect.mapError((cause) => new RequestError({ status: 500, message: cause.message })))
+      if (options.length === 0)
+        return yield* new RequestError({ status: 409, message: noVisibleDevicesError })
+      const matches = options.filter(matchesWorkspace)
+      if (matches.length === 0)
+        return yield* new RequestError({
+          status: 409,
+          message:
+            "No worker advertises this workspace. Use an absolute path under a root from cohall devices, or name the worker with --target for a symlink.",
+        })
       return yield* new RequestError({
         status: 409,
-        message:
-          "No worker advertises this workspace. Use an absolute path under a root from cohall devices, or name the worker with --target for a symlink.",
+        message: `No matching Cohall device advertises the ${provider} provider. ${providerHint(matches)}`,
       })
+    }
     const providerDevices = devices.filter(supportsProvider)
     const candidates = hasAttachments ? providerDevices.filter(supportsFiles) : providerDevices
     if (input.botId !== undefined && candidates.length > 1) {
@@ -629,14 +640,6 @@ export const resolveDelegation = (
       }
     }
     if (selected === undefined) {
-      if (
-        input.botId === undefined &&
-        !devices.some((device) => device.providers.includes(provider))
-      )
-        return yield* new RequestError({
-          status: 409,
-          message: `No matching Cohall device advertises the ${provider} provider. ${providerHint(devices)}`,
-        })
       return yield* new RequestError({
         status: 409,
         message:
