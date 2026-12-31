@@ -410,6 +410,9 @@ const RoutingDevice = RoutingProfile.mapFields(({ capabilities, workspaces, ...f
 }))
 export type RoutingDevice = typeof RoutingDevice.Type & { readonly atCapacity?: boolean }
 const decodeRoutingDevice = Schema.decodeUnknownSync(RoutingDevice)
+const decodeRoutingOptions = Schema.decodeUnknownSync(
+  RoutingDevice.mapFields(Struct.pick(["platform", "workspaces", "providers"])),
+)
 
 export const advertisesXcode = (device: RoutingDevice) =>
   device.capabilities.some(({ id }) => id === "xcode")
@@ -1548,7 +1551,28 @@ const makeService = (
     })
 
   // A registration or connection change can introduce a tool into either group.
-  const routingTools = new Map<RoutingAvailability, AdvertisedTools>()
+  const routingTools = new Map<`${RoutingAvailability}:${Provider}`, AdvertisedTools>()
+
+  // A failed search only needs the distinct providers and any relevant workspace roots.
+  const routingOptions = (targets: ClientScope["targets"], workspace?: string) =>
+    persist("RelayStore.routingOptions", () => {
+      const filter = deviceFilter(targets)
+      return db
+        .query<Pick<RoutingRow, "providers_json" | "platform" | "workspaces_json">>(
+          `SELECT DISTINCT providers_json, platform,
+                  CASE WHEN ? THEN workspaces_json ELSE '[]' END AS workspaces_json
+           FROM devices ${targets === undefined ? "NOT INDEXED" : ""}
+           WHERE forgotten_at IS NULL ${filter.sql}`,
+        )
+        .all(Number(workspace !== undefined), ...filter.parameters)
+        .map((row) =>
+          decodeRoutingOptions({
+            providers: JSON.parse(row.providers_json) as unknown,
+            platform: row.platform,
+            workspaces: JSON.parse(row.workspaces_json) as unknown,
+          }),
+        )
+    })
 
   // Bots run separately but count toward the same device limit.
   // After a restart all workers are offline, so keep the most recently seen first.
@@ -1582,7 +1606,14 @@ const makeService = (
       const { filter: available, order } = routingOrder[availability]
       // SQLite otherwise scans the whole name index, even when no worker is connected.
       const index =
-        availability === "connected" && targets === undefined ? "INDEXED BY devices_connected" : ""
+        availability === "connected" && targets === undefined
+          ? "INDEXED BY devices_connected_routing"
+          : ""
+      const provider = input.provider ?? "codex"
+      const advertised =
+        availability === "all"
+          ? ""
+          : "AND EXISTS (SELECT 1 FROM json_each(devices.providers_json) WHERE value = ?)"
       const rows = db
         .query<RoutingRow & { readonly queue_depth: number | null }, [number, number, ...string[]]>(
           `SELECT ${routingColumns}, ${noRoster},
@@ -1598,14 +1629,20 @@ const makeService = (
                   END FROM tasks WHERE target_device_id = devices.id
                     AND status IN ${outstandingStatusesSql}
                 ) END AS queue_depth
-           FROM devices ${index} WHERE forgotten_at IS NULL ${filter.sql} ${available}
+           FROM devices ${index} WHERE forgotten_at IS NULL ${filter.sql} ${available} ${advertised}
            ORDER BY ${order} name COLLATE NOCASE, id`,
         )
-        .iterate(Number(input.workspace !== undefined), Number(balanceQueues), ...filter.parameters)
+        .iterate(
+          Number(input.workspace !== undefined),
+          Number(balanceQueues),
+          ...filter.parameters,
+          ...(advertised ? [provider] : []),
+        )
       // A perfect match with an empty queue wins in index order. Group the rest
       // by queue depth so SQLite needn't sort every worker before returning one.
       const queues: RoutingDevice[][] = []
-      const tools = targets === undefined ? routingTools.get(availability) : undefined
+      const toolKey = `${availability}:${provider}` as const
+      const tools = targets === undefined ? routingTools.get(toolKey) : undefined
       for (const row of rows) {
         const device = decodeRoutingDevice(routingFields(row))
         if (!row.queue_depth && bestMatch?.(device, tools)) return [device]
@@ -1618,9 +1655,9 @@ const makeService = (
         )
       }
       const devices = queues.flat()
-      // Only a complete, unrestricted scan can rule out a tool for the whole group.
+      // A complete, unrestricted scan rules out tools only for this provider.
       if (tools === undefined && targets === undefined && availability !== "all") {
-        routingTools.set(availability, {
+        routingTools.set(toolKey, {
           xcode: devices.some(advertisesXcode),
           browser: devices.some(advertisesBrowser),
         })
@@ -3839,6 +3876,7 @@ const makeService = (
     pruneExpiredHistory,
     findRoutingDevice,
     routingDevices,
+    routingOptions,
     listDevices,
     deviceOverview,
     // total_changes() tracks this connection. data_version tracks commits from other connections.
@@ -4126,10 +4164,14 @@ const migrate = (db: Database): Effect.Effect<void, PersistenceError> =>
       db.exec("ALTER TABLE devices ADD COLUMN description TEXT")
     }
     db.exec(`
-      CREATE INDEX IF NOT EXISTS devices_offline ON devices(last_seen_at DESC, name COLLATE NOCASE, id)
+      CREATE INDEX IF NOT EXISTS devices_offline_routing
+        ON devices(last_seen_at DESC, name COLLATE NOCASE, id, providers_json)
         WHERE status = 'offline' AND forgotten_at IS NULL;
-      CREATE INDEX IF NOT EXISTS devices_connected ON devices(name COLLATE NOCASE, id)
+      CREATE INDEX IF NOT EXISTS devices_connected_routing
+        ON devices(name COLLATE NOCASE, id, providers_json)
         WHERE status <> 'offline' AND forgotten_at IS NULL;
+      DROP INDEX IF EXISTS devices_offline;
+      DROP INDEX IF EXISTS devices_connected;
       CREATE INDEX IF NOT EXISTS devices_name ON devices(name COLLATE NOCASE, id)
         WHERE forgotten_at IS NULL;
       CREATE INDEX IF NOT EXISTS devices_hostname ON devices(hostname COLLATE NOCASE, id)

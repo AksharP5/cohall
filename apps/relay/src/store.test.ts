@@ -191,10 +191,10 @@ it("checks connected workers and the newest offline candidates in index order", 
       .filter((sql) => sql.includes("AS queue_depth"))
     queries.mockRestore()
     if (!connected || !offline) throw new Error("Expected both worker searches")
-    expect(queryPlan(database, connected, 0, 1)).toContainEqual(
+    expect(queryPlan(database, connected, 0, 1, "codex")).toContainEqual(
       expect.stringContaining("devices_connected"),
     )
-    expect(queryPlan(database, offline, 0, 1)).not.toContainEqual(
+    expect(queryPlan(database, offline, 0, 1, "codex")).not.toContainEqual(
       expect.stringContaining("TEMP B-TREE"),
     )
   } finally {

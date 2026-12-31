@@ -221,9 +221,29 @@ it("keeps tool preferences across a limited search, a disconnection and a reconn
   expect(target()).toBe(studio.id)
 })
 
+it("keeps tool preferences separate when providers run on different workers", () => {
+  const { runtime, store } = openTestRelay()
+  const codex = testDevice({ name: "codex" })
+  const plain = testDevice({ name: "a-plain", providers: ["opencode"] })
+  const mac = testDevice({
+    name: "b-mac",
+    providers: ["opencode"],
+    capabilities: [{ id: "xcode", label: "Xcode" }],
+  })
+  for (const worker of [codex, plain, mac]) Effect.runSync(store.upsertDevice(worker))
+  const input = { prompt: "Check the Xcode build" }
+  expect(runtime.runSync(resolveDelegation(input)).targetDeviceId).toBe(codex.id)
+  expect(
+    runtime.runSync(resolveDelegation({ ...input, provider: "opencode" })).targetDeviceId,
+  ).toBe(mac.id)
+})
+
 it("offers only visible coding providers without switching a new task away from Codex", () => {
   const { runtime, store } = openTestRelay()
-  const studio = testDevice({ providers: ["claude-code", "grok-bot"] })
+  const studio = testDevice({
+    providers: ["claude-code", "grok-bot"],
+    workspaces: [{ path: "/work", label: "Project" }],
+  })
   const other = testDevice({ name: "other", providers: ["opencode"] })
   const run = Effect.runSync
   for (const worker of [studio, other]) run(store.upsertDevice(worker))
@@ -232,6 +252,7 @@ it("offers only visible coding providers without switching a new task away from 
   for (const request of [
     resolveDelegation({ ...input, targetDeviceId: studio.id }),
     resolveDelegation(input, undefined, client),
+    resolveDelegation({ ...input, workspace: "/work/project" }),
   ]) {
     const error = runtime.runSync(Effect.flip(request))
     expect(error.status).toBe(409)
