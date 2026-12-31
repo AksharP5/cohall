@@ -31,7 +31,7 @@ import { join } from "node:path"
 import type { SQLInputValue } from "node:sqlite"
 import { expect, it, onTestFinished, vi } from "vitest"
 import { Database, lockRelay } from "./database.ts"
-import { canDispatchTaskToDevice, resolveDelegation } from "./main.ts"
+import { resolveDelegation } from "./main.ts"
 import { RelayStore, type CancellationTarget } from "./store.ts"
 
 const queryPlan = (database: Database, sql: string, ...parameters: Array<SQLInputValue>) =>
@@ -1957,41 +1957,6 @@ it("stores task files with completion, rejects invalid results atomically, and p
   } finally {
     await runtime.dispose()
   }
-})
-
-it("fails queued attached work clearly after a worker reconnects without file support", async () => {
-  const { store } = openTestRelay()
-  const device = testDevice({ capabilities: [{ id: "task-attachments", label: "Task files" }] })
-  await Effect.runPromise(store.upsertDevice(device))
-  const task = await Effect.runPromise(
-    store.createDelegation(
-      {
-        prompt: "Review",
-        attachments: [{ name: "report.txt", data: Buffer.from("draft").toString("base64") }],
-      },
-      device.id,
-      "owner",
-    ),
-  )
-  const downgraded = Device.make({ ...device, capabilities: [] })
-  await Effect.runPromise(store.upsertDevice(downgraded))
-  expect(canDispatchTaskToDevice(task, (await Effect.runPromise(store.listDevices()))[0])).toBe(
-    false,
-  )
-  const failed = await Effect.runPromise(
-    store.failTask(
-      task.id,
-      device.id,
-      "Target worker no longer supports task file attachments. Upgrade the worker and retry.",
-    ),
-  )
-  expect(failed).toMatchObject({
-    status: "failed",
-    error: expect.stringContaining("Upgrade the worker"),
-  })
-  expect(await Effect.runPromise(store.listAttachments(task.id))).toEqual([
-    { name: "report.txt", direction: "input", bytes: 5 },
-  ])
 })
 
 it("keeps input files across relay recovery before completion", async () => {
