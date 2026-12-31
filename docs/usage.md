@@ -76,6 +76,9 @@ when the relay accepts the task and the CLI starts waiting. Press Ctrl-C to
 stop waiting, then run that command to get the result without sending the
 task again. If you redirect stdout or stderr, the hint appears on stderr only when
 something stops the wait early, such as an agent's shell reaching its time limit.
+If the relay accepts the task but a later status check fails, the error includes
+the task ID. Use `cohall wait <task-id>` or MCP `wait_task` to check the original
+task before sending the work again.
 
 The default wait for `send`, `delegate` and `wait` is 15 minutes. Use
 `--timeout <seconds>` to wait from 5 seconds to 24 hours. Like Ctrl-C, a timeout

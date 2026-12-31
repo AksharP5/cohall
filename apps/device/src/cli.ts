@@ -106,7 +106,26 @@ const collectResult = async (
   task: TaskSnapshot | TaskId,
   waitSeconds: number,
 ): Promise<void> => {
-  const completed = await Effect.runPromise(waitForTask(relay, task, waitSeconds))
+  const id = typeof task === "string" ? task : task.id
+  const resume = `Resume with cohall wait ${id}`
+  const stopped = (signal: NodeJS.Signals) => {
+    process.stderr.write(`Stopped waiting, but the task continues.\n${resume}\n`, () =>
+      process.kill(process.pid, signal),
+    )
+  }
+  if (typeof task !== "string" && !isSettledTask(task)) {
+    if (process.stdout.isTTY && process.stderr.isTTY) {
+      console.error(`Task accepted. Ctrl-C stops waiting without cancelling the task.\n${resume}`)
+    } else {
+      // An agent's shell can stop the wait at its own time limit, before the ID is printed.
+      process.once("SIGINT", stopped)
+      process.once("SIGTERM", stopped)
+    }
+  }
+  const completed = await Effect.runPromise(waitForTask(relay, task, waitSeconds)).finally(() => {
+    process.off("SIGINT", stopped)
+    process.off("SIGTERM", stopped)
+  })
   const result = await acknowledgedTaskResult(relay, completed)
   try {
     print(result)
@@ -1017,21 +1036,6 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
     if (arguments_.options.has("no-wait")) {
       print(taskResult(task))
       return
-    }
-    if (!isSettledTask(task)) {
-      const resume = `Resume with cohall wait ${task.id}`
-      if (process.stdout.isTTY && process.stderr.isTTY) {
-        console.error(`Task accepted. Ctrl-C stops waiting without cancelling the task.\n${resume}`)
-      } else {
-        // An agent's shell can stop this command at its own time limit, before the ID is printed.
-        for (const signal of ["SIGINT", "SIGTERM"] as const) {
-          process.once(signal, () => {
-            process.stderr.write(`Stopped waiting, but the task continues.\n${resume}\n`, () =>
-              process.kill(process.pid, signal),
-            )
-          })
-        }
-      }
     }
     await collectResult(relay, task, waitSeconds)
     return
