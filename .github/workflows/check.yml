@@ -61,13 +61,17 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
-      - name: Check for Node 24 on Windows
+      - name: Use the runner's cached Node 24 on Windows
         if: runner.os == 'Windows'
         id: node
         shell: bash
         run: |
-          if version=$(node --version) && [[ "$version" == v24.* ]]; then
-            echo "Using Node $version"
+          dirs=("$(cygpath -u "$RUNNER_TOOL_CACHE")"/node/24.*/x64)
+          dir=${dirs[0]}
+          if [[ ${#dirs[@]} == 1 && -f "$dir.complete" && -x "$dir/node.exe" ]] &&
+             version=$("$dir/node.exe" --version) && [[ "$version" == v24.* ]]; then
+            echo "Using Node $version from $dir"
+            cygpath -w "$dir" >> "$GITHUB_PATH"
             echo 'ready=true' >> "$GITHUB_OUTPUT"
           fi
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
