@@ -77,12 +77,12 @@ it.skipIf(process.platform === "win32")(
           [
             "--norc",
             "-c",
-            `trap '' XFSZ; ulimit -f 8; exec "$0" "$1" ${command}`,
+            `trap '' XFSZ; ulimit -f 1; exec "$0" "$1" ${command}`,
             process.execPath,
             cli,
             path,
           ],
-          { env },
+          { env: { ...env, HOME: directory } },
           (error, _stdout, stderr) => resolve({ code: error?.code, stderr }),
         ),
       )
@@ -93,6 +93,11 @@ it.skipIf(process.platform === "win32")(
       error: expect.stringContaining("EFBIG"),
     })
     await expect(readFile(path)).rejects.toMatchObject({ code: "ENOENT" })
+    expect(await limited("skill install agents")).toEqual({
+      error: expect.stringContaining("EFBIG"),
+    })
+    const skill = join(directory, ".agents", "skills", "cohall", "SKILL.md")
+    await expect(readFile(skill)).rejects.toMatchObject({ code: "ENOENT" })
     expect(await limited(`wait ${id} > "$2"`)).toEqual({
       error: expect.stringMatching(new RegExp(`EFBIG.*cohall status ${id}`)),
     })

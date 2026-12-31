@@ -21,6 +21,8 @@ cohall skill install all
 
 Like `cohall init`, this installs missing copies of `SKILL.md` and lists conflicts
 under `skipped_skills`. Use a target in place of `all` to install just one.
+If you run out of space during installation, free up space and rerun the same
+command. Cohall removes the incomplete copy when the write fails.
 
 | Target           | Skill directory                    |
 | ---------------- | ---------------------------------- |

@@ -30,7 +30,7 @@ export const writePrivateFile = async (path: string, content: string): Promise<v
 
 export const createPrivateFile = async (
   path: string,
-  data: Uint8Array,
+  data: string | Uint8Array,
   signal?: AbortSignal,
 ): Promise<void> => {
   const file = await open(path, "wx", 0o600)
