@@ -1392,7 +1392,7 @@ export const runRelay = async (): Promise<void> => {
         return compressibleJson(yield* store.usage(restricted?.id))
       }
       if (url.pathname === "/api/operations" && request.method === "GET") {
-        return json(yield* store.listOperations())
+        return compressibleJson(yield* store.listOperations())
       }
       const upgradeDevice = url.pathname.match(
         /^\/api\/operations\/devices\/([^/]+)\/upgrade$/,
