@@ -815,6 +815,37 @@ it("keeps OpenCode's answer when its last step ends without text", async () => {
   ).resolves.toEqual({ result: "Fixed the failing test.", sessionId: "ses_fixture" })
 })
 
+it("fails a cut-off OpenCode answer and keeps the session for a follow-up", async () => {
+  const partial = [
+    openCodeStep("step_start", "msg_partial"),
+    openCodeText("msg_partial", "prt_partial", "The test failed because"),
+    {
+      type: "step_finish",
+      sessionID: "ses_fixture",
+      part: { messageID: "msg_partial", reason: "length" },
+    },
+  ]
+  await expect(runWithEvents("opencode", partial)).rejects.toMatchObject({
+    message: expect.stringMatching(/output limit/),
+    sessionId: "ses_fixture",
+  })
+  await expect(
+    runWithEvents("opencode", [
+      ...partial,
+      openCodeStep("step_start", "msg_empty"),
+      openCodeStep("step_finish", "msg_empty"),
+    ]),
+  ).rejects.toMatchObject({ _tag: "CohallProvider.RunError" })
+  await expect(
+    runWithEvents("opencode", [
+      ...partial,
+      openCodeStep("step_start", "msg_answer"),
+      openCodeText("msg_answer", "prt_answer", "The test fixture was missing."),
+      openCodeStep("step_finish", "msg_answer"),
+    ]),
+  ).resolves.toEqual({ result: "The test fixture was missing.", sessionId: "ses_fixture" })
+})
+
 it("fails an OpenCode task abandoned at a refused tool call instead of returning its narration", async () => {
   const refusal = "The user rejected permission to use this specific tool call."
   const narration = [
@@ -839,6 +870,13 @@ it("fails an OpenCode task abandoned at a refused tool call instead of returning
     _tag: "CohallProvider.RunError",
     message: `OpenCode stopped before finishing the task. read: ${refusal}`,
   })
+  await expect(
+    runWithEvents("opencode", [
+      ...narration,
+      openCodeStep("step_start", "msg_answer"),
+      openCodeText("msg_answer", "prt_answer", "The defaults are"),
+    ]),
+  ).rejects.toMatchObject({ message: "OpenCode stopped before finishing the task" })
   await expect(
     runWithEvents("opencode", [
       ...narration,

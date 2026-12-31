@@ -132,6 +132,9 @@ If a task fails with `Codex did not confirm completion`, the worker received
 no answer or the turn ended early. Check the target workspace before retrying.
 Codex may already have changed files.
 
+If OpenCode hits the model's output limit, Cohall marks the task failed.
+Follow up in the same thread to ask for a shorter answer or the next part.
+
 ## Follow up
 
 Pass the `thread_id` from a result to continue the conversation.
