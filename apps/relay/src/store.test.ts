@@ -227,7 +227,7 @@ it("looks up a restricted follow-up without reading turns from other providers o
     const [turnQuery, sessionQuery] = queries.mock.calls
     queries.mockRestore()
     if (!turnQuery || !sessionQuery) throw new Error("Expected a thread and session lookup")
-    const turns = queryPlan(database, turnQuery[0], ...lookup)
+    const turns = queryPlan(database, turnQuery[0], thread, requester, JSON.stringify([lookup[1]]))
     const sessions = queryPlan(database, sessionQuery[0], ...session)
     for (const plan of [turns, sessions]) {
       for (const field of ["requester_id", "thread_id", "provider"]) {
@@ -251,7 +251,11 @@ it("preserves submission order when queued tasks and thread messages share a tim
     .spyOn(crypto, "randomUUID")
     .mockImplementation(() => `00000000-0000-4000-8000-${String(--sequence).padStart(12, "0")}`)
   try {
-    const device = testDevice({ name: "ordered-worker", status: "offline" })
+    const device = testDevice({
+      name: "ordered-worker",
+      status: "offline",
+      providers: ["codex", "opencode", "grok-bot"],
+    })
     await Effect.runPromise(store.upsertDevice(device))
     const pair = (label: string) => {
       const invite = Effect.runSync(
@@ -272,7 +276,12 @@ it("preserves submission order when queued tasks and thread messages share a tim
       tasks.push(
         await Effect.runPromise(
           store.createDelegation(
-            { prompt: `Follow-up ${index}`, threadId: first.threadId },
+            {
+              prompt: `Follow-up ${index}`,
+              threadId: first.threadId,
+              ...(index === 1 ? { provider: "opencode" as const } : {}),
+              ...(index === 3 ? { botId: BotId.make("research") } : {}),
+            },
             device.id,
             index === 1 || index === 3 ? client : desktop,
           ),
@@ -288,6 +297,14 @@ it("preserves submission order when queued tasks and thread messages share a tim
       tasks.slice(-20).map((task) => task.prompt),
     )
     expect(context.truncated).toBe(true)
+    const target = await Effect.runPromise(store.threadContext(first.threadId, "target", client.id))
+    expect(target.latestRootTask).toEqual({
+      targetDeviceId: device.id,
+      provider: "grok-bot",
+      botId: "research",
+    })
+    const coding = await Effect.runPromise(store.threadTurn(first.threadId, undefined, client.id))
+    expect(coding).toEqual({ deviceId: device.id, provider: "opencode" })
 
     vi.setSystemTime(new Date("2026-10-12T00:00:02Z"))
     await Effect.runPromise(store.finishTask(first.id, device.id, "Late reply"))

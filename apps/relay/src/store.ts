@@ -368,6 +368,7 @@ const decodeAncestor = Schema.decodeUnknownSync(
 )
 const decodeTask = Schema.decodeUnknownSync(Task)
 const decodeThreadTask = Schema.decodeUnknownSync(ThreadTask)
+const decodeThreadRootTask = Schema.decodeUnknownSync(ThreadRootTask)
 
 const messageFromRow = (row: MessageRow): Message =>
   decodeMessage({
@@ -814,6 +815,7 @@ const occupiedStatusesSql = "('assigned', 'running', 'cancelling')"
 const terminalStatusesSql = "('completed', 'failed', 'cancelled')"
 const activeOperationsSql = "('queued', 'assigned', 'running')"
 const terminalOperationsSql = "('completed', 'failed')"
+const codingProviders = Provider.literals.filter((provider) => provider !== "grok-bot")
 
 // Keep the same slot keys as taskSlot. All coding providers share a single worker slot.
 const slotColumn =
@@ -1117,10 +1119,12 @@ const makeService = (
       )
       if (parent === null) return yield* unknownTask(parentTaskId)
     } else if (threadId !== undefined) {
+      // A membership lookup can scan every child before it finds a top-level turn.
       const root = yield* persist("RelayStore.checkDelegation.root", () =>
         db
           .query(
-            "SELECT 1 FROM tasks WHERE thread_id = ? AND requester_id = ? AND parent_task_id IS NULL LIMIT 1",
+            `SELECT 1 FROM tasks INDEXED BY tasks_requester_root_provider
+             WHERE thread_id = ? AND requester_id = ? AND parent_task_id IS NULL LIMIT 1`,
           )
           .get(threadId, client.id),
       )
@@ -2679,6 +2683,34 @@ const makeService = (
     return ThreadHistory.make({ thread, ...items })
   })
 
+  const latestRootFor = (
+    threadId: ThreadId,
+    providers: ReadonlyArray<Provider>,
+    requester?: AuthSessionId,
+  ) => {
+    // Each provider's last top-level turn is one index lookup, even after many child tasks.
+    const row = db
+      .query<Pick<TaskRow, "target_device_id" | "provider" | "bot_id">>(
+        `SELECT target_device_id, provider, bot_id FROM tasks
+         WHERE rowid IN (
+           SELECT (SELECT rowid FROM tasks
+                   WHERE thread_id = ? AND parent_task_id IS NULL AND provider = providers.value
+                     ${requester === undefined ? "" : "AND requester_id = ?"}
+                   ORDER BY created_at DESC, rowid DESC LIMIT 1)
+           FROM json_each(?) AS providers
+         )
+         ORDER BY created_at DESC, rowid DESC LIMIT 1`,
+      )
+      .get(threadId, ...(requester === undefined ? [] : [requester]), JSON.stringify(providers))
+    return row === null
+      ? undefined
+      : decodeThreadRootTask({
+          targetDeviceId: row.target_device_id,
+          provider: row.provider,
+          ...(row.bot_id === null ? {} : { botId: row.bot_id }),
+        })
+  }
+
   const threadContext = Effect.fn("RelayStore.threadContext")(function* (
     threadId: ThreadId,
     view: "full" | "target" = "full",
@@ -2687,17 +2719,12 @@ const makeService = (
     const thread = yield* readThread(threadId, requester)
     const filter = requester === undefined ? "" : "AND requester_id = ?"
     const parameters = requester === undefined ? [threadId] : [threadId, requester]
-    const { latestRoot, ...items } = yield* persist("RelayStore.threadContext.items", () => {
-      const latestRoot = db
-        .query<Pick<TaskRow, "target_device_id" | "provider" | "bot_id">>(
-          `SELECT target_device_id, provider, bot_id FROM tasks
-             WHERE thread_id = ? AND parent_task_id IS NULL ${filter}
-             ORDER BY created_at DESC, rowid DESC LIMIT 1`,
-        )
-        .get(...parameters)
-      if (view === "target") return { latestRoot, messages: [], tasks: [], truncated: true }
+    const items = yield* persist("RelayStore.threadContext.items", () => {
+      const latestRootTask = latestRootFor(threadId, Provider.literals, requester)
+      const target = latestRootTask === undefined ? {} : { latestRootTask }
+      if (view === "target") return { ...target, messages: [], tasks: [], truncated: true }
       return {
-        latestRoot,
+        ...target,
         ...recentThreadItems(
           threadId,
           db
@@ -2710,19 +2737,7 @@ const makeService = (
         ),
       }
     })
-    const latestRootTask =
-      latestRoot === null
-        ? undefined
-        : yield* decode("RelayStore.threadContext.latestRootTask", ThreadRootTask, {
-            targetDeviceId: latestRoot.target_device_id,
-            provider: latestRoot.provider,
-            ...(latestRoot.bot_id === null ? {} : { botId: latestRoot.bot_id }),
-          })
-    return ThreadContext.make({
-      thread,
-      ...items,
-      ...(latestRootTask === undefined ? {} : { latestRootTask }),
-    })
+    return ThreadContext.make({ thread, ...items })
   })
 
   const pendingTasksFor = Effect.fn("RelayStore.pendingTasksFor")(function* (
@@ -3594,25 +3609,15 @@ const makeService = (
     requester?: AuthSessionId,
   ) {
     return yield* persist("RelayStore.threadTurn", () => {
-      const row = db
-        .query<{ readonly target_device_id: DeviceId; readonly provider: string }>(
-          `SELECT target_device_id, provider FROM tasks
-             WHERE thread_id = ? AND parent_task_id IS NULL AND provider <> 'grok-bot'
-               ${provider === undefined ? "" : "AND provider = ?"}
-               ${requester === undefined ? "" : "AND requester_id = ?"}
-             ORDER BY created_at DESC, rowid DESC LIMIT 1`,
-        )
-        .get(
-          threadId,
-          ...(provider === undefined ? [] : [provider]),
-          ...(requester === undefined ? [] : [requester]),
-        )
-      return row === null
+      if (provider === "grok-bot") return undefined
+      const root = latestRootFor(
+        threadId,
+        provider === undefined ? codingProviders : [provider],
+        requester,
+      )
+      return root === undefined
         ? undefined
-        : {
-            deviceId: row.target_device_id,
-            provider: Schema.decodeUnknownSync(Provider)(row.provider),
-          }
+        : { deviceId: root.targetDeviceId, provider: root.provider }
     })
   })
 
