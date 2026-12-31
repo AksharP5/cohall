@@ -131,6 +131,13 @@ const completionReceipt = TaskInboxItem.mapFields(Struct.pick(["id", "status"]))
   Schema.makeFilter(isTerminalTask),
 )
 
+const matchesTask = (taskId: TaskId) =>
+  Schema.makeFilter<Pick<Task, "id"> | Pick<TaskTrace, "taskId">>((reply) =>
+    ("id" in reply ? reply.id : reply.taskId) === taskId
+      ? undefined
+      : `Relay returned a different task than ${taskId}`,
+  )
+
 type NamedDevice = Pick<Device, "id" | "name">
 type Page<D extends NamedDevice> = ReturnType<typeof devicePageSchema<Schema.Decoder<D>>>["Type"]
 const overviewPage = devicePageSchema(DeviceOverview, maxOverviewPageDevices)
@@ -349,7 +356,7 @@ const decodeJson = <S extends Schema.Top & { readonly DecodingServices: never }>
   json: unknown,
 ) =>
   Schema.decodeUnknownEffect(schema)(json).pipe(
-    Effect.mapError((cause) => new RelayDecodeError({ operation, message: String(cause) })),
+    Effect.mapError((cause) => new RelayDecodeError({ operation, message: cause.message })),
   )
 
 const jsonRequest = <S extends Schema.Top & { readonly DecodingServices: never }>(
@@ -402,15 +409,15 @@ const makeClient = <Reply extends typeof Task | typeof TaskSnapshot>(
     )
   }
 
-  const acknowledge = <S extends typeof TaskInboxItem | typeof completionReceipt>(
+  const acknowledge = <A extends typeof completionReceipt.Type>(
     taskId: TaskId,
-    schema: S,
+    schema: Schema.Decoder<A>,
   ) =>
     rideOutOutage(
       request(
         "RelayClient.acknowledgeCompletion",
         `/api/inbox/${encodeURIComponent(taskId)}/ack${schema === completionReceipt ? "?view=receipt" : ""}`,
-        schema,
+        schema.check(matchesTask(taskId)),
         { method: "POST" },
       ),
     )
@@ -707,7 +714,7 @@ const makeClient = <Reply extends typeof Task | typeof TaskSnapshot>(
         request(
           "RelayClient.answerTaskInput",
           `/api/tasks/${encodeURIComponent(taskId)}/answer${taskView}`,
-          taskResponse,
+          taskResponse.check(matchesTask(taskId)),
           { method: "POST", body: JSON.stringify(input) },
         ),
       ),
@@ -716,21 +723,21 @@ const makeClient = <Reply extends typeof Task | typeof TaskSnapshot>(
       request(
         "RelayClient.getTask",
         `/api/tasks/${encodeURIComponent(taskId)}${waitSeconds === undefined ? "" : `?wait=${waitSeconds}`}`,
-        Task,
+        Task.check(matchesTask(taskId)),
       ),
     getTaskTurn: (taskId: TaskId): Result<TaskTurn> =>
       rideOutOutage(
         request(
           "RelayClient.getTaskTurn",
           `/api/tasks/${encodeURIComponent(taskId)}?view=turn`,
-          TaskTurn,
+          TaskTurn.check(matchesTask(taskId)),
         ),
       ),
     getTaskStatus: (taskId: TaskId, waitSeconds?: number): Result<TaskSnapshot> =>
       request(
         "RelayClient.getTaskStatus",
         `/api/tasks/${encodeURIComponent(taskId)}?view=status${waitSeconds === undefined ? "" : `&wait=${waitSeconds}`}`,
-        TaskSnapshot,
+        TaskSnapshot.check(matchesTask(taskId)),
       ),
     reportTaskProgress: (taskId: TaskId, input: TaskProgressInput): Result<TaskProgress> =>
       updateRunningTask({
@@ -802,7 +809,7 @@ const makeClient = <Reply extends typeof Task | typeof TaskSnapshot>(
         request(
           "RelayClient.traceTask",
           `/api/tasks/${encodeURIComponent(taskId)}/trace${params.size === 0 ? "" : `?${params}`}`,
-          TaskTrace,
+          TaskTrace.check(matchesTask(taskId)),
           undefined,
           maxTraceResponseBytes,
         ),
@@ -822,7 +829,7 @@ const makeClient = <Reply extends typeof Task | typeof TaskSnapshot>(
       return request(
         "RelayClient.waitForTraceChange",
         `/api/tasks/${encodeURIComponent(taskId)}/trace?${params}`,
-        Schema.NullOr(TaskTrace),
+        Schema.NullOr(TaskTrace.check(matchesTask(taskId))),
         undefined,
         maxTraceResponseBytes,
       )
@@ -832,7 +839,7 @@ const makeClient = <Reply extends typeof Task | typeof TaskSnapshot>(
         request(
           "RelayClient.cancelTask",
           `/api/tasks/${encodeURIComponent(taskId)}/cancel${taskView}`,
-          taskResponse,
+          taskResponse.check(matchesTask(taskId)),
           { method: "POST" },
         ),
       ),

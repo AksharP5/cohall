@@ -9,7 +9,13 @@ import { expect, it, onTestFinished } from "vitest"
 
 const cli = join(process.cwd(), "bin/cohall.js")
 
-const serveTask = async (status: "completed" | "running" = "completed", receiptStatus = 200) => {
+const otherTaskId = "22222222-2222-4222-8222-222222222222"
+
+const serveTask = async (
+  status: "completed" | "running" = "completed",
+  receiptStatus = 200,
+  receiptId?: string,
+) => {
   const id = "11111111-1111-4111-8111-111111111111"
   const at = "2026-01-01T00:00:00.000Z"
   const task = {
@@ -26,11 +32,13 @@ const serveTask = async (status: "completed" | "running" = "completed", receiptS
   const polled = Promise.withResolvers<void>()
   let receipts = 0
   const relay = createServer((request, response) => {
-    if (request.url?.startsWith(`/api/inbox/${id}/ack`)) {
+    if (request.url?.startsWith("/api/inbox/")) {
       receipts++
       response.statusCode = receiptStatus
       response.end(
-        JSON.stringify(receiptStatus === 200 ? { id, status } : { error: "Unavailable" }),
+        JSON.stringify(
+          receiptStatus === 200 ? { id: receiptId ?? id, status } : { error: "Unavailable" },
+        ),
       )
       return
     }
@@ -53,15 +61,31 @@ const serveTask = async (status: "completed" | "running" = "completed", receiptS
   return { id, directory, env, polled: polled.promise, receipts: () => receipts }
 }
 
-it.each([403, 404])("warns on stderr when a pending inbox receipt returns %i", async (status) => {
-  const { id, env } = await serveTask("completed", status)
+it("rejects a different task before printing its answer or clearing its inbox entry", async () => {
+  const { env, receipts } = await serveTask()
+  await expect(
+    promisify(execFile)(process.execPath, [cli, "wait", otherTaskId], { env }),
+  ).rejects.toMatchObject({
+    code: 1,
+    stdout: "",
+    stderr: expect.stringContaining(`Relay returned a different task than ${otherTaskId}`),
+  })
+  expect(receipts()).toBe(0)
+})
+
+it.each([
+  [403, "Unavailable"],
+  [404, "Unavailable"],
+  [200, "different task"],
+] as const)("warns on stderr when the receipt is invalid (%i, %s)", async (status, message) => {
+  const { id, env } = await serveTask("completed", status, otherTaskId)
   const { stdout, stderr } = await promisify(execFile)(process.execPath, [cli, "wait", id], { env })
   const result = JSON.parse(stdout)
   expect(result).toMatchObject({ task_id: id, result: "r".repeat(100_000) })
   expect(result).not.toHaveProperty("inbox_warning")
   expect(JSON.parse(stderr)).toEqual({
     task_id: id,
-    inbox_warning: expect.stringContaining("Unavailable"),
+    inbox_warning: expect.stringContaining(message),
   })
 })
 
