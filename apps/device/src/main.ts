@@ -55,6 +55,10 @@ const main = async (): Promise<void> => {
     }
     return
   }
+  // Agent hosts can launch a fresh MCP server for each conversation.
+  // Node falls back to normal compilation when its cache is disabled or unwritable.
+  const { enableCompileCache } = await import("node:module")
+  enableCompileCache?.()
   if (command === "mcp") {
     const { Effect } = await import("effect")
     const { loadTaskUpdateConfiguration } = await import("./config.ts")
@@ -63,10 +67,6 @@ const main = async (): Promise<void> => {
     await runMcp(configuration)
     return
   }
-  // Reuse compiled modules across short-lived CLI processes. Node falls back
-  // to normal compilation when its cache is disabled or unwritable.
-  const { enableCompileCache } = await import("node:module")
-  enableCompileCache?.()
   const { runCli } = await import("./cli.ts")
   await runCli(command, commandArguments)
 }
