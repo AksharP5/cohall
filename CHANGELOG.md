@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.17.14](https://github.com/AksharP5/cohall/compare/v0.17.13...v0.17.14) (2026-12-31)
+
+
+### Bug Fixes
+
+* **bots:** discard replies that arrive after worker cleanup ([#801](https://github.com/AksharP5/cohall/issues/801)) ([d15e6cb](https://github.com/AksharP5/cohall/commit/d15e6cb60be3954072a6d4ea016359519ef759ef))
+* **bots:** recognize the latest reply after a relay restore ([#800](https://github.com/AksharP5/cohall/issues/800)) ([1ba6a22](https://github.com/AksharP5/cohall/commit/1ba6a2244f0a62d74d28da7d92c00c313ae87ca8))
+* **cli:** cancel stale relay warnings after a successful retry ([#806](https://github.com/AksharP5/cohall/issues/806)) ([beca768](https://github.com/AksharP5/cohall/commit/beca768bed9483007634b48a761c415a8e0356b5))
+
+
+### Performance Improvements
+
+* **cli:** skip bot and setup imports on everyday commands ([#799](https://github.com/AksharP5/cohall/issues/799)) ([ee3a465](https://github.com/AksharP5/cohall/commit/ee3a4650fc15f6f08a3a26c587d417bc76d745d7))
+* **relay:** refresh each thread once when trimming history ([#802](https://github.com/AksharP5/cohall/issues/802)) ([8318a9c](https://github.com/AksharP5/cohall/commit/8318a9c5b1c545f5e0bece468f7cc80bc392b037))
+* **relay:** skip unrelated messages on long shared threads ([#797](https://github.com/AksharP5/cohall/issues/797)) ([0c286dd](https://github.com/AksharP5/cohall/commit/0c286dd19a272893d1734f07aa27243c0c5d6296))
+
 ## [0.17.13](https://github.com/AksharP5/cohall/compare/v0.17.12...v0.17.13) (2026-12-31)
 
 
