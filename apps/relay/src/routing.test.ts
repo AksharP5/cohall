@@ -3,9 +3,11 @@ import {
   AttachmentName,
   BotId,
   decodeCreateTaskInput,
+  defaultDevicePageSize,
   Device,
   makeTaskId,
   makeThreadId,
+  noVisibleDevicesError,
   type Task,
   Timestamp,
 } from "@cohall/protocol"
@@ -270,6 +272,7 @@ it("checks bot ambiguity only among visible workers, even after a wider lookup",
   const studio = device("studio")
   const backup = device("backup")
   for (const worker of [studio, device("other"), backup]) run(store.upsertDevice(worker))
+  run(store.markDeviceOffline(backup.id))
   const input = { prompt: "Inspect", botId }
   const roster = run(store.routingDevices(input, [studio.id, backup.id]))
   expect(roster).toMatchObject([
@@ -281,6 +284,36 @@ it("checks bot ambiguity only among visible workers, even after a wider lookup",
   expect(runtime.runSync(resolveDelegation(input, undefined, client)).targetDeviceId).toBe(
     studio.id,
   )
+})
+
+it("distinguishes a missing bot from an empty client scope without revealing other workers", () => {
+  const { store, runtime } = openTestRelay()
+  const run = Effect.runSync
+  const worker = testDevice({ name: "京都", status: "offline" })
+  run(store.upsertDevice(device("hidden")))
+  run(store.upsertDevice(worker))
+  const client = restrictedClient(store, worker)
+  const error = () =>
+    runtime.runSync(Effect.flip(resolveDelegation({ prompt: "Inspect", botId }, undefined, client)))
+  expect(error()).toMatchObject({ status: 409, message: expect.stringContaining("advertises bot") })
+  run(store.forgetDevice(worker.id))
+  expect(error()).toMatchObject({ status: 409, message: noVisibleDevicesError })
+})
+
+it("matches escaped bot IDs beyond the cached rosters without treating a bot name as an ID", () => {
+  const { store, runtime } = openTestRelay()
+  const id = BotId.make('review/"design"\\notes')
+  for (let i = 0; i < defaultDevicePageSize("targets"); i++)
+    Effect.runSync(store.upsertDevice(device(`a-${i}`)))
+  const host = testDevice({
+    name: "z-host",
+    providers: ["grok-bot"],
+    bots: [{ id, name: "Design" }],
+  })
+  Effect.runSync(store.upsertDevice(host))
+  Effect.runSync(store.upsertDevice({ ...device("z-other"), bots: [{ id: otherBotId, name: id }] }))
+  const input = { prompt: "Review", botId: id }
+  expect(runtime.runSync(resolveDelegation(input)).targetDeviceId).toBe(host.id)
 })
 
 it("explains when matching workers need file attachment support", async () => {

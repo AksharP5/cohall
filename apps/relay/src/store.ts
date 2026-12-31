@@ -1597,21 +1597,45 @@ const makeService = (
       const filter = deviceFilter(targets)
       // A bot must match exactly one host. It has its own slot and no workspace.
       // A parent can supply a deadline even when the child didn't specify one.
-      if (input.botId !== undefined)
-        return db
+      if (input.botId !== undefined) {
+        const visible = `WHERE forgotten_at IS NULL ${filter.sql}`
+        // Without the hint SQLite scans every worker to return the rows in name order.
+        const hosts = db
           .query<RoutingRow, [number, string, ...string[]]>(
             `SELECT id, name, platform, status, providers_json,
                CASE WHEN ? THEN capabilities_json ELSE '[]' END AS capabilities_json,
                '[]' AS workspaces_json, ${uncachedRosters}
-             FROM devices WHERE forgotten_at IS NULL ${filter.sql}
+             FROM devices INDEXED BY devices_extra_targets ${visible}
+               AND (${extraTargetsSql}) AND (${botHostsSql})
              ORDER BY name COLLATE NOCASE, id`,
           )
-          .all(
+          .iterate(
             Number(input.expiresAt !== undefined || input.parentTaskId !== undefined),
             cachedRosterIds(),
             ...filter.parameters,
           )
-          .map((row) => routingDevice(row, input.botId))
+        const devices: RoutingDevice[] = []
+        const needle = JSON.stringify(input.botId)
+        for (const row of hosts) {
+          // Once the cache fills, skip parsing rosters that cannot contain this ID.
+          // botsJson uses JSON.stringify. A matching name still needs the exact ID check.
+          if (
+            row.bots_json !== null &&
+            targetRosters.size >= defaultDevicePageSize("targets") &&
+            !row.bots_json.includes(needle)
+          )
+            continue
+          devices.push(routingDevice(row, input.botId))
+        }
+        if (devices.length > 0) return devices
+        // Distinguish an unknown bot from a client with no visible devices.
+        const first = db
+          .query<RoutingRow>(
+            `SELECT ${routingColumns}, status, ${noRoster} FROM devices ${visible} LIMIT 1`,
+          )
+          .get(0, ...filter.parameters)
+        return first === null ? [] : [routingDevice(first)]
+      }
       // A thread can switch providers. Only a single destination needs no ranking.
       const balanceQueues = targets?.length !== 1
       const { filter: available, order } = routingOrder[availability]
