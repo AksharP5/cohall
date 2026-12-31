@@ -75,7 +75,6 @@ export const dispatchPendingQueue = async <T>(options: {
   readonly tasks: ReadonlyArray<PendingTask>
   readonly requestedTaskId?: TaskIdType
   readonly hasDevice: () => boolean
-  readonly sendCancellation: (task: PendingTask) => void
   readonly loadTask: (taskId: TaskIdType) => Promise<PendingTaskLoad<T>>
   readonly dispatchTask: (task: T) => Promise<{ readonly task: T; readonly slotOccupied: boolean }>
 }): Promise<{
@@ -89,11 +88,6 @@ export const dispatchPendingQueue = async <T>(options: {
   let hadUnavailable = false
   let claimError: unknown
   for (const task of options.tasks) {
-    if (task.status === "cancelling") {
-      options.sendCancellation(task)
-      occupiedSlots.add(taskSlot(task))
-      continue
-    }
     const slot = taskSlot(task)
     if (occupiedSlots.has(slot)) continue
     if (!options.hasDevice()) break
@@ -931,7 +925,6 @@ export const runRelay = async (): Promise<void> => {
       tasks,
       ...(preloaded === undefined ? {} : { requestedTaskId: preloaded.id }),
       hasDevice: () => hub.hasDevice(deviceId),
-      sendCancellation,
       loadTask: (taskId) =>
         preloaded !== undefined && preloaded.id === taskId
           ? Promise.resolve({ _tag: "Task", task: preloaded } as const)
@@ -1115,6 +1108,9 @@ export const runRelay = async (): Promise<void> => {
           yield* store.requeueTasksFor(device.id)
           yield* store.requeueOperationsFor(device.id)
           yield* store.upsertDevice(device)
+          // Replay outstanding stops once per connection. Each reply otherwise resends every other stop.
+          const stops = yield* store.pendingCancellationsFor(device.id)
+          for (const task of stops) sendCancellation(task)
         }),
       )
       await dispatchPending(device.id)
@@ -1133,7 +1129,6 @@ export const runRelay = async (): Promise<void> => {
       event._tag === "TaskFailed" ||
       event._tag === "TaskCancelled"
     const operationTerminal = event._tag === "OperationFinished" || event._tag === "OperationFailed"
-    let cancellationPending = false
     const processed = await run(
       Effect.gen(function* () {
         const store = yield* RelayStore.Service
@@ -1161,7 +1156,7 @@ export const runRelay = async (): Promise<void> => {
             yield* store.acceptTask(event.taskId, deviceId, event.runId)
             return
           case "TaskFinished":
-            yield* store.finishTask(
+            return yield* store.finishTask(
               event.taskId,
               deviceId,
               event.result,
@@ -1169,28 +1164,21 @@ export const runRelay = async (): Promise<void> => {
               event.attachments,
               event.runId,
             )
-            return
-          case "TaskInputRequested": {
-            yield* store.pauseTaskForInput(event.taskId, deviceId, {
+          case "TaskInputRequested":
+            return yield* store.pauseTaskForInput(event.taskId, deviceId, {
               runId: event.runId,
               question: event.question,
             })
-            return
-          }
           case "TaskFailed":
-            yield* store.failTask(
+            return yield* store.failTask(
               event.taskId,
               deviceId,
               event.error,
               event.runId,
               event.providerSessionId,
             )
-            return
-          case "TaskCancelled": {
-            const task = yield* store.acknowledgeCancellation(event.taskId, deviceId, event.runId)
-            cancellationPending = task.status === "cancelling"
-            return
-          }
+          case "TaskCancelled":
+            return yield* store.acknowledgeCancellation(event.taskId, deviceId, event.runId)
           case "OperationAccepted":
             yield* store.acceptOperation(event.operationId, deviceId)
             return
@@ -1211,7 +1199,7 @@ export const runRelay = async (): Promise<void> => {
         }
       }),
     )
-      .then(() => true)
+      .then((task) => ({ task }))
       .catch((cause: unknown) => {
         // History pruning must not leave workers replaying replies that can no longer be saved.
         if (
@@ -1219,7 +1207,7 @@ export const runRelay = async (): Promise<void> => {
           ((taskTerminal && cause.missingRecord === "task") ||
             (operationTerminal && cause.missingRecord === "operation"))
         )
-          return true
+          return { task: undefined }
         sendError(socket, "event_failed", cause instanceof Error ? cause.message : String(cause))
         if (
           cause instanceof RelayStore.PersistenceError &&
@@ -1230,7 +1218,7 @@ export const runRelay = async (): Promise<void> => {
           // Reconnect so the worker replays the reply it still has pending.
           socket.close(1011, "Could not persist worker reply")
         }
-        return false
+        return undefined
       })
     if (processed && taskTerminal) {
       sendSocketEvent(
@@ -1241,9 +1229,10 @@ export const runRelay = async (): Promise<void> => {
           ...(event.runId === undefined ? {} : { runId: event.runId }),
         }),
       )
-      // A stale or runless acknowledgement didn't free a slot. Resending CancelTask here
-      // would make an older worker answer the same request indefinitely.
-      if (!cancellationPending) await dispatchPending(deviceId)
+      if (processed.task?.status === "cancelling") {
+        // A late reply can trigger expiry ahead of the deadline sweep. Never echo a stale stop acknowledgement.
+        if (event._tag !== "TaskCancelled") sendCancellation(processed.task)
+      } else await dispatchPending(deviceId)
     }
     if (processed && operationTerminal) {
       sendSocketEvent(

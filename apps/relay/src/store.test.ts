@@ -715,7 +715,7 @@ it.each([
       expect(cancelling.runId).toBe(interrupted.runId)
       expect(cancelling.completedAt).toBeUndefined()
       expect(
-        (await Effect.runPromise(store.pendingTasksFor(device.id))).map((item) => item.id),
+        (await Effect.runPromise(store.pendingCancellationsFor(device.id))).map((item) => item.id),
       ).toContain(task.id)
       expect((await Effect.runPromise(store.inboxFor("owner"))).items).toEqual([])
       expect(

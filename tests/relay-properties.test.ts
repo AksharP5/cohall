@@ -1,5 +1,5 @@
 import type { ChildProcess } from "node:child_process"
-import { openTestRelay, testDevice } from "../apps/relay/src/test-fixtures.ts"
+import { makeDeadlineDue, openTestRelay, testDevice } from "../apps/relay/src/test-fixtures.ts"
 import { Effect, ManagedRuntime, Schema } from "effect"
 import { execa } from "execa"
 import * as fc from "fast-check"
@@ -1122,6 +1122,84 @@ it.concurrent("keeps task inputs and past answers out of status replies, includi
   expect(await post("", input, "")).toEqual(await Effect.runPromise(client.getTask(task.id)))
 })
 
+const connectWorker = async (
+  url: string,
+  token: string,
+  device: Device,
+  onTestFinished: TestContext["onTestFinished"],
+) => {
+  const socket = new WebSocket(url.replace("http", "ws") + "/ws/device")
+  onTestFinished(() => socket.terminate())
+  const events: SocketEvent[] = []
+  const send = (event: SocketEvent) => socket.send(JSON.stringify(event))
+  socket.on("message", (message) => {
+    const event = Schema.decodeUnknownSync(SocketEvent)(JSON.parse(message.toString()))
+    if (event._tag === "Connected") send({ _tag: "DeviceHello", device })
+    else events.push(event)
+  })
+  await once(socket, "open")
+  send({ _tag: "Authenticate", token })
+  return { socket, events, send }
+}
+
+it.concurrent("sends each stop once when a worker cancels a parent and child together", async ({
+  onTestFinished,
+}) => {
+  const { store, url, token, directory } = await liveRelay(onTestFinished)
+  const run = Effect.runSync
+  const botId = BotId.make("builder")
+  const target = { ...worker(), bots: [{ id: botId, name: "Builder" }] }
+  run(store.upsertDevice(target))
+  const parent = run(store.createDelegation({ prompt: "Review" }, target.id, "owner"))
+  const child = run(
+    store.createDelegation(
+      { prompt: "Build", parentTaskId: parent.id, threadId: parent.threadId, botId },
+      target.id,
+      "owner",
+    ),
+  )
+  const client = RelayClient.make({ baseUrl: url, token })
+  const { send, events } = await connectWorker(url, token, target, onTestFinished)
+  await vi.waitFor(() =>
+    expect(events.filter((event) => event._tag === "TaskAssigned")).toHaveLength(2),
+  )
+  await Effect.runPromise(client.cancelTask(parent.id))
+  await vi.waitFor(() =>
+    expect(events.filter((event) => event._tag === "CancelTask")).toHaveLength(2),
+  )
+  const expiresAt = Timestamp.make(new Date(Date.now() + 60_000).toISOString())
+  const next = await Effect.runPromise(
+    client.createTask({ prompt: "Next", targetDeviceId: target.id, expiresAt }),
+  )
+  expect(next.status).toBe("queued")
+  for (const task of [parent, child]) {
+    const { runId } = run(store.getTask(task.id))
+    if (!runId) throw new Error("Missing run")
+    send({ _tag: "TaskCancelled", taskId: task.id, runId })
+  }
+  await vi.waitFor(() =>
+    expect(events).toContainEqual(
+      expect.objectContaining({ _tag: "TaskSettled", taskId: child.id }),
+    ),
+  )
+  expect(events.filter((event) => event._tag === "CancelTask")).toHaveLength(2)
+  const assigned = run(store.getTask(next.id))
+  expect(assigned.status).toBe("assigned")
+  if (!assigned.runId) throw new Error("Missing next run")
+  // A late result can be the first event to notice expiry.
+  expect(makeDeadlineDue(directory, expiresAt)).toBe(1)
+  const turn = { taskId: next.id, runId: assigned.runId }
+  send({ _tag: "TaskFinished", ...turn, result: "Late" })
+  await vi.waitFor(() => expect(events).toContainEqual({ _tag: "CancelTask", ...turn }))
+  send({ _tag: "TaskCancelled", ...turn })
+  await vi.waitFor(() =>
+    expect(run(store.getTask(next.id))).toMatchObject({
+      status: "failed",
+      error: taskDeadlineError,
+    }),
+  )
+})
+
 it.concurrent("settles stale and legacy cancellation replies without resending the same cancellation", async ({
   onTestFinished,
 }) => {
@@ -1152,19 +1230,11 @@ it.concurrent("settles stale and legacy cancellation replies without resending t
   expect(run(store.requestCancellation(taskId)).status).toBe("cancelling")
 
   const connect = async (device: Device) => {
-    const socket = new WebSocket(url.replace("http", "ws") + "/ws/device")
-    onTestFinished(() => socket.terminate())
-    const events: SocketEvent[] = []
-    const send = (event: SocketEvent) => socket.send(JSON.stringify(event))
-    socket.on("message", (message) => {
-      const event = Schema.decodeUnknownSync(SocketEvent)(JSON.parse(message.toString()))
-      if (event._tag === "Connected") send({ _tag: "DeviceHello", device })
-      else events.push(event)
-    })
-    await once(socket, "open")
-    send({ _tag: "Authenticate", token })
-    await vi.waitFor(() => expect(events).toEqual([{ _tag: "CancelTask", taskId, runId }]))
-    return { socket, events, send }
+    const connection = await connectWorker(url, token, device, onTestFinished)
+    await vi.waitFor(() =>
+      expect(connection.events).toEqual([{ _tag: "CancelTask", taskId, runId }]),
+    )
+    return connection
   }
   const legacy = await connect({ ...target, capabilities: [], version: "0.9.0" })
   legacy.send({ _tag: "TaskCancelled", taskId })

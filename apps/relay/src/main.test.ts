@@ -158,7 +158,6 @@ it("tells a storage failure apart from a bad credential and names a full disk", 
 })
 
 it("retries transient task read failures before advancing a slot and only skips disappeared rows", async () => {
-  const deviceId = makeDeviceId()
   const cliFirst = makeTaskId()
   const cliSecond = makeTaskId()
   const missing = makeTaskId()
@@ -169,8 +168,6 @@ it("retries transient task read failures before advancing a slot and only skips 
     botId?: ReturnType<typeof BotId.make>,
   ) => ({
     id,
-    targetDeviceId: deviceId,
-    status: "queued" as const,
     provider,
     ...(botId === undefined ? {} : { botId }),
   })
@@ -181,7 +178,6 @@ it("retries transient task read failures before advancing a slot and only skips 
   const retryOutcome = await dispatchPendingQueue({
     tasks: [pending(cliFirst), pending(cliSecond)],
     hasDevice: () => true,
-    sendCancellation: () => undefined,
     loadTask: async (id) => {
       if (id === cliFirst && cliFirstReads++ === 0) return { _tag: "Unavailable" }
       return { _tag: "Task", task: id }
@@ -204,7 +200,6 @@ it("retries transient task read failures before advancing a slot and only skips 
       pending(botTask, "grok-bot", BotId.make("research")),
     ],
     hasDevice: () => true,
-    sendCancellation: () => undefined,
     loadTask: async (id) => {
       if (id === missing) return { _tag: "Missing" }
       if (id === cliFirst) return { _tag: "Unavailable" }
@@ -228,7 +223,6 @@ it("retries transient task read failures before advancing a slot and only skips 
       pending(botTask, "grok-bot", BotId.make("research")),
     ],
     hasDevice: () => true,
-    sendCancellation: () => undefined,
     loadTask: async (id) => ({ _tag: "Task", task: id }),
     dispatchTask: async (id) => {
       if (id === cliFirst) throw new Error("storage unavailable")
