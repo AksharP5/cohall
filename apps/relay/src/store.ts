@@ -418,15 +418,8 @@ const decodeRoutingOptions = Schema.decodeUnknownSync(
   RoutingDevice.mapFields(Struct.pick(["platform", "workspaces", "providers"])),
 )
 
-export const advertisesXcode = (device: RoutingDevice) =>
-  device.capabilities.some(({ id }) => id === "xcode")
-export const advertisesBrowser = (device: RoutingDevice) =>
-  device.capabilities.some(({ id }) => id === "browser-session")
-export interface AdvertisedTools {
-  readonly xcode: boolean
-  readonly browser: boolean
-}
-export type RoutingMatch = (device: RoutingDevice, tools?: AdvertisedTools) => boolean
+export type RoutingMatch = (device: RoutingDevice) => boolean
+export type RoutingTool = "xcode" | "browser-session"
 
 // A worker with a single canonical Unix root can only match an ancestor of
 // the requested path. Pass other layouts to the platform-aware matcher.
@@ -1619,7 +1612,48 @@ const makeService = (
     })
 
   // A registration or connection change can introduce a tool into either group.
-  const routingTools = new Map<`${RoutingAvailability}:${Provider}`, AdvertisedTools>()
+  const routingTools = new Map<
+    `${RoutingAvailability}:${Provider}:${RoutingTool}`,
+    ReadonlyArray<DeviceId> | null
+  >()
+
+  const toolTargets = (
+    provider: Provider,
+    state: "connected" | "offline",
+    tools: ReadonlyArray<RoutingTool>,
+  ) =>
+    persist("RelayStore.toolTargets", () => {
+      const available: RoutingTool[] = []
+      const candidates: DeviceId[] = []
+      const common: RoutingTool[] = []
+      for (const tool of tools) {
+        const key = `${state}:${provider}:${tool}` as const
+        let ids = routingTools.get(key)
+        if (ids === undefined) {
+          // A common tool can match the entire fleet. Keep the ordered scan for
+          // those searches so the first idle worker can win without a sort.
+          const index =
+            state === "connected" ? "INDEXED BY devices_connected_routing" : "NOT INDEXED"
+          const rows = db
+            .query<{ id: string }>(
+              `SELECT id FROM devices ${index}
+               WHERE forgotten_at IS NULL ${routingOrder[state].filter}
+               AND EXISTS (SELECT 1 FROM json_each(providers_json) WHERE value = ?)
+               AND EXISTS (SELECT 1 FROM json_each(capabilities_json)
+                           WHERE json_extract(value, '$.id') = ?)
+               LIMIT ${maxDevicePageDevices + 1}`,
+            )
+            .all(provider, tool)
+          ids = rows.length > maxDevicePageDevices ? null : rows.map(({ id }) => DeviceId.make(id))
+          routingTools.set(key, ids)
+        }
+        if (ids?.length === 0) continue
+        available.push(tool)
+        if (ids === null) common.push(tool)
+        else candidates.push(...ids)
+      }
+      return { available, common, candidates }
+    })
 
   const workspaceTargets = (workspace: string) =>
     persist("RelayStore.workspaceTargets", () => {
@@ -1720,8 +1754,8 @@ const makeService = (
           .get(0, ...filter.parameters)
         return first === null ? [] : [routingDevice(first)]
       }
-      // A thread can switch providers. Only a single destination needs no ranking.
-      const balanceQueues = targets?.length !== 1
+      // A single preferred worker can still be full. Only a pinned thread skips the queue check.
+      const balanceQueues = availability !== "all" || targets?.length !== 1
       const { filter: available, order } = routingOrder[availability]
       // SQLite otherwise scans the whole name index, even when no worker is connected.
       const index =
@@ -1760,11 +1794,9 @@ const makeService = (
       // A perfect match with an empty queue wins in index order. Group the rest
       // by queue depth so SQLite needn't sort every worker before returning one.
       const queues: RoutingDevice[][] = []
-      const toolKey = `${availability}:${provider}` as const
-      const tools = targets === undefined ? routingTools.get(toolKey) : undefined
       for (const row of rows) {
         const device = decodeRoutingDevice(routingFields(row))
-        if (!row.queue_depth && bestMatch?.(device, tools)) return [device]
+        if (!row.queue_depth && bestMatch?.(device)) return [device]
         const depth = availability === "connected" ? (row.queue_depth ?? 0) : 0
         const queue = (queues[depth] ??= [])
         queue.push(
@@ -1773,15 +1805,7 @@ const makeService = (
             : device,
         )
       }
-      const devices = queues.flat()
-      // A complete, unrestricted scan rules out tools only for this provider.
-      if (tools === undefined && targets === undefined && availability !== "all") {
-        routingTools.set(toolKey, {
-          xcode: devices.some(advertisesXcode),
-          browser: devices.some(advertisesBrowser),
-        })
-      }
-      return devices
+      return queues.flat()
     })
 
   const deviceVersion = (id: DeviceId) =>
@@ -4015,6 +4039,7 @@ const makeService = (
     findRoutingDevice,
     routingDevices,
     workspaceTargets,
+    toolTargets,
     routingOptions,
     listDevices,
     deviceOverview,

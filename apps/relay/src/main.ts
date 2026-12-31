@@ -57,13 +57,11 @@ import { Hub, sendSocketEvent, settleProbe, type ConnectionSocket } from "./hub.
 import { plaintextRelayWarning } from "./storage.ts"
 import {
   RelayStore,
-  advertisesBrowser,
-  advertisesXcode,
-  type AdvertisedTools,
   type PendingTask,
   type RoutingAvailability,
   type RoutingDevice,
   type RoutingMatch,
+  type RoutingTool,
 } from "./store.ts"
 
 export type PendingTaskLoad<T> =
@@ -392,19 +390,22 @@ const deviceScorer = (input: CreateTaskInput, sourceDeviceId: DeviceIdType | und
   const needsXcode = /\b(xcode|ios|macos|swiftui|app store)\b/.test(prompt)
   const needsBrowser =
     /\b(browser|chrome|youtube|twitter|logged[- ]?in|signed[- ]?in|x\.com)\b/.test(prompt)
-  const xcodeBonus = needsXcode ? 60 : 0
-  const browserBonus = needsBrowser ? 40 : 0
+  const tools: RoutingTool[] = []
+  if (needsXcode) tools.push("xcode")
+  if (needsBrowser) tools.push("browser-session")
+  const bonus = (tool: RoutingTool) => (tool === "xcode" ? 60 : 40)
   const idle = 100
   return {
-    max: (state: "connected" | "offline", tools?: AdvertisedTools) =>
-      (state === "connected" ? idle : 0) +
-      (tools?.xcode === false ? 0 : xcodeBonus) +
-      (tools?.browser === false ? 0 : browserBonus),
-    score: (device: RoutingDevice) =>
-      (device.status === "offline" ? 0 : device.status === "busy" ? 90 : idle) +
-      (needsXcode && advertisesXcode(device) ? xcodeBonus : 0) +
-      (needsBrowser && advertisesBrowser(device) ? browserBonus : 0) -
-      (sourceDeviceId === device.id ? 5 : 0),
+    tools,
+    max: (state: "connected" | "offline", available: ReadonlyArray<RoutingTool>) =>
+      (state === "connected" ? idle : 0) + available.reduce((sum, tool) => sum + bonus(tool), 0),
+    score: (device: RoutingDevice) => {
+      let score = device.status === "offline" ? 0 : device.status === "busy" ? 90 : idle
+      for (const tool of tools) {
+        if (device.capabilities.some(({ id }) => id === tool)) score += bonus(tool)
+      }
+      return score - (sourceDeviceId === device.id ? 5 : 0)
+    },
   }
 }
 
@@ -624,13 +625,27 @@ export const resolveDelegation = (
     }
     // Only read sleeping workers' capabilities and workspaces when no connected worker
     // can take the job.
-    const { score: scoreDevice, max } = deviceScorer(input, sourceDeviceId)
+    const { score: scoreDevice, max, tools } = deviceScorer(input, sourceDeviceId)
     const ranked = (state: "connected" | "offline") =>
-      lookup(
-        targets,
-        state,
-        (device, tools) => scoreDevice(device) === max(state, tools) && canAccept(device),
-      )
+      Effect.gen(function* () {
+        const find = (ids: ReadonlyArray<DeviceIdType> | undefined, best: number) =>
+          lookup(ids, state, (device) => scoreDevice(device) === best && canAccept(device))
+        if (targets !== undefined || tools.length === 0)
+          return yield* find(targets, max(state, tools))
+        const { available, common, candidates } = yield* store
+          .toolTargets(provider, state, tools)
+          .pipe(
+            Effect.mapError((cause) => new RequestError({ status: 500, message: cause.message })),
+          )
+        const bestOther = max(state, common)
+        if (candidates.length > 0) {
+          const matches = yield* find(candidates, max(state, available))
+          // Workers outside this list can only score bonuses for common tools.
+          if (matches.some((device) => scoreDevice(device) > bestOther && canAccept(device)))
+            return matches
+        }
+        return yield* find(undefined, bestOther)
+      })
     let visible = yield* ranked("connected")
     let hasRoom = visible.some(canAccept)
     if (!hasRoom) {

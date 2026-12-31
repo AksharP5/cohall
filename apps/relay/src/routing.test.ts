@@ -431,14 +431,17 @@ it("uses the sender's worker when the other queue is full, even if the sender is
   const { runtime, store } = openTestRelay()
   const run = Effect.runSync
   const available = device("a")
-  const full = device("b")
+  const full = Device.make({ ...device("b"), capabilities: [{ id: "xcode", label: "Xcode" }] })
   for (const worker of [available, full]) run(store.upsertDevice({ ...worker, status: "busy" }))
   run(store.createDelegation({ prompt: "Next build" }, available.id, "owner"))
   for (let i = 0; i < 99; i++)
     run(store.createDelegation({ prompt: "Research", botId }, full.id, "owner"))
   const next = { prompt: "Test" }
   expect(runtime.runSync(resolveDelegation(next, available.id)).targetDeviceId).toBe(full.id)
+  const build = resolveDelegation({ prompt: "Build an iOS app" })
+  expect(runtime.runSync(build).targetDeviceId).toBe(full.id)
   const last = run(store.createDelegation({ prompt: "Last build" }, full.id, "owner"))
+  expect(runtime.runSync(build).targetDeviceId).toBe(available.id)
   expect(runtime.runSync(resolveDelegation(next, available.id)).targetDeviceId).toBe(available.id)
   expect(
     runtime.runSync(resolveDelegation({ ...next, threadId: last.threadId }, available.id))
@@ -450,6 +453,9 @@ it("uses the sender's worker when the other queue is full, even if the sender is
   expect(runtime.runSync(resolveDelegation(next, available.id)).targetDeviceId).toBe(available.id)
   run(store.upsertDevice({ ...full, status: "offline" }))
   expect(runtime.runSync(resolveDelegation(next, available.id)).targetDeviceId).toBe(available.id)
+  expect(runtime.runSync(build).targetDeviceId).toBe(available.id)
+  run(store.requestCancellation(last.id))
+  expect(runtime.runSync(build).targetDeviceId).toBe(full.id)
 })
 
 it("checks queue capacity when switching providers and offering another worker", () => {
