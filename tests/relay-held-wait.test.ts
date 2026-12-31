@@ -36,9 +36,20 @@ it("holds a task request until the worker finishes, the session is revoked, or t
     expect((await Effect.runPromise(owner.devices()))[0]?.status).toBe("online"),
   )
 
+  const invite = await Effect.runPromise(
+    owner.createPairing({ label: "Laptop", roles: ["client"] }),
+  )
+  const [credential] = (await Effect.runPromise(exchangePairing(baseUrl, { token: invite.token })))
+    .credentials
+  if (credential === undefined) throw new Error("Expected a client credential")
+  const client = RelayClient.make({ baseUrl, token: credential.token })
+
   const task = await Effect.runPromise(
     owner.createTask({ prompt: "Finish while a client waits", targetDeviceId: device.id }),
   )
+  const observer = Effect.runPromise(client.getTaskStatus(task.id, 20))
+  const full = Effect.runPromise(client.getTask(task.id, 20))
+  const secondWait = Effect.runPromise(commands.getTaskStatus(task.id, 20))
   let answered = false
   const waiting = Effect.runPromise(owner.getTaskStatus(task.id, 20)).finally(
     () => (answered = true),
@@ -74,24 +85,25 @@ it("holds a task request until the worker finishes, the session is revoked, or t
     progress,
   })
   expect(answered).toBe(false)
-  socket.send(JSON.stringify({ _tag: "TaskFinished", ...run, result: "Done" }))
-  await expect(waiting).resolves.toMatchObject({ status: "completed", result: "Done" })
-  await expect(Effect.runPromise(owner.getTask(task.id, 20))).resolves.toMatchObject({
-    status: "completed",
-    prompt: "Finish while a client waits",
-  })
+  const result = "Done".repeat(20_000)
+  socket.send(JSON.stringify({ _tag: "TaskFinished", ...run, result }))
+  const [ownStatus, otherStatus, details, repeated] = await Promise.all([
+    waiting,
+    observer,
+    full,
+    secondWait,
+  ])
+  expect(ownStatus).toMatchObject({ status: "completed", result, inboxPending: true })
+  expect(repeated).toEqual(ownStatus)
+  expect(otherStatus).toEqual({ ...ownStatus, inboxPending: false })
+  expect(details).toMatchObject({ status: "completed", prompt: task.prompt, result })
+  await Effect.runPromise(owner.markCompletionSeen(task.id))
+  expect((await Effect.runPromise(owner.getTaskStatus(task.id, 20))).inboxPending).toBe(false)
   await expect(Effect.runPromise(owner.getTask(task.id, 60))).rejects.toMatchObject({ status: 400 })
 
   const open = await Effect.runPromise(
     owner.createTask({ prompt: "Never finishes", targetDeviceId: device.id }),
   )
-  const invite = await Effect.runPromise(
-    owner.createPairing({ label: "Laptop", roles: ["client"] }),
-  )
-  const [credential] = (await Effect.runPromise(exchangePairing(baseUrl, { token: invite.token })))
-    .credentials
-  if (credential === undefined) throw new Error("Expected a client credential")
-  const client = RelayClient.make({ baseUrl, token: credential.token })
   const { revision } = await Effect.runPromise(client.traceTask(open.id, { waitSeconds: 2 }))
   if (!revision) throw new Error("Missing trace revision")
   const rejected = Promise.all([
