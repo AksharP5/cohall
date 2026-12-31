@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.17.18](https://github.com/AksharP5/cohall/compare/v0.17.17...v0.17.18) (2026-12-31)
+
+
+### Bug Fixes
+
+* **device:** deliver the output file that fits alongside the answer ([#842](https://github.com/AksharP5/cohall/issues/842)) ([4e8cf31](https://github.com/AksharP5/cohall/commit/4e8cf31f830d3d3bcecbae930d6ea2a3dbf2404a))
+* **upgrades:** keep long installer errors from hiding pending work ([#833](https://github.com/AksharP5/cohall/issues/833)) ([cf2ba8e](https://github.com/AksharP5/cohall/commit/cf2ba8ee26d9363aa268b2850dbb39c24957714d))
+
+
+### Performance Improvements
+
+* **relay:** look up named workers without scanning the whole fleet ([#835](https://github.com/AksharP5/cohall/issues/835)) ([032159e](https://github.com/AksharP5/cohall/commit/032159edf7b61cbd58888497f453c2326ebb4dbe))
+* **relay:** skip acknowledged history when clearing the inbox ([#837](https://github.com/AksharP5/cohall/issues/837)) ([995dc81](https://github.com/AksharP5/cohall/commit/995dc81323a0858cc31990ff62b433aa196c0b2f))
+* **relay:** skip offline workers when checking for a live match ([#839](https://github.com/AksharP5/cohall/issues/839)) ([ec4d340](https://github.com/AksharP5/cohall/commit/ec4d3407f89b1fcb8007275ddb07719a06f881be))
+* **relay:** skip unrelated providers before checking worker queues ([#840](https://github.com/AksharP5/cohall/issues/840)) ([194a9fb](https://github.com/AksharP5/cohall/commit/194a9fba838348d07f285c4bf2308892106fa691))
+
 ## [0.17.17](https://github.com/AksharP5/cohall/compare/v0.17.16...v0.17.17) (2026-12-31)
 
 
