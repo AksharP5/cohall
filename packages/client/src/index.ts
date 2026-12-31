@@ -49,6 +49,8 @@ import {
   ThreadContext,
   ThreadHistory,
   UsageSummary,
+  UsagePage,
+  summarizeUsage,
   type AuthSessionId,
   type AttachmentDirection,
   type AttachmentName as AttachmentNameType,
@@ -132,6 +134,7 @@ const completionReceipt = TaskInboxItem.mapFields(Struct.pick(["id", "status"]))
 type NamedDevice = Pick<Device, "id" | "name">
 type Page<D extends NamedDevice> = ReturnType<typeof devicePageSchema<Schema.Decoder<D>>>["Type"]
 const overviewPage = devicePageSchema(DeviceOverview, maxOverviewPageDevices)
+const usageResponse = Schema.Union([UsageSummary, UsagePage])
 const overviewPath = "/api/devices/overview?view=page"
 const overviewResponse = Schema.Union([overviewPage, Schema.Array(DeviceOverview)])
 
@@ -876,7 +879,18 @@ const makeClient = <Reply extends typeof Task | typeof TaskSnapshot>(
         AuthSession,
         { method: "POST" },
       ),
-    usage: (): Result<UsageSummary> => request("RelayClient.usage", "/api/usage", UsageSummary),
+    usage: (): Result<UsageSummary> =>
+      Effect.gen(function* () {
+        const operation = "RelayClient.usage"
+        const path = "/api/usage?view=page"
+        const first = yield* request(operation, path, usageResponse)
+        // Earlier relays ignore the view and count the entire report themselves.
+        if ("retainedTasks" in first) return first
+        const devices = yield* collectDevices(Effect.succeed(first), (after) =>
+          request(operation, `${path}&after=${after}`, UsagePage),
+        )
+        return summarizeUsage(devices)
+      }),
     previewDeviceUpgrade: (id?: DeviceId): Result<ReadonlyArray<DeviceVersion>> => {
       const preview = request(
         "RelayClient.previewDeviceUpgrade",

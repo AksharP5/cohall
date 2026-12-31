@@ -14,7 +14,9 @@ import {
   type DeviceView,
   DeviceId,
   DeviceOperation,
-  DeviceUsage,
+  DeviceTaskCounts,
+  maxUsagePageDevices,
+  summarizeUsage,
   TaskCursor,
   inboxPageSize,
   Message,
@@ -44,14 +46,12 @@ import {
   TaskStatus,
   TaskTrace,
   TaskTraceEvent,
-  TaskStatusCounts,
   Timestamp,
   Thread,
   ThreadContext,
   ThreadHistory,
   ThreadTask,
   ThreadRootTask,
-  UsageSummary,
   assertDeviceOperationSupport,
   makeAuthSessionId,
   makeDeviceId,
@@ -472,6 +472,7 @@ const deviceFromRow = (row: DeviceRow) =>
 
 const decodeFullDevice = Schema.decodeUnknownSync(Device)
 const decodeDeviceHealth = Schema.decodeUnknownSync(DeviceHealth)
+const decodeUsageDevice = Schema.decodeUnknownSync(DeviceTaskCounts)
 const decodeBotHost = Schema.decodeUnknownSync(BotHost)
 const decodeTargetRoster = Schema.decodeUnknownSync(
   DeviceTarget.mapFields(Struct.pick(["bots", "botsUnavailable"])),
@@ -655,17 +656,6 @@ const operationFromRow = (
     ...(row.error === null ? {} : { error: row.error }),
     ...(row.completed_at === null ? {} : { completedAt: row.completed_at }),
   })
-
-const emptyStatusCounts = (): Record<TaskStatus, number> => ({
-  queued: 0,
-  assigned: 0,
-  running: 0,
-  needs_input: 0,
-  cancelling: 0,
-  completed: 0,
-  failed: 0,
-  cancelled: 0,
-})
 
 const taskTraceEventFromRow = (
   row: TaskTraceEventRow,
@@ -1825,71 +1815,38 @@ const makeService = (
       return readDevicePage(rows, limit, (row) => decodeDevice(deviceFields(row)))
     })
 
-  const usage = Effect.fn("RelayStore.usage")(function* (
-    requester?: AuthSessionId,
-  ): Effect.fn.Return<UsageSummary, PersistenceError> {
-    const rows = yield* persist("RelayStore.usage", () =>
-      db
-        .query<UsageRow>(
-          `WITH counts AS (
-             SELECT target_device_id, status, provider, COUNT(*) AS tasks
-             FROM tasks ${requester === undefined ? "" : "WHERE requester_id = ?"}
-             GROUP BY target_device_id, status, provider
-           )
-           SELECT counts.target_device_id AS device_id, devices.name AS device_name,
-                  counts.status, counts.provider, counts.tasks
-           FROM counts JOIN devices ON devices.id = counts.target_device_id
-           ORDER BY devices.name COLLATE NOCASE, counts.target_device_id, counts.provider`,
-        )
-        .all(...(requester === undefined ? [] : [requester])),
-    )
-    const totalStatus = emptyStatusCounts()
-    const totalProviders = new Map<Provider, number>()
-    const devices = new Map<
-      DeviceId,
-      {
-        readonly name: string
-        readonly status: Record<TaskStatus, number>
-        readonly providers: Map<Provider, number>
-      }
-    >()
-    let retainedTasks = 0
+  // Group in index order so a page can stop before joining or sorting later devices.
+  function* usageDevices(requester?: AuthSessionId, page?: { after?: DeviceId | undefined }) {
+    const rows = db
+      .query<UsageRow>(
+        `SELECT target_device_id AS device_id,
+                (SELECT name FROM devices WHERE id = target_device_id) AS device_name,
+                status, provider, COUNT(*) AS tasks
+         FROM tasks WHERE target_device_id > ? ${requester === undefined ? "" : "AND requester_id = ?"}
+         GROUP BY target_device_id, status, provider
+         ORDER BY ${page ? "" : "device_name COLLATE NOCASE,"} target_device_id, status, provider`,
+      )
+      .iterate(page?.after ?? "", ...(requester === undefined ? [] : [requester]))
+    let device: { id: string; name: string; counts: UsageRow[] } | undefined
     for (const row of rows) {
-      const status = Schema.decodeUnknownSync(TaskStatus)(row.status)
-      const provider = Schema.decodeUnknownSync(Provider)(row.provider)
-      const deviceId = Schema.decodeUnknownSync(DeviceId)(row.device_id)
-      retainedTasks += row.tasks
-      totalStatus[status] += row.tasks
-      totalProviders.set(provider, (totalProviders.get(provider) ?? 0) + row.tasks)
-      const current = devices.get(deviceId) ?? {
-        name: row.device_name,
-        status: emptyStatusCounts(),
-        providers: new Map<Provider, number>(),
+      if (device?.id !== row.device_id) {
+        if (device) yield device
+        device = { id: row.device_id, name: row.device_name, counts: [] }
       }
-      current.status[status] += row.tasks
-      current.providers.set(provider, (current.providers.get(provider) ?? 0) + row.tasks)
-      devices.set(deviceId, current)
+      device.counts.push(row)
     }
-    const providerUsage = (providers: ReadonlyMap<Provider, number>) =>
-      Provider.literals.flatMap((provider) => {
-        const tasks = providers.get(provider)
-        return tasks === undefined ? [] : [{ provider, tasks }]
-      })
-    return UsageSummary.make({
-      retainedTasks,
-      byStatus: TaskStatusCounts.make(totalStatus),
-      byProvider: providerUsage(totalProviders),
-      devices: [...devices.entries()].map(([deviceId, device]) =>
-        DeviceUsage.make({
-          deviceId,
-          deviceName: device.name,
-          tasks: Object.values(device.status).reduce((sum, tasks) => sum + tasks, 0),
-          byStatus: TaskStatusCounts.make(device.status),
-          byProvider: providerUsage(device.providers),
-        }),
-      ),
-    })
-  })
+    if (device) yield device
+  }
+
+  const usage = (requester?: AuthSessionId) =>
+    persist("RelayStore.usage", () =>
+      summarizeUsage(Array.from(usageDevices(requester), (row) => decodeUsageDevice(row))),
+    )
+
+  const usagePage = (requester?: AuthSessionId, after?: DeviceId) =>
+    persist("RelayStore.usagePage", () =>
+      readDevicePage(usageDevices(requester, { after }), maxUsagePageDevices, decodeUsageDevice),
+    )
 
   const getOperation = Effect.fn("RelayStore.getOperation")(function* (operationId: OperationId) {
     const row = yield* persist("RelayStore.getOperation", () => queryOperation(operationId))
@@ -3878,6 +3835,7 @@ const makeService = (
     ),
     listDevicePage,
     usage,
+    usagePage,
     forgetDevice,
     upsertDevice,
     heartbeat: (

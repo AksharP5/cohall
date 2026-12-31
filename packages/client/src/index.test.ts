@@ -996,6 +996,44 @@ const relayAnswering = async (
 const restarting = [503, { error: "Restarting" }] as const
 const notRunning = [409, { error: "Task must be running to report progress" }] as const
 
+it("combines task counts across usage pages and preserves the original report order", async ({
+  onTestFinished,
+}) => {
+  const first = {
+    id: pageDevice(1, "Zulu").id,
+    name: "Zulu",
+    counts: [
+      { provider: "codex", status: "completed", tasks: 4 },
+      { provider: "codex", status: "needs_input", tasks: 1 },
+    ],
+  }
+  const last = {
+    id: pageDevice(2, "alpha").id,
+    name: "alpha",
+    counts: [
+      { provider: "claude-code", status: "completed", tasks: 2 },
+      { provider: "codex", status: "queued", tasks: 3 },
+    ],
+  }
+  const { client, requests } = await relayAnswering(onTestFinished, [
+    [200, { devices: [first], nextCursor: first.id }],
+    [200, { devices: [last] }],
+  ])
+  expect(await Effect.runPromise(client.usage())).toMatchObject({
+    retainedTasks: 10,
+    byStatus: { completed: 6, needs_input: 1, queued: 3 },
+    byProvider: [
+      { provider: "codex", tasks: 8 },
+      { provider: "claude-code", tasks: 2 },
+    ],
+    devices: [
+      { deviceName: "alpha", tasks: 5, byStatus: { completed: 2, queued: 3 } },
+      { deviceName: "Zulu", tasks: 5, byProvider: [{ provider: "codex", tasks: 5 }] },
+    ],
+  })
+  expect(requests[1]).toContain(`after=${first.id}`)
+})
+
 it("lists restricted sessions with full device lists beyond the general response limit", async ({
   onTestFinished,
 }) => {

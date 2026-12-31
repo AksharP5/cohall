@@ -1380,7 +1380,16 @@ export const runRelay = async (): Promise<void> => {
         return json(yield* store.listDevices(targets))
       }
       if (url.pathname === "/api/usage" && request.method === "GET") {
-        return json(yield* store.usage(restricted?.id))
+        if (url.searchParams.get("view") === "page") {
+          const after = url.searchParams.get("after")
+          return compressibleJson(
+            yield* store.usagePage(
+              restricted?.id,
+              after === null ? undefined : yield* pathId(DeviceId, after),
+            ),
+          )
+        }
+        return compressibleJson(yield* store.usage(restricted?.id))
       }
       if (url.pathname === "/api/operations" && request.method === "GET") {
         return json(yield* store.listOperations())

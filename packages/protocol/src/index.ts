@@ -681,6 +681,62 @@ export const UsageSummary = Schema.Struct({
 })
 export interface UsageSummary extends Schema.Schema.Type<typeof UsageSummary> {}
 
+// A count appears only once per provider and status on a device.
+export const DeviceTaskCounts = Schema.Struct({
+  id: DeviceId,
+  name: Device.fields.name,
+  counts: boundedArray(
+    Schema.Struct({ status: TaskStatus, provider: Provider, tasks: count }),
+    TaskStatus.literals.length * Provider.literals.length,
+  ),
+})
+export interface DeviceTaskCounts extends Schema.Schema.Type<typeof DeviceTaskCounts> {}
+export const maxUsagePageDevices = 8_192
+export const UsagePage = devicePageSchema(DeviceTaskCounts, maxUsagePageDevices)
+
+const emptyStatusCounts = (): Record<TaskStatus, number> => ({
+  queued: 0,
+  assigned: 0,
+  running: 0,
+  needs_input: 0,
+  cancelling: 0,
+  completed: 0,
+  failed: 0,
+  cancelled: 0,
+})
+
+const providerUsage = (providers: ReadonlyMap<Provider, number>) =>
+  Provider.literals.flatMap((provider) => {
+    const tasks = providers.get(provider)
+    return tasks === undefined ? [] : [{ provider, tasks }]
+  })
+
+export const summarizeUsage = (devices: ReadonlyArray<DeviceTaskCounts>): UsageSummary => {
+  let retainedTasks = 0
+  const totalStatus = emptyStatusCounts()
+  const totalProviders = new Map<Provider, number>()
+  const usage = devices.map(({ id, name, counts }) => {
+    const byStatus = emptyStatusCounts()
+    const providers = new Map<Provider, number>()
+    let tasks = 0
+    for (const { status, provider, tasks: n } of counts) {
+      retainedTasks += n
+      tasks += n
+      totalStatus[status] += n
+      byStatus[status] += n
+      totalProviders.set(provider, (totalProviders.get(provider) ?? 0) + n)
+      providers.set(provider, (providers.get(provider) ?? 0) + n)
+    }
+    return { deviceId: id, deviceName: name, tasks, byStatus, byProvider: providerUsage(providers) }
+  })
+  return {
+    retainedTasks,
+    byStatus: totalStatus,
+    byProvider: providerUsage(totalProviders),
+    devices: usage,
+  }
+}
+
 export const TaskTraceEvent = Schema.Struct({
   kind: TaskTraceEventKind,
   at: Timestamp,
