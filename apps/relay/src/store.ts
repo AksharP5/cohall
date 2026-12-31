@@ -1091,32 +1091,34 @@ const makeService = (
     )
   }
 
-  const pruneExpiredHistory = Effect.fn("RelayStore.pruneExpiredHistory")((days: number) =>
-    persist("RelayStore.pruneExpiredHistory", () => {
-      const cutoff = new Date(Date.now() - days * 86_400_000).toISOString()
-      const batchSize = 32
-      return db.transaction(() => {
-        const removed = removeHistory(
-          `WITH RECURSIVE ${activeAncestors}
+  const pruneExpiredHistory = Effect.fn("RelayStore.pruneExpiredHistory")(function* (days: number) {
+    const cutoff = new Date(Date.now() - days * 86_400_000).toISOString()
+    // Deleting a task also removes its files. Limit how long each write blocks requests.
+    const batchSize = 16
+    const batch = db.transaction(() => {
+      const removed = removeHistory(
+        `WITH RECURSIVE ${activeAncestors}
            SELECT id FROM tasks AS stale WHERE status IN ${terminalStatusesSql}
            AND completed_at <= ? AND ${safeToPrune}
            ORDER BY completed_at, updated_at, id LIMIT ?`,
-          cutoff,
-          batchSize,
-        )
-        for (const threadId of removed.threadIds) {
-          db.query(
-            `DELETE FROM provider_sessions WHERE thread_id = ? AND NOT EXISTS (
+        cutoff,
+        batchSize,
+      )
+      for (const threadId of removed.threadIds) {
+        db.query(
+          `DELETE FROM provider_sessions WHERE thread_id = ? AND NOT EXISTS (
                SELECT 1 FROM tasks WHERE thread_id = provider_sessions.thread_id
                AND target_device_id = provider_sessions.device_id AND provider = provider_sessions.provider
                AND parent_task_id IS NULL
              )`,
-          ).run(threadId)
-        }
-        return removed.count === batchSize
-      })()
-    }),
-  )
+        ).run(threadId)
+      }
+      return removed.count === batchSize
+    })
+    while (yield* persist("RelayStore.pruneExpiredHistory", batch)) {
+      yield* Effect.promise(() => scheduler.yield())
+    }
+  })
 
   const pruneTerminalOperations = (preserveOperationId?: OperationId): void => {
     const limit = retainedTerminalTasks === "unlimited" ? 1_000 : retainedTerminalTasks
