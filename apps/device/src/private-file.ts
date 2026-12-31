@@ -1,4 +1,3 @@
-import { randomUUID } from "node:crypto"
 import { type FileHandle, mkdir, open, rename, rm } from "node:fs/promises"
 import { platform } from "node:os"
 import { dirname, join } from "node:path"
@@ -8,7 +7,7 @@ export const replacePrivateFile = async <T>(
   write: (file: FileHandle) => Promise<T>,
 ): Promise<T> => {
   const directory = dirname(path)
-  const temporary = join(directory, `.cohall-${randomUUID()}.tmp`)
+  const temporary = join(directory, `.cohall-${crypto.randomUUID()}.tmp`)
   await mkdir(directory, { recursive: true, mode: 0o700 })
   const file = await open(temporary, "wx", 0o600)
   try {

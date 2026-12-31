@@ -57,15 +57,7 @@ import {
 } from "./delegation.ts"
 import { allDeviceHealth, deviceVersions } from "./device-overview.ts"
 import { checkRelay } from "./relay-diagnostics.ts"
-import { discoverGrokBots } from "./grok-bot.ts"
-import { writeBotReply } from "./bot-replies.ts"
-import {
-  guidedSetupInput,
-  joinRelay,
-  setupRelayUrl,
-  terminalPrompter,
-  type Prompter,
-} from "./setup.ts"
+import type { Prompter } from "./setup.ts"
 import { readInputAttachments } from "./task-attachments.ts"
 import { readBoundedFile } from "./bounded-file.ts"
 import { commandOutput } from "./command-output.ts"
@@ -233,6 +225,7 @@ const canPrompt = (): boolean => process.stdin.isTTY === true && process.stderr.
 const readPairingToken = async (path: string | undefined): Promise<string> => {
   if (path !== undefined) return readTextFile(path, 512, "Pairing token file")
   if (!canPrompt()) return readStdin(512, "Pairing token")
+  const { terminalPrompter } = await import("./setup.ts")
   const prompter = terminalPrompter()
   return prompter.secret("Pairing token").finally(() => prompter.close())
 }
@@ -337,12 +330,14 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
         : error === undefined
           ? { result: message ?? "" }
           : { error }
+    const { writeBotReply } = await import("./bot-replies.ts")
     await writeBotReply(id, reply, runId)
     print({ submitted: true, task_id: id })
     return
   }
 
   if (command === "init") {
+    const { guidedSetupInput, joinRelay, terminalPrompter } = await import("./setup.ts")
     allowOptions(arguments_, [
       "client-only",
       "name",
@@ -519,6 +514,7 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
   }
 
   if (command === "join") {
+    const { joinRelay, setupRelayUrl } = await import("./setup.ts")
     allowOptions(arguments_, [
       "client-only",
       "name",
@@ -700,8 +696,10 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
       readMcpHostDiagnostics(),
       grokGateway === undefined
         ? undefined
-        : discoverGrokBots(grokGateway).catch((cause: unknown) =>
-            cause instanceof Error ? cause : new Error(String(cause)),
+        : import("./grok-bot.ts").then(({ discoverGrokBots }) =>
+            discoverGrokBots(grokGateway).catch((cause: unknown) =>
+              cause instanceof Error ? cause : new Error(String(cause)),
+            ),
           ),
       checkWorkspaces(configuration),
     ])
