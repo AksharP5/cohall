@@ -306,7 +306,9 @@ cohall send --thread <thread-id> 'Expand the second idea.'
 ```
 
 Quote names with spaces. If two computers have a bot with the same name, use the full
-target from `cohall bots`.
+target from `cohall bots`. If you submit a bot ID through the API and more than
+one visible computer advertises it, include `targetDeviceId`. A deadline cannot
+choose between those computers.
 
 A bot answers with its own tools and permissions, in its normal conversation. A Cohall
 thread does not give it a separate one. Each bot handles one request at a time, so
