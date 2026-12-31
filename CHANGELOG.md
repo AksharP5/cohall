@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.17.19](https://github.com/AksharP5/cohall/compare/v0.17.18...v0.17.19) (2026-12-31)
+
+
+### Bug Fixes
+
+* **device:** keep workers connected when the bot list exceeds 1 MiB ([#849](https://github.com/AksharP5/cohall/issues/849)) ([ba7c0b5](https://github.com/AksharP5/cohall/commit/ba7c0b55a22fa757a01b86fbd718ad3543ec0cf3))
+* **relay:** show complete task IDs when work blocks device removal ([#843](https://github.com/AksharP5/cohall/issues/843)) ([c905c79](https://github.com/AksharP5/cohall/commit/c905c7972247b8f8e68f03b67b0c55d317846e39))
+
+
+### Performance Improvements
+
+* **relay:** count scoped usage in device order without sorting every page ([#851](https://github.com/AksharP5/cohall/issues/851)) ([73b4b97](https://github.com/AksharP5/cohall/commit/73b4b9777e365eb50f49ebbc690dcd80d3bff681))
+* **relay:** keep device watches current across progress and inbox updates ([#846](https://github.com/AksharP5/cohall/issues/846)) ([abdc21c](https://github.com/AksharP5/cohall/commit/abdc21c01aa7fb058d6704729d0b449ef5771c1a))
+* **relay:** skip unrelated workers when routing a bot by ID ([#850](https://github.com/AksharP5/cohall/issues/850)) ([decf886](https://github.com/AksharP5/cohall/commit/decf8867a596f498b6b6968ae4bfe733ab8b54cb))
+
 ## [0.17.18](https://github.com/AksharP5/cohall/compare/v0.17.17...v0.17.18) (2026-12-31)
 
 
