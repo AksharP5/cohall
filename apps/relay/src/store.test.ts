@@ -865,7 +865,7 @@ it("persists the latest progress, restricts its target, and clears it on recover
   ).rejects.toMatchObject({ status: 409 })
 })
 
-it("reads queue depth and pending assignments without loading task bodies", async () => {
+it("reads queue depth, pending assignments and due batches in index order", async () => {
   const database = new Database(":memory:")
   const runtime = ManagedRuntime.make(RelayStore.layerFromDatabase(database))
   try {
@@ -874,9 +874,13 @@ it("reads queue depth and pending assignments without loading task bodies", asyn
     const queries = vi.spyOn(database, "query")
     Effect.runSync(store.listDevices())
     Effect.runSync(store.pendingTasksFor(device))
-    const [list, pending] = queries.mock.calls.map(([sql]) => sql)
+    Effect.runSync(store.expireTasks())
+    const [list, pending, due] = queries.mock.calls.map(([sql]) => sql)
     queries.mockRestore()
-    if (!list || !pending) throw new Error("Expected device and queue lookups")
+    if (!list || !pending || !due) throw new Error("Expected device, queue and deadline lookups")
+    const deadline = queryPlan(database, due, new Date().toISOString())
+    expect(deadline).toContainEqual(expect.stringContaining("tasks_pending_deadline"))
+    expect(deadline).not.toContainEqual(expect.stringContaining("TEMP B-TREE"))
     for (const plan of [queryPlan(database, list), queryPlan(database, pending, device, device)]) {
       const lookups = plan.filter((step) => step.startsWith("SEARCH tasks"))
       expect(lookups.length).toBeGreaterThan(0)
