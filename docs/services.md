@@ -320,3 +320,7 @@ server's error text. Redact relay addresses, paths and device names before shari
 
 A trace omits the prompt and result fields. Redact error messages, progress notes,
 questions, answers, device details and paths before sharing it.
+
+`cohall trace <task-id> --follow` writes one JSON snapshot per line. If a pipe
+stops reading, Cohall pauses polling. When the pipe catches up, Cohall asks for
+the latest snapshot. Intermediate progress notes can be skipped.

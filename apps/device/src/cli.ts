@@ -90,8 +90,8 @@ const identifier = <A>(arguments_: Arguments, label: string, schema: Schema.Deco
   }
   return decodeArgument(schema, label, value)
 }
-const print = (value: unknown): void => commandOutput.print(JSON.stringify(value, null, 2))
-const printLine = (value: unknown): void => commandOutput.print(JSON.stringify(value))
+const print = (value: unknown) => commandOutput.print(JSON.stringify(value, null, 2))
+const printLine = async (value: unknown) => commandOutput.print(JSON.stringify(value))
 
 const collectResult = async (
   relay: CommandClient,
@@ -967,7 +967,7 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
     if (!Number.isInteger(interval) || interval < 1 || interval > 300)
       throw new Error("--interval must be a whole number from 1 to 300 seconds")
     if (process.stdout.isTTY !== true) {
-      printLine(await Effect.runPromise(relay.deviceOverview()))
+      await printLine(await Effect.runPromise(relay.deviceOverview()))
       return
     }
     const { runDeviceWatch } = await import("./device-watch.ts")

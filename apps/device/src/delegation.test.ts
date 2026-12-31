@@ -375,11 +375,16 @@ it("reconnects with snapshots and prints each change once across relay versions"
       return updates.shift() ?? Effect.die("Polled again")
     })
   const seen: Array<TaskTrace> = []
+  const firstWrite = Promise.withResolvers<void>()
   await Effect.runPromise(
     Effect.gen(function* () {
-      const following = yield* followTaskTrace(relay, task.id, (value) => seen.push(value)).pipe(
-        Effect.forkChild,
-      )
+      const following = yield* followTaskTrace(relay, task.id, async (value) => {
+        seen.push(value)
+        if (seen.length === 1) await firstWrite.promise
+      }).pipe(Effect.forkChild)
+      yield* TestClock.adjust("1 second")
+      expect(cursors).toEqual([undefined])
+      firstWrite.resolve()
       yield* TestClock.adjust("3 seconds")
       yield* Fiber.join(following)
     }).pipe(Effect.provide(TestClock.layer())),
@@ -401,9 +406,9 @@ it("follows a trace through a relay restart but stops on a rejected credential",
     const statuses: Array<string> = []
     return Effect.runPromise(
       Effect.gen(function* () {
-        const following = yield* followTaskTrace(relay, task.id, (value) =>
-          statuses.push(value.status),
-        ).pipe(Effect.forkChild)
+        const following = yield* followTaskTrace(relay, task.id, async (value) => {
+          statuses.push(value.status)
+        }).pipe(Effect.forkChild)
         yield* TestClock.adjust("2 seconds")
         yield* Fiber.join(following)
         return statuses
