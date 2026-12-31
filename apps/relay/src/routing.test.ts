@@ -170,6 +170,21 @@ it.each([
     })
 })
 
+it("ranks the entire fleet when more than a page of workers share a root", () => {
+  const { runtime, store } = openTestRelay()
+  const workspaces = [{ path: "/work", label: "Projects" }]
+  for (let i = 0; i < defaultDevicePageSize("targets"); i++)
+    Effect.runSync(store.upsertDevice(testDevice({ name: `build-${i}`, workspaces })))
+  const mac = testDevice({
+    name: "mac",
+    workspaces,
+    capabilities: [{ id: "xcode", label: "Xcode" }],
+  })
+  Effect.runSync(store.upsertDevice(mac))
+  const input = { prompt: "Run Xcode", workspace: "/work/app" }
+  expect(runtime.runSync(resolveDelegation(input)).targetDeviceId).toBe(mac.id)
+})
+
 it("queues for a sleeping workspace instead of sending work to an unrelated online worker", () => {
   const { runtime, store } = openTestRelay()
   const online = testDevice({ workspaces: [{ path: "/other", label: "Other" }] })
@@ -221,6 +236,27 @@ it("keeps tool preferences across a limited search, a disconnection and a reconn
   expect(target()).toBe(builder.id)
   Effect.runSync(store.heartbeat(studio.id, "online"))
   expect(target()).toBe(studio.id)
+})
+
+it("finds a second root after registration without exposing it to a restricted client", () => {
+  const { runtime, store } = openTestRelay()
+  const run = Effect.runSync
+  const input = { prompt: "Build", workspace: "/work/app" }
+  const route = resolveDelegation(input)
+  expect(runtime.runSync(Effect.flip(route)).message).toBe(noVisibleDevicesError)
+  const other = testDevice({ workspaces: [{ path: "/other", label: "Other" }] })
+  run(store.upsertDevice(other))
+  const client = restrictedClient(store, other)
+  const worker = testDevice({ workspaces: [...other.workspaces, { path: "/work", label: "Work" }] })
+  run(store.upsertDevice(worker))
+  expect(runtime.runSync(route).targetDeviceId).toBe(worker.id)
+  expect(
+    runtime.runSync(Effect.flip(resolveDelegation(input, undefined, client))).message,
+  ).toContain("No worker advertises this workspace")
+  run(store.upsertDevice({ ...worker, workspaces: other.workspaces }))
+  expect(runtime.runSync(Effect.flip(route)).message).toContain(
+    "No worker advertises this workspace",
+  )
 })
 
 it("keeps tool preferences separate when providers run on different workers", () => {
