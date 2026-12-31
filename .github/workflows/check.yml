@@ -25,7 +25,37 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+      - &cached-node
+        name: Use the runner's cached Node 24
+        id: node
+        shell: bash
+        run: |
+          cache=$RUNNER_TOOL_CACHE
+          case "$RUNNER_ARCH" in
+            X64) arch=x64 ;;
+            ARM64) arch=arm64 ;;
+            *) exit 0 ;;
+          esac
+          if [[ $RUNNER_OS == Windows ]]; then cache=$(cygpath -u "$cache"); fi
+          dirs=("$cache"/node/24.*/"$arch")
+          dir=${dirs[0]}
+          if [[ ${#dirs[@]} != 1 || ! -f "$dir.complete" ]]; then exit 0; fi
+          if [[ $RUNNER_OS == Windows ]]; then
+            bin=$dir
+            node=$dir/node.exe
+          else
+            bin=$dir/bin
+            node=$bin/node
+          fi
+          if [[ -x "$node" ]] && version=$("$node" --version) && [[ "$version" == v24.* ]]; then
+            if [[ $RUNNER_OS == Windows ]]; then bin=$(cygpath -w "$bin"); fi
+            echo "Using Node $version from $bin"
+            printf '%s\n' "$bin" >> "$GITHUB_PATH"
+            echo 'ready=true' >> "$GITHUB_OUTPUT"
+          fi
+      - &setup-node
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        if: steps.node.outputs.ready != 'true'
         with:
           node-version: 24
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
@@ -69,23 +99,8 @@ jobs:
         if: steps.clone.outcome != 'success'
         with:
           persist-credentials: false
-      - name: Use the runner's cached Node 24 on Windows
-        if: runner.os == 'Windows'
-        id: node
-        shell: bash
-        run: |
-          dirs=("$(cygpath -u "$RUNNER_TOOL_CACHE")"/node/24.*/x64)
-          dir=${dirs[0]}
-          if [[ ${#dirs[@]} == 1 && -f "$dir.complete" && -x "$dir/node.exe" ]] &&
-             version=$("$dir/node.exe" --version) && [[ "$version" == v24.* ]]; then
-            echo "Using Node $version from $dir"
-            cygpath -w "$dir" >> "$GITHUB_PATH"
-            echo 'ready=true' >> "$GITHUB_OUTPUT"
-          fi
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
-        if: steps.node.outputs.ready != 'true'
-        with:
-          node-version: 24
+      - *cached-node
+      - *setup-node
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: 1.4.4
