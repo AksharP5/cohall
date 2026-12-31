@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.17.23](https://github.com/AksharP5/cohall/compare/v0.17.22...v0.17.23) (2026-12-31)
+
+
+### Bug Fixes
+
+* **cli:** pause trace polling when a pipe stops reading ([#883](https://github.com/AksharP5/cohall/issues/883)) ([fdd05b5](https://github.com/AksharP5/cohall/commit/fdd05b5df94673bc06e2e440d86c75a59de68cbd))
+* **relay:** keep late descendants from restarting cancelled work ([#886](https://github.com/AksharP5/cohall/issues/886)) ([141aac2](https://github.com/AksharP5/cohall/commit/141aac2d0f911bcf5255dc52fdfb1ed695c06b5a))
+
+
+### Performance Improvements
+
+* **mcp:** send thread result previews from the relay ([#880](https://github.com/AksharP5/cohall/issues/880)) ([d77de70](https://github.com/AksharP5/cohall/commit/d77de70d1df511bc3d715a8979e387d128cd4233))
+* **relay:** avoid loading every child prompt during cancellation ([#885](https://github.com/AksharP5/cohall/issues/885)) ([d6a24f5](https://github.com/AksharP5/cohall/commit/d6a24f528cbdb8f58e5b87bf816865ce064640e7))
+* **trace:** cut repeat transfers for workspace and question history ([#884](https://github.com/AksharP5/cohall/issues/884)) ([da37621](https://github.com/AksharP5/cohall/commit/da37621b568e63be6b215ef201e6f24cd3516fb5))
+
 ## [0.17.22](https://github.com/AksharP5/cohall/compare/v0.17.21...v0.17.22) (2026-12-31)
 
 
