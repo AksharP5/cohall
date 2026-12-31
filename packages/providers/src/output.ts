@@ -1,4 +1,4 @@
-import { Provider } from "@cohall/protocol"
+import { Provider, shortenWorkerError } from "@cohall/protocol"
 import { Schema } from "effect"
 import { isUtf8 } from "node:buffer"
 import type { Readable } from "node:stream"
@@ -195,7 +195,7 @@ const parseCodex = async (
           : ""
         throw new ProviderRunError({
           provider: "codex",
-          message: `${message.slice(0, 16_384 - hint.length)}${hint}`,
+          message: shortenWorkerError(message + hint),
         })
       }
       if (event.type === "thread.started") {
@@ -242,7 +242,7 @@ export const parseClaude = (stdout: string, existingSession?: string): RunResult
   if (value?.is_error === true) {
     throw new ProviderRunError({
       provider: "claude-code",
-      message: (claudeResultError(value) ?? "Claude Code reported an error").slice(0, 16_384),
+      message: shortenWorkerError(claudeResultError(value) ?? "Claude Code reported an error"),
     })
   }
   const result = text(value?.result) ?? text(value?.content)
@@ -291,10 +291,9 @@ const openCodeError = (event: JsonRecord): string | undefined => {
     text(error?.message) ??
     text(event.message) ??
     text(event.error)
-  if (name !== undefined && message !== undefined) {
-    return `OpenCode ${name}: ${message}`
-  }
-  return message === undefined ? "OpenCode reported an error" : `OpenCode: ${message}`
+  if (message === undefined) return "OpenCode reported an error"
+  const label = name === undefined ? "OpenCode" : `OpenCode ${name}`
+  return shortenWorkerError(`${label}: ${message.trim()}`)
 }
 
 const parseOpenCode = async (

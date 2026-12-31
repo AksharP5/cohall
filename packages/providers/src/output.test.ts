@@ -150,6 +150,19 @@ it("Claude reports the same explanation for structured failures across output fi
     { seed: 322 },
   ))
 
+it("keeps the reason and sign-in hint in a long Codex error without splitting characters", async () => {
+  const message = "401 Unauthorized\n" + "𐐷".repeat(12_000) + "\nSession expired"
+  const output = events([{ type: "turn.failed", error: { message } }], 4096)
+  const failure = await readOutput("codex", output).catch((cause: unknown) => cause)
+  if (!(failure instanceof Error)) throw new Error("Expected a failed turn")
+  expect(failure.message).toMatch(
+    /^401 Unauthorized[\s\S]+Session expired\nCodex may be signed out/,
+  )
+  expect(failure.message).toContain("codex login")
+  expect(failure.message.isWellFormed()).toBe(true)
+  expect(failure.message.length).toBeLessThanOrEqual(16_384)
+})
+
 it("stdout and stderr enforce byte budgets independently of the size of each read", () =>
   FastCheck.assert(
     FastCheck.asyncProperty(

@@ -135,6 +135,9 @@ Codex may already have changed files.
 If OpenCode hits the model's output limit, Cohall marks the task failed.
 Follow up in the same thread to ask for a shorter answer or the next part.
 
+For a long provider error, `cohall status` keeps the beginning and end and
+marks where it omitted text. For command-line stderr, it keeps the end.
+
 ## Follow up
 
 Pass the `thread_id` from a result to continue the conversation.

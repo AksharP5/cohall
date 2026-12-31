@@ -1,4 +1,12 @@
-import { BotId, TaskId, TaskRunId, RequestTaskInput, ThreadId, type Task } from "@cohall/protocol"
+import {
+  BotId,
+  maxWorkerErrorLength,
+  TaskId,
+  TaskRunId,
+  RequestTaskInput,
+  ThreadId,
+  type Task,
+} from "@cohall/protocol"
 import { Schema } from "effect"
 import { createHash, randomUUID } from "node:crypto"
 import { watch } from "node:fs"
@@ -23,7 +31,7 @@ const Reply = Schema.Union([
     question: Schema.optionalKey(Schema.Never),
   }),
   Schema.Struct({
-    error: Schema.NonEmptyString.check(Schema.isMaxLength(16_384)),
+    error: Schema.NonEmptyString.check(Schema.isMaxLength(maxWorkerErrorLength)),
     result: Schema.optionalKey(Schema.Never),
     question: Schema.optionalKey(Schema.Never),
   }),

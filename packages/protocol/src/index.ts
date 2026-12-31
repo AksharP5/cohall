@@ -13,6 +13,21 @@ export const maxDeviceCapabilities = 64
 export const maxDeviceWorkspaces = 64
 export const maxProgressNoteBytes = 1024
 export const maxErrorMessageLength = 2048
+export const maxWorkerErrorLength = 16_384
+
+// Preserve both the failing command and its final diagnostic within the wire limit.
+export const shortenWorkerError = (message: string): string => {
+  if (message.length <= maxWorkerErrorLength) return message
+  const trimmed = message.trim()
+  if (trimmed.length <= maxWorkerErrorLength) return trimmed
+  const omitted = "\n[Middle of error output omitted]\n"
+  const available = maxWorkerErrorLength - omitted.length
+  const head = Math.floor(available / 2)
+  const tail = available - head
+  const start = trimmed.slice(0, head).replace(/\p{Surrogate}$/u, "")
+  const end = trimmed.slice(-tail).replace(/^\p{Surrogate}/u, "")
+  return start + omitted + end
+}
 
 const bounded = (maxLength: number) =>
   Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(maxLength))
@@ -513,7 +528,7 @@ export const Task = Schema.Struct({
   providerSessionId: Schema.optionalKey(bounded(4096)),
   result: Schema.optionalKey(optionalText(131_072)),
   inputAttachmentNames: Schema.optionalKey(boundedArray(AttachmentName, maxTaskAttachments)),
-  error: Schema.optionalKey(optionalText(16_384)),
+  error: Schema.optionalKey(optionalText(maxWorkerErrorLength)),
   progress: Schema.optionalKey(TaskProgress),
   clarifications: Schema.optionalKey(clarifications),
   createdAt: Timestamp,
@@ -647,7 +662,7 @@ export const DeviceOperation = Schema.Struct({
   requestedVersion: storedUpgradeVersion,
   restart: Schema.Boolean,
   result: Schema.optionalKey(optionalText(16_384)),
-  error: Schema.optionalKey(optionalText(16_384)),
+  error: Schema.optionalKey(optionalText(maxWorkerErrorLength)),
   createdAt: Timestamp,
   updatedAt: Timestamp,
   completedAt: Schema.optionalKey(Timestamp),
@@ -770,7 +785,7 @@ export const TaskTrace = Schema.Struct({
   expiresAt: Schema.optionalKey(TaskDeadline),
   events: boundedArray(TaskTraceEvent, 100),
   truncated: Schema.Boolean,
-  error: Schema.optionalKey(optionalText(16_384)),
+  error: Schema.optionalKey(optionalText(maxWorkerErrorLength)),
   progress: Schema.optionalKey(TaskProgress),
   clarifications: Schema.optionalKey(clarifications),
 }).check(Schema.makeFilter(validBotTarget), Schema.makeFilter(validClarificationState))
@@ -858,7 +873,7 @@ export const SocketEvent = Schema.TaggedUnion({
   TaskFailed: {
     taskId: TaskId,
     runId: Schema.optionalKey(TaskRunId),
-    error: bounded(16_384),
+    error: bounded(maxWorkerErrorLength),
     providerSessionId: Schema.optionalKey(bounded(4096)),
   },
   TaskCancelled: { taskId: TaskId, runId: Schema.optionalKey(TaskRunId) },
@@ -867,7 +882,7 @@ export const SocketEvent = Schema.TaggedUnion({
   OperationAssigned: { operation: DeviceOperation },
   OperationAccepted: { operationId: OperationId },
   OperationFinished: { operationId: OperationId, result: optionalText(16_384) },
-  OperationFailed: { operationId: OperationId, error: bounded(16_384) },
+  OperationFailed: { operationId: OperationId, error: bounded(maxWorkerErrorLength) },
   OperationSettled: { operationId: OperationId },
   Error: { code: bounded(64), message: bounded(maxErrorMessageLength) },
 })
