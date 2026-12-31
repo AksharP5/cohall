@@ -44,6 +44,7 @@ import {
   makeTaskRequestId,
   maxDevicePageDevices,
   maxOverviewPageDevices,
+  pagedOverviewTagPrefix,
   maxVersionPageDevices,
   ThreadContext,
   ThreadHistory,
@@ -545,7 +546,10 @@ const makeClient = <Reply extends typeof Task | typeof TaskSnapshot>(
         request(operation, `${overviewPath}&after=${after}`, overviewPage),
       )
       previous =
-        mode === "watch" && response.etag && "devices" in first && !first.nextCursor
+        mode === "watch" &&
+        response.etag &&
+        "devices" in first &&
+        (!first.nextCursor || response.etag.startsWith(pagedOverviewTagPrefix))
           ? { etag: response.etag, value: devices }
           : undefined
       return devices

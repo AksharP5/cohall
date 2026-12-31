@@ -13,6 +13,7 @@ import {
   maxSocketPayloadBytes,
   maxDevicePageDevices,
   maxVersionPageDevices,
+  pagedOverviewTagPrefix,
   defaultDevicePageSize,
   maxAuthTokenBytes,
   maxAttachmentBytes,
@@ -1317,16 +1318,19 @@ export const runRelay = async (): Promise<void> => {
           const scope = targets === undefined ? undefined : restricted?.id
           const revision = watch ? yield* store.overviewRevision : undefined
           const previous = revision === undefined ? undefined : watches.get(scope)
-          if (previous && previous.revision === revision && validator === previous.etag)
+          const currentTag = previous && previous.revision === revision ? previous.etag : undefined
+          if (currentTag && validator === currentTag)
             return { status: 304, body: "", etag: validator }
 
           const page = yield* store.deviceOverview(targets, {
             after: after === null ? undefined : yield* pathId(DeviceId, after),
           })
-          // A cursor only describes part of the list. Never reuse it for a complete watch.
-          if (watch && "devices" in page && !page.nextCursor) {
-            const digest = hash("sha256", JSON.stringify(page.devices, watchFields), "base64url")
-            const etag = `W/"${digest}"`
+          if (watch && "devices" in page) {
+            // A change on a later page leaves the first page's hash untouched. Give the
+            // whole revision a fresh tag, shared by terminals until a write or restart.
+            const etag = page.nextCursor
+              ? (currentTag ?? `${pagedOverviewTagPrefix}${crypto.randomUUID()}"`)
+              : `W/"${hash("sha256", JSON.stringify(page.devices, watchFields), "base64url")}"`
             if (revision !== undefined) {
               if (watches.size >= 256 && !previous) watches.clear()
               watches.set(scope, { revision, etag })
