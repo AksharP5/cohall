@@ -415,9 +415,10 @@ Retry `forget` for the next group if the list was too long to fit.
 
 ## Limits
 
-The relay can gzip device pages, session lists, usage reports, upgrade history,
-task and inbox responses, traces and thread history of 64 KiB or more when the
-client accepts gzip. Size limits apply to the uncompressed JSON.
+When the client accepts gzip, the relay can compress task traces and MCP thread
+previews from 4 KiB. Device pages, session lists, usage reports, upgrade history,
+task and inbox responses and full thread history use a 64 KiB threshold.
+Size limits apply to the uncompressed JSON.
 
 | What                                      | Limit                                                 |
 | ----------------------------------------- | ----------------------------------------------------- |
