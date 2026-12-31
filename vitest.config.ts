@@ -19,8 +19,15 @@ class RelayFirst extends BaseSequencer {
 export default defineConfig({
   test: {
     globalSetup: ["./tests/test-keys.ts"],
-    // Both PR shards and the full release suite wait on real relay deadlines.
-    ...(linuxRunner ? { maxWorkers: 6 } : {}),
+    // Share the Effect bundle across isolated workers on the Linux PR and release jobs.
+    ...(linuxRunner && {
+      maxWorkers: 6,
+      deps: {
+        optimizer: {
+          ssr: { enabled: true, include: ["effect", "effect/testing", "effect/cli/CliOutput"] },
+        },
+      },
+    }),
     sequence: { sequencer: RelayFirst },
     hookTimeout: 15_000,
     testTimeout: 30_000,
