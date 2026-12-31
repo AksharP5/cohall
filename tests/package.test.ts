@@ -106,7 +106,7 @@ const packOptions = process.platform === "win32" && !useBunPack ? { timeout: 120
 
 it("runs the packed CLI without installing dependencies", packOptions, async () => {
   const root = await realpath(await mkdtemp(join(tmpdir(), "cohall-packaged-execa-")))
-  const packDirectory = join(root, "pack")
+  const packDirectory = process.env.COHALL_RELEASE_PACK_DIR ?? join(root, "pack")
   const unpacked = join(root, "unpacked")
   const providers = join(root, "providers")
   const workspace = join(root, "workspace")
@@ -144,6 +144,8 @@ it("runs the packed CLI without installing dependencies", packOptions, async () 
       await readFile(join(packageRoot, "package.json"), "utf8"),
     )
     expect(packedManifest).not.toHaveProperty("dependencies")
+    if (process.env.COHALL_RELEASE_PACK_DIR)
+      expect(packedManifest).toHaveProperty("gitHead", process.env.RELEASE_SHA)
     const licenseNotice = await readFile(
       join(packageRoot, "bin", "THIRD_PARTY_LICENSES.txt"),
       "utf8",
