@@ -220,10 +220,11 @@ interface TaskRow {
 
 export type CancellationTarget = Pick<Task, "id" | "targetDeviceId" | "runId">
 
-type StopRow = Pick<TaskRow, "id" | "status" | "target_device_id" | "run_id" | "dispatched_at">
+type CancellationTargetRow = Pick<TaskRow, "id" | "target_device_id" | "run_id">
+type StopRow = CancellationTargetRow & Pick<TaskRow, "status" | "dispatched_at">
 type CancellationRow = StopRow & Pick<TaskRow, "provider" | "started_at" | "expires_at">
 
-const cancellationTarget = (row: StopRow): CancellationTarget => ({
+const cancellationTarget = (row: CancellationTargetRow): CancellationTarget => ({
   id: TaskId.make(row.id),
   targetDeviceId: DeviceId.make(row.target_device_id),
   ...(row.run_id === null ? {} : { runId: TaskRunId.make(row.run_id) }),
@@ -332,23 +333,13 @@ const persist = <A>(operation: string, action: () => A): Effect.Effect<A, Persis
 
 const PendingTaskSchema = Schema.Struct({
   id: TaskId,
-  targetDeviceId: DeviceId,
-  status: TaskStatus,
   provider: Provider,
   botId: Schema.optionalKey(BotId),
-  runId: Schema.optionalKey(TaskRunId),
 })
 
 export type PendingTask = typeof PendingTaskSchema.Type
 
-interface PendingTaskRow {
-  readonly id: string
-  readonly target_device_id: string
-  readonly status: string
-  readonly provider: string
-  readonly bot_id: string | null
-  readonly run_id: string | null
-}
+type PendingTaskRow = Pick<TaskRow, "id" | "provider" | "bot_id">
 
 const decode = <S extends Schema.Top & { readonly DecodingServices: never }>(
   operation: string,
@@ -2922,6 +2913,17 @@ const makeService = (
     return ThreadContext.make({ thread, ...items })
   })
 
+  const pendingCancellationsFor = (deviceId: DeviceId) =>
+    persist("RelayStore.pendingCancellationsFor", () =>
+      db
+        .query<CancellationTargetRow, [string]>(
+          `SELECT id, target_device_id, run_id FROM tasks WHERE target_device_id = ?
+           AND status IN ${pendingStatusesSql} AND status = 'cancelling'`,
+        )
+        .all(deviceId)
+        .map(cancellationTarget),
+    )
+
   const pendingTasksFor = Effect.fn("RelayStore.pendingTasksFor")(function* (
     deviceId: DeviceId,
   ): Effect.fn.Return<ReadonlyArray<PendingTask>, PersistenceError> {
@@ -2929,14 +2931,14 @@ const makeService = (
     const rows = yield* persist("RelayStore.pendingTasksFor", () =>
       db
         .query<PendingTaskRow, [string, string]>(
-          `SELECT id, target_device_id, status, provider, bot_id, run_id
+          `SELECT id, provider, bot_id
            FROM tasks WHERE target_device_id = ?
-           AND status IN ${pendingStatusesSql}
-           AND (status = 'cancelling' OR ${slotColumn} NOT IN (
+           AND status IN ${pendingStatusesSql} AND status = 'queued'
+           AND ${slotColumn} NOT IN (
              SELECT ${slotColumn} FROM tasks WHERE target_device_id = ?
              AND status IN ${occupiedStatusesSql}
-           ))
-           AND (status = 'cancelling' OR dispatched_at IS NOT NULL OR parent_task_id IS NOT NULL
+           )
+           AND (dispatched_at IS NOT NULL OR parent_task_id IS NOT NULL
              OR NOT EXISTS (
                SELECT 1 FROM device_operations WHERE target_device_id = tasks.target_device_id
                AND status IN ('queued', 'assigned', 'running')
@@ -2948,11 +2950,8 @@ const makeService = (
     return yield* Effect.forEach(rows, (row) =>
       decode("RelayStore.decodePendingTask", PendingTaskSchema, {
         id: row.id,
-        targetDeviceId: row.target_device_id,
-        status: row.status,
         provider: row.provider,
         ...(row.bot_id === null ? {} : { botId: row.bot_id }),
-        ...(row.run_id === null ? {} : { runId: row.run_id }),
       }),
     )
   })
@@ -4094,6 +4093,7 @@ const makeService = (
     threadHistory,
     threadContext,
     pendingTasksFor,
+    pendingCancellationsFor,
     assignTask,
     markTaskDispatched: (taskId: TaskId) =>
       persist("RelayStore.markTaskDispatched", () => {

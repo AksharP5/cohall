@@ -501,9 +501,13 @@ it("preserves an interrupted questioning turn across disconnect and restart unti
     restored = ManagedRuntime.make(RelayStore.layer(database))
     const recovered = await restored.runPromise(RelayStore.Service)
     await Effect.runPromise(recovered.recover())
-    expect((await Effect.runPromise(recovered.getTask(task.id))).clarifications).toEqual([question])
+    expect(await Effect.runPromise(recovered.getTask(task.id))).toMatchObject({
+      status: "queued",
+      runId: assigned.runId,
+      clarifications: [question],
+    })
     expect(await Effect.runPromise(recovered.pendingTasksFor(target.id))).toMatchObject([
-      { id: task.id, status: "queued", runId: assigned.runId },
+      { id: task.id },
     ])
     expect((await Effect.runPromise(recovered.usage())).byStatus.queued).toBe(1)
     await expect(
@@ -526,9 +530,10 @@ it("preserves an interrupted questioning turn across disconnect and restart unti
       "cancelling",
     )
     await Effect.runPromise(recovered.requeueTasksFor(target.id))
-    expect((await Effect.runPromise(recovered.pendingTasksFor(target.id)))[0]).toMatchObject({
+    expect(
+      (await Effect.runPromise(recovered.pendingCancellationsFor(target.id)))[0],
+    ).toMatchObject({
       id: task.id,
-      status: "cancelling",
       runId: assigned.runId,
     })
     expect(
