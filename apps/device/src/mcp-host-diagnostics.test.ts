@@ -2,6 +2,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { execa } from "execa"
 import { randomUUID } from "node:crypto"
+import { once } from "node:events"
 import {
   chmod,
   mkdtemp,
@@ -35,7 +36,7 @@ const withHost = async (
     connect: (
       configPath?: string,
       identity?: { name: string; version: string },
-    ) => Promise<{ client: Client; stderr: () => string }>
+    ) => Promise<{ client: Client; transport: StdioClientTransport; stderr: () => string }>
   }) => Promise<void>,
   preload?: string,
 ) => {
@@ -87,7 +88,7 @@ const withHost = async (
     const connection = transport(selected)
     const client = new Client(identity)
     await client.connect(connection.transport, { timeout: 5_000 })
-    return { client, stderr: connection.stderr }
+    return { client, ...connection }
   }
   try {
     await test({ directory, configPath, relayUrl, transport, connect })
@@ -190,14 +191,14 @@ it.concurrent("records real initialization, discovery, received calls and shutdo
   })
 })
 
-it.concurrent.each([
+it.concurrent.for([
   { failures: 1, retries: [] },
   { failures: 5, retries: [] },
   { failures: 6, retries: [1000] },
   { failures: 12, retries: [1000, 2000] },
 ])(
   "continues serving tools across $failures consecutive record replacement failures",
-  async ({ failures, retries }) => {
+  async ({ failures, retries }, { signal }) => {
     const directory = await mkdtemp(join(tmpdir(), "cohall-mcp-storage-fault-"))
     const preload = join(directory, "storage-fault.mjs")
     await writeFile(
@@ -225,7 +226,7 @@ filesystem.rename = async (source, target) => {
   await rename(source, target);
   if (snapshot.tools_call_count > 0) {
     globalThis.setTimeout = schedule;
-    process.stderr.write("record replaced\\n");
+    process.stderr.write("record replaced " + snapshot.tools_call_count + "\\n");
   } else if (snapshot.tools_list) {
     process.stderr.write("discovery recorded\\n");
   }
@@ -234,13 +235,18 @@ syncBuiltinESMExports();`,
     )
     try {
       await withHost(async ({ configPath, connect }) => {
-        const { client, stderr } = await connect()
+        const { client, transport, stderr } = await connect()
+        const stream = transport.stderr
+        if (!stream) throw new Error("Missing MCP stderr pipe")
+        // Wait for the rename itself. Polling the file can block replacement on Windows.
+        const recorded = async (marker: string) => {
+          while (!stderr().includes(marker)) await once(stream, "data", { signal })
+        }
         await client.listTools()
-        // Polling the open file can keep blocking its replacement on Windows.
-        await vi.waitFor(() => expect(stderr()).toContain("discovery recorded"), { timeout: 5_000 })
+        await recorded("discovery recorded")
         const result = await client.callTool({ name: "list_devices", arguments: {} })
         expect(result.isError).not.toBe(true)
-        await vi.waitFor(() => expect(stderr()).toContain("record replaced"), { timeout: 8_000 })
+        await recorded("record replaced 1")
         expect((await readMcpHostDiagnostics(configPath)).sessions[0]).toMatchObject({
           initialized_at: expect.any(String),
           tools_call_count: 1,
@@ -254,9 +260,8 @@ syncBuiltinESMExports();`,
           expect(stderr()).toContain("Cohall MCP host diagnostics are unavailable (EBUSY)")
           const retry = await client.callTool({ name: "list_devices", arguments: {} })
           expect(retry.isError).not.toBe(true)
-          await vi.waitFor(() => expect(stderr().match(/record replaced/g)).toHaveLength(2), {
-            timeout: 5_000,
-          })
+          await recorded("record replaced 2")
+          expect(stderr().match(/record replaced/g)).toHaveLength(2)
           expect((await readMcpHostDiagnostics(configPath)).sessions[0]?.tools_call_count).toBe(2)
           expect(stderr().match(/Cohall MCP host diagnostics are unavailable/g)).toHaveLength(1)
         }
