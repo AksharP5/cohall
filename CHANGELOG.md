@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.17.27](https://github.com/AksharP5/cohall/compare/v0.17.26...v0.17.27) (2026-12-31)
+
+
+### Bug Fixes
+
+* **client:** reject another task’s result or inbox receipt ([#913](https://github.com/AksharP5/cohall/issues/913)) ([96ba0fd](https://github.com/AksharP5/cohall/commit/96ba0fd98f6f691900082bdc6b2c39c997302cc6))
+* **cli:** warn when a pending inbox receipt returns 404 ([#911](https://github.com/AksharP5/cohall/issues/911)) ([880fdb0](https://github.com/AksharP5/cohall/commit/880fdb0bf7d32d7f0501df10c9261a495ed512e9))
+
+
+### Performance Improvements
+
+* **relay:** resolve named bots without scanning every roster ([#907](https://github.com/AksharP5/cohall/issues/907)) ([c1094c5](https://github.com/AksharP5/cohall/commit/c1094c5740504adc368a753d1cc41620fd28a4ed))
+* **relay:** share device pages across simultaneous watch refreshes ([#914](https://github.com/AksharP5/cohall/issues/914)) ([d18e670](https://github.com/AksharP5/cohall/commit/d18e670f0a008c7cffd04554db964dc5d1c055da))
+* **relay:** share large results among clients waiting on the same task ([#910](https://github.com/AksharP5/cohall/issues/910)) ([a302124](https://github.com/AksharP5/cohall/commit/a3021244c8778b9e957a75ff1fe0601a730ad515))
+
 ## [0.17.26](https://github.com/AksharP5/cohall/compare/v0.17.25...v0.17.26) (2026-12-31)
 
 
