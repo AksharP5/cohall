@@ -234,6 +234,9 @@ cohall cancel <task-id>
 A task that may be running shows `cancelling` until its worker confirms the
 cancellation. An offline worker confirms when it reconnects. Cohall also
 requests cancellation of unfinished child tasks, including their descendants.
+Once cancellation starts, you can't add work under that task, even through a
+child that already finished. To continue the conversation, use `--thread`
+without `--parent` from a shell outside the delegated task.
 
 For a [named bot](#named-bots), you may still need to stop the bot in its own
 app. Older workers without `bot-cancellation` can't cancel a request the bot
