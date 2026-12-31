@@ -30,6 +30,7 @@ import {
   decodeExchangePairingInput,
   decodeSocketEvent,
   noVisibleDevicesError,
+  relayStorageUnavailable,
   now,
   isSettledTask,
   taskSlot,
@@ -742,7 +743,7 @@ export const runRelay = async (): Promise<void> => {
       }),
     ).catch(() => "unavailable" as const)
   }
-  const unavailable = () => json({ error: "Relay storage is unavailable; retry shortly" }, 503)
+  const unavailable = () => json({ error: relayStorageUnavailable }, 503)
 
   const principalFor = async (
     request: RequestHead,

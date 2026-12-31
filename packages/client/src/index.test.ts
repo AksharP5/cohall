@@ -25,6 +25,7 @@ import {
   makeThreadId,
   maxDevicePageResponseBytes,
   now,
+  relayStorageUnavailable,
 } from "@cohall/protocol"
 import { Schema } from "effect"
 
@@ -860,7 +861,7 @@ it.each([true, false])(
         response.writeHead(409).end(JSON.stringify({ error: "Reached the relay" }))
         return
       }
-      response.writeHead(503).end(JSON.stringify({ error: "Restarting" }))
+      response.writeHead(503).end(JSON.stringify({ error: relayStorageUnavailable }))
     })
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve))
     onTestFinished(() => new Promise<void>((resolve) => server.close(() => resolve())))
@@ -868,7 +869,7 @@ it.each([true, false])(
     const onOutage = vi.fn()
     const client = make({ baseUrl: `http://127.0.0.1:${port}`, token: "test", onOutage })
     await expect(Effect.runPromise(client.createTask({ prompt: "Build" }))).rejects.toMatchObject({
-      message: taskIdempotency ? "Reached the relay" : "Restarting",
+      message: taskIdempotency ? "Reached the relay" : relayStorageUnavailable,
     })
     expect(submitted).toHaveLength(taskIdempotency ? 3 : 1)
     expect(onOutage).toHaveBeenCalledTimes(taskIdempotency ? 2 : 1)
@@ -1093,21 +1094,27 @@ it("warns that a task may be running when the relay's reply is lost", async ({
   ).rejects.toThrow("Bad gateway. The relay may have accepted this task. Check cohall tasks")
 })
 
-it("keeps the lost submission warning when a retry is rejected", async ({ onTestFinished }) => {
-  const { client, requests } = await relayAnswering(
-    onTestFinished,
-    [
-      [502, { error: "Bad gateway" }],
-      [401, { error: "Session expired" }],
-    ],
-    { taskIdempotency: true },
-  )
-  await expect(Effect.runPromise(client.createTask({ prompt: "Deploy" }))).rejects.toMatchObject({
-    status: 401,
-    message: expect.stringContaining("Session expired. The relay may have accepted this task"),
-  })
-  expect(requests).toHaveLength(2)
-})
+it.each([
+  [502, "Upstream connection failed: ECONNREFUSED"],
+  [503, "Service Unavailable"],
+])(
+  "keeps the lost submission warning after a proxy's %i and a rejected retry",
+  async (status, error) => {
+    const { client, requests } = await relayAnswering(
+      onTestFinished,
+      [
+        [status, { error }],
+        [401, { error: "Session expired" }],
+      ],
+      { taskIdempotency: true },
+    )
+    await expect(Effect.runPromise(client.createTask({ prompt: "Deploy" }))).rejects.toMatchObject({
+      status: 401,
+      message: expect.stringContaining("Session expired. The relay may have accepted this task"),
+    })
+    expect(requests).toHaveLength(2)
+  },
+)
 
 it("warns without resubmitting when an accepted task cannot be decoded", async ({
   onTestFinished,
