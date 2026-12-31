@@ -122,19 +122,15 @@ const useBunPack = process.platform === "win32" && process.env.GITHUB_ACTIONS ==
 const packOptions = process.platform === "win32" && !useBunPack ? { timeout: 120_000 } : {}
 
 it("runs the packed CLI without installing dependencies", packOptions, async () => {
-  const root = await realpath(await mkdtemp(join(tmpdir(), "cohall-packaged-execa-")))
+  const root = await mkdtemp(join(await realpath(tmpdir()), "cohall-packaged-execa-"))
+  onTestFinished(() => rm(root, { recursive: true, force: true }))
   const packDirectory = process.env.COHALL_RELEASE_PACK_DIR ?? join(root, "pack")
   const unpacked = join(root, "unpacked")
   const providers = join(root, "providers")
   const workspace = join(root, "workspace")
   const relayData = join(root, "relay-data")
-  await Promise.all([
-    mkdir(packDirectory),
-    mkdir(unpacked),
-    mkdir(providers),
-    mkdir(workspace),
-    mkdir(relayData),
-  ])
+  await mkdir(packDirectory)
+  await Promise.all([mkdir(unpacked), mkdir(providers), mkdir(workspace), mkdir(relayData)])
 
   const children: Array<ChildProcess> = []
 
@@ -342,6 +338,5 @@ process.stdin.on("end", () => {
     expect(await file.text()).toBe("round trip")
   } finally {
     for (const child of children.reverse()) await stop(child)
-    await rm(root, { recursive: true, force: true })
   }
 })
