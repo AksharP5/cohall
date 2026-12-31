@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.17.22](https://github.com/AksharP5/cohall/compare/v0.17.21...v0.17.22) (2026-12-31)
+
+
+### Bug Fixes
+
+* **build:** keep the CLI usable while rebuilding the package ([#876](https://github.com/AksharP5/cohall/issues/876)) ([7475f58](https://github.com/AksharP5/cohall/commit/7475f588398c347526b89afadd546e387f317b39))
+* **claude:** explain when tool records push output past 32 MiB ([#873](https://github.com/AksharP5/cohall/issues/873)) ([75daf6f](https://github.com/AksharP5/cohall/commit/75daf6fb9051ebe660e50db247e69eafdd981f0e))
+* **tasks:** resume a replacement session after its first turn fails ([#871](https://github.com/AksharP5/cohall/issues/871)) ([e922b12](https://github.com/AksharP5/cohall/commit/e922b12014bfe7bf13c31d81ae4408ed7ec112c6))
+* **upgrade:** keep retrying an announced release while its archive propagates ([#879](https://github.com/AksharP5/cohall/issues/879)) ([2c0972b](https://github.com/AksharP5/cohall/commit/2c0972be4a8af265f58605b89dfd3269140f24ea))
+
+
+### Performance Improvements
+
+* **claude:** read large tool records once per turn ([#874](https://github.com/AksharP5/cohall/issues/874)) ([ab72d07](https://github.com/AksharP5/cohall/commit/ab72d0728433578187551f849ac90d77fe7f82b4))
+* **relay:** list active sessions without sorting the entire history ([#875](https://github.com/AksharP5/cohall/issues/875)) ([8835fa8](https://github.com/AksharP5/cohall/commit/8835fa8aa014d9311a7f1c4bc88815a0afb2b6d4))
+* **relay:** revoke a forgotten worker’s sessions without scanning unrelated clients ([#877](https://github.com/AksharP5/cohall/issues/877)) ([4b9dc87](https://github.com/AksharP5/cohall/commit/4b9dc87f0a231817691adafe35131646223920d1))
+
 ## [0.17.21](https://github.com/AksharP5/cohall/compare/v0.17.20...v0.17.21) (2026-12-31)
 
 
