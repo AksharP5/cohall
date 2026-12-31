@@ -1,6 +1,7 @@
 import { BotId, Task, makeDeviceId, makeTaskId, makeThreadId, now } from "@cohall/protocol"
 import { Schema } from "effect"
 import { execFile, execFileSync } from "node:child_process"
+import { EventEmitter } from "node:events"
 import { constants } from "node:fs"
 import { chmod, mkdtemp, open, rm, symlink, writeFile } from "node:fs/promises"
 import { createServer, type Server, type ServerResponse } from "node:http"
@@ -8,10 +9,11 @@ import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { promisify } from "node:util"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import type { BotReply } from "./bot-replies.ts"
 import { discoverGrokBots, runGrokBot } from "./grok-bot.ts"
 
 const replies = vi.hoisted(() => ({
-  receipts: new Map<string, { result?: string; error?: string }>(),
+  receipts: new Map<string, BotReply>(),
   deadlines: new Map<string, number>(),
   dispatched: new Set<string>(),
   watch: vi.fn<(_task: Task, notify: () => void) => { close: () => void } | undefined>(),
@@ -34,8 +36,18 @@ vi.mock("./bot-replies.ts", () => ({
     return true
   },
 }))
+
+const changes = new EventEmitter()
+const saveReply = (task: Task, reply: BotReply) => {
+  replies.receipts.set(task.id, reply)
+  changes.emit(task.id)
+}
+
 beforeEach(() => {
-  replies.watch.mockReset()
+  replies.watch.mockReset().mockImplementation((task, notify) => {
+    changes.on(task.id, notify)
+    return { close: () => changes.off(task.id, notify) }
+  })
   replies.receipts.clear()
   replies.deadlines.clear()
   replies.dispatched.clear()
@@ -97,6 +109,7 @@ const gateway = async (
 }
 
 afterEach(async () => {
+  changes.removeAllListeners()
   vi.useRealTimers()
   await Promise.all(
     servers.splice(0).map(
@@ -317,7 +330,7 @@ describe("Grok Bot gateway", () => {
           `COHALL_CONFIG='/tmp/test cohall/config.json' cohall ${command}`,
         )
       }
-      replies.receipts.set(task.id, { result: "Finished by Reacher" })
+      saveReply(task, { result: "Finished by Reacher" })
       return { accepted: true }
     })
     await expect(runGrokBot(fixture.path, task, new AbortController().signal)).resolves.toEqual({
@@ -347,7 +360,7 @@ describe("Grok Bot gateway", () => {
   it("recovers a durable receipt without needing the gateway, even after its original deadline", async () => {
     const task = makeTask()
     replies.deadlines.set(task.id, Date.now() - 1000)
-    replies.receipts.set(task.id, { result: "Saved before restart" })
+    saveReply(task, { result: "Saved before restart" })
     await expect(runGrokBot(undefined, task, new AbortController().signal)).resolves.toEqual({
       result: "Saved before restart",
     })
@@ -362,12 +375,14 @@ describe("Grok Bot gateway", () => {
       const fixture = await gateway(({ method }, response) => {
         if (method === "listAgents") return [bot]
         if (method === "sendPrompt") {
-          replies.receipts.set(task.id, { result: "Gateway recovered" })
+          saveReply(task, { result: "Gateway recovered" })
           return { accepted: true }
         }
         expect(method).toBe("promptAcceptanceStatus")
-        attempts.push(Date.now())
-        if (attempts.length <= 2) {
+        // Wait for the real HTTP response before advancing the retry clock.
+        const requestedAt = Date.now()
+        response.once("close", () => attempts.push(requestedAt))
+        if (attempts.length < 2) {
           if (failure === "reset") response.destroy()
           else response.statusCode = failure
           return {}
@@ -388,9 +403,9 @@ describe("Grok Bot gateway", () => {
         },
       )
       try {
-        await vi.waitFor(() => expect(attempts).toHaveLength(1))
+        await vi.waitFor(() => expect(attempts).toHaveLength(1), { interval: 10 })
         await vi.advanceTimersByTimeAsync(1000)
-        await vi.waitFor(() => expect(attempts).toHaveLength(2))
+        await vi.waitFor(() => expect(attempts).toHaveLength(2), { interval: 10 })
         await vi.advanceTimersByTimeAsync(2000)
         await vi.waitFor(() => expect(done).toBe(true), { timeout: 5000 })
         await expect(observed).resolves.toEqual({ value: { result: "Gateway recovered" } })
@@ -418,7 +433,7 @@ describe("Grok Bot gateway", () => {
           return { outcome: "not-found" }
         }
         if (method === "listAgents") return [bot]
-        replies.receipts.set(task.id, { result: "Gateway started" })
+        saveReply(task, { result: "Gateway started" })
         return { accepted: true }
       })
       if (missing !== "before dispatch") await writeFile(fixture.path, "")
@@ -474,7 +489,7 @@ describe("Grok Bot gateway", () => {
         }
         if (method === "promptAcceptanceStatus") return { outcome: "not-found" }
         if (method === "listAgents") return [bot]
-        replies.receipts.set(task.id, { result: "Completed after waking" })
+        saveReply(task, { result: "Completed after waking" })
         return { accepted: true }
       })
       const controller = new AbortController()
@@ -515,7 +530,7 @@ describe("Grok Bot gateway", () => {
     const fixture = await gateway(({ method }) => {
       if (method === "promptAcceptanceStatus") return { outcome: "not-found" }
       if (method === "listAgents") return [bot]
-      replies.receipts.set(task.id, { result: "One execution" })
+      saveReply(task, { result: "One execution" })
       return { accepted: true }
     })
     const controller = new AbortController()
@@ -559,7 +574,8 @@ describe("Grok Bot gateway", () => {
       replies.deadlines.set(task.id, start + budget)
       const attempts: Array<number> = []
       const fixture = await gateway((_request, response) => {
-        attempts.push(Date.now())
+        const requestedAt = Date.now()
+        response.once("close", () => attempts.push(requestedAt))
         response.statusCode = 502
         return {}
       })
@@ -569,9 +585,9 @@ describe("Grok Bot gateway", () => {
         failure = cause
       })
       try {
-        await vi.waitFor(() => expect(attempts).toHaveLength(1))
+        await vi.waitFor(() => expect(attempts).toHaveLength(1), { interval: 10 })
         await vi.advanceTimersByTimeAsync(1000)
-        await vi.waitFor(() => expect(attempts).toHaveLength(2))
+        await vi.waitFor(() => expect(attempts).toHaveLength(2), { interval: 10 })
         if (budget === 30_000) {
           for (const [delay, count] of [
             [2000, 3],
@@ -582,7 +598,7 @@ describe("Grok Bot gateway", () => {
             [5000, 8],
           ] as const) {
             await vi.advanceTimersByTimeAsync(delay)
-            await vi.waitFor(() => expect(attempts).toHaveLength(count))
+            await vi.waitFor(() => expect(attempts).toHaveLength(count), { interval: 10 })
           }
         }
         await vi.advanceTimersByTimeAsync(budget === 2000 ? 1000 : 3000)
@@ -602,7 +618,7 @@ describe("Grok Bot gateway", () => {
   it.each(["accepted", "pending"])("resumes a %s prompt without sending again", async (status) => {
     const task = makeTask()
     const fixture = await gateway(() => {
-      replies.receipts.set(task.id, { result: "Existing bot task replied" })
+      saveReply(task, { result: "Existing bot task replied" })
       return { outcome: "found", record: { status } }
     })
     await expect(runGrokBot(fixture.path, task, new AbortController().signal)).resolves.toEqual({
@@ -617,7 +633,7 @@ describe("Grok Bot gateway", () => {
     const fixture = await gateway(({ method }, response) => {
       if (method === "promptAcceptanceStatus") {
         if (!sent) return { outcome: "not-found" }
-        replies.receipts.set(task.id, { result: "Accepted despite lost acknowledgement" })
+        saveReply(task, { result: "Accepted despite lost acknowledgement" })
         return accepted()
       }
       if (method === "listAgents") return [bot]
@@ -664,7 +680,7 @@ describe("Grok Bot gateway", () => {
             await vi.advanceTimersByTimeAsync(1_000)
             expect(failure).toMatchObject({ message: expect.stringContaining("rejected") })
           },
-          { timeout: 10_000 },
+          { interval: 5, timeout: 10_000 },
         )
         expect(fixture.calls.filter((call) => call.method === "sendPrompt")).toHaveLength(
           resumed ? 0 : 1,
@@ -679,22 +695,18 @@ describe("Grok Bot gateway", () => {
   it("receives a callback while resumed acceptance lookup is stalled and aborts the lookup", async () => {
     const task = makeTask()
     replies.dispatched.add(task.id)
-    let lookupClosed = false
+    const lookupClosed = Promise.withResolvers<void>()
     const fixture = await gateway(async ({ method }, response) => {
       expect(method).toBe("promptAcceptanceStatus")
-      replies.receipts.set(task.id, { result: "Completed while gateway stalled" })
-      await new Promise<void>((resolve) => {
-        response.once("close", () => {
-          lookupClosed = true
-          resolve()
-        })
-      })
+      saveReply(task, { result: "Completed while gateway stalled" })
+      response.once("close", lookupClosed.resolve)
+      await lookupClosed.promise
       return {}
     })
     await expect(runGrokBot(fixture.path, task, new AbortController().signal)).resolves.toEqual({
       result: "Completed while gateway stalled",
     })
-    await vi.waitFor(() => expect(lookupClosed).toBe(true))
+    await lookupClosed.promise
     expect(fixture.calls.map((call) => call.method)).toEqual(["promptAcceptanceStatus"])
   })
 
@@ -704,7 +716,7 @@ describe("Grok Bot gateway", () => {
     const fixture = await gateway(async ({ method }, response) => {
       if (method === "promptAcceptanceStatus") return { outcome: "not-found" }
       if (method === "listAgents") return [bot]
-      replies.receipts.set(task.id, { result: "Finished before the HTTP acknowledgement" })
+      saveReply(task, { result: "Finished before the HTTP acknowledgement" })
       response.once("close", sendClosed.resolve)
       await sendClosed.promise
       return {}
@@ -737,7 +749,7 @@ describe("Grok Bot gateway", () => {
       await vi.advanceTimersByTimeAsync(6000)
       expect(lookups).toBe(1)
       expect(completed).toBe(false)
-      replies.receipts.set(task.id, { result: "Completed after acceptance" })
+      saveReply(task, { result: "Completed after acceptance" })
       await vi.advanceTimersByTimeAsync(1000)
       await expect(running).resolves.toEqual({
         result: "Completed after acceptance",
@@ -750,45 +762,28 @@ describe("Grok Bot gateway", () => {
     }
   })
 
-  it("awaits a delayed receipt after restart without requiring the unavailable gateway", async () => {
-    const task = makeTask()
-    replies.dispatched.add(task.id)
-    const callback = setTimeout(() => {
-      replies.receipts.set(task.id, { result: "Replied after the worker restarted" })
-    }, 50)
-    try {
-      await expect(runGrokBot(undefined, task, new AbortController().signal)).resolves.toEqual({
-        result: "Replied after the worker restarted",
-      })
-    } finally {
-      clearTimeout(callback)
-    }
-  })
-
-  it("picks up a saved reply before the next poll and stops watching", async () => {
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
-    const task = makeTask()
-    replies.dispatched.add(task.id)
-    const ready = Promise.withResolvers<() => void>()
-    const close = vi.fn()
-    replies.watch.mockImplementationOnce((_, notify) => {
-      ready.resolve(notify)
-      return { close }
-    })
-    const controller = new AbortController()
-    const running = runGrokBot(undefined, task, controller.signal)
-    try {
-      const notify = await ready.promise
-      await vi.advanceTimersByTimeAsync(0)
-      replies.receipts.set(task.id, { result: "Saved" })
-      notify()
-      await expect(running).resolves.toEqual({ result: "Saved" })
-      expect(close).toHaveBeenCalledOnce()
-    } finally {
-      controller.abort()
-      await running.catch(() => undefined)
-    }
-  })
+  it.each(["watch", "poll"])(
+    "picks up a delayed reply after restart without a gateway (%s)",
+    async (method) => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+      const task = makeTask()
+      replies.dispatched.add(task.id)
+      if (method === "poll") replies.watch.mockReturnValueOnce(undefined)
+      const controller = new AbortController()
+      const running = runGrokBot(undefined, task, controller.signal)
+      try {
+        await vi.advanceTimersByTimeAsync(0)
+        expect(changes.listenerCount(task.id)).toBe(method === "watch" ? 1 : 0)
+        saveReply(task, { result: "Replied after the worker restarted" })
+        if (method === "poll") await vi.advanceTimersByTimeAsync(250)
+        await expect(running).resolves.toEqual({ result: "Replied after the worker restarted" })
+        expect(changes.listenerCount(task.id)).toBe(0)
+      } finally {
+        controller.abort()
+        await running.catch(() => undefined)
+      }
+    },
+  )
 
   it.each(["not-found", "unknown-durability", "unavailable"])(
     "awaits the receipt without resending after an ambiguous send and %s acceptance",
@@ -801,7 +796,7 @@ describe("Grok Bot gateway", () => {
         if (method === "promptAcceptanceStatus") {
           if (!sent) return { outcome: "not-found" }
           callback = setTimeout(() => {
-            replies.receipts.set(task.id, { result: "Completed despite missing acknowledgement" })
+            saveReply(task, { result: "Completed despite missing acknowledgement" })
           }, 50)
           if (outcome === "unavailable") response.statusCode = 503
           return { outcome }
@@ -834,7 +829,7 @@ describe("Grok Bot gateway", () => {
 
   it("reports the bot's explicit error receipt", async () => {
     const task = makeTask()
-    replies.receipts.set(task.id, { error: "Reacher needs a repository URL" })
+    saveReply(task, { error: "Reacher needs a repository URL" })
     await expect(runGrokBot(undefined, task, new AbortController().signal)).rejects.toThrow(
       "needs a repository URL",
     )
@@ -901,7 +896,7 @@ describe("Grok Bot gateway", () => {
             await vi.advanceTimersByTimeAsync(250)
             expect(done).toBe(true)
           },
-          { timeout: 5000 },
+          { interval: 5, timeout: 5000 },
         )
         await expect(observed).resolves.toMatchObject({
           error: expect.objectContaining({
