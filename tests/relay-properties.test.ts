@@ -550,15 +550,20 @@ it("rechecks access and visible work before confirming an unchanged terminal wat
   const hidden = testDevice()
   run(store.upsertDevice(allowed))
   run(store.upsertDevice(hidden))
-  const invite = run(
-    store.createPairing({
-      label: "Watch",
-      roles: ["client"],
-      scope: { tasks: "own", targets: [allowed.id] },
-    }),
-  )
-  const [credential] = run(store.exchangePairing(invite.token)).credentials
-  if (!credential) throw new Error("Expected a client token")
+  const pair = (device: typeof allowed) => {
+    const invite = run(
+      store.createPairing({
+        label: "Watch",
+        roles: ["client"],
+        scope: { tasks: "own", targets: [device.id] },
+      }),
+    )
+    const [credential] = run(store.exchangePairing(invite.token)).credentials
+    if (!credential) throw new Error("Expected a client token")
+    return credential
+  }
+  const credential = pair(allowed)
+  const other = pair(hidden)
   const get = (key: string, etag?: string) =>
     fetch(url + "/api/devices/overview?view=page&watch=1", {
       headers: { authorization: "Bearer " + key, ...(etag ? { "if-none-match": etag } : {}) },
@@ -578,6 +583,9 @@ it("rechecks access and visible work before confirming an unchanged terminal wat
   expect(same.headers.get("etag")).toBe(etag)
   expect(same.headers.get("vary")).toBe(first.headers.get("vary"))
   expect(same.headers.get("cache-control")).toBe("no-store")
+  const switched = await get(other.token, etag)
+  expect(await switched.json()).toMatchObject({ devices: [{ id: hidden.id }] })
+  expect((await get(other.token, validator(switched))).status).toBe(304)
   const full = await get(token, etag)
   const snapshot = await full.json()
   expect(snapshot).toHaveProperty("devices.length", 2)

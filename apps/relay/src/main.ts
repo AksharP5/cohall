@@ -711,7 +711,8 @@ export const runRelay = async (): Promise<void> => {
 
   const hub = new Hub()
   const stopping = new AbortController()
-  let lastWatch: { revision: string; etag: string } | undefined
+  // Sessions with a target list have their own view. Only retain validators, never device rows.
+  const watches = new Map<AuthSession["id"] | undefined, { revision: string; etag: string }>()
   let connections = 0
   const unauthenticated = new Set<ConnectionSocket>()
   const dropOldestUnauthenticated = (): boolean => {
@@ -1313,14 +1314,10 @@ export const runRelay = async (): Promise<void> => {
           const after = url.searchParams.get("after")
           const watch = after === null && url.searchParams.get("watch") === "1"
           const validator = request.headers["if-none-match"]
-          // Only share the validator for an unfiltered, complete list. Never retain the rows.
-          const revision =
-            watch && targets === undefined ? yield* store.overviewRevision : undefined
-          if (
-            revision !== undefined &&
-            lastWatch?.revision === revision &&
-            validator === lastWatch.etag
-          )
+          const scope = targets === undefined ? undefined : restricted?.id
+          const revision = watch ? yield* store.overviewRevision : undefined
+          const previous = revision === undefined ? undefined : watches.get(scope)
+          if (previous && previous.revision === revision && validator === previous.etag)
             return { status: 304, body: "", etag: validator }
 
           const page = yield* store.deviceOverview(targets, {
@@ -1330,7 +1327,10 @@ export const runRelay = async (): Promise<void> => {
           if (watch && "devices" in page && !page.nextCursor) {
             const digest = hash("sha256", JSON.stringify(page.devices, watchFields), "base64url")
             const etag = `W/"${digest}"`
-            if (revision !== undefined) lastWatch = { revision, etag }
+            if (revision !== undefined) {
+              if (watches.size >= 256 && !previous) watches.clear()
+              watches.set(scope, { revision, etag })
+            }
             if (validator === etag) return { status: 304, body: "", etag }
             return { ...compressibleJson(page), etag }
           }
