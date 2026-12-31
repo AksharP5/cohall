@@ -1,8 +1,9 @@
 import { lstatSync } from "node:fs"
-import { mkdir, readFile, writeFile } from "node:fs/promises"
+import { mkdir, readFile } from "node:fs/promises"
 import { homedir } from "node:os"
 import { join } from "node:path"
 import skill from "../../../skills/cohall/SKILL.md" with { type: "text" }
+import { createPrivateFile, writePrivateFile } from "./private-file.ts"
 
 const skillRoots = {
   agents: [".agents"],
@@ -63,7 +64,7 @@ export const installSkill = async (target: string, mode: "init" | "install" | "r
       }
       if (state === "missing") {
         await mkdir(directory, { recursive: true })
-        await writeFile(path, skill, { flag: "wx", mode: 0o600 })
+        await createPrivateFile(path, skill)
       }
       if (state === "different") {
         if (mode !== "replace") {
@@ -73,7 +74,6 @@ export const installSkill = async (target: string, mode: "init" | "install" | "r
           })
           continue
         }
-        const { writePrivateFile } = await import("./private-file.ts")
         await writePrivateFile(path, skill)
       }
       installed.push(path)
