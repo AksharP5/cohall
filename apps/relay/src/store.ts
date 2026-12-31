@@ -3014,11 +3014,12 @@ const makeService = (
   const deadlineBatchSize = 100
   const expireBatch = (cutoff: Timestamp) =>
     persist("RelayStore.expireTasks", () => {
+      // The deadline index breaks ties by rowid. Sorting by UUID rereads every tied task per batch.
       const rows = db
         .query<StopRow, [string]>(
           `SELECT id, status, dispatched_at, target_device_id, run_id FROM tasks
            WHERE expires_at <= ? AND status IN ${deadlineStatusesSql}
-           ORDER BY expires_at, id LIMIT ${deadlineBatchSize}`,
+           ORDER BY expires_at, rowid LIMIT ${deadlineBatchSize}`,
         )
         .all(cutoff)
       const stops: CancellationTarget[] = []
