@@ -10,7 +10,16 @@ import {
 } from "@cohall/protocol"
 import { Schema } from "effect"
 import { execFile } from "node:child_process"
-import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises"
+import Filesystem, {
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises"
+import { syncBuiltinESMExports } from "node:module"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { promisify } from "node:util"
@@ -175,6 +184,34 @@ describe("local bot replies", () => {
       (await Promise.all([claimBotDispatch(task.id), claimBotDispatch(task.id)])).sort(),
     ).toEqual([false, true])
   })
+
+  it.each([undefined, "Same", "Different"])(
+    "leaves no plaintext when the worker settles during publication (winner: %s)",
+    async (winner) => {
+      await prepareBotReply(task)
+      const link = Filesystem.link
+      const publish = vi.spyOn(Filesystem, "link").mockImplementationOnce(async (file, dest) => {
+        if (winner !== undefined) await writeBotReply(task.id, { result: winner })
+        await cleanupBotReply(task.id)
+        await link(file, dest)
+      })
+      syncBuiltinESMExports()
+      try {
+        const reply = writeBotReply(task.id, { result: "Same" })
+        if (winner === "Same") await expect(reply).resolves.toBeUndefined()
+        else
+          await expect(reply).rejects.toThrow(
+            winner === undefined ? "No pending" : "different reply",
+          )
+        expect(await readdir(records)).toEqual(
+          winner === undefined ? [] : [`${task.id}.delivered.json`],
+        )
+      } finally {
+        publish.mockRestore()
+        syncBuiltinESMExports()
+      }
+    },
+  )
 
   it("rejects unregistered tasks, oversized replies, and invalid persisted records", async () => {
     expect(await readBotReply(task.id)).toBeUndefined()
