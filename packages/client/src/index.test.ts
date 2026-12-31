@@ -1056,6 +1056,28 @@ it("lists restricted sessions with full device lists beyond the general response
   expect(listed.at(-1)).toEqual(sessions.at(-1))
 })
 
+it("keeps queued upgrades and long installer errors in the same report", async ({
+  onTestFinished,
+}) => {
+  const timestamp = now()
+  const upgrades = Array.from({ length: 50 }, () => ({
+    id: makeOperationId(),
+    targetDeviceId: makeDeviceId(),
+    kind: "upgrade",
+    requestedVersion: "latest",
+    restart: true,
+    createdAt: timestamp,
+    updatedAt: timestamp,
+  }))
+  const error = "无法下载".repeat(4_096)
+  const report = [
+    ...upgrades.map((item) => ({ ...item, id: makeOperationId(), status: "queued" })),
+    ...upgrades.map((item) => ({ ...item, status: "failed", completedAt: timestamp, error })),
+  ]
+  const { client } = await relayAnswering(onTestFinished, [[200, report]])
+  await expect(Effect.runPromise(client.operations())).resolves.toEqual(report)
+})
+
 it("looks up an upgrade in the recent list only when the relay lacks the lookup route", async ({
   onTestFinished,
 }) => {

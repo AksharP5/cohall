@@ -398,9 +398,9 @@ tasks first.
 
 ## Limits
 
-The relay can gzip device pages, session lists, usage reports, task and inbox
-responses, traces and thread history of 64 KiB or more when the client accepts
-gzip. Size limits apply to the uncompressed JSON.
+The relay can gzip device pages, session lists, usage reports, upgrade history,
+task and inbox responses, traces and thread history of 64 KiB or more when the
+client accepts gzip. Size limits apply to the uncompressed JSON.
 
 | What                                      | Limit                                                 |
 | ----------------------------------------- | ----------------------------------------------------- |

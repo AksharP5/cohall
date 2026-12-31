@@ -176,6 +176,8 @@ const collectDevices = <D extends NamedDevice>(
 
 const maxJsonResponseBytes = 2 * 1024 * 1024
 const maxTraceResponseBytes = 4 * 1024 * 1024
+// The last 50 results or errors can take 4.7 MiB after JSON escaping, before pending upgrades.
+const maxOperationListBytes = 8 * 1024 * 1024
 
 const responseBytes = async (
   response: RelayResponse,
@@ -522,7 +524,13 @@ const makeClient = <Reply extends typeof Task | typeof TaskSnapshot>(
       : `/api/operations/devices/${encodeURIComponent(id)}/upgrade`
 
   const operations = (): Result<ReadonlyArray<DeviceOperation>> =>
-    request("RelayClient.operations", "/api/operations", Schema.Array(DeviceOperation))
+    request(
+      "RelayClient.operations",
+      "/api/operations",
+      Schema.Array(DeviceOperation),
+      undefined,
+      maxOperationListBytes,
+    )
 
   const deviceVersions = listDevices("versions", DeviceVersion)
   const healthPages = listDevices("health", DeviceHealth)
