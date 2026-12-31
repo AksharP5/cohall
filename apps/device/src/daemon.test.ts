@@ -1101,53 +1101,63 @@ describe("device relay connection", () => {
     })
   })
 
-  it("preserves the text result when maximum files exceed the socket budget", async () => {
-    const { server, relayUrl } = await startServer()
-    const task = assignedTask("Return files")
-    vi.spyOn(Providers, "run").mockImplementation((options) =>
-      Effect.promise(async () => {
-        const output = options.prompt.match(/^Output directory: (.+)$/m)?.[1]
-        if (output === undefined) throw new Error("Missing output directory")
-        await Promise.all([
-          writeFile(join(output, "one.bin"), Buffer.alloc(256 * 1024)),
-          writeFile(join(output, "two.bin"), Buffer.alloc(256 * 1024)),
-        ])
-        // 128 KiB before JSON escaping. The NULs expand to six bytes each on the wire.
-        return { result: "\0".repeat(80_000) + "界".repeat(17_024) }
-      }),
-    )
-    const finished: Array<{
-      readonly result: string
-      readonly attachments?: unknown
-      readonly bytes: number
-    }> = []
-    server.once("connection", (socket) => {
-      socket.once("message", () => sendConnected(socket, { taskAttachments: true }))
-      socket.on("message", (message) => {
-        const event = JSON.parse(message.toString()) as {
-          readonly _tag: string
-          readonly result?: string
-          readonly attachments?: unknown
-        }
-        if (event._tag === "DeviceHello")
-          socket.send(JSON.stringify({ _tag: "TaskAssigned", task }))
-        if (event._tag === "TaskFinished" && event.result !== undefined) {
-          finished.push({
-            result: event.result,
-            attachments: event.attachments,
-            bytes: Buffer.byteLength(message.toString()),
-          })
-        }
+  it.each([
+    { secondBytes: 256 * 1024, expected: undefined },
+    { secondBytes: 64, expected: "two.bin" },
+  ])(
+    "only omits files that cannot fit alongside the answer ($secondBytes byte second file)",
+    async ({ secondBytes, expected }) => {
+      const { server, relayUrl } = await startServer()
+      const task = assignedTask("Return files")
+      vi.spyOn(Providers, "run").mockImplementation((options) =>
+        Effect.promise(async () => {
+          const output = options.prompt.match(/^Output directory: (.+)$/m)?.[1]
+          if (output === undefined) throw new Error("Missing output directory")
+          await Promise.all([
+            writeFile(join(output, "one.bin"), Buffer.alloc(256 * 1024)),
+            writeFile(join(output, "two.bin"), Buffer.alloc(secondBytes, 42)),
+          ])
+          // 128 KiB before JSON escaping. Neither 256 KiB file fits after the NULs expand.
+          return { result: "\0".repeat(119_999) + "界".repeat(3_691) }
+        }),
+      )
+      const finished: Array<{
+        readonly result: string
+        readonly attachments?: unknown
+        readonly bytes: number
+      }> = []
+      server.once("connection", (socket) => {
+        socket.once("message", () => sendConnected(socket, { taskAttachments: true }))
+        socket.on("message", (message) => {
+          const event = JSON.parse(message.toString()) as {
+            readonly _tag: string
+            readonly result?: string
+            readonly attachments?: unknown
+          }
+          if (event._tag === "DeviceHello")
+            socket.send(JSON.stringify({ _tag: "TaskAssigned", task }))
+          if (event._tag === "TaskFinished" && event.result !== undefined) {
+            finished.push({
+              result: event.result,
+              attachments: event.attachments,
+              bytes: Buffer.byteLength(message.toString()),
+            })
+          }
+        })
       })
-    })
-    void run(relayUrl)
-    await vi.waitFor(() => expect(finished).toHaveLength(1))
-    expect(finished[0]?.result).toContain("Output files omitted")
-    expect(finished[0]?.result).toContain("界")
-    expect(Buffer.byteLength(finished[0]?.result ?? "")).toBeLessThanOrEqual(131_072)
-    expect(finished[0]?.attachments).toBeUndefined()
-    expect(finished[0]?.bytes).toBeLessThan(maxSocketPayloadBytes)
-  })
+      void run(relayUrl)
+      await vi.waitFor(() => expect(finished).toHaveLength(1))
+      expect(finished[0]?.result).toContain("Output files omitted")
+      expect(finished[0]?.result).toContain("界")
+      expect(Buffer.byteLength(finished[0]?.result ?? "")).toBeLessThanOrEqual(131_072)
+      expect(finished[0]?.attachments).toEqual(
+        expected === undefined
+          ? undefined
+          : [{ name: expected, data: Buffer.alloc(64, 42).toString("base64") }],
+      )
+      expect(finished[0]?.bytes).toBeLessThan(maxSocketPayloadBytes)
+    },
+  )
 
   it.each([
     ["too many files", "A task can return at most 2 files"],
