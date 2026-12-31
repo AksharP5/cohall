@@ -451,11 +451,17 @@ export const resolveDelegation = (
         message: "A child task must use its parent's thread",
       })
     }
-    // A cancelled parent's children are cancelled too; don't let one start while it stops.
-    if (parent?.status === "cancelling" || parent?.status === "cancelled")
+    // Completed children keep their status when an ancestor is cancelled.
+    const cancelled = ancestors.find(
+      (task) => task.status === "cancelling" || task.status === "cancelled",
+    )
+    if (cancelled !== undefined)
       return yield* new RequestError({
         status: 409,
-        message: "The parent task has been cancelled",
+        message:
+          cancelled.id === input.parentTaskId
+            ? "The parent task has been cancelled"
+            : "An earlier task in the parent chain has been cancelled",
       })
     // A follow-up resumes the thread's latest coding turn with its provider, or with the
     // provider it names: only that provider's device holds a session for the thread.

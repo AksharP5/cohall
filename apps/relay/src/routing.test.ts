@@ -698,8 +698,14 @@ it("keeps completed ancestors for routing and cancellation until the last descen
       status: 409,
       message: expect.stringContaining("same worker slot"),
     })
+    const followUp = { ...child, parentTaskId: second.id, targetDeviceId: first.targetDeviceId }
+    expect(runtime.runSync(resolveDelegation(followUp)).targetDeviceId).toBe(first.targetDeviceId)
     run(store.requestCancellation(root.id))
     expect(run(store.getTask(leaf.id)).status).toBe("cancelling")
+    expect(runtime.runSync(Effect.flip(resolveDelegation(followUp)))).toMatchObject({
+      status: 409,
+      message: expect.stringContaining("cancelled"),
+    })
     run(store.acknowledgeCancellation(root.id, root.targetDeviceId, root.runId))
     expect(run(Effect.flip(store.getTask(sibling.id))).missingRecord).toBe("task")
     run(store.recover())
