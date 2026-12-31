@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.17.16](https://github.com/AksharP5/cohall/compare/v0.17.15...v0.17.16) (2026-12-31)
+
+
+### Bug Fixes
+
+* **bots:** discard pending replies after cancellation ([#816](https://github.com/AksharP5/cohall/issues/816)) ([7ccbd55](https://github.com/AksharP5/cohall/commit/7ccbd5501841300cdd68dae4f24785a1e5dcd3cc))
+* **client:** list large sets of restricted pairings in cohall sessions ([#823](https://github.com/AksharP5/cohall/issues/823)) ([6fbd310](https://github.com/AksharP5/cohall/commit/6fbd3108b72d408a7d838b7787de09f6f20d1c88))
+* **client:** preserve lost task warnings through proxy errors ([#822](https://github.com/AksharP5/cohall/issues/822)) ([0dcb807](https://github.com/AksharP5/cohall/commit/0dcb807dc27c22f16d9cd8b2f9100eec62a2cc7e))
+* **client:** warn before resending a task after an uncertain submission ([#818](https://github.com/AksharP5/cohall/issues/818)) ([396c7f9](https://github.com/AksharP5/cohall/commit/396c7f9666b22dacfceac5aafb4295b7bbba1ee5))
+* **relay:** return the saved task ID when assignment must retry ([#819](https://github.com/AksharP5/cohall/issues/819)) ([432fcc9](https://github.com/AksharP5/cohall/commit/432fcc92bf023ef7de29480303e89967429bd7b5))
+
+
+### Performance Improvements
+
+* **relay:** skip child tasks and unrelated bot turns on thread follow-ups ([#821](https://github.com/AksharP5/cohall/issues/821)) ([2c6a97f](https://github.com/AksharP5/cohall/commit/2c6a97fb167fba24da9d747e52e7438c4a9ef1bc))
+
 ## [0.17.15](https://github.com/AksharP5/cohall/compare/v0.17.14...v0.17.15) (2026-12-31)
 
 
