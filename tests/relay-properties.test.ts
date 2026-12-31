@@ -624,7 +624,7 @@ it.concurrent("rechecks access and visible work before confirming an unchanged t
 it.concurrent("keeps every device in order when the live overview exceeds one response", async ({
   onTestFinished,
 }) => {
-  const { store, database, url, token } = await liveRelay(onTestFinished)
+  const { store, database, url, token, post } = await liveRelay(onTestFinished)
   database.exec("PRAGMA synchronous = NORMAL")
   const description = "测试站".repeat(170)
   for (let i = 0; i < 1_300; i++) {
@@ -645,6 +645,21 @@ it.concurrent("keeps every device in order when the live overview exceeds one re
   expect(await Effect.runPromise(other)).toEqual(snapshot)
   expect(await Effect.runPromise(watch)).toBe(first)
   const worker = snapshot.reduce((a, b) => (a.id > b.id ? a : b))
+  const run = Effect.runSync
+  const task = run(store.createDelegation({ prompt: "Build" }, worker.id, "owner"))
+  const { runId } = run(store.assignTask(task.id)).work
+  run(store.acceptTask(task.id, worker.id, runId))
+  const busy = await Effect.runPromise(watch)
+  expect(busy.find((device) => device.id === worker.id)?.active).toBe(1)
+  const progress = await post(`/api/tasks/${task.id}/progress`, { note: "Compiling", runId })
+  expect(await progress.json()).toMatchObject({ note: "Compiling" })
+  expect(await Effect.runPromise(watch)).toBe(busy)
+
+  run(store.finishTask(task.id, worker.id, "Built", undefined, undefined, runId))
+  const idle = await Effect.runPromise(watch)
+  expect(idle.find((device) => device.id === worker.id)?.active).toBe(0)
+  await Effect.runPromise(client.markCompletionSeen(task.id))
+  expect(await Effect.runPromise(watch)).toBe(idle)
   Effect.runSync(store.markDeviceOffline(worker.id))
   const next = await Effect.runPromise(watch)
   expect(next.find((device) => device.id === worker.id)?.status).toBe("offline")
