@@ -386,8 +386,8 @@ it("assembles large device pages and restores name ordering", async () => {
     expect(targets.map(({ id }) => id)).toEqual(result.map(({ id }) => id))
     expect(targets[0]?.bots?.[0]).toEqual({ id: "agent-0", name: "Agent 0" })
     expect(paths.slice(2)).toEqual([
-      "/api/devices/page?view=targets",
-      `/api/devices/page?view=targets&after=${firstCursor}`,
+      "/api/devices/page?view=targets&large=1",
+      `/api/devices/page?view=targets&large=1&after=${firstCursor}`,
     ])
     expect(
       fetch.mock.calls.map(([, init]) => new Headers(init?.headers).get("Cohall-Target")),
