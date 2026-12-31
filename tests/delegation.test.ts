@@ -1,3 +1,4 @@
+import { makeDeadlineDue } from "../apps/relay/src/test-fixtures.ts"
 import { startRelay, stop } from "../apps/relay/src/test-process.ts"
 import { RelayClient, exchangePairing } from "../packages/client/src/index.ts"
 import {
@@ -62,7 +63,7 @@ const setup = async ({ onTestFinished }: TestContext) => {
     const { relay, baseUrl: relayUrl } = await startRelay(join(directory, "relay"), ownerToken, {
       env: {
         ...baseEnvironment,
-        COHALL_RELAY_KEY_DIR: join(directory, "keys"),
+        COHALL_RELAY_KEY_DIR: process.env.COHALL_RELAY_KEY_DIR,
         COHALL_CONFIG: join(directory, "relay-config.json"),
       },
     })
@@ -710,7 +711,7 @@ printf '%s\n' '{"type":"text","sessionID":"44444444-4444-4444-8444-444444444444"
       (await Effect.runPromise(client.traceTask(long.id))).events.map((event) => event.kind),
     ).toEqual(["queued", "assigned", "running", "cancelling", "cancelled"])
 
-    const expiresAt = new Date(Date.now() + 2_000).toISOString()
+    const expiresAt = Timestamp.make(new Date(Date.now() + 60_000).toISOString())
     const deadlineTask = await delegate(
       "--prompt",
       "LONG_RUNNING",
@@ -719,13 +720,20 @@ printf '%s\n' '{"type":"text","sessionID":"44444444-4444-4444-8444-444444444444"
       "--no-wait",
     )
     expect(deadlineTask.expires_at).toBe(expiresAt)
-    expect(await waitForTerminal(deadlineTask.task_id)).toMatchObject({
+    const active = await pollUntil(
+      client.getTask(deadlineTask.task_id),
+      (task) => task.status === "running",
+    )
+    expect(active.expiresAt).toBe(expiresAt)
+    expect(makeDeadlineDue(join(directory, "relay"), expiresAt)).toBe(1)
+    const expired = await waitForTerminal(deadlineTask.task_id)
+    expect(expired).toMatchObject({
       status: "failed",
       error: taskDeadlineError,
-      expiresAt,
+      expiresAt: expect.any(String),
     })
     expect((await Effect.runPromise(client.traceTask(deadlineTask.task_id))).expiresAt).toBe(
-      expiresAt,
+      expired.expiresAt,
     )
 
     const context = await Effect.runPromise(client.threadContext(queued.thread_id))
