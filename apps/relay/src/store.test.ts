@@ -177,6 +177,32 @@ it("trims expired queued work without losing stops for dispatched tasks in the s
   expect(run(store.expireTasks())).toEqual([])
 })
 
+it("checks connected workers and the newest offline candidates in index order", async () => {
+  const database = new Database(":memory:")
+  const runtime = ManagedRuntime.make(RelayStore.layerFromDatabase(database))
+  try {
+    const store = runtime.runSync(RelayStore.Service)
+    const worker = testDevice({ status: "offline" })
+    Effect.runSync(store.upsertDevice(worker))
+    const queries = vi.spyOn(database, "query")
+    expect(runtime.runSync(resolveDelegation({ prompt: "Test" })).targetDeviceId).toBe(worker.id)
+    const [connected, offline] = queries.mock.calls
+      .map(([sql]) => sql)
+      .filter((sql) => sql.includes("AS queue_depth"))
+    queries.mockRestore()
+    if (!connected || !offline) throw new Error("Expected both worker searches")
+    expect(queryPlan(database, connected, 0, 1)).toContainEqual(
+      expect.stringContaining("devices_connected"),
+    )
+    expect(queryPlan(database, offline, 0, 1)).not.toContainEqual(
+      expect.stringContaining("TEMP B-TREE"),
+    )
+  } finally {
+    await runtime.dispose()
+    database.close()
+  }
+})
+
 it("prunes history without scanning retained task and message bodies", async () => {
   const database = new Database(":memory:")
   const runtime = ManagedRuntime.make(RelayStore.layerFromDatabase(database))
