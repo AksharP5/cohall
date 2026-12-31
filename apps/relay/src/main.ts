@@ -1340,10 +1340,11 @@ export const runRelay = async (): Promise<void> => {
           if (currentTag && validator === currentTag)
             return { status: 304, body: "", etag: validator }
 
-          const page = yield* store.deviceOverview(targets, {
-            after: after === null ? undefined : yield* pathId(DeviceId, after),
-          })
-          if (watch && "devices" in page) {
+          const page = yield* store.deviceOverviewPage(
+            targets,
+            after === null ? undefined : yield* pathId(DeviceId, after),
+          )
+          if (watch) {
             // A change on a later page leaves the first page's hash untouched. Give the
             // whole revision a fresh tag, shared by terminals until a write or restart.
             const etag = page.nextCursor

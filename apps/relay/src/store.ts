@@ -528,6 +528,29 @@ const readDevicePage = <Row, D extends Pick<Device, "id">>(
   return finish()
 }
 
+const readBatchedPage = <Row, D extends Pick<Device, "id">>(
+  operation: string,
+  after: DeviceId | undefined,
+  limit: number,
+  rows: (after: DeviceId | undefined, limit: number) => Iterable<Row>,
+  decode: (row: Row) => D,
+) =>
+  Effect.gen(function* () {
+    const page: DevicePageBuffer<D> = { devices: [], bytes: 0 }
+    let cursor = after
+    for (;;) {
+      const batch = Math.min(maxDevicePageDevices, limit - page.devices.length)
+      const end = page.devices.length + batch
+      const result = yield* persist(operation, () =>
+        readDevicePage(rows(cursor, batch), batch, decode, page),
+      )
+      if (!result.nextCursor || page.devices.length < end || end === limit) return result
+      cursor = result.nextCursor
+      // Close each SQLite cursor before letting other requests run between batches.
+      yield* Effect.promise(() => scheduler.yield())
+    }
+  })
+
 const taskAttachmentNames = (db: Database, taskId: string): ReadonlyArray<string> =>
   db
     .query<{ readonly name: string }, [string]>(
@@ -1744,38 +1767,44 @@ const makeService = (
     return yield* Effect.forEach(rows, deviceFromRow)
   })
 
-  const deviceOverview = (
-    targets?: ClientScope["targets"],
-    page?: { readonly after: DeviceId | undefined },
-  ) =>
-    persist("RelayStore.deviceOverview", () => {
-      const filter = deviceFilter(targets)
-      const rows = db
-        .query(
-          `SELECT devices.id, devices.name, devices.description, devices.status, devices.version,
+  const overviewRows = (targets?: ClientScope["targets"], after?: DeviceId, limit?: number) => {
+    const filter = deviceFilter(targets)
+    return db
+      .query(
+        `SELECT devices.id, devices.name, devices.description, devices.status, devices.version,
                   devices.last_seen_at AS lastSeenAt,
-                  COUNT(CASE WHEN tasks.status = 'queued' THEN 1 END) AS queued,
-                  COUNT(CASE WHEN tasks.status IN ('assigned', 'running') THEN 1 END) AS active,
-                  COUNT(CASE WHEN tasks.status = 'needs_input' THEN 1 END) AS needsInput,
-                  COUNT(CASE WHEN tasks.status = 'cancelling' THEN 1 END) AS cancelling,
-                  MIN(CASE WHEN tasks.status = 'queued' THEN tasks.created_at END) AS oldestQueuedAt
+                  COUNT(*) FILTER (WHERE tasks.status = 'queued') AS queued,
+                  COUNT(*) FILTER (WHERE tasks.status IN ('assigned', 'running')) AS active,
+                  COUNT(*) FILTER (WHERE tasks.status = 'needs_input') AS needsInput,
+                  COUNT(*) FILTER (WHERE tasks.status = 'cancelling') AS cancelling,
+                  MIN(tasks.created_at) FILTER (WHERE tasks.status = 'queued') AS oldestQueuedAt
            FROM devices LEFT JOIN tasks ON tasks.target_device_id = devices.id
              AND tasks.status IN ${outstandingStatusesSql}
            WHERE devices.forgotten_at IS NULL AND devices.id > ? ${filter.sql}
            GROUP BY devices.id
-           ORDER BY ${page ? "devices.id" : "devices.name COLLATE NOCASE, devices.id"} LIMIT ?`,
-        )
-        .iterate(page?.after ?? "", ...filter.parameters, page ? maxOverviewPageDevices + 1 : -1)
-      const decodeRow = ({ description, oldestQueuedAt, ...row }: Record<string, unknown>) =>
-        decodeDeviceOverview({
-          ...row,
-          ...(description === null ? {} : { description }),
-          ...(oldestQueuedAt === null ? {} : { oldestQueuedAt }),
-        })
-      return page
-        ? readDevicePage(rows, maxOverviewPageDevices, decodeRow)
-        : Array.from(rows, decodeRow)
+           ORDER BY ${limit !== undefined ? "devices.id" : "devices.name COLLATE NOCASE, devices.id"} LIMIT ?`,
+      )
+      .iterate(after ?? "", ...filter.parameters, limit === undefined ? -1 : limit + 1)
+  }
+
+  const overviewFromRow = ({ description, oldestQueuedAt, ...row }: Record<string, unknown>) =>
+    decodeDeviceOverview({
+      ...row,
+      ...(description === null ? {} : { description }),
+      ...(oldestQueuedAt === null ? {} : { oldestQueuedAt }),
     })
+
+  const deviceOverview = (targets?: ClientScope["targets"]) =>
+    persist("RelayStore.deviceOverview", () => Array.from(overviewRows(targets), overviewFromRow))
+
+  const deviceOverviewPage = (targets?: ClientScope["targets"], after?: DeviceId) =>
+    readBatchedPage(
+      "RelayStore.deviceOverviewPage",
+      after,
+      maxOverviewPageDevices,
+      (cursor, limit) => overviewRows(targets, cursor, limit),
+      overviewFromRow,
+    )
 
   // Only the relay writes rosters. Keep at most a page of IDs and names across lookups.
   const targetRosters = new Map<
@@ -1800,29 +1829,41 @@ const makeService = (
     return entry
   }
 
-  const readDeviceBatch = (
-    after: DeviceId | undefined,
-    view: DeviceView,
-    { limit = defaultDevicePageSize(view), target, bots, targets }: DevicePageOptions,
-    page?: DevicePageBuffer<Device | DeviceHealth>,
-  ) =>
-    persist("RelayStore.listDevicePage", () => {
-      const filter = deviceFilter(targets)
-      const visible = `FROM devices WHERE forgotten_at IS NULL AND id > ? ${filter.sql}`
+  const listDevicePage = (
+    after?: DeviceId,
+    view: DeviceView = "full",
+    { limit = defaultDevicePageSize(view), target, bots, targets }: DevicePageOptions = {},
+  ) => {
+    const filter = deviceFilter(targets)
+    const visible = `FROM devices WHERE forgotten_at IS NULL AND id > ? ${filter.sql}`
+    if (view === "health" || view === "full") {
+      const columns =
+        view === "health"
+          ? `${deviceColumnsWithoutBots}, NULL AS connected_at, '[]' AS capabilities_json`
+          : deviceColumns(bots === "omit")
+      const rows = (cursor: DeviceId | undefined, batch: number) =>
+        db
+          .query<DeviceRow>(
+            `SELECT ${columns},
+                  (SELECT COUNT(*) FROM tasks
+                   WHERE target_device_id = devices.id AND status = 'queued') AS queued_tasks,
+                  (SELECT MIN(created_at) FROM tasks
+                   WHERE target_device_id = devices.id AND status = 'queued') AS oldest_queued_at
+           ${visible} ORDER BY id LIMIT ?`,
+          )
+          .iterate(cursor ?? "", ...filter.parameters, batch + 1)
+      const decodeDevice = view === "health" ? decodeDeviceHealth : decodeFullDevice
+      return readBatchedPage("RelayStore.listDevicePage", after, limit, rows, (row) =>
+        decodeDevice(deviceFields(row)),
+      )
+    }
+    return persist("RelayStore.listDevicePage", () => {
       const listings = view === "bots" && bots === "only" ? `AND (${botHostsSql})` : ""
       const range = `${visible} ${listings} ORDER BY id LIMIT ?`
       const parameters = [after ?? "", ...filter.parameters, limit + 1]
       if (view === "versions") {
         const rows = db.query(`SELECT id, name, status, version ${range}`).iterate(...parameters)
         return readDevicePage(rows, limit, decodeDeviceVersion)
-      }
-      if (view === "bots") {
-        const rows = db
-          .query<BotHostRow>(
-            `SELECT id, name, hostname, status, bots_json, bots_unavailable ${range}`,
-          )
-          .iterate(...parameters)
-        return readDevicePage(rows, limit, (row) => decodeBotHost({ ...row, ...rosterFields(row) }))
       }
       if (view === "targets") {
         const name = target?.toLowerCase()
@@ -1890,49 +1931,12 @@ const makeService = (
           .get("", ...filter.parameters)
         return first === null ? page : { devices: [decodeBotHost(first)] }
       }
-      const columns =
-        view === "health"
-          ? `${deviceColumnsWithoutBots}, NULL AS connected_at, '[]' AS capabilities_json`
-          : deviceColumns(bots === "omit")
       const rows = db
-        .query<DeviceRow>(
-          `SELECT ${columns},
-                  (SELECT COUNT(*) FROM tasks
-                   WHERE target_device_id = devices.id AND status = 'queued') AS queued_tasks,
-                  (SELECT MIN(created_at) FROM tasks
-                   WHERE target_device_id = devices.id AND status = 'queued') AS oldest_queued_at
-           ${range}`,
+        .query<BotHostRow>(
+          `SELECT id, name, hostname, status, bots_json, bots_unavailable ${range}`,
         )
         .iterate(...parameters)
-      const decodeDevice = view === "health" ? decodeDeviceHealth : decodeFullDevice
-      return readDevicePage(rows, limit, (row) => decodeDevice(deviceFields(row)), page)
-    })
-
-  const listDevicePage = (
-    after?: DeviceId,
-    view: DeviceView = "full",
-    options: DevicePageOptions = {},
-  ) => {
-    const { limit } = options
-    if (
-      limit === undefined ||
-      limit <= maxDevicePageDevices ||
-      (view !== "full" && view !== "health")
-    )
-      return readDeviceBatch(after, view, options)
-
-    return Effect.gen(function* () {
-      const page: DevicePageBuffer<Device | DeviceHealth> = { devices: [], bytes: 0 }
-      let cursor = after
-      for (;;) {
-        const batch = Math.min(maxDevicePageDevices, limit - page.devices.length)
-        const end = page.devices.length + batch
-        const result = yield* readDeviceBatch(cursor, view, { ...options, limit: batch }, page)
-        if (!result.nextCursor || page.devices.length < end || end === limit) return result
-        cursor = result.nextCursor
-        // Close each SQLite cursor before letting other requests run between batches.
-        yield* Effect.promise(() => scheduler.yield())
-      }
+      return readDevicePage(rows, limit, (row) => decodeBotHost({ ...row, ...rosterFields(row) }))
     })
   }
 
@@ -1966,8 +1970,12 @@ const makeService = (
     )
 
   const usagePage = (requester?: AuthSessionId, after?: DeviceId) =>
-    persist("RelayStore.usagePage", () =>
-      readDevicePage(usageDevices(requester, { after }), maxUsagePageDevices, decodeUsageDevice),
+    readBatchedPage(
+      "RelayStore.usagePage",
+      after,
+      maxUsagePageDevices,
+      (cursor) => usageDevices(requester, { after: cursor }),
+      decodeUsageDevice,
     )
 
   const getOperation = Effect.fn("RelayStore.getOperation")(function* (operationId: OperationId) {
@@ -3950,6 +3958,7 @@ const makeService = (
     routingOptions,
     listDevices,
     deviceOverview,
+    deviceOverviewPage,
     // total_changes() tracks this connection. data_version tracks commits from other connections.
     overviewRevision: persist(
       "RelayStore.overviewRevision",

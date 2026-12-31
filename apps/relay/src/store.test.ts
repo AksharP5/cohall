@@ -2058,6 +2058,9 @@ it("retains all forgotten-device usage on both sides of the 256-device discovery
     }
   }
   expect(await Effect.runPromise(store.listDevices())).toEqual([])
+  const page = await Effect.runPromise(store.usagePage())
+  expect(page.nextCursor).toBeUndefined()
+  expect(page.devices.map((device) => device.id)).toEqual(devices.map((device) => device.id))
   expect(await Effect.runPromise(store.usage())).toMatchObject({
     retainedTasks: devices.length,
     byStatus: { cancelled: devices.length },
