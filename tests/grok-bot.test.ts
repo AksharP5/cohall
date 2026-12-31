@@ -1,8 +1,9 @@
+import { makeDeadlineDue } from "../apps/relay/src/test-fixtures.ts"
 import { startRelay, stop } from "../apps/relay/src/test-process.ts"
 import { TaskResult } from "../apps/device/src/delegation.ts"
 import { StoredConfiguration } from "../apps/device/src/config.ts"
 import { RelayClient, exchangePairing } from "../packages/client/src/index.ts"
-import { BotId, TaskId, TaskRunId, ThreadId } from "../packages/protocol/src/index.ts"
+import { BotId, TaskId, TaskRunId, ThreadId, Timestamp } from "../packages/protocol/src/index.ts"
 import { Effect, Schedule, Schema } from "effect"
 import { execFile, spawn, type ChildProcess } from "node:child_process"
 import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
@@ -194,7 +195,7 @@ console.log(JSON.stringify({ type: 'item.completed', item: { type: 'agent_messag
       env: {
         ...baseEnvironment,
         COHALL_CONFIG: join(directory, "relay-config.json"),
-        COHALL_RELAY_KEY_DIR: join(directory, "keys"),
+        COHALL_RELAY_KEY_DIR: process.env.COHALL_RELAY_KEY_DIR,
       },
     })
     children.push(relay)
@@ -363,6 +364,7 @@ console.log(JSON.stringify({ type: 'item.completed', item: { type: 'agent_messag
         ),
       ),
     ).toMatchObject({ status: "cancelled" })
+    const expiresAt = Timestamp.make(new Date(Date.now() + 60_000).toISOString())
     const overdue = taskResult(
       await run(
         [
@@ -370,13 +372,15 @@ console.log(JSON.stringify({ type: 'item.completed', item: { type: 'agent_messag
           "@Research",
           "Never answer before the deadline",
           "--deadline",
-          new Date(Date.now() + 3_000).toISOString(),
+          expiresAt,
           "--no-wait",
         ],
         callerEnvironment,
       ),
     )
-    await vi.waitFor(() => expect(prompts).toHaveLength(7), { timeout: 3_000 })
+    expect(overdue.expires_at).toBe(expiresAt)
+    await vi.waitFor(() => expect(prompts).toHaveLength(7), { timeout: 10_000 })
+    expect(makeDeadlineDue(join(directory, "relay"), expiresAt)).toBe(1)
     const afterDeadline = taskResult(
       await run(["send", "@Research", "Continue", "--timeout", "15"], callerEnvironment),
     )
