@@ -1,5 +1,6 @@
 import { makeDeadlineDue, testDevice } from "../apps/relay/src/test-fixtures.ts"
 import { startRelay, stop } from "../apps/relay/src/test-process.ts"
+import { connectTestWorker } from "../apps/relay/src/test-worker.ts"
 import { RelayClient, exchangePairing } from "../packages/client/src/index.ts"
 import {
   AnswerTaskInput,
@@ -36,28 +37,12 @@ it("expires undispatched offline work and delivers interrupted-task cancellation
   })
   const client = RelayClient.make({ baseUrl, token })
   const connect = async (credential: string, replay?: SocketEvent) => {
-    const socket = new WebSocket(`${baseUrl.replace("http", "ws")}/ws/device`)
-    sockets.push(socket)
-    const events: Array<SocketEvent> = []
-    const send = (event: SocketEvent) => socket.send(JSON.stringify(event))
-    socket.on("message", (message) => {
-      const event = Schema.decodeUnknownSync(SocketEvent)(JSON.parse(message.toString()))
-      events.push(event)
-      if (event._tag === "Connected") {
-        send({ _tag: "DeviceHello", device })
-        if (replay !== undefined) send(replay)
-      }
-    })
-    await once(socket, "open")
-    send({ _tag: "Authenticate", token: credential })
+    const worker = await connectTestWorker(baseUrl, credential, device, replay)
+    sockets.push(worker.socket)
     await vi.waitFor(async () => {
       expect((await Effect.runPromise(client.devices()))[0]?.status).toBe("online")
     })
-    const waitForEvent = async (matches: (event: SocketEvent) => boolean) => {
-      const signal = AbortSignal.timeout(5_000)
-      while (!events.some(matches)) await once(socket, "message", { signal })
-    }
-    return { socket, events, send, waitForEvent }
+    return worker
   }
   try {
     const pairing = await Effect.runPromise(
@@ -73,11 +58,8 @@ it("expires undispatched offline work and delivers interrupted-task cancellation
     const unacked = await Effect.runPromise(
       client.createTask({ targetDeviceId: device.id, botId, prompt: "Survive a frozen worker" }),
     )
-    await vi.waitFor(() =>
-      expect(original.events).toContainEqual({
-        _tag: "TaskAssigned",
-        task: expect.objectContaining({ id: unacked.id }),
-      }),
+    await original.waitForEvent(
+      (event) => event._tag === "TaskAssigned" && event.task.id === unacked.id,
     )
     const unackedClosed = once(original.socket, "close")
     original.socket.terminate()
@@ -89,12 +71,14 @@ it("expires undispatched offline work and delivers interrupted-task cancellation
       expect(queued.completedAt).toBeUndefined()
     })
     original = await connect(credential.token)
-    await vi.waitFor(() =>
-      expect(original.events).toContainEqual({
-        _tag: "TaskAssigned",
-        task: expect.objectContaining({ id: unacked.id, runId: unacked.runId }),
-      }),
-    )
+    expect(
+      await original.waitForEvent(
+        (event) => event._tag === "TaskAssigned" && event.task.id === unacked.id,
+      ),
+    ).toEqual({
+      _tag: "TaskAssigned",
+      task: expect.objectContaining({ id: unacked.id, runId: unacked.runId }),
+    })
     original.send({ _tag: "TaskAccepted", taskId: unacked.id })
     original.send({ _tag: "TaskFinished", taskId: unacked.id, result: "Completed after reconnect" })
     await vi.waitFor(async () => {
@@ -164,12 +148,14 @@ it("expires undispatched offline work and delivers interrupted-task cancellation
     ).toBe(false)
 
     const resumed = await connect(credential.token)
-    await vi.waitFor(() => {
-      expect(resumed.events).toContainEqual({
-        _tag: "CancelTask",
-        taskId: coding.id,
-        runId: coding.runId,
-      })
+    expect(
+      await resumed.waitForEvent(
+        (event) => event._tag === "CancelTask" && event.taskId === coding.id,
+      ),
+    ).toEqual({
+      _tag: "CancelTask",
+      taskId: coding.id,
+      runId: coding.runId,
     })
     resumed.send({ _tag: "TaskCancelled", taskId: coding.id, runId: coding.runId })
     expect((await Effect.runPromise(client.getTask(coding.id, 10))).status).toBe("cancelled")
@@ -249,12 +235,14 @@ it("expires undispatched offline work and delivers interrupted-task cancellation
     })
     expect((await Effect.runPromise(client.cancelTask(questionTask.id))).status).toBe("cancelling")
     const reconnected = await connect(credential.token)
-    await vi.waitFor(() => {
-      expect(reconnected.events).toContainEqual({
-        _tag: "CancelTask",
-        taskId: questionTask.id,
-        runId,
-      })
+    expect(
+      await reconnected.waitForEvent(
+        (event) => event._tag === "CancelTask" && event.taskId === questionTask.id,
+      ),
+    ).toEqual({
+      _tag: "CancelTask",
+      taskId: questionTask.id,
+      runId,
     })
     reconnected.send({
       _tag: "TaskFinished",
@@ -262,12 +250,14 @@ it("expires undispatched offline work and delivers interrupted-task cancellation
       runId,
       result: "Retained partial result",
     })
-    await vi.waitFor(() => {
-      expect(reconnected.events).toContainEqual({
-        _tag: "TaskSettled",
-        taskId: questionTask.id,
-        runId,
-      })
+    expect(
+      await reconnected.waitForEvent(
+        (event) => event._tag === "TaskSettled" && event.taskId === questionTask.id,
+      ),
+    ).toEqual({
+      _tag: "TaskSettled",
+      taskId: questionTask.id,
+      runId,
     })
     expect((await Effect.runPromise(client.getTask(questionTask.id))).status).toBe("cancelling")
     reconnected.send({ _tag: "TaskCancelled", taskId: questionTask.id, runId })
@@ -296,12 +286,14 @@ it("expires undispatched offline work and delivers interrupted-task cancellation
         question: "Which branch?",
       }),
     )
-    await vi.waitFor(() => {
-      expect(replayed.events).toContainEqual({
-        _tag: "TaskSettled",
-        taskId: offlineQuestion.id,
-        runId: offlineQuestion.runId,
-      })
+    expect(
+      await replayed.waitForEvent(
+        (event) => event._tag === "TaskSettled" && event.taskId === offlineQuestion.id,
+      ),
+    ).toEqual({
+      _tag: "TaskSettled",
+      taskId: offlineQuestion.id,
+      runId: offlineQuestion.runId,
     })
     expect(await Effect.runPromise(client.getTask(offlineQuestion.id))).toMatchObject({
       status: "needs_input",

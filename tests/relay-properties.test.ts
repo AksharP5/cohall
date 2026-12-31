@@ -10,6 +10,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { WebSocket } from "ws"
 import { startRelay, stop } from "../apps/relay/src/test-process.ts"
+import { connectTestWorker } from "../apps/relay/src/test-worker.ts"
 import { Database } from "../apps/relay/src/database.ts"
 import { RelayStore } from "../apps/relay/src/store.ts"
 import { RelayClient } from "../packages/client/src/index.ts"
@@ -482,7 +483,12 @@ const liveRelay = async (onTestFinished: TestContext["onTestFinished"]) => {
       headers: { authorization: "Bearer " + token, "content-type": "application/json" },
       body: JSON.stringify(body),
     })
-  return { store, database, url, token, post, directory }
+  const connectWorker = async (device: Device) => {
+    const worker = await connectTestWorker(url, token, device)
+    onTestFinished(() => worker.socket.terminate())
+    return worker
+  }
+  return { store, database, url, token, post, directory, connectWorker }
 }
 
 // Seed each inventory in one commit so other live tests can service their sockets.
@@ -1135,30 +1141,10 @@ it.concurrent("keeps task inputs and past answers out of status replies, includi
   expect(await post("", input, "")).toEqual(await Effect.runPromise(client.getTask(task.id)))
 })
 
-const connectWorker = async (
-  url: string,
-  token: string,
-  device: Device,
-  onTestFinished: TestContext["onTestFinished"],
-) => {
-  const socket = new WebSocket(url.replace("http", "ws") + "/ws/device")
-  onTestFinished(() => socket.terminate())
-  const events: SocketEvent[] = []
-  const send = (event: SocketEvent) => socket.send(JSON.stringify(event))
-  socket.on("message", (message) => {
-    const event = Schema.decodeUnknownSync(SocketEvent)(JSON.parse(message.toString()))
-    if (event._tag === "Connected") send({ _tag: "DeviceHello", device })
-    else events.push(event)
-  })
-  await once(socket, "open")
-  send({ _tag: "Authenticate", token })
-  return { socket, events, send }
-}
-
 it.concurrent("stops an expired file task before reusing a slot that lost file support", async ({
   onTestFinished,
 }) => {
-  const { store, url, token, directory } = await liveRelay(onTestFinished)
+  const { store, connectWorker, directory } = await liveRelay(onTestFinished)
   const run = Effect.runSync
   const device = worker()
   run(store.upsertDevice(device))
@@ -1176,20 +1162,19 @@ it.concurrent("stops an expired file task before reusing a slot that lost file s
   const next = run(store.createDelegation({ prompt: "Build" }, device.id, "owner"))
 
   expect(makeDeadlineDue(directory, expiresAt)).toBe(1)
-  const { send, events } = await connectWorker(
-    url,
-    token,
-    {
-      ...device,
-      capabilities: device.capabilities.filter(({ id }) => id !== "task-attachments"),
-    },
-    onTestFinished,
-  )
+  const { send, waitForEvent } = await connectWorker({
+    ...device,
+    capabilities: device.capabilities.filter(({ id }) => id !== "task-attachments"),
+  })
   const turn = { taskId: first.id, runId }
-  await vi.waitFor(() => expect(events).toContainEqual({ _tag: "CancelTask", ...turn }))
+  expect(await waitForEvent((event) => event._tag === "CancelTask")).toEqual({
+    _tag: "CancelTask",
+    ...turn,
+  })
   expect(run(store.getTask(second.id)).status).toBe("queued")
   send({ _tag: "TaskCancelled", ...turn })
-  await vi.waitFor(() => expect(run(store.getTask(next.id)).status).toBe("assigned"))
+  await waitForEvent((event) => event._tag === "TaskAssigned" && event.task.id === next.id)
+  expect(run(store.getTask(next.id)).status).toBe("assigned")
   expect(run(store.getTask(first.id))).toMatchObject({ status: "failed", error: taskDeadlineError })
   expect(run(store.getTask(second.id))).toMatchObject({
     status: "failed",
@@ -1203,7 +1188,7 @@ it.concurrent("stops an expired file task before reusing a slot that lost file s
 it.concurrent("sends each stop once when a worker cancels a parent and child together", async ({
   onTestFinished,
 }) => {
-  const { store, url, token, directory } = await liveRelay(onTestFinished)
+  const { store, url, token, directory, connectWorker } = await liveRelay(onTestFinished)
   const run = Effect.runSync
   const botId = BotId.make("builder")
   const target = { ...worker(), bots: [{ id: botId, name: "Builder" }] }
@@ -1217,14 +1202,13 @@ it.concurrent("sends each stop once when a worker cancels a parent and child tog
     ),
   )
   const client = RelayClient.make({ baseUrl: url, token })
-  const { send, events } = await connectWorker(url, token, target, onTestFinished)
-  await vi.waitFor(() =>
-    expect(events.filter((event) => event._tag === "TaskAssigned")).toHaveLength(2),
-  )
+  const { send, events, waitForEvent } = await connectWorker(target)
+  for (const task of [parent, child])
+    await waitForEvent((event) => event._tag === "TaskAssigned" && event.task.id === task.id)
+  expect(events.filter((event) => event._tag === "TaskAssigned")).toHaveLength(2)
   await Effect.runPromise(client.cancelTask(parent.id))
-  await vi.waitFor(() =>
-    expect(events.filter((event) => event._tag === "CancelTask")).toHaveLength(2),
-  )
+  for (const task of [parent, child])
+    await waitForEvent((event) => event._tag === "CancelTask" && event.taskId === task.id)
   const expiresAt = Timestamp.make(new Date(Date.now() + 60_000).toISOString())
   const next = await Effect.runPromise(
     client.createTask({ prompt: "Next", targetDeviceId: target.id, expiresAt }),
@@ -1235,11 +1219,8 @@ it.concurrent("sends each stop once when a worker cancels a parent and child tog
     if (!runId) throw new Error("Missing run")
     send({ _tag: "TaskCancelled", taskId: task.id, runId })
   }
-  await vi.waitFor(() =>
-    expect(events).toContainEqual(
-      expect.objectContaining({ _tag: "TaskSettled", taskId: child.id }),
-    ),
-  )
+  await waitForEvent((event) => event._tag === "TaskSettled" && event.taskId === child.id)
+  await waitForEvent((event) => event._tag === "TaskAssigned" && event.task.id === next.id)
   expect(events.filter((event) => event._tag === "CancelTask")).toHaveLength(2)
   const assigned = run(store.getTask(next.id))
   expect(assigned.status).toBe("assigned")
@@ -1248,20 +1229,20 @@ it.concurrent("sends each stop once when a worker cancels a parent and child tog
   expect(makeDeadlineDue(directory, expiresAt)).toBe(1)
   const turn = { taskId: next.id, runId: assigned.runId }
   send({ _tag: "TaskFinished", ...turn, result: "Late" })
-  await vi.waitFor(() => expect(events).toContainEqual({ _tag: "CancelTask", ...turn }))
+  expect(
+    await waitForEvent((event) => event._tag === "CancelTask" && event.taskId === next.id),
+  ).toEqual({ _tag: "CancelTask", ...turn })
   send({ _tag: "TaskCancelled", ...turn })
-  await vi.waitFor(() =>
-    expect(run(store.getTask(next.id))).toMatchObject({
-      status: "failed",
-      error: taskDeadlineError,
-    }),
-  )
+  expect(await Effect.runPromise(client.getTask(next.id, 5))).toMatchObject({
+    status: "failed",
+    error: taskDeadlineError,
+  })
 })
 
 it.concurrent("settles stale and legacy cancellation replies without resending the same cancellation", async ({
   onTestFinished,
 }) => {
-  const { store, url, token } = await liveRelay(onTestFinished)
+  const { store, connectWorker } = await liveRelay(onTestFinished)
   const run = Effect.runSync
   const target = worker()
   run(store.upsertDevice(target))
@@ -1288,22 +1269,15 @@ it.concurrent("settles stale and legacy cancellation replies without resending t
   expect(run(store.requestCancellation(taskId)).status).toBe("cancelling")
 
   const connect = async (device: Device) => {
-    const connection = await connectWorker(url, token, device, onTestFinished)
-    await vi.waitFor(() =>
-      expect(connection.events).toEqual([{ _tag: "CancelTask", taskId, runId }]),
-    )
+    const connection = await connectWorker(device)
+    await connection.waitForEvent((event) => event._tag === "CancelTask")
+    expect(connection.events).toEqual([{ _tag: "CancelTask", taskId, runId }])
     return connection
   }
   const legacy = await connect({ ...target, capabilities: [], version: "0.9.0" })
   legacy.send({ _tag: "TaskCancelled", taskId })
   legacy.send({ _tag: "TaskCancelled", taskId, runId: first.runId })
-  await vi.waitFor(() =>
-    expect(legacy.events).toContainEqual({
-      _tag: "TaskSettled",
-      taskId,
-      runId: first.runId,
-    }),
-  )
+  await legacy.waitForEvent((event) => event._tag === "TaskSettled" && event.runId === first.runId)
   expect(legacy.events.slice(1)).toEqual([
     { _tag: "TaskSettled", taskId },
     { _tag: "TaskSettled", taskId, runId: first.runId },
@@ -1313,7 +1287,8 @@ it.concurrent("settles stale and legacy cancellation replies without resending t
   await once(legacy.socket, "close")
   const current = await connect(target)
   current.send({ _tag: "TaskCancelled", taskId, runId })
-  await vi.waitFor(() => expect(run(store.getTask(taskId)).status).toBe("cancelled"))
+  await current.waitForEvent((event) => event._tag === "TaskSettled" && event.runId === runId)
+  expect(run(store.getTask(taskId)).status).toBe("cancelled")
 })
 
 it.concurrent("acknowledges every kind of replayed terminal message after the original history is pruned", async ({
