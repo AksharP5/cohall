@@ -45,11 +45,11 @@ import {
   readStoredConfiguration,
 } from "./config.ts"
 import {
-  acknowledgedTaskResult,
   createDelegation,
   followTaskTrace,
   gatewayWarnings,
   listBots,
+  markResultSeen,
   reportProgress,
   taskResult,
   waitForTask,
@@ -118,12 +118,15 @@ const collectResult = async (
     process.off("SIGINT", stopped)
     process.off("SIGTERM", stopped)
   })
-  const result = await acknowledgedTaskResult(relay, completed)
   try {
-    print(result)
+    await print(taskResult(completed))
   } catch (cause) {
     const reason = cause instanceof Error ? cause.message : String(cause)
     throw new Error(`${reason}. Read the result with cohall status ${completed.id}`)
+  }
+  const warning = await markResultSeen(relay, completed)
+  if (warning !== undefined) {
+    console.error(JSON.stringify({ task_id: completed.id, inbox_warning: warning }))
   }
 }
 

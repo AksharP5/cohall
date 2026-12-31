@@ -211,15 +211,14 @@ export const taskResult = (task: TaskSnapshot): TaskResult => {
   })
 }
 
-export const acknowledgedTaskResult = async (
+export const markResultSeen = async (
   client: CommandClient,
   task: TaskSnapshot,
   signal?: AbortSignal,
-): Promise<TaskResult> => {
+): Promise<string | undefined> => {
   signal?.throwIfAborted()
-  const result = taskResult(task)
   // Older relays omit inboxPending and still need the receipt.
-  if (!isTerminalTask(task) || task.inboxPending === false) return result
+  if (!isTerminalTask(task) || task.inboxPending === false) return
   // Allow a brief retry without holding a finished answer through a full relay outage.
   const warning = await Effect.runPromise(
     client.markCompletionSeen(task.id).pipe(Effect.timeoutOption("2 seconds")),
@@ -231,11 +230,18 @@ export const acknowledgedTaskResult = async (
       if (cause instanceof RelayRequestError && cause.status === 404) return undefined
       return `The inbox update failed (${cause instanceof Error ? cause.message : String(cause)}).`
     })
-  if (warning === undefined) return result
-  return TaskResult.make({
-    ...result,
-    inbox_warning: `Result received. ${warning} Check cohall inbox or the completion_inbox MCP tool.`,
-  })
+  if (warning === undefined) return
+  return `Result received. ${warning} Check cohall inbox or the completion_inbox MCP tool.`
+}
+
+export const acknowledgedTaskResult = async (
+  client: CommandClient,
+  task: TaskSnapshot,
+  signal?: AbortSignal,
+): Promise<TaskResult> => {
+  const result = taskResult(task)
+  const warning = await markResultSeen(client, task, signal)
+  return warning === undefined ? result : TaskResult.make({ ...result, inbox_warning: warning })
 }
 
 // A client-only pairing can replace the client session without changing the worker;
