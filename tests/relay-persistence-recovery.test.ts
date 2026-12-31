@@ -223,6 +223,7 @@ it("reconnects to replay terminal replies after temporary persistence failures",
     }
     await expect(Effect.runPromise(client.createTask(input))).rejects.toMatchObject({
       status: 500,
+      message: expect.stringContaining("The relay may have accepted this task"),
     })
     // Retrying the failed CLI slot must not make an unrelated bot submission look unsuccessful.
     const bot = await Effect.runPromise(

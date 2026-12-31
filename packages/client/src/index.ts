@@ -646,7 +646,11 @@ const makeClient = <Reply extends typeof Task | typeof TaskSnapshot>(
         }).pipe(
           Effect.tapError((cause) =>
             Effect.sync(() => {
-              if (isRelayOutage(cause) && !turnedAway(cause)) mayHaveArrived = true
+              // A later rejection cannot rule out an earlier accepted submission.
+              mayHaveArrived ||=
+                cause instanceof RelayDecodeError
+                  ? fitsAuthorizationHeader(token) // Invalid credentials fail before the POST.
+                  : cause.status === 500 || (isRelayOutage(cause) && !turnedAway(cause))
             }),
           ),
         )
@@ -662,14 +666,13 @@ const makeClient = <Reply extends typeof Task | typeof TaskSnapshot>(
               ),
             ),
           ),
-          Effect.mapError((cause) =>
-            mayHaveArrived && isRelayOutage(cause)
-              ? new RelayRequestError({
-                  operation: "RelayClient.createTask",
-                  message: `${cause.message}. The relay may have accepted this task. Check cohall tasks before sending it again.`,
-                })
-              : cause,
-          ),
+          Effect.mapError((cause) => {
+            if (!mayHaveArrived) return cause
+            const message = `${cause.message.replace(/\.$/, "")}. The relay may have accepted this task. Check cohall tasks or the list_tasks tool before sending it again.`
+            return cause instanceof RelayRequestError
+              ? new RelayRequestError({ ...cause, message })
+              : new RelayDecodeError({ ...cause, message })
+          }),
         )
       }),
     requestTaskInput: (taskId: TaskId, input: RequestTaskInput): Result<TaskClarification> =>
