@@ -88,6 +88,8 @@ On a **named bot's computer**, `cohall reply` saves the answer as plaintext in
 `bot-replies` beside the worker's config. Keep that directory private. The worker
 removes the file after the relay acknowledges delivery. If delivery is interrupted,
 the file can remain. A saved digest lets the bot retry the same answer for six hours.
+When the worker confirms cancellation, it discards any waiting answer without
+recording it as delivered.
 
 ### How long does history last?
 

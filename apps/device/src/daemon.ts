@@ -977,11 +977,14 @@ const connect = (
               }
               if (event._tag === "TaskSettled") {
                 const key = taskRunKey(event.taskId, event.runId)
+                const pending = state.terminal.get(key)
+                if (pending === undefined) return
                 state.terminal.delete(key)
                 // Only a relay restored from an older backup assigns a settled run again. Its saved
                 // reply is gone, so the run must start over or it would hold its worker slot forever.
                 state.completed.delete(key)
-                void cleanupBotReply(event.taskId, event.runId).catch(() => {
+                const outcome = pending._tag === "TaskCancelled" ? "cancelled" : "delivered"
+                void cleanupBotReply(event.taskId, event.runId, outcome).catch(() => {
                   console.error(`Could not remove local bot reply for settled task ${event.taskId}`)
                 })
                 if (state.exitAfterUpgrade === "ready") drain(configuration, state)
