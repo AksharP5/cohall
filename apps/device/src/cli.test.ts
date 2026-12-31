@@ -934,6 +934,8 @@ it.each([
       status: "queued",
     }
     const poll = vi.fn(async () => Response.json({ error: "Wait interrupted" }, { status: 400 }))
+    const sigint = process.listeners("SIGINT")
+    const sigterm = process.listeners("SIGTERM")
     vi.spyOn(transport, "send").mockImplementation(
       vi
         .fn<typeof transport.send>()
@@ -941,8 +943,10 @@ it.each([
         .mockImplementation(poll),
     )
     await expect(runCli("send", [`@${queued.targetDeviceId}`, "Inspect"])).rejects.toThrow(
-      "Wait interrupted",
+      new RegExp(`Wait interrupted.*cohall wait ${taskId}`, "s"),
     )
+    expect(process.listeners("SIGINT")).toEqual(sigint)
+    expect(process.listeners("SIGTERM")).toEqual(sigterm)
     expect(output).not.toHaveBeenCalled()
     if (stdout && stderr) {
       expect(hint).toHaveBeenCalledWith(expect.stringContaining(`cohall wait ${taskId}`))

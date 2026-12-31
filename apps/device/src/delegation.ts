@@ -2,6 +2,7 @@ import {
   isRelayOutage,
   make,
   outageRetry,
+  RelayDecodeError,
   RelayRequestError,
   type CommandClient,
 } from "@cohall/client"
@@ -441,6 +442,13 @@ export const waitForTask = Effect.fn("Cohall.waitForTask")(function* (
     }
     return task
   }).pipe(
+    Effect.mapError((cause) => {
+      if (typeof initial === "string") return cause
+      const message = `${cause.message}\nCohall accepted the task. Resume with cohall wait ${id} or the wait_task tool.`
+      return cause instanceof RelayRequestError
+        ? new RelayRequestError({ ...cause, message })
+        : new RelayDecodeError({ ...cause, message })
+    }),
     Effect.timeoutOrElse({
       duration: timeoutSeconds * 1_000,
       orElse: () =>
