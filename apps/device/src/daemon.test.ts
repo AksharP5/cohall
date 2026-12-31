@@ -1426,6 +1426,58 @@ describe("device relay connection", () => {
     )
   })
 
+  it("waits for a bot's pending record before acknowledging cancellation", async () => {
+    const { server, relayUrl } = await startServer()
+    const bot = { id: BotId.make("research"), name: "Research" }
+    const task = Task.make({ ...assignedTask("Review"), provider: "grok-bot", botId: bot.id })
+    const pending = join(stateDirectory, "bot-replies", `${task.id}.pending.json`)
+    const writing = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    const link = Filesystem.link
+    vi.spyOn(Filesystem, "link").mockImplementation(async (source, destination) => {
+      if (destination === pending) {
+        writing.resolve()
+        await release.promise
+      }
+      await link(source, destination)
+    })
+    syncBuiltinESMExports()
+    vi.spyOn(Grok, "discoverGrokBots").mockResolvedValue([bot])
+    const connected = Promise.withResolvers<WebSocket>()
+    const cancelled: Array<string> = []
+    server.once("connection", (socket) => {
+      socket.once("message", () => sendConnected(socket))
+      socket.on("message", (message) => {
+        const event = Schema.decodeUnknownSync(SocketEvent)(JSON.parse(message.toString()))
+        if (event._tag === "DeviceHello") connected.resolve(socket)
+        if (event._tag === "TaskCancelled") cancelled.push(event.taskId)
+      })
+    })
+    const daemon = run(relayUrl, "/fake/gateway.json")
+    try {
+      const socket = await connected.promise
+      socket.send(JSON.stringify({ _tag: "TaskAssigned", task }))
+      await writing.promise
+      // An unrelated cancellation confirms the worker processed both messages.
+      const other = makeTaskId()
+      for (const taskId of [task.id, other]) {
+        socket.send(JSON.stringify({ _tag: "CancelTask", taskId }))
+      }
+      await vi.waitFor(() => expect(cancelled).toContain(other))
+      expect(cancelled).toEqual([other])
+      release.resolve()
+      await vi.waitFor(() => expect(cancelled).toEqual([other, task.id]))
+      socket.send(JSON.stringify({ _tag: "TaskSettled", taskId: task.id }))
+      await vi.waitFor(async () =>
+        expect(Filesystem.stat(pending)).rejects.toMatchObject({ code: "ENOENT" }),
+      )
+    } finally {
+      release.resolve()
+      controllers.at(-1)?.abort()
+      await daemon
+    }
+  })
+
   it("lets bots delegate to the CLI while serializing each bot and waiting to upgrade", async () => {
     const { server, relayUrl } = await startServer()
     const started: Array<string> = []
