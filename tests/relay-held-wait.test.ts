@@ -66,19 +66,21 @@ it("holds a task request until the worker finishes, the session is revoked, or t
   expect(commandTrace.targetDevice).not.toHaveProperty("bots")
   expect(commandTrace.revision).toBe(trace.revision)
   expect(await Effect.runPromise(owner.traceTask(task.id))).not.toHaveProperty("revision")
+  const update = Effect.runPromise(commands.waitForTraceChange(task.id, trace.revision, 20))
+  const fullUpdate = Effect.runPromise(client.waitForTraceChange(task.id, trace.revision, 20))
   const [idle, snapshot] = await Promise.all([
     Effect.runPromise(owner.waitForTraceChange(task.id, trace.revision, 1)),
     Effect.runPromise(owner.traceTask(task.id, { waitSeconds: 1, after: trace.revision })),
   ])
   expect(idle).toBeNull()
   expect(snapshot).toEqual(trace)
-  const update = Effect.runPromise(commands.waitForTraceChange(task.id, trace.revision, 20))
   const note = TaskProgressInput.fields.note.make("Building")
   const progress = await Effect.runPromise(owner.reportTaskProgress(task.id, { note }))
-  const received = await update
+  const [received, withBots] = await Promise.all([update, fullUpdate])
   if (received === null) throw new Error("Missed trace update")
   expect(received.progress).toEqual(progress)
   expect(received.targetDevice).toEqual(commandTrace.targetDevice)
+  expect(withBots).toEqual({ ...received, targetDevice: trace.targetDevice })
   expect(received.revision).not.toBe(trace.revision)
   await expect(Effect.runPromise(owner.getTaskStatus(task.id))).resolves.toMatchObject({
     status: "running",
