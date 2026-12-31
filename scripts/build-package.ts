@@ -1,6 +1,7 @@
 import type { BunPlugin } from "bun"
-import { existsSync, readFileSync } from "node:fs"
-import { cp, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises"
+import { Database } from "bun:sqlite"
+import { existsSync, readFileSync, renameSync } from "node:fs"
+import { cp, mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from "node:fs/promises"
 import { dirname, join, resolve } from "node:path"
 
 interface PackageMetadata {
@@ -113,58 +114,110 @@ const effectModules: BunPlugin = {
   },
 }
 
-const directory = resolve("bin")
-await rm(directory, { recursive: true, force: true })
-await mkdir(directory, { recursive: true })
-const result = await Bun.build({
-  entrypoints: [resolve("apps/device/src/main.ts")],
-  outdir: directory,
-  naming: "cohall.js",
-  target: "node",
-  format: "esm",
-  splitting: true,
-  minify: false,
-  metafile: true,
-  define: {
-    __COHALL_PACKAGED__: "true",
-    __COHALL_VERSION__: JSON.stringify(metadata.version),
-    // Reading these globals makes Node load its whole fetch implementation. Only Effect's unused
-    // File and FormData schemas read them, and a constant lets the bundler drop both.
-    "globalThis.File": "undefined",
-    "globalThis.FormData": "undefined",
-  },
-  loader: { ".md": "text" },
-  plugins: [effectModules],
-})
+const buildPackage = async (directory: string) => {
+  const result = await Bun.build({
+    entrypoints: [resolve("apps/device/src/main.ts")],
+    outdir: directory,
+    naming: "cohall.js",
+    target: "node",
+    format: "esm",
+    splitting: true,
+    minify: false,
+    metafile: true,
+    define: {
+      __COHALL_PACKAGED__: "true",
+      __COHALL_VERSION__: JSON.stringify(metadata.version),
+      // Reading these globals makes Node load its whole fetch implementation. Only Effect's unused
+      // File and FormData schemas read them, and a constant lets the bundler drop both.
+      "globalThis.File": "undefined",
+      "globalThis.FormData": "undefined",
+    },
+    loader: { ".md": "text" },
+    plugins: [effectModules],
+  })
 
-if (!result.success) {
-  for (const log of result.logs) {
-    console.error(log)
+  if (!result.success) {
+    for (const log of result.logs) {
+      console.error(log)
+    }
+    throw new Error("Package build failed")
   }
-  process.exit(1)
-}
-if (result.metafile === undefined) {
-  throw new Error("Bun.build did not emit a metafile for license notice generation")
+  if (result.metafile === undefined) {
+    throw new Error("Bun.build did not emit a metafile for license notice generation")
+  }
+
+  // Keep the driver's platform selection and prebuilt addons together. No install scripts or network fetches.
+  const sqlite = dirname(
+    Bun.resolveSync("better-sqlite3-multiple-ciphers/package.json", resolve("apps/relay")),
+  )
+  const native = join(directory, "sqlite")
+  await mkdir(native)
+  await Promise.all(
+    ["lib", "prebuilds"].map((folder) =>
+      cp(join(sqlite, folder), join(native, folder), { recursive: true }),
+    ),
+  )
+  await writeFile(join(native, "package.json"), '{"type":"commonjs"}\n')
+  await writeThirdPartyLicenses(
+    {
+      ...result.metafile.inputs,
+      [join(sqlite, "package.json")]: {},
+      [Bun.resolveSync("node-addon-api/package.json", sqlite)]: {},
+    },
+    resolve(directory, "THIRD_PARTY_LICENSES.txt"),
+  )
 }
 
-// Keep the driver's platform selection and prebuilt addons together. No install scripts or network fetches.
-const sqlite = dirname(
-  Bun.resolveSync("better-sqlite3-multiple-ciphers/package.json", resolve("apps/relay")),
-)
-const native = join(directory, "sqlite")
-await mkdir(native)
-await Promise.all(
-  ["lib", "prebuilds"].map((folder) =>
-    cp(join(sqlite, folder), join(native, folder), { recursive: true }),
-  ),
-)
-await writeFile(join(native, "package.json"), '{"type":"commonjs"}\n')
-await writeThirdPartyLicenses(
-  {
-    ...result.metafile.inputs,
-    [join(sqlite, "package.json")]: {},
-    [Bun.resolveSync("node-addon-api/package.json", sqlite)]: {},
-  },
-  resolve(directory, "THIRD_PARTY_LICENSES.txt"),
-)
-console.log(resolve(directory, "cohall.js"))
+const output = resolve("bin")
+const staging = resolve("dist/.cohall-build")
+// Windows keeps the native driver open for the life of a running relay.
+const removeBuild = async (directory: string) => {
+  try {
+    await rm(directory, { recursive: true, force: true })
+    return true
+  } catch (error) {
+    if (
+      process.platform === "win32" &&
+      isRecord(error) &&
+      (error.code === "EPERM" || error.code === "EBUSY")
+    )
+      return false
+    throw error
+  }
+}
+
+await mkdir(staging, { recursive: true })
+if (process.platform === "win32") {
+  for (const name of await readdir(staging)) {
+    if (name.startsWith("retired-")) await removeBuild(join(staging, name))
+  }
+}
+const scratch = await mkdtemp(join(staging, "package-"))
+const next = join(scratch, "next")
+const previous = join(scratch, "previous")
+let installed = false
+try {
+  await buildPackage(next)
+  // Serialize only the swap across builders. SQLite releases the lock on process exit.
+  const lock = new Database(join(staging, "package.lock"))
+  try {
+    lock.exec("PRAGMA busy_timeout = 5000; BEGIN EXCLUSIVE")
+    if (existsSync(output)) renameSync(output, previous)
+    try {
+      renameSync(next, output)
+      installed = true
+    } catch (error) {
+      if (existsSync(previous)) renameSync(previous, output)
+      throw error
+    }
+  } finally {
+    lock.close()
+  }
+} finally {
+  if (installed || !existsSync(previous)) {
+    if (!(await removeBuild(scratch))) {
+      await rename(scratch, join(staging, `retired-${crypto.randomUUID()}`))
+    }
+  }
+}
+console.log(resolve(output, "cohall.js"))

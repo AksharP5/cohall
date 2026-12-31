@@ -99,6 +99,23 @@ it("installs the bundled skill before pairing and replaces only the requested co
   }
 })
 
+it("keeps the previous CLI runnable when a rebuild fails", async () => {
+  const cwd = await mkdtemp(join(tmpdir(), "cohall-rebuild-"))
+  onTestFinished(() => rm(cwd, { recursive: true, force: true }))
+  await mkdir(join(cwd, "apps/device/src"), { recursive: true })
+  await mkdir(join(cwd, "bin"))
+  await writeFile(join(cwd, "package.json"), JSON.stringify(metadata))
+  await writeFile(join(cwd, "bin/cohall.js"), 'console.log("previous version")')
+  await writeFile(join(cwd, "apps/device/src/main.ts"), "const broken = (")
+
+  const result = await execa("bun", [resolve("scripts/build-package.ts")], { cwd, reject: false })
+  expect(result.exitCode).toBe(1)
+  expect(result.stderr).toContain("main.ts")
+  expect((await execa(process.execPath, ["bin/cohall.js"], { cwd })).stdout).toBe(
+    "previous version",
+  )
+})
+
 // Windows CI uses Bun because a cold npm pack can take over 30 seconds there.
 // Local checks and the other runners validate the npm archive before running it.
 const useBunPack = process.platform === "win32" && process.env.GITHUB_ACTIONS === "true"
