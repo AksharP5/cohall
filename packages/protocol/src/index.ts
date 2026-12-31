@@ -145,6 +145,11 @@ export const AuthSession = Schema.Struct({
 })
 export interface AuthSession extends Schema.Schema.Type<typeof AuthSession> {}
 
+export const maxListedSessions = 1_000
+export const AuthSessionList = boundedArray(AuthSession, maxListedSessions)
+// Each restricted client can have 256 device UUIDs plus a JSON-escaped label and session metadata.
+export const maxSessionListBytes = 12 * 1024 * 1024
+
 export const CreatePairingInput = Schema.Struct({
   label: bounded(128),
   roles: Schema.NonEmptyArray(ConnectionRole).check(Schema.isMaxLength(2)),

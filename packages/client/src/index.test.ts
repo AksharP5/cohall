@@ -7,6 +7,7 @@ import { expect, it, onTestFinished, vi } from "vitest"
 import { exchangePairing, make, transport } from "./index.ts"
 import {
   AttachmentName,
+  AuthSession,
   maxAttachmentBytes,
   Bot,
   BotId,
@@ -19,6 +20,7 @@ import {
   TaskProgressInput,
   Timestamp,
   TaskRequestId,
+  makeAuthSessionId,
   makeDeviceId,
   makeOperationId,
   makeTaskId,
@@ -965,6 +967,28 @@ const relayAnswering = async (
 }
 const restarting = [503, { error: "Restarting" }] as const
 const notRunning = [409, { error: "Task must be running to report progress" }] as const
+
+it("lists restricted sessions with full device lists beyond the general response limit", async ({
+  onTestFinished,
+}) => {
+  const targets = [makeDeviceId(), ...Array.from({ length: 255 }, () => makeDeviceId())] as const
+  const timestamp = now()
+  const sessions = Array.from({ length: 215 }, (_, index) =>
+    AuthSession.make({
+      id: makeAuthSessionId(),
+      label: `Worker ${index}`,
+      role: "client",
+      scope: { tasks: "own", targets },
+      createdAt: timestamp,
+      expiresAt: timestamp,
+      lastSeenAt: timestamp,
+    }),
+  )
+  const { client } = await relayAnswering(onTestFinished, [[200, sessions]])
+  const listed = await Effect.runPromise(client.authSessions())
+  expect(listed).toHaveLength(sessions.length)
+  expect(listed.at(-1)).toEqual(sessions.at(-1))
+})
 
 it("looks up an upgrade in the recent list only when the relay lacks the lookup route", async ({
   onTestFinished,

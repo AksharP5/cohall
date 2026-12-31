@@ -1,6 +1,7 @@
 import {
   AuthSession,
   AuthSessionId,
+  maxListedSessions,
   ClientScope,
   BotId,
   ConnectionRole,
@@ -3816,7 +3817,7 @@ const makeService = (
       db
         .query<AuthSessionRow, [string]>(
           `SELECT * FROM auth_sessions
-           ORDER BY (revoked_at IS NULL AND expires_at > ?) DESC, created_at DESC, id LIMIT 1000`,
+           ORDER BY (revoked_at IS NULL AND expires_at > ?) DESC, created_at DESC, id LIMIT ${maxListedSessions}`,
         )
         .all(now()),
     )
