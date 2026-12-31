@@ -266,6 +266,7 @@ it("preserves submission order when queued tasks and thread messages share a tim
     const first = await Effect.runPromise(
       store.createDelegation({ prompt: "First" }, device.id, desktop),
     )
+    vi.setSystemTime(new Date("2026-10-12T00:00:01Z"))
     const tasks = [first]
     for (let index = 1; index < 25; index += 1) {
       tasks.push(
@@ -288,6 +289,7 @@ it("preserves submission order when queued tasks and thread messages share a tim
     )
     expect(context.truncated).toBe(true)
 
+    vi.setSystemTime(new Date("2026-10-12T00:00:02Z"))
     await Effect.runPromise(store.finishTask(first.id, device.id, "Late reply"))
     const history = await Effect.runPromise(store.threadHistory(first.threadId, client.id))
     expect(history.thread.title).toBe("Follow-up 1")
@@ -301,7 +303,10 @@ it("preserves submission order when queued tasks and thread messages share a tim
     const longer = await Effect.runPromise(store.threadHistory(first.threadId, desktop.id))
     expect(longer.truncated).toBe(true)
     expect(longer.tasks.map((task) => task.id)).not.toContain(first.id)
-    expect(longer.messages.at(-1)).toMatchObject({ taskId: first.id, content: "Late reply" })
+    expect(longer.messages.map((message) => message.content)).toEqual([
+      ...tasks.slice(-19).map((task) => task.prompt),
+      "Late reply",
+    ])
   } finally {
     ids.mockRestore()
     vi.useRealTimers()
