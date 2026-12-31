@@ -1359,7 +1359,7 @@ const makeService = (
         range = "AND (created_at, id) < (?, ?)"
         parameters.push(after.slice(0, separator), after.slice(separator + 1))
       }
-      // Pick the page from the index. Loading candidate rows would also read their prompts.
+      // Without the hint SQLite prefers the covering index and checks every finished task.
       return db
         .query<TaskSummaryRow, Array<string>>(
           `SELECT tasks.id, thread_id, provider, bot_id, tasks.status, target_device_id,
@@ -1367,7 +1367,7 @@ const makeService = (
                   created_at, completed_at, expires_at, progress_note, progress_at
            FROM tasks JOIN devices ON devices.id = target_device_id
            WHERE tasks.id IN (
-             SELECT id FROM tasks
+             SELECT id FROM tasks ${active ? "INDEXED BY tasks_requester_active" : ""}
              WHERE requester_id = ? ${range}
                ${active ? `AND status NOT IN ${terminalStatusesSql}` : ""}
              ORDER BY created_at DESC, id DESC LIMIT ${taskPageSize + 1}
@@ -4164,7 +4164,10 @@ const migrate = (db: Database): Effect.Effect<void, PersistenceError> =>
       CREATE INDEX IF NOT EXISTS tasks_requester_membership
         ON tasks(requester_id, thread_id, id) WHERE requester_id IS NOT NULL;
       CREATE INDEX IF NOT EXISTS tasks_requester_recent
-        ON tasks(requester_id, created_at, id, status) WHERE requester_id IS NOT NULL`)
+        ON tasks(requester_id, created_at, id, status) WHERE requester_id IS NOT NULL;
+      CREATE INDEX IF NOT EXISTS tasks_requester_active
+        ON tasks(requester_id, created_at, id)
+        WHERE requester_id IS NOT NULL AND status NOT IN ${terminalStatusesSql}`)
     db.exec("DROP INDEX IF EXISTS tasks_requester_thread_updated")
     if (!taskColumns.some((column) => column.name === "completion_seen_at")) {
       db.exec("ALTER TABLE tasks ADD COLUMN completion_seen_at TEXT")
