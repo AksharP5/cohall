@@ -48,13 +48,13 @@ jobs:
         include:
           - os: windows
             name: services
-            command: bun run test:windows:services
+            scripts: test:windows:services
           - os: windows
             name: commands
-            command: bun run --parallel --no-exit-on-error test:windows:commands test:windows:platform
+            scripts: test:windows:commands test:windows:platform
           - os: macos
             name: storage and agents
-            command: bunx vitest run --maxWorkers=5 packages/providers/src apps/device/src/relay-migration.test.ts tests/package.test.ts tests/relay-encryption.test.ts tests/cli-output.test.ts
+            scripts: test:macos
     runs-on: ${{ matrix.os }}-latest
     timeout-minutes: 10
     steps:
@@ -86,5 +86,4 @@ jobs:
         env:
           BUN_INSTALL_CACHE_DIR: ${{ runner.temp }}/bun-install-cache
       - run: bun run build:package
-      - run: node bin/cohall.js --version
-      - run: ${{ matrix.command }}
+      - run: bun run --parallel --no-exit-on-error test:version ${{ matrix.scripts }}
