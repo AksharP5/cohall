@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.17.21](https://github.com/AksharP5/cohall/compare/v0.17.20...v0.17.21) (2026-12-31)
+
+
+### Bug Fixes
+
+* **opencode:** stop reporting cut-off answers as complete ([#865](https://github.com/AksharP5/cohall/issues/865)) ([af03eae](https://github.com/AksharP5/cohall/commit/af03eae43107f705eef9bcf663ec48c8180cc2f5))
+* **providers:** keep the reason at the end of long task errors ([#867](https://github.com/AksharP5/cohall/issues/867)) ([b826358](https://github.com/AksharP5/cohall/commit/b8263583af3bcaaf4e36d606a49ab915bdb622fa))
+* **upgrade:** retry missing downloads even after pages of package manager warnings ([#869](https://github.com/AksharP5/cohall/issues/869)) ([8de6061](https://github.com/AksharP5/cohall/commit/8de60619ac193a15d516d4b7a9532d4aa37bc0b1))
+
+
+### Performance Improvements
+
+* **relay:** clear expired history without pausing a second between batches ([#863](https://github.com/AksharP5/cohall/issues/863)) ([ff08a22](https://github.com/AksharP5/cohall/commit/ff08a22715d24c26f2ba6ebace7848970254a046))
+* **relay:** find workers with Xcode or a browser without decoding the fleet ([#870](https://github.com/AksharP5/cohall/issues/870)) ([0e2834f](https://github.com/AksharP5/cohall/commit/0e2834faf325d030c36ad3e8fff377e8740a37cb))
+
 ## [0.17.20](https://github.com/AksharP5/cohall/compare/v0.17.19...v0.17.20) (2026-12-31)
 
 
