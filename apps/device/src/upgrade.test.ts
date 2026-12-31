@@ -1073,7 +1073,11 @@ describe("package installation", () => {
               return {
                 ...success(),
                 exitCode: 1,
-                stderr: `npm error code ETARGET\nnpm error notarget ${detail}`,
+                stderr: [
+                  "npm warn deprecated package\n".repeat(800),
+                  `npm error code ETARGET\nnpm error notarget ${detail}`,
+                  name === packageName ? "npm verbose log\n".repeat(1200) : "",
+                ].join("\n"),
               }
             },
           },
@@ -1122,7 +1126,13 @@ describe("package installation", () => {
               return {
                 ...success(),
                 exitCode: 1,
-                stderr: `npm error ${status} - GET https://registry.npmjs.org/@akshar5/cohall/-/cohall-1.2.4.tgz`,
+                stderr: [
+                  "npm warn deprecated dependency\n".repeat(700),
+                  `npm error ${status} - GET https://registry.npmjs.org/@akshar5/cohall/-/cohall-1.2.4.tgz`,
+                  outcome === "recovers after three minutes"
+                    ? "npm verbose log\n".repeat(1200)
+                    : "",
+                ].join("\n"),
               }
             },
           },

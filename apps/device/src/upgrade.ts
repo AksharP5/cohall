@@ -1,4 +1,4 @@
-import { compareVersions, parseVersion } from "@cohall/protocol"
+import { compareVersions, parseVersion, shortenWorkerError } from "@cohall/protocol"
 import { Schema } from "effect"
 import { execa } from "execa"
 import { hash } from "node:crypto"
@@ -439,10 +439,28 @@ const packageDownloadCommand = (
   }
 }
 
+// Keep the complete diagnostic for retry decisions, even when the message shown to users is shorter.
+class CommandFailed extends Error {
+  readonly diagnostic: string
+
+  constructor(invocation: CommandInvocation, exitCode: number, diagnostic: string) {
+    super(
+      shortenWorkerError(
+        `${invocation.command} ${invocation.arguments.join(" ")} failed with status ${exitCode}: ${diagnostic}`,
+      ),
+    )
+    this.diagnostic = diagnostic
+  }
+}
+
+const commandDiagnostic = (cause: unknown) => {
+  if (cause instanceof CommandFailed) return cause.diagnostic
+  return cause instanceof Error ? cause.message : ""
+}
+
 // Registries can advertise a version before its tarball is available.
-const missingTarball = (cause: unknown, target: string) =>
-  cause instanceof Error &&
-  cause.message
+const missingTarball = (diagnostic: string, target: string) =>
+  diagnostic
     .split("\n")
     .some(
       (line) => line.includes(`/cohall-${target}.tgz`) && /(?:^|[\s_])404(?=[\s:]|$)/.test(line),
@@ -461,7 +479,7 @@ const prefetchPackage = async (
       return
     } catch (cause) {
       const delay = delays[attempt]
-      if (delay === undefined || !missingTarball(cause, target)) throw cause
+      if (delay === undefined || !missingTarball(commandDiagnostic(cause), target)) throw cause
       onRetry?.(target, delay)
       await new Promise((resolve) => setTimeout(resolve, delay))
     }
@@ -902,7 +920,7 @@ const defaultRunner: CommandRunner = {
       exitCode: result.failed ? (result.exitCode ?? -1) : 0,
       stdout: result.stdout,
       stderr: result.stderr,
-      ...(result.shortMessage === undefined ? {} : { error: result.shortMessage.slice(0, 16_384) }),
+      ...(result.shortMessage === undefined ? {} : { error: result.shortMessage }),
     }
   },
 }
@@ -922,14 +940,10 @@ const checked = async (
   if (result.exitCode === 0 || invocation.allowFailure === true) {
     return result
   }
-  const detail = (
-    result.stderr.trim() ||
-    result.stdout.trim() ||
-    result.error ||
-    "unknown error"
-  ).slice(0, 16_384)
-  throw new Error(
-    `${invocation.command} ${invocation.arguments.join(" ")} failed with status ${result.exitCode}: ${detail}`,
+  throw new CommandFailed(
+    invocation,
+    result.exitCode,
+    result.stderr.trim() || result.stdout.trim() || result.error || "unknown error",
   )
 }
 
@@ -1488,12 +1502,12 @@ export const upgrade = async (options: UpgradeOptions): Promise<UpgradeResult> =
       }
       await checked(runner, { ...install, command: installExecutable })
     } catch (cause) {
+      const diagnostic = commandDiagnostic(cause)
       const missingVersion =
         installation.manager === "npm" &&
-        cause instanceof Error &&
-        cause.message.includes("code ETARGET") &&
-        cause.message.includes(`No matching version found for ${packageName}@${resolvedTarget}.`)
-      if (!missingVersion && !missingTarball(cause, resolvedTarget)) throw cause
+        diagnostic.includes("code ETARGET") &&
+        diagnostic.includes(`No matching version found for ${packageName}@${resolvedTarget}.`)
+      if (!missingVersion && !missingTarball(diagnostic, resolvedTarget)) throw cause
       const installed = await installedVersion(installation.entrypoint).catch(() => undefined)
       if (installed === undefined || installed !== nextVersion) throw cause
       if (missingVersion) {
