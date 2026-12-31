@@ -1904,12 +1904,13 @@ const makeService = (
 
   // Group in index order so a page can stop before joining or sorting later devices.
   function* usageDevices(requester?: AuthSessionId, page?: { after?: DeviceId | undefined }) {
+    const filter = requester === undefined ? "" : "AND requester_id = ? AND requester_id <> 'owner'"
     const rows = db
       .query<UsageRow>(
         `SELECT target_device_id AS device_id,
                 (SELECT name FROM devices WHERE id = target_device_id) AS device_name,
                 status, provider, COUNT(*) AS tasks
-         FROM tasks WHERE target_device_id > ? ${requester === undefined ? "" : "AND requester_id = ?"}
+         FROM tasks WHERE target_device_id > ? ${filter}
          GROUP BY target_device_id, status, provider
          ORDER BY ${page ? "" : "device_name COLLATE NOCASE,"} target_device_id, status, provider`,
       )
@@ -2648,7 +2649,8 @@ const makeService = (
           `SELECT thread_id AS id, ${promptPrefix} AS title,
                 created_at, NULL AS default_device_id,
                 (SELECT MAX(updated_at) FROM tasks
-                 WHERE thread_id = first.thread_id AND requester_id = first.requester_id) AS updated_at
+                 WHERE thread_id = first.thread_id AND requester_id = first.requester_id
+                   AND requester_id <> 'owner') AS updated_at
            FROM tasks AS first WHERE thread_id = ? AND requester_id = ?
            ORDER BY created_at, rowid LIMIT 1`,
         )
@@ -2687,7 +2689,8 @@ const makeService = (
         : db
             .query<MessageRow>(
               `WITH visible AS NOT MATERIALIZED (
-               SELECT created_at, updated_at FROM tasks WHERE thread_id = ? AND requester_id = ?
+               SELECT created_at, updated_at FROM tasks
+               WHERE thread_id = ? AND requester_id = ? AND requester_id <> 'owner'
              ), prompts AS (
                SELECT created_at FROM visible ORDER BY created_at DESC LIMIT ${maxThreadItems + 1}
              )
@@ -4238,10 +4241,13 @@ const migrate = (db: Database): Effect.Effect<void, PersistenceError> =>
     if (!taskColumns.some((column) => column.name === "requester_id")) {
       db.exec("ALTER TABLE tasks ADD COLUMN requester_id TEXT")
     }
-    // Restricted history and usage can both skip the prompt and result of every turn.
-    db.exec(`CREATE INDEX IF NOT EXISTS tasks_requester_activity
-        ON tasks(requester_id, thread_id, updated_at, target_device_id, status, provider)
-        WHERE requester_id IS NOT NULL`)
+    // History seeks by thread and usage pages seek by device. Only scoped clients
+    // use these indexes, so owner tasks need neither entry.
+    db.exec(`DROP INDEX IF EXISTS tasks_requester_activity;
+      CREATE INDEX IF NOT EXISTS tasks_requester_updated
+        ON tasks(requester_id, thread_id, updated_at) WHERE requester_id <> 'owner';
+      CREATE INDEX IF NOT EXISTS tasks_requester_usage
+        ON tasks(requester_id, target_device_id, status, provider) WHERE requester_id <> 'owner'`)
     // A restricted follow-up may have no saved session, even on a long thread.
     db.exec(`CREATE INDEX IF NOT EXISTS tasks_requester_session
         ON tasks(requester_id, thread_id, target_device_id, provider, updated_at)
