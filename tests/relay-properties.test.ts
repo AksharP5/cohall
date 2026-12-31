@@ -827,6 +827,15 @@ it.concurrent("keeps every possible bot match when a slash could belong to eithe
     { id: device.id, bots: [bots[2]] },
     { id: other.id, bots: other.bots },
   ])
+
+  const renamed = { id: BotId.make("local"), name: "İstanbul" }
+  Effect.runSync(store.heartbeat(other.id, "online", [renamed]))
+  expect(await Effect.runPromise(client.deviceTargets("i\u0307stanbul"))).toMatchObject([
+    { id: other.id, bots: [renamed] },
+  ])
+  expect(await Effect.runPromise(client.deviceTargets("Design"))).toMatchObject([
+    { id: device.id, bots: [bots[2]] },
+  ])
 })
 
 it.concurrent("previews and replaces only the selected worker's upgrade, even with duplicate names", async ({
