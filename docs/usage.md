@@ -395,8 +395,9 @@ field shows when the relay last [renewed the credential](install.md#when-credent
 For the worker's current status and most recent contact, use `cohall devices`.
 
 `cohall revoke <session-id>` ends one session. `cohall forget <device-id>`
-removes an offline computer along with its credentials. Cancel its unfinished
-tasks first.
+removes an offline computer along with its credentials. If tasks block removal,
+the error gives the total and lists the IDs to cancel with `cohall cancel <task-id>`.
+Retry `forget` for the next group if the list was too long to fit.
 
 ## Limits
 
