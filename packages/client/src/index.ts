@@ -16,6 +16,7 @@ import {
   DeviceOperation,
   DeviceVersion,
   ErrorResponse,
+  relayStorageUnavailable,
   ExchangePairingInput,
   fitsAuthorizationHeader,
   isTerminalTask,
@@ -81,11 +82,14 @@ export const isRelayOutage = (cause: unknown): boolean =>
   cause instanceof RelayRequestError &&
   (cause.status === undefined || [502, 503, 504].includes(cause.status))
 
-const turnedAway = (cause: RelayClientError): boolean =>
-  (cause instanceof RelayRequestError && cause.status === 503) ||
-  /ECONNREFUSED|ENOTFOUND|EAI_AGAIN|EHOSTUNREACH|ENETUNREACH|did not connect|certificate/.test(
+const turnedAway = (cause: RelayRequestError): boolean => {
+  // A proxy can send an outage response after the relay committed the task.
+  if (cause.status !== undefined)
+    return cause.status === 503 && cause.message === relayStorageUnavailable
+  return /ECONNREFUSED|ENOTFOUND|EAI_AGAIN|EHOSTUNREACH|ENETUNREACH|did not connect|certificate/.test(
     cause.message,
   )
+}
 
 /** Long enough for a relay restart or a returning tunnel, short enough to report a real outage. */
 export const outageRetry = {

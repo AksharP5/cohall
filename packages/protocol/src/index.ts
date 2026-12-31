@@ -802,6 +802,8 @@ export const SocketEvent = Schema.TaggedUnion({
 })
 export type SocketEvent = typeof SocketEvent.Type
 
+export const relayStorageUnavailable = "Relay storage is unavailable; retry shortly"
+
 export const ErrorResponse = Schema.Struct({
   error: bounded(maxErrorMessageLength),
 })
