@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.17.20](https://github.com/AksharP5/cohall/compare/v0.17.19...v0.17.20) (2026-12-31)
+
+
+### Bug Fixes
+
+* **relay:** process overdue tasks without pausing a second every 100 tasks ([#861](https://github.com/AksharP5/cohall/issues/861)) ([3bd7cdb](https://github.com/AksharP5/cohall/commit/3bd7cdb0dcaeadf6dc4e3e2824b1002053e5cd38))
+* **relay:** resolve a bot before checking its deadline support ([#855](https://github.com/AksharP5/cohall/issues/855)) ([371424a](https://github.com/AksharP5/cohall/commit/371424a32b48d31c2c822c85a3b74ab832de73e1))
+* **worker:** keep complete characters in long bot descriptions ([#856](https://github.com/AksharP5/cohall/issues/856)) ([de62c2d](https://github.com/AksharP5/cohall/commit/de62c2d08a3a2444a25c59e73808f474a03514b5))
+
+
+### Performance Improvements
+
+* **cli:** list 4,096 workers in one request instead of 16 ([#853](https://github.com/AksharP5/cohall/issues/853)) ([fd24b79](https://github.com/AksharP5/cohall/commit/fd24b79fa4c445b43cf2cd2c16cc06c7545ddca5))
+* **relay:** find workers by workspace without scanning every queue ([#860](https://github.com/AksharP5/cohall/issues/860)) ([47542d5](https://github.com/AksharP5/cohall/commit/47542d5e003411ee2961316d35438eda52ef7b7b))
+* **relay:** keep task status responsive during large watch and usage reports ([#857](https://github.com/AksharP5/cohall/issues/857)) ([526d8f2](https://github.com/AksharP5/cohall/commit/526d8f2cffb52d39572d552c225cf7b05edb4788))
+* **relay:** recover interrupted tasks without probing every worker ([#858](https://github.com/AksharP5/cohall/issues/858)) ([05ea931](https://github.com/AksharP5/cohall/commit/05ea931d485262b1439ef85885f95cf533cc87ba))
+
 ## [0.17.19](https://github.com/AksharP5/cohall/compare/v0.17.18...v0.17.19) (2026-12-31)
 
 
