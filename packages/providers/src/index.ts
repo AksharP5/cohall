@@ -1,4 +1,4 @@
-import { Provider, type Provider as ProviderName } from "@cohall/protocol"
+import { Provider, shortenWorkerError, type Provider as ProviderName } from "@cohall/protocol"
 import { Effect, Schema } from "effect"
 import { execa } from "execa"
 import { accessSync, constants, statSync } from "node:fs"
@@ -419,7 +419,7 @@ const completeRun = <A>(
             ? cause
             : new ProviderRunError({
                 provider,
-                message: messageOf(cause).slice(0, 16_384),
+                message: shortenWorkerError(messageOf(cause)),
               }),
         ),
       ),
@@ -536,9 +536,9 @@ const runOnce = (
             missingSession(options.provider, claudeMessage ?? diagnostic.text, options.sessionId)
           throw new ProviderRunError({
             provider: options.provider,
-            message:
-              claudeMessage?.slice(0, 16_384) ??
-              failureMessage(executables[options.provider], diagnostic, exitCode),
+            message: shortenWorkerError(
+              claudeMessage ?? failureMessage(executables[options.provider], diagnostic, exitCode),
+            ),
             ...(exitCode === undefined ? {} : { exitCode }),
             ...(sessionMissing ? { sessionMissing } : {}),
           })

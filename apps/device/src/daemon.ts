@@ -4,6 +4,7 @@ import {
   decodeSocketEvent,
   maxSocketPayloadBytes,
   now,
+  shortenWorkerError,
   taskSlot,
   version,
   type Bot,
@@ -342,7 +343,7 @@ const reportUnreachable = (state: State, reason: string): void =>
 
 const failureDetail = (cause: unknown, action: "Task" | "Upgrade"): string => {
   const message = cause instanceof Error ? cause.message : String(cause)
-  return message.slice(0, 16_384).trim() || `${action} failed without an error message`
+  return shortenWorkerError(message.trim()) || `${action} failed without an error message`
 }
 
 const sendTerminal = (state: State, event: TaskTerminalEvent): void => {
