@@ -492,11 +492,18 @@ const execute = (configuration: DeviceConfiguration, state: State, task: Task): 
         })
       }
       if (provider === "grok-bot") {
+        // Abort the gateway immediately, but wait for any in-flight file writes.
+        // TaskSettled can otherwise remove the records before they are published.
         return yield* Effect.tryPromise({
-          try: (signal) =>
-            runGrokBot(configuration.grokGateway, task, signal, state.supportsClarification),
+          try: () =>
+            runGrokBot(
+              configuration.grokGateway,
+              task,
+              controller.signal,
+              state.supportsClarification,
+            ),
           catch: runError,
-        })
+        }).pipe(Effect.uninterruptible)
       }
       const interruptions = yield* Effect.tryPromise({
         try: () => recordTaskStart(task),
