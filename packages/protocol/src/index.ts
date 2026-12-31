@@ -288,11 +288,8 @@ export const maxDevicePageDevices = 256
 export const maxVersionPageDevices = 2_048
 // Detailed device rows usually hit the byte budget first. Cap the work for small rows too.
 export const maxInventoryPageDevices = 4_096
-export const largeDevicePageSize = (view: DeviceView) => {
-  if (view === "versions") return maxVersionPageDevices
-  if (view === "full" || view === "health") return maxInventoryPageDevices
-  return maxDevicePageDevices
-}
+export const largeDevicePageSize = (view: DeviceView) =>
+  view === "versions" ? maxVersionPageDevices : maxInventoryPageDevices
 // A watch snapshot omits capabilities, workspaces and bots. Keep thousands of
 // short rows in one refresh when they fit within the same byte budget.
 export const maxOverviewPageDevices = 8_192

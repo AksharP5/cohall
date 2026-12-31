@@ -1418,13 +1418,15 @@ export const runRelay = async (): Promise<void> => {
           })
         const hint = Schema.decodeUnknownOption(DeviceTargetHint)(request.headers["cohall-target"])
         const bots = url.searchParams.get("bots")
-        // Full profiles include the old maximum as a fallback for relays that ignore large=1.
+        // Clients request the old maximum for views that otherwise default to 16 rows.
         const largeSize = largeDevicePageSize(view)
+        const defaultSize = defaultDevicePageSize(view)
         const large =
           largeSize > maxDevicePageDevices &&
           url.searchParams.get("large") === "1" &&
-          (limit === undefined || (view === "full" && limit === maxDevicePageDevices))
-        const pageSize = large ? largeSize : (limit ?? defaultDevicePageSize(view))
+          (limit === undefined ||
+            (defaultSize < maxDevicePageDevices && limit === maxDevicePageDevices))
+        const pageSize = large ? largeSize : (limit ?? defaultSize)
         return compressibleJson(
           yield* store.listDevicePage(
             after === null ? undefined : yield* pathId(DeviceId, after),

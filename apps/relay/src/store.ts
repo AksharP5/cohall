@@ -1911,13 +1911,29 @@ const makeService = (
     return entry
   }
 
-  const listDevicePage = (
+  const listDevicePage = Effect.fn("RelayStore.listDevicePage")(function* (
     after?: DeviceId,
     view: DeviceView = "full",
     { limit = defaultDevicePageSize(view), target, bots, targets }: DevicePageOptions = {},
-  ) => {
+  ) {
     const filter = deviceFilter(targets)
     const visible = `FROM devices WHERE forgotten_at IS NULL AND id > ? ${filter.sql}`
+    if (view === "bots") {
+      const listings = bots === "only" ? `AND (${botHostsSql})` : ""
+      return yield* readBatchedPage(
+        "RelayStore.listDevicePage",
+        after,
+        limit,
+        (cursor, batch) =>
+          db
+            .query<BotHostRow>(
+              `SELECT id, name, hostname, status, bots_json, bots_unavailable
+               ${visible} ${listings} ORDER BY id LIMIT ?`,
+            )
+            .iterate(cursor ?? "", ...filter.parameters, batch + 1),
+        (row) => decodeBotHost({ ...row, ...rosterFields(row) }),
+      )
+    }
     if (view === "health" || view === "full") {
       const columns =
         view === "health"
@@ -1935,92 +1951,82 @@ const makeService = (
           )
           .iterate(cursor ?? "", ...filter.parameters, batch + 1)
       const decodeDevice = view === "health" ? decodeDeviceHealth : decodeFullDevice
-      return readBatchedPage("RelayStore.listDevicePage", after, limit, rows, (row) =>
+      return yield* readBatchedPage("RelayStore.listDevicePage", after, limit, rows, (row) =>
         decodeDevice(deviceFields(row)),
       )
     }
-    return persist("RelayStore.listDevicePage", () => {
-      const listings = view === "bots" && bots === "only" ? `AND (${botHostsSql})` : ""
-      const range = `${visible} ${listings} ORDER BY id LIMIT ?`
-      const parameters = [after ?? "", ...filter.parameters, limit + 1]
-      if (view === "versions") {
-        const rows = db.query(`SELECT id, name, status, version ${range}`).iterate(...parameters)
+    const range = `${visible} ORDER BY id LIMIT ?`
+    if (view === "versions")
+      return yield* persist("RelayStore.listDevicePage", () => {
+        const rows = db
+          .query(`SELECT id, name, status, version ${range}`)
+          .iterate(after ?? "", ...filter.parameters, limit + 1)
         return readDevicePage(rows, limit, decodeDeviceVersion)
+      })
+    const name = target?.toLowerCase()
+    const select = `SELECT id, name, hostname, status, ${uncachedRosters}`
+    // Merge the three indexes in cursor order. A worker can match on more than one alias.
+    const rows = (cursor: DeviceId | undefined, batch: number) => {
+      const parameters = [cursor ?? "", ...filter.parameters]
+      return name === undefined
+        ? db
+            .query<BotHostRow>(`${select} ${range}`)
+            .iterate(cachedRosterIds(), ...parameters, batch + 1)
+        : db
+            .query<BotHostRow>(
+              `${select} FROM devices WHERE id IN (
+                 WITH visible AS NOT MATERIALIZED (SELECT * ${visible})
+                 SELECT id FROM visible WHERE name = ? COLLATE NOCASE
+                 UNION SELECT id FROM visible WHERE hostname = ? COLLATE NOCASE
+                 UNION SELECT id FROM visible WHERE ${extraTargetsSql}
+                 ORDER BY id LIMIT ?
+               ) ORDER BY id`,
+            )
+            .iterate(cachedRosterIds(), ...parameters, name, name, batch + 1)
+    }
+    // A slash can belong to either name. A suffix can only match on its own host.
+    const suffixes = new Map<string, string>()
+    if (target !== undefined) {
+      for (let i = target.indexOf("/"); i >= 0; i = target.indexOf("/", i + 1)) {
+        suffixes.set(target.slice(0, i).toLowerCase(), target.slice(i + 1).toLowerCase())
       }
-      if (view === "targets") {
-        const name = target?.toLowerCase()
-        const select = `SELECT id, name, hostname, status, ${uncachedRosters}`
-        // Merge the three indexes in cursor order. A worker can match on more than one alias.
-        const rows =
-          name === undefined
-            ? db.query<BotHostRow>(`${select} ${range}`).iterate(cachedRosterIds(), ...parameters)
-            : db
-                .query<BotHostRow>(
-                  `${select} FROM devices WHERE id IN (
-                     WITH visible AS NOT MATERIALIZED (SELECT * ${visible})
-                     SELECT id FROM visible WHERE name = ? COLLATE NOCASE
-                     UNION SELECT id FROM visible WHERE hostname = ? COLLATE NOCASE
-                     UNION SELECT id FROM visible WHERE ${extraTargetsSql}
-                     ORDER BY id LIMIT ?
-                   ) ORDER BY id`,
-                )
-                .iterate(
-                  cachedRosterIds(),
-                  after ?? "",
-                  ...filter.parameters,
-                  name,
-                  name,
-                  limit + 1,
-                )
-        // A slash can belong to either name. A suffix can only match on its own host.
-        const suffixes = new Map<string, string>()
-        if (target !== undefined) {
-          for (let i = target.indexOf("/"); i >= 0; i = target.indexOf("/", i + 1)) {
-            suffixes.set(target.slice(0, i).toLowerCase(), target.slice(i + 1).toLowerCase())
-          }
-        }
-        const page = readDevicePage(rows, limit, (row) => {
-          const host = decodeBotHost(row)
-          const { roster, aliases } = targetRoster(host.id, row)
-          if (!roster.bots || name === undefined) return { ...host, ...roster }
-          const hints = [
-            name,
-            suffixes.get(host.name.toLowerCase()),
-            suffixes.get(host.hostname.toLowerCase()),
-          ]
-          if (!hints.some((hint) => hint !== undefined && aliases.has(hint)))
-            return { ...host, ...roster, bots: [] }
-          const bots = roster.bots.filter(
-            (bot) => hints.includes(bot.id.toLowerCase()) || hints.includes(bot.name.toLowerCase()),
-          )
-          return { ...host, ...roster, bots }
-        })
-        if (name === undefined) return page
-        // Bound the work per request. The cursor must identify the last returned device.
-        const devices = page.devices.filter(
-          (device) =>
-            device.id === page.nextCursor ||
-            device.botsUnavailable ||
-            device.bots?.length ||
-            device.name.toLowerCase() === name ||
-            device.hostname.toLowerCase() === name,
-        )
-        if (devices.length > 0 || after !== undefined) return { ...page, devices }
-        // Existing clients use an empty list to mean no devices are registered.
-        if (page.devices.length > 0) return { devices: page.devices.slice(0, 1) }
-        const first = db
-          .query(`SELECT id, name, hostname, status ${visible} ORDER BY id LIMIT 1`)
-          .get("", ...filter.parameters)
-        return first === null ? page : { devices: [decodeBotHost(first)] }
-      }
-      const rows = db
-        .query<BotHostRow>(
-          `SELECT id, name, hostname, status, bots_json, bots_unavailable ${range}`,
-        )
-        .iterate(...parameters)
-      return readDevicePage(rows, limit, (row) => decodeBotHost({ ...row, ...rosterFields(row) }))
+    }
+    const page = yield* readBatchedPage("RelayStore.listDevicePage", after, limit, rows, (row) => {
+      const host = decodeBotHost(row)
+      const { roster, aliases } = targetRoster(host.id, row)
+      if (!roster.bots || name === undefined) return { ...host, ...roster }
+      const hints = [
+        name,
+        suffixes.get(host.name.toLowerCase()),
+        suffixes.get(host.hostname.toLowerCase()),
+      ]
+      if (!hints.some((hint) => hint !== undefined && aliases.has(hint)))
+        return { ...host, ...roster, bots: [] }
+      const bots = roster.bots.filter(
+        (bot) => hints.includes(bot.id.toLowerCase()) || hints.includes(bot.name.toLowerCase()),
+      )
+      return { ...host, ...roster, bots }
     })
-  }
+    if (name === undefined) return page
+    // Bound the work per request. The cursor must identify the last returned device.
+    const devices = page.devices.filter(
+      (device) =>
+        device.id === page.nextCursor ||
+        device.botsUnavailable ||
+        device.bots?.length ||
+        device.name.toLowerCase() === name ||
+        device.hostname.toLowerCase() === name,
+    )
+    if (devices.length > 0 || after !== undefined) return { ...page, devices }
+    // Existing clients use an empty list to mean no devices are registered.
+    if (page.devices.length > 0) return { ...page, devices: page.devices.slice(0, 1) }
+    return yield* persist("RelayStore.listDevicePage", () => {
+      const first = db
+        .query(`SELECT id, name, hostname, status ${visible} ORDER BY id LIMIT 1`)
+        .get("", ...filter.parameters)
+      return first === null ? page : { ...page, devices: [decodeBotHost(first)] }
+    })
+  })
 
   // Group in index order so a page can stop before joining or sorting later devices.
   function* usageDevices(requester?: AuthSessionId, page?: { after?: DeviceId | undefined }) {
