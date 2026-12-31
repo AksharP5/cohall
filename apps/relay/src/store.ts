@@ -808,6 +808,13 @@ const activeOperationsSql = "('queued', 'assigned', 'running')"
 const terminalOperationsSql = "('completed', 'failed')"
 const codingProviders = Provider.literals.filter((provider) => provider !== "grok-bot")
 
+// octet_length avoids reading entire bot rosters. SQLite NOCASE only folds ASCII,
+// so names with multibyte characters still need JavaScript's case conversion.
+const botHostsSql = "octet_length(bots_json) > octet_length('[]') OR bots_unavailable = 1"
+const extraTargetsSql = `${botHostsSql}
+  OR length(name) <> length(CAST(name AS BLOB))
+  OR length(hostname) <> length(CAST(hostname AS BLOB))`
+
 // Keep the same slot keys as taskSlot. All coding providers share a single worker slot.
 const slotColumn =
   "CASE WHEN provider = 'grok-bot' THEN 'grok-bot:' || COALESCE(bot_id, '') ELSE 'cli' END"
@@ -1721,25 +1728,9 @@ const makeService = (
     persist("RelayStore.listDevicePage", () => {
       const filter = deviceFilter(targets)
       const visible = `FROM devices WHERE forgotten_at IS NULL AND id > ? ${filter.sql}`
-      // SQLite NOCASE only folds ASCII. Check non-ASCII names in JavaScript.
-      const name = view === "targets" ? target?.toLowerCase() : undefined
-      // Comparing the text itself would read every cached roster from disk.
-      const botHosts = "octet_length(bots_json) > octet_length('[]') OR bots_unavailable = 1"
-      const matches =
-        name === undefined
-          ? ""
-          : `AND (${botHosts}
-                  OR name = ? COLLATE NOCASE OR hostname = ? COLLATE NOCASE
-                  OR length(name) <> length(CAST(name AS BLOB))
-                  OR length(hostname) <> length(CAST(hostname AS BLOB)))`
-      const listings = view === "bots" && bots === "only" ? `AND (${botHosts})` : ""
-      const range = `${visible} ${matches} ${listings} ORDER BY id LIMIT ?`
-      const parameters = [
-        after ?? "",
-        ...filter.parameters,
-        ...(name === undefined ? [] : [name, name]),
-        limit + 1,
-      ]
+      const listings = view === "bots" && bots === "only" ? `AND (${botHostsSql})` : ""
+      const range = `${visible} ${listings} ORDER BY id LIMIT ?`
+      const parameters = [after ?? "", ...filter.parameters, limit + 1]
       if (view === "versions") {
         const rows = db.query(`SELECT id, name, status, version ${range}`).iterate(...parameters)
         return readDevicePage(rows, limit, decodeDeviceVersion)
@@ -1753,9 +1744,30 @@ const makeService = (
         return readDevicePage(rows, limit, (row) => decodeBotHost({ ...row, ...rosterFields(row) }))
       }
       if (view === "targets") {
-        const rows = db
-          .query<BotHostRow>(`SELECT id, name, hostname, status, ${uncachedRosters} ${range}`)
-          .iterate(cachedRosterIds(), ...parameters)
+        const name = target?.toLowerCase()
+        const select = `SELECT id, name, hostname, status, ${uncachedRosters}`
+        // Merge the three indexes in cursor order. A worker can match on more than one alias.
+        const rows =
+          name === undefined
+            ? db.query<BotHostRow>(`${select} ${range}`).iterate(cachedRosterIds(), ...parameters)
+            : db
+                .query<BotHostRow>(
+                  `${select} FROM devices WHERE id IN (
+                     WITH visible AS NOT MATERIALIZED (SELECT * ${visible})
+                     SELECT id FROM visible WHERE name = ? COLLATE NOCASE
+                     UNION SELECT id FROM visible WHERE hostname = ? COLLATE NOCASE
+                     UNION SELECT id FROM visible WHERE ${extraTargetsSql}
+                     ORDER BY id LIMIT ?
+                   ) ORDER BY id`,
+                )
+                .iterate(
+                  cachedRosterIds(),
+                  after ?? "",
+                  ...filter.parameters,
+                  name,
+                  name,
+                  limit + 1,
+                )
         // A slash can belong to either name. A suffix can only match on its own host.
         const suffixes = new Map<string, string>()
         if (target !== undefined) {
@@ -4112,6 +4124,12 @@ const migrate = (db: Database): Effect.Effect<void, PersistenceError> =>
         WHERE status = 'offline' AND forgotten_at IS NULL;
       CREATE INDEX IF NOT EXISTS devices_connected ON devices(name COLLATE NOCASE, id)
         WHERE status <> 'offline' AND forgotten_at IS NULL;
+      CREATE INDEX IF NOT EXISTS devices_name ON devices(name COLLATE NOCASE, id)
+        WHERE forgotten_at IS NULL;
+      CREATE INDEX IF NOT EXISTS devices_hostname ON devices(hostname COLLATE NOCASE, id)
+        WHERE forgotten_at IS NULL;
+      CREATE INDEX IF NOT EXISTS devices_extra_targets ON devices(id)
+        WHERE forgotten_at IS NULL AND (${extraTargetsSql});
     `)
     const taskColumns = db.query<{ readonly name: string }, []>("PRAGMA table_info(tasks)").all()
     if (!taskColumns.some((column) => column.name === "expires_at"))
