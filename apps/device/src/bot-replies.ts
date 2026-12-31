@@ -53,6 +53,11 @@ const isMissing = (cause: unknown) =>
 const alreadyExists = (cause: unknown) =>
   cause instanceof Error && "code" in cause && cause.code === "EEXIST"
 
+const removeRecord = (path: string) =>
+  unlink(path).catch((cause: unknown) => {
+    if (!isMissing(cause)) throw cause
+  })
+
 const replyDirectory = () => join(dirname(configurationPath()), "bot-replies")
 
 const paths = (taskId: TaskId, runId?: TaskRunId) => {
@@ -150,7 +155,9 @@ export const prepareBotReply = async (
         ? localDeadline
         : Math.min(localDeadline, Date.parse(task.expiresAt)),
   })
-  await publish(files.pending, record)
+  // A relay restored from a backup can assign the same settled run again.
+  // The previous answer must not count as a retry of this new attempt.
+  if (await publish(files.pending, record)) await removeRecord(files.delivered)
   const pending = await pendingReply(task.id, task.runId)
   if (pending === undefined || pending.botId !== task.botId || pending.threadId !== task.threadId) {
     throw new Error("Bot reply manifest does not match this task")
@@ -252,11 +259,7 @@ export const cleanupBotReply = async (taskId: TaskId, runId?: TaskRunId): Promis
   if (reply !== undefined) {
     await publish(files.delivered, { taskId, digest: replyDigest(reply), settledAt: Date.now() })
   }
-  for (const path of [files.pending, files.receipt, files.dispatch]) {
-    await unlink(path).catch((cause: unknown) => {
-      if (!isMissing(cause)) throw cause
-    })
-  }
+  for (const path of [files.pending, files.receipt, files.dispatch]) await removeRecord(path)
 }
 
 export const cleanupExpiredBotReplies = async (signal?: AbortSignal): Promise<void> => {
