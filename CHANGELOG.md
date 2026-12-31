@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.17.13](https://github.com/AksharP5/cohall/compare/v0.17.12...v0.17.13) (2026-12-31)
+
+
+### Bug Fixes
+
+* keep the task ID when a wait fails after submission ([#794](https://github.com/AksharP5/cohall/issues/794)) ([5ae9d18](https://github.com/AksharP5/cohall/commit/5ae9d18fc2f702acb45d3df4d1f2bed7ab8de07a))
+
+
+### Performance Improvements
+
+* **relay:** skip finished history when listing active tasks ([#793](https://github.com/AksharP5/cohall/issues/793)) ([1ddf7c4](https://github.com/AksharP5/cohall/commit/1ddf7c465f4d1e1fa33e332e157bdf4a789448a6))
+
 ## [0.17.12](https://github.com/AksharP5/cohall/compare/v0.17.11...v0.17.12) (2026-12-30)
 
 
