@@ -60,15 +60,19 @@ it("routes only advertised bots and refreshes a roster without reconnecting the 
     ).resolves.toMatchObject({ targetDeviceId: device.id })
     const run = Effect.runSync
     const saved = () => run(store.listDevices()).find((worker) => worker.id === device.id)
+    const hosts = () => run(store.listDevicePage(undefined, "bots", { bots: "only" })).devices
     const bots = [{ ...scout, name: "Renamed Scout" }]
     run(store.heartbeat(device.id, "busy", bots))
     expect(saved()).toMatchObject({ status: "busy", bots, connectedAt })
+    expect(hosts()).toMatchObject([{ id: device.id, bots }])
     run(store.heartbeat(device.id, "online"))
     expect(saved()).toMatchObject({ status: "online", bots })
     run(store.heartbeat(device.id, "online", []))
     expect(saved()?.bots).toEqual([])
+    expect(hosts()).toEqual([])
     run(store.heartbeat(device.id, "online", [], true))
     expect(saved()).toMatchObject({ bots: [], botsUnavailable: true })
+    expect(hosts()).toMatchObject([{ id: device.id, botsUnavailable: true }])
     run(store.heartbeat(device.id, "online"))
     expect(saved()?.botsUnavailable).toBe(true)
     run(store.heartbeat(device.id, "online", []))
@@ -268,6 +272,7 @@ it("adds bot discovery and task columns without changing CLI sessions or history
       DROP INDEX tasks_requester_membership;
       DROP INDEX tasks_occupied_by_status;
       DROP INDEX tasks_pending_dispatch;
+      DROP INDEX devices_bot_hosts;
       DROP INDEX devices_extra_targets;
       ALTER TABLE devices DROP COLUMN bots_json;
       ALTER TABLE devices DROP COLUMN bots_unavailable;
