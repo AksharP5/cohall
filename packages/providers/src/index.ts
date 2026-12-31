@@ -648,6 +648,9 @@ const withNotice = (result: string, notice: string): string => {
   return prefix.toString("utf8", 0, written) + notice
 }
 
+export const withSessionNotice = (result: string, provider: CliProvider): string =>
+  withNotice(result, sessionNotice(executables[provider]))
+
 export const withOmittedFilesNote = (result: string, reason: string): string => {
   // The worker can discover a file problem after the provider has already reported a restart.
   const restart =
@@ -696,7 +699,7 @@ export const run = (options: RunOptions): Effect.Effect<RunResult, ProviderError
   }).pipe(
     Effect.map((turn) => ({
       ...turn,
-      result: withNotice(turn.result, sessionNotice(executables[options.provider])),
+      result: withSessionNotice(turn.result, options.provider),
     })),
   )
   const resumable =
