@@ -2617,12 +2617,19 @@ const makeService = (
     requester?: AuthSessionId,
   ) => {
     const tasks = recentWithin(taskRows, "tasks", decodeRow)
+    // If all this client's tasks fit, at most 20 lookups can replace a scan of
+    // everyone else's messages. For longer histories read newest first and stop early.
+    const messageSource =
+      requester !== undefined && !tasks.truncated
+        ? `SELECT messages.* FROM tasks CROSS JOIN messages INDEXED BY messages_task_id
+             ON messages.task_id = tasks.id AND messages.thread_id = tasks.thread_id
+           WHERE tasks.thread_id = ? AND tasks.requester_id = ?`
+        : `SELECT messages.* FROM messages WHERE thread_id = ?
+           ${requester === undefined ? "" : "AND EXISTS (SELECT 1 FROM tasks WHERE id = messages.task_id AND requester_id = ? AND thread_id = messages.thread_id)"}`
     const messages = recentWithin(
       db
         .query<MessageRow>(
-          `SELECT * FROM messages WHERE thread_id = ?
-           ${requester === undefined ? "" : "AND EXISTS (SELECT 1 FROM tasks WHERE id = messages.task_id AND requester_id = ? AND thread_id = messages.thread_id)"}
-           ORDER BY created_at DESC, rowid DESC`,
+          `${messageSource} ORDER BY messages.created_at DESC, messages.rowid DESC`,
         )
         .iterate(threadId, ...(requester === undefined ? [] : [requester])),
       "messages",
