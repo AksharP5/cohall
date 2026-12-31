@@ -4,7 +4,14 @@ import GithubSlugger from "github-slugger"
 import { z } from "zod"
 import metadata from "../package.json" with { type: "json" }
 
-const { stdout } = await execa("npm", ["pack", "--dry-run", "--ignore-scripts", "--json"])
+// Validate the archive that the smoke test runs. Standalone checks need only the file list.
+const destination = process.argv[2]
+const { stdout } = await execa("npm", [
+  "pack",
+  "--ignore-scripts",
+  "--json",
+  ...(destination === undefined ? ["--dry-run"] : ["--pack-destination", destination]),
+])
 const manifest = z.object({
   name: z.string(),
   filename: z.string(),

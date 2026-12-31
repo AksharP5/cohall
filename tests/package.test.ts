@@ -99,7 +99,12 @@ it("installs the bundled skill before pairing and replaces only the requested co
   }
 })
 
-it("runs a provider fixture from the packed tarball without installing dependencies", async () => {
+// Windows CI uses Bun because a cold npm pack can take over 30 seconds there.
+// Local checks and the other runners validate the npm archive before running it.
+const useBunPack = process.platform === "win32" && process.env.GITHUB_ACTIONS === "true"
+const packOptions = process.platform === "win32" && !useBunPack ? { timeout: 120_000 } : {}
+
+it("runs the packed CLI without installing dependencies", packOptions, async () => {
   const root = await realpath(await mkdtemp(join(tmpdir(), "cohall-packaged-execa-")))
   const packDirectory = join(root, "pack")
   const unpacked = join(root, "unpacked")
@@ -117,9 +122,7 @@ it("runs a provider fixture from the packed tarball without installing dependenc
   const children: Array<ChildProcess> = []
 
   try {
-    // A cold npm pack can use the entire Windows test timeout. Linux and macOS
-    // still run the same packer used for releases.
-    if (process.platform === "win32") {
+    if (useBunPack) {
       await execa("bun", [
         "pm",
         "pack",
@@ -130,7 +133,7 @@ it("runs a provider fixture from the packed tarball without installing dependenc
         packDirectory,
       ])
     } else {
-      await execa("npm", ["pack", "--ignore-scripts", "--pack-destination", packDirectory])
+      await execa("bun", ["scripts/check-package.ts", packDirectory])
     }
     const [archive] = z.tuple([z.string().endsWith(".tgz")]).parse(await readdir(packDirectory))
     await extractTgz(join(packDirectory, archive), unpacked)
