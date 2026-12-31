@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.17.17](https://github.com/AksharP5/cohall/compare/v0.17.16...v0.17.17) (2026-12-31)
+
+
+### Bug Fixes
+
+* **cli:** keep device watch errors visible in short terminals ([#828](https://github.com/AksharP5/cohall/issues/828)) ([d11106d](https://github.com/AksharP5/cohall/commit/d11106d5b7b0574ac37a1b031d33136a40310a10))
+* **usage:** report retained work across large fleets without hitting the response limit ([#829](https://github.com/AksharP5/cohall/issues/829)) ([d12cf33](https://github.com/AksharP5/cohall/commit/d12cf33eb1d7010aa04650d96d1f4edf93c48530))
+
+
+### Performance Improvements
+
+* **relay:** skip unchanged device scans for restricted watches ([#825](https://github.com/AksharP5/cohall/issues/825)) ([fe3ef18](https://github.com/AksharP5/cohall/commit/fe3ef1846875d9eda4b234d1d287cb3140aa1575))
+* **watch:** refresh unchanged multi-page device lists in one request ([#827](https://github.com/AksharP5/cohall/issues/827)) ([ddbde3a](https://github.com/AksharP5/cohall/commit/ddbde3a04886d0af527c719667b45d4f818224f6))
+
 ## [0.17.16](https://github.com/AksharP5/cohall/compare/v0.17.15...v0.17.16) (2026-12-31)
 
 
