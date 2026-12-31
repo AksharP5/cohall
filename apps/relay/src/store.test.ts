@@ -32,7 +32,7 @@ import type { SQLInputValue } from "node:sqlite"
 import { expect, it, onTestFinished, vi } from "vitest"
 import { Database, lockRelay } from "./database.ts"
 import { canDispatchTaskToDevice, resolveDelegation } from "./main.ts"
-import { RelayStore } from "./store.ts"
+import { RelayStore, type CancellationTarget } from "./store.ts"
 
 const queryPlan = (database: Database, sql: string, ...parameters: Array<SQLInputValue>) =>
   database
@@ -120,9 +120,9 @@ it.each(["parent cancellation", "deadline"] as const)(
         const { work } = run(store.assignTask(task.id, { markDispatched: true }))
         return run(store.acceptTask(task.id, worker.id, work.runId))
       })
-      const sent: Array<Task> = []
+      const sent: Array<CancellationTarget> = []
       vi.setSystemTime("2030-01-01T00:00:02Z")
-      const notify = (task: Task) => sent.push(task)
+      const notify = (task: CancellationTarget) => sent.push(task)
       const stop = () =>
         reason === "deadline"
           ? store.expireTasks(notify).pipe(Effect.asVoid)
@@ -139,8 +139,10 @@ it.each(["parent cancellation", "deadline"] as const)(
       ])
       database.exec("DROP TRIGGER fail_second")
       run(stop())
-      expect(sent.map((task) => task.id).sort()).toEqual(children.map((task) => task.id).sort())
-      for (const task of sent) {
+      expect(sent).toHaveLength(children.length)
+      for (const { id, targetDeviceId, runId } of children) {
+        expect(sent).toContainEqual(expect.objectContaining({ id, targetDeviceId, runId }))
+        const task = run(store.getTask(id))
         expect(task.status).toBe("cancelling")
         expect(task.completedAt).toBeUndefined()
         expect(task.error).toBe(reason === "deadline" ? taskDeadlineError : undefined)
@@ -174,7 +176,7 @@ it("trims expired queued work without losing stops for dispatched tasks in the s
   queue("First")
   queue("Second")
   vi.setSystemTime("2030-01-01T00:00:04Z")
-  const stops: Task[] = []
+  const stops: CancellationTarget[] = []
   const expire = () => run(store.expireTasks((task) => stops.push(task)))
   expire()
   expect(stops.map((task) => task.id)).toEqual([active.id])

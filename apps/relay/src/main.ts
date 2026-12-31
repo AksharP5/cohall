@@ -59,6 +59,7 @@ import { Hub, sendSocketEvent, settleProbe, type ConnectionSocket } from "./hub.
 import { plaintextRelayWarning } from "./storage.ts"
 import {
   RelayStore,
+  type CancellationTarget,
   type PendingTask,
   type RoutingAvailability,
   type RoutingDevice,
@@ -813,7 +814,7 @@ export const runRelay = async (): Promise<void> => {
     )
   }
 
-  const sendCancellation = (task: Pick<Task, "id" | "targetDeviceId" | "runId">): void => {
+  const sendCancellation = (task: CancellationTarget): void => {
     hub.sendToDevice(
       task.targetDeviceId,
       SocketEvent.make({
