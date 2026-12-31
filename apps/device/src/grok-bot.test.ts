@@ -201,6 +201,16 @@ describe("Grok Bot gateway", () => {
     expect(fixture.calls[0]?.authorization).toBe("Bearer private-gateway-token")
   })
 
+  it("keeps the last complete character in long bot descriptions", async () => {
+    const prefix = "a".repeat(510)
+    const fixture = await gateway(() => [
+      { ...bot, description: `${prefix}𐐷more` },
+      { ...bot, id: "second", description: `${prefix}b𐐷more` },
+    ])
+    const bots = await discoverGrokBots(fixture.path)
+    expect(bots.map((item) => item.description)).toEqual([`${prefix}𐐷`, `${prefix}b`])
+  })
+
   it.each(["example.com", "192.168.1.2", "127.0.0.1@evil.test", "127.1", "::ffff:192.168.1.1"])(
     "rejects non-loopback host %s before contacting it",
     async (host) => {

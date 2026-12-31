@@ -1,4 +1,4 @@
-import { Bot, type RequestTaskInput, type Task } from "@cohall/protocol"
+import { Bot, maxBotDescriptionLength, type RequestTaskInput, type Task } from "@cohall/protocol"
 import { Effect, Latch, Schedule, Schema } from "effect"
 import { constants } from "node:fs"
 import { open } from "node:fs/promises"
@@ -183,7 +183,11 @@ export const discoverGrokBots = async (
   return bots.map(({ id, name, description }) => ({
     id,
     name,
-    ...(description === undefined ? {} : { description: description.slice(0, 512) }),
+    ...(description === undefined
+      ? {}
+      : {
+          description: description.slice(0, maxBotDescriptionLength).replace(/\p{Surrogate}$/u, ""),
+        }),
   }))
 }
 

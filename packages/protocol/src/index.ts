@@ -43,10 +43,11 @@ const Uuid = Schema.String.check(Schema.isUUID(4))
 export const BotId = bounded(256).pipe(Schema.brand("BotId"))
 export type BotId = typeof BotId.Type
 
+export const maxBotDescriptionLength = 512
 export const Bot = Schema.Struct({
   id: BotId,
   name: bounded(128),
-  description: Schema.optionalKey(optionalText(512)),
+  description: Schema.optionalKey(optionalText(maxBotDescriptionLength)),
 })
 export interface Bot extends Schema.Schema.Type<typeof Bot> {}
 
