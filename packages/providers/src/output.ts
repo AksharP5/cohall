@@ -68,13 +68,20 @@ export interface CapturedText {
   readonly truncated: boolean
 }
 
-export const captureText = async (stream: Readable, limit: number): Promise<string> => {
+export const captureClaudeOutput = async (
+  stream: Readable,
+  limit = maxClaudeDocumentBytes,
+): Promise<string> => {
   const chunks: Buffer[] = []
   let captured = 0
   for await (const chunk of stream) {
     const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk))
     captured += bytes.length
-    if (captured > limit) throw new Error(`Provider output exceeded ${limit / 1024} KiB`)
+    if (captured > limit)
+      throw new ProviderRunError({
+        provider: "claude-code",
+        message: `Claude Code output exceeded ${limit / 1024 / 1024} MiB including tool records`,
+      })
     chunks.push(bytes)
   }
   return decodeProviderText(Buffer.concat(chunks, captured))
@@ -466,7 +473,7 @@ export const readOutput = (
     case "codex":
       return parseCodex(stdout, sessionId, onSession)
     case "claude-code":
-      return captureText(stdout, maxClaudeDocumentBytes).then((document) => {
+      return captureClaudeOutput(stdout).then((document) => {
         const sessionId = onSession && claudeSession(claudeDocument(document))
         if (sessionId) onSession?.(sessionId)
         return document

@@ -428,6 +428,7 @@ client accepts gzip. Size limits apply to the uncompressed JSON.
 | Prompt or context via MCP or CLI argument | 131,072 UTF-16 code units each                        |
 | Task sent to the worker                   | 1 MiB including JSON, questions, answers and metadata |
 | Result sent to the relay                  | 1 MiB including JSON, base64 files and metadata       |
+| Claude Code JSON output                   | 32 MiB including tool records                         |
 | Coding agent result                       | 128 KiB                                               |
 | Named bot result                          | 131,072 UTF-16 code units                             |
 | Questions per task                        | 10, up to 4 KiB per question or answer                |
