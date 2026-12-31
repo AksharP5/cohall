@@ -836,11 +836,14 @@ const makeClient = <Reply extends typeof Task | typeof TaskSnapshot>(
           { method: "POST" },
         ),
       ),
-    threadHistory: (threadId: ThreadId): Result<ThreadHistory> =>
+    threadHistory: (
+      threadId: ThreadId,
+      results: "full" | "preview" = "full",
+    ): Result<ThreadHistory> =>
       rideOutOutage(
         request(
           "RelayClient.threadHistory",
-          `/api/threads/${encodeURIComponent(threadId)}?view=history`,
+          `/api/threads/${encodeURIComponent(threadId)}?view=history${results === "preview" ? "&results=preview" : ""}`,
           ThreadHistory,
         ),
       ),

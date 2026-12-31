@@ -200,6 +200,7 @@ it("keeps a client's task history, files, mutations and routing scoped across a 
   for (const view of [
     await run(client.threadContext(own.threadId)),
     await run(client.threadHistory(own.threadId)),
+    await run(client.threadHistory(own.threadId, "preview")),
   ]) {
     expect(view.tasks.map((task) => task.id)).toEqual([own.id])
     expect(view.messages.map((message) => message.content)).toEqual(["restricted prompt"])

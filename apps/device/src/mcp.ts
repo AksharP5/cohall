@@ -11,6 +11,7 @@ import {
   AnswerTaskInput,
   maxClarificationBytes,
   maxProgressNoteBytes,
+  previewThreadResults,
   ThreadId,
   version,
   type TaskSnapshot,
@@ -65,8 +66,6 @@ export const reportWaitProgress = <A>(
   const heartbeat = setInterval(report, 20_000)
   return waiting.finally(() => clearInterval(heartbeat))
 }
-
-const maxThreadResultCharacters = 4_000
 
 // Zod's own uuid() adds a 180-character pattern to every ID, and agents load the tool list each session.
 const uuid = z.string().refine(Schema.is(TaskId), "Expected a UUID v4").meta({ format: "uuid" })
@@ -507,18 +506,11 @@ export const runMcp = async (configuration: TaskUpdateConfiguration): Promise<vo
     },
     async ({ thread_id }, { signal }) => {
       const history = await Effect.runPromise(
-        client.threadHistory(Schema.decodeUnknownSync(ThreadId)(thread_id)),
+        client.threadHistory(Schema.decodeUnknownSync(ThreadId)(thread_id), "preview"),
         { signal },
       )
-      const messages = history.messages.map((message) =>
-        message.role === "human" || message.content.length <= maxThreadResultCharacters
-          ? message
-          : {
-              ...message,
-              content: `${message.content.slice(0, maxThreadResultCharacters).toWellFormed()}\n[Shortened. Read the full result with task_status.]`,
-            },
-      )
-      return output({ ...history, messages })
+      // Older relays ignore the preview request and send the full results.
+      return output(previewThreadResults(history))
     },
   )
 
