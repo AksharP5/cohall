@@ -112,7 +112,7 @@ else setInterval(() => {}, 1000)`,
 
   it("warns from a running packaged MCP server after its file is replaced", async () => {
     const packaged = fileURLToPath(new URL("../../../bin/cohall.js", import.meta.url))
-    const directory = await mkdtemp(join(dirname(packaged), "mcp-build-"))
+    const directory = await mkdtemp(join(tmpdir(), "cohall-mcp-build-"))
     const entrypoint = join(directory, "cohall.js")
     const client = new Client({ name: "cohall-build-test", version: "1.0.0" })
     const relay = createServer((request, response) => {
@@ -126,6 +126,7 @@ else setInterval(() => {}, 1000)`,
     })
     await new Promise<void>((resolve) => relay.listen(0, "127.0.0.1", resolve))
     try {
+      await writeFile(join(directory, "package.json"), JSON.stringify({ type: "module" }))
       await copyFile(packaged, entrypoint)
       await Promise.all(
         (await readdir(dirname(packaged)))
