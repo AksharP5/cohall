@@ -92,6 +92,9 @@ cohall inbox
 cohall status <task-id>
 ```
 
+If the relay accepts the task but the CLI cannot write its ID, use the
+recovery command on stderr. Sending the same work again can run it twice.
+
 Lost the task ID, or want to see what is still running?
 
 ```bash

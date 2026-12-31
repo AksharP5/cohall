@@ -93,6 +93,18 @@ const identifier = <A>(arguments_: Arguments, label: string, schema: Schema.Deco
 const print = (value: unknown) => commandOutput.print(JSON.stringify(value, null, 2))
 const printLine = async (value: unknown) => commandOutput.print(JSON.stringify(value))
 
+const printTaskResult = async (task: TaskSnapshot) => {
+  try {
+    await print(taskResult(task))
+  } catch (cause) {
+    const reason = cause instanceof Error ? cause.message : String(cause)
+    const recovery = isSettledTask(task)
+      ? `Read the result with cohall status ${task.id}`
+      : `Cohall accepted the task. Resume with cohall wait ${task.id}`
+    throw new Error(`${reason}. ${recovery}`, { cause })
+  }
+}
+
 const collectResult = async (
   relay: CommandClient,
   task: TaskSnapshot | TaskId,
@@ -118,12 +130,7 @@ const collectResult = async (
     process.off("SIGINT", stopped)
     process.off("SIGTERM", stopped)
   })
-  try {
-    await print(taskResult(completed))
-  } catch (cause) {
-    const reason = cause instanceof Error ? cause.message : String(cause)
-    throw new Error(`${reason}. Read the result with cohall status ${completed.id}`)
-  }
+  await printTaskResult(completed)
   const warning = await markResultSeen(relay, completed)
   if (warning !== undefined) {
     console.error(JSON.stringify({ task_id: completed.id, inbox_warning: warning }))
@@ -340,8 +347,7 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
           : { error }
     const { writeBotReply } = await import("./bot-replies.ts")
     await writeBotReply(id, reply, runId)
-    print({ submitted: true, task_id: id })
-    return
+    return print({ submitted: true, task_id: id })
   }
 
   if (command === "init") {
@@ -415,7 +421,7 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
               )
             })
         : undefined
-      print({
+      await print({
         initialized: true,
         reused_configuration: input.reusedConfiguration,
         config_path: configurationPath(),
@@ -443,8 +449,7 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
       throw new Error("Usage: cohall service install")
     }
     const { installDeviceService } = await import("./service.ts")
-    print(await installDeviceService())
-    return
+    return print(await installDeviceService())
   }
 
   if (command === "upgrade") {
@@ -464,18 +469,17 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
       if (arguments_.options.has("dry-run")) {
         const devices = await Effect.runPromise(relay.previewDeviceUpgrade(deviceId))
         assertDeviceOperationSupport(devices)
-        print({
+        return print({
           dry_run: true,
           requested_version: normalizedTarget,
           restart,
           devices: deviceId === undefined ? devices.map(({ id, name }) => ({ id, name })) : devices,
         })
-        return
       }
       const operations = await Effect.runPromise(
         relay.createUpgradeOperations({ target: normalizedTarget, restart }, deviceId),
       )
-      print({
+      return print({
         queued: operations.length,
         requested_version: normalizedTarget,
         restart,
@@ -485,10 +489,9 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
             ? `Run \`cohall upgrades ${operations[0].id}\` to inspect progress.`
             : "Run `cohall upgrades` to inspect progress.",
       })
-      return
     }
     const delegated = process.env.COHALL_PROVIDER !== undefined
-    print(
+    return print(
       await upgrade({
         currentVersion: version,
         ...(target === undefined ? {} : { target }),
@@ -501,7 +504,6 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
         },
       }),
     )
-    return
   }
 
   if (command === "upgrades") {
@@ -509,16 +511,16 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
     const { relay } = await client(loadOwnerConfiguration)
     const [first, second] = arguments_.positionals
     if (first === undefined) {
-      print(await Effect.runPromise(relay.operations()))
-      return
+      return print(await Effect.runPromise(relay.operations()))
     }
     const abandon = first === "abandon"
     if (arguments_.positionals.length !== (abandon ? 2 : 1)) {
       throw new Error("Usage: cohall upgrades [<operation-id> | abandon <operation-id>]")
     }
     const id = decodeArgument(OperationId, "operation id", abandon ? second : first)
-    print(await Effect.runPromise(abandon ? relay.abandonOperation(id) : relay.getOperation(id)))
-    return
+    return print(
+      await Effect.runPromise(abandon ? relay.abandonOperation(id) : relay.getOperation(id)),
+    )
   }
 
   if (command === "join") {
@@ -565,7 +567,7 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
       },
       profile,
     )
-    print({
+    return print({
       configured: true,
       config_path: configurationPath(),
       relay_url: configuration.relayUrl,
@@ -573,14 +575,13 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
       roles,
       workspaces: configuration.workspaces,
     })
-    return
   }
 
   if (command === "config") {
     allowOptions(arguments_, [])
     noPositionals(arguments_, command)
     const configuration = await readStoredConfiguration()
-    print({
+    return print({
       config_path: configurationPath(),
       configured: configuration !== undefined,
       ...(configuration === undefined
@@ -599,7 +600,6 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
             grok_gateway: configuration.grokGateway,
           }),
     })
-    return
   }
 
   if (command === "configure") {
@@ -661,8 +661,7 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
         : { sandbox: decodeArgument(StoredConfiguration.fields.sandbox, "--sandbox", sandbox) }),
     })
     await profile.update(async () => ({ configuration }))
-    print({ configured: true, config_path: configurationPath() })
-    return
+    return print({ configured: true, config_path: configurationPath() })
   }
 
   if (command === "doctor") {
@@ -670,8 +669,7 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
     noPositionals(arguments_, command)
     if (arguments_.options.has("all")) {
       const { relay } = await client()
-      print(allDeviceHealth(await Effect.runPromise(relay.deviceHealth()), version))
-      return
+      return print(allDeviceHealth(await Effect.runPromise(relay.deviceHealth()), version))
     }
     const { readMcpHostDiagnostics } = await import("./mcp-host-diagnostics.ts")
     const { findExecutable } = await import("@cohall/providers")
@@ -782,7 +780,7 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
           ]
         : [workspaceWarning]),
     ]
-    print({
+    return print({
       version,
       relay: relayWarning === undefined ? "reachable" : "unreachable",
       relay_version: relay.relayVersion,
@@ -812,7 +810,6 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
       device_version: currentDevice?.version,
       warnings,
     })
-    return
   }
 
   if (command === "versions") {
@@ -822,19 +819,17 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
     const devices = await Effect.runPromise(
       relay.deviceVersions().pipe(Effect.retry({ ...outageRetry, times: 1 })),
     )
-    print(deviceVersions(devices, version))
-    return
+    return print(deviceVersions(devices, version))
   }
 
   if (command === "usage") {
     allowOptions(arguments_, [])
     noPositionals(arguments_, command)
     const { relay } = await client()
-    print({
+    return print({
       ...(await Effect.runPromise(relay.usage())),
       scope: "Retained Cohall task activity; provider token and billing usage are not available.",
     })
-    return
   }
 
   if (
@@ -879,7 +874,7 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
           ...(scope === undefined ? {} : { scope }),
         }),
       )
-      print({
+      return print({
         relay_url: configuration.relayUrl,
         pairing_token: credential.token,
         expires_at: credential.expiresAt,
@@ -887,28 +882,24 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
         scope,
         join_instructions: `Join my existing Cohall relay at ${configuration.relayUrl} as ${clientOnly ? "a client that submits work only" : workerOnly ? "a worker only" : "a worker and client"}. Follow https://github.com/AksharP5/cohall/blob/main/docs/onboarding.md, "Join an existing relay". I will provide the one-time pairing token separately. Read it through a hidden terminal prompt, stdin, or a token file. ${clientOnly ? "Use cohall init --client-only. No device service is needed." : "Choose existing workspace roots and installed providers before running cohall init."} Finish the verification steps and report what passed.`,
       })
-      return
     }
     if (command === "sessions") {
       allowOptions(arguments_, [])
       noPositionals(arguments_, command)
-      print(await Effect.runPromise(relay.authSessions()))
-      return
+      return print(await Effect.runPromise(relay.authSessions()))
     }
     if (command === "forget") {
       allowOptions(arguments_, [])
-      print(
+      return print(
         await Effect.runPromise(relay.forgetDevice(identifier(arguments_, "device id", DeviceId))),
       )
-      return
     }
     allowOptions(arguments_, [])
-    print(
+    return print(
       await Effect.runPromise(
         relay.revokeAuthSession(identifier(arguments_, "session id", AuthSessionId)),
       ),
     )
-    return
   }
 
   if (command === "request-input") {
@@ -922,8 +913,7 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
     const runId =
       rawRunId === undefined ? undefined : decodeArgument(TaskRunId, "--run-id", rawRunId)
     const configuration = await Effect.runPromise(loadTaskUpdateConfiguration)
-    print(await Effect.runPromise(requestInput(configuration, question, id, runId)))
-    return
+    return print(await Effect.runPromise(requestInput(configuration, question, id, runId)))
   }
   if (command === "progress") {
     allowOptions(arguments_, ["message"])
@@ -932,8 +922,7 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
     const note = option(arguments_, "message")
     if (note === undefined) throw new Error("--message is required")
     const configuration = await Effect.runPromise(loadTaskUpdateConfiguration)
-    print(await Effect.runPromise(reportProgress(configuration, note, id)))
-    return
+    return print(await Effect.runPromise(reportProgress(configuration, note, id)))
   }
 
   if (!clientCommands.has(command))
@@ -955,16 +944,16 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
     const message = await readInput(inputSource(arguments_, "message"))
     if (message === undefined) throw new Error("--message or --message-file is required")
     const answer = Schema.decodeUnknownSync(AnswerTaskInput.fields.answer)(message)
-    print(taskResult(await Effect.runPromise(relay.answerTaskInput(id, { requestId, answer }))))
-    return
+    return print(
+      taskResult(await Effect.runPromise(relay.answerTaskInput(id, { requestId, answer }))),
+    )
   }
   if (command === "devices") {
     allowOptions(arguments_, ["watch", "interval"])
     noPositionals(arguments_, command)
     if (!arguments_.options.has("watch")) {
       if (arguments_.options.has("interval")) throw new Error("--interval requires --watch")
-      print(await Effect.runPromise(relay.devices()))
-      return
+      return print(await Effect.runPromise(relay.devices()))
     }
     const interval = Number(option(arguments_, "interval") ?? "5")
     if (!Number.isInteger(interval) || interval < 1 || interval > 300)
@@ -981,7 +970,7 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
     allowOptions(arguments_, [])
     noPositionals(arguments_, command)
     const devices = await Effect.runPromise(relay.botHosts())
-    print(listBots(devices))
+    await print(listBots(devices))
     // Stdout stays the bot list that scripts parse; the reason it is short goes to stderr.
     for (const warning of gatewayWarnings(devices)) console.error(warning)
     return
@@ -1039,10 +1028,7 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
         ...(await readTaskInput(arguments_, positionals)),
       }),
     )
-    if (arguments_.options.has("no-wait")) {
-      print(taskResult(task))
-      return
-    }
+    if (arguments_.options.has("no-wait")) return printTaskResult(task)
     await collectResult(relay, task, waitSeconds)
     return
   }
@@ -1050,8 +1036,9 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
     allowOptions(arguments_, ["active", "after"])
     noPositionals(arguments_, command)
     const active = arguments_.options.has("active")
-    print(await Effect.runPromise(relay.listTasks({ active, after: option(arguments_, "after") })))
-    return
+    return print(
+      await Effect.runPromise(relay.listTasks({ active, after: option(arguments_, "after") })),
+    )
   }
   if (command === "inbox") {
     if (arguments_.positionals[0] === "ack") {
@@ -1060,31 +1047,26 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
       if (arguments_.positionals.length !== (all ? 1 : 2))
         throw new Error("Usage: cohall inbox ack (<task-id> | --all)")
       if (all) {
-        print(await Effect.runPromise(relay.clearInbox()))
-        return
+        return print(await Effect.runPromise(relay.clearInbox()))
       }
       const id = decodeArgument(TaskId, "task id", arguments_.positionals[1])
-      print(await Effect.runPromise(relay.acknowledgeCompletion(id)))
-      return
+      return print(await Effect.runPromise(relay.acknowledgeCompletion(id)))
     }
     allowOptions(arguments_, ["after"])
     noPositionals(arguments_, command)
-    print(await Effect.runPromise(relay.inbox(option(arguments_, "after"))))
-    return
+    return print(await Effect.runPromise(relay.inbox(option(arguments_, "after"))))
   }
   if (command === "status") {
     allowOptions(arguments_, [])
     const id = identifier(arguments_, "task id", TaskId)
-    print(
+    return print(
       taskResult(await Effect.runPromise(relay.getTaskStatus(id).pipe(Effect.retry(outageRetry)))),
     )
-    return
   }
   if (command === "attachments") {
     allowOptions(arguments_, [])
     const id = identifier(arguments_, "task id", TaskId)
-    print(await Effect.runPromise(relay.listAttachments(id)))
-    return
+    return print(await Effect.runPromise(relay.listAttachments(id)))
   }
   if (command === "download") {
     allowOptions(arguments_, ["output", "direction"])
@@ -1106,8 +1088,7 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
         : decodeArgument(AttachmentDirection, "--direction", directionInput)
     const data = await Effect.runPromise(relay.readAttachment(id, name, direction))
     await createPrivateFile(destination, data)
-    print({ task_id: id, name, path: resolve(destination), bytes: data.length })
-    return
+    return print({ task_id: id, name, path: resolve(destination), bytes: data.length })
   }
   if (command === "trace") {
     allowOptions(arguments_, ["follow"])
@@ -1116,8 +1097,7 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
       await Effect.runPromise(followTaskTrace(relay, id, printLine))
       return
     }
-    print(await Effect.runPromise(relay.traceTask(id)))
-    return
+    return print(await Effect.runPromise(relay.traceTask(id)))
   }
   if (command === "wait") {
     allowOptions(arguments_, ["timeout"])
@@ -1128,12 +1108,11 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
   if (command === "cancel") {
     allowOptions(arguments_, [])
     const id = identifier(arguments_, "task id", TaskId)
-    print(taskResult(await Effect.runPromise(relay.cancelTask(id))))
-    return
+    return print(taskResult(await Effect.runPromise(relay.cancelTask(id))))
   }
   if (command === "thread") {
     allowOptions(arguments_, [])
     const id = identifier(arguments_, "thread id", ThreadId)
-    print(await Effect.runPromise(relay.threadHistory(id)))
+    await print(await Effect.runPromise(relay.threadHistory(id)))
   }
 }

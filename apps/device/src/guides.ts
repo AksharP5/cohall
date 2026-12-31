@@ -54,10 +54,9 @@ export const runGuide = async (
       arguments_.positionals[1] ?? "all",
       arguments_.options.has("replace") ? "replace" : "install",
     )
-    commandOutput.print(JSON.stringify(result, null, 2))
-    return
+    return commandOutput.print(JSON.stringify(result, null, 2))
   }
   allowOptions(arguments_, [])
   noPositionals(arguments_, command)
-  commandOutput.print(guides[command].trimEnd())
+  return commandOutput.print(guides[command].trimEnd())
 }
