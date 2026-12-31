@@ -840,12 +840,18 @@ const interruptedTaskStatus = `CASE
     AND json_extract(clarifications_json, '$[#-1].answer') IS NULL THEN 'needs_input'
   ELSE 'queued' END`
 
-// Start at each device's entries in the index to skip retained prompts and results during recovery.
-const allTaskTargetsSql = "target_device_id IN (SELECT id FROM devices)"
 const maxOutstandingTasksPerDevice = 100
 const outstandingStatusesSql = "('queued', 'assigned', 'running', 'needs_input', 'cancelling')"
 const pendingStatusesSql = "('queued', 'cancelling')"
 const occupiedStatusesSql = "('assigned', 'running', 'cancelling')"
+const deadlineStatusesSql = "('queued', 'assigned', 'running', 'needs_input')"
+// The deadline index includes tasks without a deadline. Only cancellations are missing.
+const outstandingRowsSql = `rowid IN (
+  SELECT rowid FROM tasks INDEXED BY tasks_pending_deadline WHERE status IN ${deadlineStatusesSql}
+  UNION ALL
+  SELECT rowid FROM tasks INDEXED BY tasks_occupied_by_status
+  WHERE status IN ${occupiedStatusesSql} AND status = 'cancelling'
+)`
 const terminalStatusesSql = "('completed', 'failed', 'cancelled')"
 // SQLite needs the same predicate for the partial index and both inbox queries.
 const unseenInboxSql = `completion_seen_at IS NULL
@@ -2322,7 +2328,7 @@ const makeService = (
         `UPDATE tasks SET status = ${interruptedTaskStatus}, updated_at = ?, progress_note = NULL, progress_at = NULL,
        dispatched_at = CASE WHEN provider = 'grok-bot' THEN dispatched_at
          ELSE COALESCE(dispatched_at, started_at, updated_at) END
-       WHERE ${deviceId === undefined ? allTaskTargetsSql : "target_device_id = ?"}
+       WHERE ${deviceId === undefined ? `status IN ${occupiedStatusesSql}` : "target_device_id = ?"}
          AND status IN ('assigned', 'running')
        RETURNING id, status`,
       )
@@ -2944,7 +2950,7 @@ const makeService = (
       const rows = db
         .query<{ id: string; status: TaskStatus; dispatched_at: string | null }, [string]>(
           `SELECT id, status, dispatched_at FROM tasks
-           WHERE expires_at <= ? AND status IN ('queued', 'assigned', 'running', 'needs_input')
+           WHERE expires_at <= ? AND status IN ${deadlineStatusesSql}
            ORDER BY expires_at, id LIMIT 100`,
         )
         .all(now())
@@ -4263,7 +4269,7 @@ const migrate = (db: Database): Effect.Effect<void, PersistenceError> =>
     if (!taskColumns.some((column) => column.name === "expires_at"))
       db.exec("ALTER TABLE tasks ADD COLUMN expires_at TEXT")
     db.exec(
-      "CREATE INDEX IF NOT EXISTS tasks_pending_deadline ON tasks(expires_at) WHERE status IN ('queued', 'assigned', 'running', 'needs_input')",
+      `CREATE INDEX IF NOT EXISTS tasks_pending_deadline ON tasks(expires_at) WHERE status IN ${deadlineStatusesSql}`,
     )
     if (!taskColumns.some((column) => column.name === "run_id"))
       db.exec("ALTER TABLE tasks ADD COLUMN run_id TEXT")
@@ -4322,7 +4328,7 @@ const migrate = (db: Database): Effect.Effect<void, PersistenceError> =>
         db.exec("ALTER TABLE tasks ADD COLUMN dispatched_at TEXT")
         // Older queued Bot tasks may already be running with a lost acceptance event.
         db.exec(`UPDATE tasks SET dispatched_at = COALESCE(started_at, updated_at)
-            WHERE ${allTaskTargetsSql} AND status IN ${outstandingStatusesSql} AND provider = 'grok-bot'`)
+            WHERE ${outstandingRowsSql} AND provider = 'grok-bot'`)
       })()
     }
     // Scanning the queue must not read every pending prompt each time a worker frees a slot.
@@ -4332,7 +4338,7 @@ const migrate = (db: Database): Effect.Effect<void, PersistenceError> =>
         WHERE status IN ${pendingStatusesSql}`)
     // Legacy coding assignments may be running even when their acceptance event was lost.
     db.exec(`UPDATE tasks SET dispatched_at = COALESCE(started_at, updated_at)
-        WHERE ${allTaskTargetsSql} AND status IN ${outstandingStatusesSql}
+        WHERE ${outstandingRowsSql}
           AND provider <> 'grok-bot' AND dispatched_at IS NULL AND run_id IS NULL
           AND (status IN ('assigned', 'running') OR started_at IS NOT NULL OR EXISTS (
             SELECT 1 FROM task_trace_events
