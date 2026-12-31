@@ -351,12 +351,23 @@ const sendTerminal = (state: State, event: TaskTerminalEvent): void => {
   if (event._tag === "TaskFinished" && event.attachments?.length) {
     const oversized = Buffer.byteLength(payload) > maxSocketPayloadBytes
     if (oversized || !state.supportsAttachments) {
-      const note = oversized
+      const note = state.supportsAttachments
         ? "the combined result exceeded the 1 MiB transfer limit. Shorten the result or files and retry."
         : "the relay does not support attachments. Upgrade the relay and retry."
-      const { attachments: _attachments, ...completion } = event
+      const { attachments, ...completion } = event
       pending = { ...completion, result: Providers.withOmittedFilesNote(event.result, note) }
       payload = JSON.stringify(pending)
+      if (state.supportsAttachments && attachments.length > 1) {
+        // At most two files. Test each with the final, escaped answer and notice.
+        for (const attachment of attachments) {
+          const partial = { ...pending, attachments: [attachment] }
+          const encoded = JSON.stringify(partial)
+          if (Buffer.byteLength(encoded) > maxSocketPayloadBytes) continue
+          pending = partial
+          payload = encoded
+          break
+        }
+      }
     }
   }
   const key = taskRunKey(event.taskId, event.runId)

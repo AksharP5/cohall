@@ -207,9 +207,11 @@ cohall download <task-id> report.txt --direction output --output ./report.txt
 ```
 
 The worker can return up to two files. If a task finishes without the expected file,
-check `result` for `Output files omitted` and the reason. If one of two files can't be
-sent, the other still arrives. With more than two, none do. The worker may shorten a
-long answer to fit the reason within 128 KiB. Named bots do not take files.
+check `result` for `Output files omitted` and the reason. If the answer and two files
+exceed 1 MiB together, the worker sends the first file that fits with the answer
+and notice. It also keeps a valid file if the other is invalid. With more than
+two files, none arrive. The worker may shorten a long answer to fit the reason
+within 128 KiB. Named bots do not take files.
 
 Choose a new download path. Without `--direction`, a file returned by the worker
 takes precedence over an input with the same name. Use `--direction input` to
@@ -410,6 +412,7 @@ client accepts gzip. Size limits apply to the uncompressed JSON.
 | Prompt or context from file or stdin      | 128 KiB each, UTF-8                                   |
 | Prompt or context via MCP or CLI argument | 131,072 UTF-16 code units each                        |
 | Task sent to the worker                   | 1 MiB including JSON, questions, answers and metadata |
+| Result sent to the relay                  | 1 MiB including JSON, base64 files and metadata       |
 | Coding agent result                       | 128 KiB                                               |
 | Named bot result                          | 131,072 UTF-16 code units                             |
 | Questions per task                        | 10, up to 4 KiB per question or answer                |
