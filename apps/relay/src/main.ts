@@ -884,10 +884,15 @@ export const runRelay = async (): Promise<void> => {
 
   const dispatch = async (task: Task): Promise<Task> => {
     if (!hub.hasDevice(task.targetDeviceId)) return task
-    const dispatched = await dispatchPendingTasks(task.targetDeviceId, task)
-    const updated = dispatched.get(task.id)
+    const dispatched = await dispatchPendingTasks(task.targetDeviceId, task).catch(
+      (cause: unknown) => {
+        if (!(cause instanceof RelayStore.PersistenceError)) throw cause
+        // The task or answer is already saved. The queue will retry assignment on the next tick.
+        console.error(cause)
+      },
+    )
+    const updated = dispatched?.get(task.id)
     if (updated !== undefined) return updated
-    const store = await run(RelayStore.Service)
     return Effect.runPromise(store.getTask(task.id)).catch(() => task)
   }
 
