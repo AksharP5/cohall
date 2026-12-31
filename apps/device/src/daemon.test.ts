@@ -16,7 +16,7 @@ import {
   maxSocketPayloadBytes,
   now,
 } from "@cohall/protocol"
-import { Effect, ManagedRuntime, Schema } from "effect"
+import { Cause, Effect, Exit, ManagedRuntime, Schema } from "effect"
 import { RelayClient } from "@cohall/client"
 import * as Providers from "@cohall/providers"
 import { execFile } from "node:child_process"
@@ -51,7 +51,13 @@ beforeAll(() => {
 afterAll(() => Filesystem.rm(stateDirectory, { recursive: true, force: true }))
 
 const servers: Array<WebSocketServer> = []
-const controllers: Array<AbortController> = []
+const workers: Array<ReturnType<typeof startWorker>> = []
+
+const startWorker = (configuration: DeviceConfiguration) => {
+  const controller = new AbortController()
+  const stopped = Effect.runPromiseExit(runDaemon(configuration), { signal: controller.signal })
+  return { controller, stopped }
+}
 
 const startServer = async (): Promise<{
   readonly server: WebSocketServer
@@ -95,10 +101,8 @@ const run = (
   relayUrl: string,
   grokGateway?: string,
   providers?: DeviceConfiguration["providers"],
-  options: Pick<DeviceConfiguration, "exitOnUpgrade"> = {},
-): Promise<void> => {
-  const controller = new AbortController()
-  controllers.push(controller)
+  options: Pick<DeviceConfiguration, "exitOnUpgrade" | "description"> = {},
+) => {
   const configuration = DeviceConfiguration.make({
     relayUrl,
     token: "device-token",
@@ -109,13 +113,14 @@ const run = (
     ...(grokGateway === undefined ? {} : { grokGateway }),
     ...(providers === undefined ? {} : { providers }),
   })
-  return Effect.runPromise(runDaemon(configuration), { signal: controller.signal }).catch(() => {})
+  const worker = startWorker(configuration)
+  workers.push(worker)
+  return worker
 }
 
 afterEach(async () => {
-  for (const controller of controllers.splice(0)) {
-    controller.abort()
-  }
+  const running = workers.splice(0)
+  for (const { controller } of running) controller.abort()
   await Promise.all(
     servers.splice(0).map(
       (server) =>
@@ -127,8 +132,12 @@ afterEach(async () => {
         }),
     ),
   )
+  const exits = await Promise.all(running.map(({ stopped }) => stopped))
   vi.restoreAllMocks()
   syncBuiltinESMExports()
+  for (const exit of exits) {
+    if (Exit.isFailure(exit) && !Cause.hasInterruptsOnly(exit.cause)) throw Cause.squash(exit.cause)
+  }
 })
 
 describe("device relay connection", () => {
@@ -144,25 +153,12 @@ describe("device relay connection", () => {
         if (event._tag === "DeviceHello") hello.resolve(event)
       })
     })
-    const controller = new AbortController()
-    controllers.push(controller)
-    const configuration = DeviceConfiguration.make({
-      relayUrl,
-      token: "device-token",
-      id: DeviceId.make("11111111-1111-4111-8111-111111111111"),
-      name: "mac",
-      description: "iOS builds and simulator testing",
-      workspaces: [process.cwd()],
-    })
-    const running = Effect.runPromise(runDaemon(configuration), {
-      signal: controller.signal,
-    }).catch(() => undefined)
+    const description = "iOS builds and simulator testing"
+    run(relayUrl, undefined, undefined, { description })
     expect(await hello.promise).toMatchObject({
       _tag: "DeviceHello",
-      device: { description: configuration.description },
+      device: { description },
     })
-    controller.abort()
-    await running
   })
 
   it("runs a child in authorized workspaces including two-dot child names and rejects relative paths", async () => {
@@ -349,7 +345,7 @@ describe("device relay connection", () => {
           }
         })
       })
-      void run(relayUrl, "/fake/gateway.json", ["claude-code"])
+      run(relayUrl, "/fake/gateway.json", ["claude-code"])
       await vi.waitFor(() =>
         expect(events).toContainEqual(
           expect.objectContaining({
@@ -406,7 +402,10 @@ describe("device relay connection", () => {
           ? vi
               .spyOn(Providers, "run")
               .mockImplementation(() => Effect.promise(() => result.promise))
-          : vi.spyOn(Grok, "runGrokBot").mockReturnValue(result.promise)
+          : vi.spyOn(Grok, "runGrokBot").mockImplementation((_path, _task, signal) => {
+              signal.addEventListener("abort", () => result.resolve({ result: "" }))
+              return result.promise
+            })
       vi.spyOn(Grok, "discoverGrokBots").mockResolvedValue(target.bots ?? [])
       const sockets: Array<WebSocket> = []
       const accepted: Array<SocketEvent> = []
@@ -461,7 +460,7 @@ describe("device relay connection", () => {
               .catch((cause: unknown) => terminal.reject(cause))
           })
         })
-        void run(relayUrl, provider === "grok-bot" ? "/fake/gateway.json" : undefined)
+        run(relayUrl, provider === "grok-bot" ? "/fake/gateway.json" : undefined)
         // TaskAccepted precedes local setup. Disconnect during the provider call.
         await vi.waitFor(() => {
           expect(accepted).toHaveLength(1)
@@ -595,7 +594,7 @@ describe("device relay connection", () => {
           .catch((cause: unknown) => cancelled.reject(cause))
       })
     })
-    const daemon = run(relayUrl)
+    const { controller, stopped } = run(relayUrl)
     try {
       await vi.waitFor(() => expect(provider).toHaveBeenCalledOnce())
       await processing
@@ -634,8 +633,8 @@ describe("device relay connection", () => {
       expect(provider).toHaveBeenCalledOnce()
     } finally {
       cancellationRequested.resolve()
-      controllers.at(-1)?.abort()
-      await daemon
+      controller.abort()
+      await stopped
       await processing
       await runtime.dispose()
     }
@@ -713,7 +712,8 @@ describe("device relay connection", () => {
         })
       })
       let stopped = false
-      const daemon = run(relayUrl).then(() => {
+      const worker = run(relayUrl)
+      const daemon = worker.stopped.then(() => {
         stopped = true
       })
       try {
@@ -728,9 +728,7 @@ describe("device relay connection", () => {
           release.resolve()
           expect(await cancelled.promise).toBe(false)
         } else {
-          const controller = controllers.at(-1)
-          if (controller === undefined) throw new Error("Missing worker controller")
-          controller.abort()
+          worker.controller.abort()
           await disconnected.promise
           expect(stopped).toBe(false)
           release.resolve()
@@ -741,7 +739,7 @@ describe("device relay connection", () => {
         expect(provider).not.toHaveBeenCalled()
       } finally {
         release.resolve()
-        controllers.at(-1)?.abort()
+        worker.controller.abort()
         await daemon
         if (root !== undefined) await Filesystem.rm(root, { recursive: true, force: true })
       }
@@ -796,14 +794,13 @@ describe("device relay connection", () => {
       })
     })
     let stopped = false
-    const stopping = run(relayUrl).then(() => {
+    const worker = run(relayUrl)
+    const stopping = worker.stopped.then(() => {
       stopped = true
     })
     try {
       await vi.waitFor(() => expect(provider).toHaveBeenCalledOnce())
-      const controller = controllers.at(-1)
-      if (controller === undefined) throw new Error("Missing worker controller")
-      controller.abort()
+      worker.controller.abort()
       await Promise.all([cleanup.promise, disconnected.promise])
       expect(stopped).toBe(false)
       expect(provider).toHaveBeenCalledOnce()
@@ -880,7 +877,7 @@ describe("device relay connection", () => {
           }
         })
       })
-      void run(relayUrl)
+      run(relayUrl)
       await vi.waitFor(() =>
         expect(events).toContainEqual({
           _tag: "TaskCancelled",
@@ -969,7 +966,7 @@ describe("device relay connection", () => {
         if (connection < 4) socket.close()
       })
     })
-    void run(relayUrl)
+    run(relayUrl)
     await vi.waitFor(() => expect(finished).toEqual([1, 2, 3, 4]), { timeout: 8_000 })
     expect(provider).toHaveBeenCalledTimes(4)
     for (const [options] of provider.mock.calls.slice(1)) {
@@ -993,12 +990,12 @@ describe("device relay connection", () => {
       })
     })
     for (const starts of [1, 2, 3]) {
-      const stopped = run(relayUrl)
+      const { controller, stopped } = run(relayUrl)
       await vi.waitFor(() => expect(provider).toHaveBeenCalledTimes(starts))
-      controllers.at(-1)?.abort()
+      controller.abort()
       await stopped
     }
-    void run(relayUrl)
+    run(relayUrl)
     expect(await failed.promise).toMatchObject({
       taskId: task.id,
       error: expect.stringContaining("stopped 3 times while running this task"),
@@ -1025,7 +1022,7 @@ describe("device relay connection", () => {
           socket.send(JSON.stringify({ _tag: "TaskAssigned", task: followUp }))
       })
     })
-    void run(relayUrl)
+    run(relayUrl)
     await vi.waitFor(() => expect(provider).toHaveBeenCalledTimes(2))
     expect(provider.mock.calls[1]?.[0].sessionId).toBe("first-session")
   })
@@ -1088,7 +1085,7 @@ describe("device relay connection", () => {
         }
       })
     })
-    void run(relayUrl)
+    run(relayUrl)
     await vi.waitFor(() => expect(finished).toHaveLength(2), { timeout: 8_000 })
     expect(finished[0]).toEqual({
       result: "Done",
@@ -1145,7 +1142,7 @@ describe("device relay connection", () => {
           }
         })
       })
-      void run(relayUrl)
+      run(relayUrl)
       await vi.waitFor(() => expect(finished).toHaveLength(1))
       expect(finished[0]?.result).toContain("Output files omitted")
       expect(finished[0]?.result).toContain("界")
@@ -1191,7 +1188,7 @@ describe("device relay connection", () => {
         if (event._tag === "TaskFinished" || event._tag === "TaskFailed") terminal.push(event)
       })
     })
-    void run(relayUrl)
+    run(relayUrl)
     await vi.waitFor(() => expect(terminal).toHaveLength(1), { timeout: 8_000 })
     expect(terminal[0]).toMatchObject({
       _tag: "TaskFinished",
@@ -1236,7 +1233,7 @@ describe("device relay connection", () => {
         })
       })
       try {
-        void run(relayUrl)
+        run(relayUrl)
         await vi.waitFor(() => expect(terminal).toHaveLength(1), { timeout: 8_000 })
         expect(terminal[0]).toMatchObject({
           _tag: "TaskFinished",
@@ -1279,7 +1276,7 @@ describe("device relay connection", () => {
         if (event._tag === "TaskFinished") finished.push(event)
       })
     })
-    void run(relayUrl)
+    run(relayUrl)
     await vi.waitFor(() => expect(finished).toHaveLength(1))
     expect(prompt).not.toContain("Output directory:")
     expect(finished[0]).toMatchObject({ result: "Done" })
@@ -1306,7 +1303,7 @@ describe("device relay connection", () => {
             socket.send(JSON.stringify({ _tag: "TaskAssigned", task: assignedTask("Work") })),
           )
         })
-        void run(relayUrl)
+        run(relayUrl)
         await vi.waitFor(() => expect(provider).toHaveBeenCalled())
         const command = provider.mock.calls[0]?.[0].prompt.match(
           /^If the shell cannot find cohall, run (.+) in its place\.$/m,
@@ -1343,7 +1340,7 @@ describe("device relay connection", () => {
         events.push(JSON.parse(message.toString()))
       })
     })
-    void run(relayUrl, "/fake/gateway.json")
+    run(relayUrl, "/fake/gateway.json")
     await vi.waitFor(() => expect(events.some((event) => event._tag === "DeviceHello")).toBe(true))
     expect(events.find((event) => event._tag === "DeviceHello")?.device).not.toHaveProperty("bots")
     finishDiscovery?.(bots)
@@ -1375,7 +1372,7 @@ describe("device relay connection", () => {
       })
     })
     try {
-      void run(relayUrl, "/fake/gateway.json")
+      run(relayUrl, "/fake/gateway.json")
       const socket = await first.promise
       expect(reports.splice(0)).toEqual([[bot]])
       const tick = async () => {
@@ -1420,7 +1417,7 @@ describe("device relay connection", () => {
         setTimeout(() => socket.close(), 50)
       })
     })
-    void run(relayUrl, "/fake/gateway.json")
+    run(relayUrl, "/fake/gateway.json")
     await vi.waitFor(() => expect(hellos.length).toBeGreaterThanOrEqual(3), { timeout: 5_000 })
     expect(hellos.slice(0, 3)).toEqual([undefined, bots, bots])
   })
@@ -1435,7 +1432,7 @@ describe("device relay connection", () => {
         events.push(JSON.parse(message.toString()))
       })
     })
-    void run(relayUrl, "/fake/gateway.json")
+    run(relayUrl, "/fake/gateway.json")
     await vi.waitFor(() =>
       expect(events.find((event) => event._tag === "DeviceHeartbeat")).toMatchObject({
         bots: [],
@@ -1471,7 +1468,7 @@ describe("device relay connection", () => {
         if (event._tag === "TaskCancelled") cancelled.push(event.taskId)
       })
     })
-    const daemon = run(relayUrl, "/fake/gateway.json")
+    const { controller, stopped } = run(relayUrl, "/fake/gateway.json")
     try {
       const socket = await connected.promise
       socket.send(JSON.stringify({ _tag: "TaskAssigned", task }))
@@ -1495,8 +1492,8 @@ describe("device relay connection", () => {
       await expect(writeBotReply(task.id, late)).rejects.toThrow("No pending")
     } finally {
       release.resolve()
-      controllers.at(-1)?.abort()
-      await daemon
+      controller.abort()
+      await stopped
     }
   })
 
@@ -1511,9 +1508,13 @@ describe("device relay connection", () => {
       { id: botA, name: "Research" },
       { id: botB, name: "Video" },
     ])
-    vi.spyOn(Grok, "runGrokBot").mockImplementation((_path, task) => {
+    vi.spyOn(Grok, "runGrokBot").mockImplementation((_path, task, signal) => {
       started.push(task.prompt)
-      return new Promise((resolve) => finish.set(task.prompt, () => resolve({ result: "done" })))
+      const turn = Promise.withResolvers<{ result: string }>()
+      const complete = () => turn.resolve({ result: "done" })
+      finish.set(task.prompt, complete)
+      signal.addEventListener("abort", complete)
+      return turn.promise
     })
     vi.spyOn(Providers, "run").mockImplementation((options) =>
       Effect.promise(() => {
@@ -1569,7 +1570,7 @@ describe("device relay connection", () => {
         )
       })
     })
-    void run(relayUrl, "/fake/gateway.json")
+    run(relayUrl, "/fake/gateway.json")
     await vi.waitFor(() => expect(started).toHaveLength(3))
     expect(started).toEqual(expect.arrayContaining(["bot-a-one", "bot-b-one", "cli-one"]))
     await vi.waitFor(() => expect(availability).toEqual(["online", "busy"]))
@@ -1606,7 +1607,7 @@ describe("device relay connection", () => {
         if (event._tag === "TaskFailed" || event._tag === "OperationFailed") failures.push(event)
       })
     })
-    void run(relayUrl)
+    run(relayUrl)
     await vi.waitFor(
       () =>
         expect(failures).toEqual([
@@ -1648,14 +1649,14 @@ describe("device relay connection", () => {
         socket.send(JSON.stringify({ _tag: "OperationAssigned", operation }))
       })
     })
-    const stopped = run(relayUrl)
+    const { controller, stopped } = run(relayUrl)
     await vi.waitFor(() =>
       expect(events.filter((tag) => tag === "OperationAccepted")).toHaveLength(2),
     )
     expect(upgrade).toHaveBeenCalledOnce()
     restart.reject(new Error("systemctl --user restart failed: killed with SIGTERM"))
     await new Promise((resolve) => setImmediate(resolve))
-    controllers.at(-1)?.abort()
+    controller.abort()
     await Promise.all([stopped, disconnected.promise])
     expect(events).not.toContain("OperationFailed")
   })
@@ -1724,7 +1725,7 @@ describe("device relay connection", () => {
         }
       })
     })
-    const stopped = run(relayUrl, undefined, undefined, { exitOnUpgrade: true })
+    const { stopped } = run(relayUrl, undefined, undefined, { exitOnUpgrade: true })
     await expect(closed.promise).resolves.toBe(1000)
     await stopped
     expect(reports).toEqual([expect.stringContaining("supervisor"), reports[0]])
@@ -1774,7 +1775,7 @@ describe("device relay connection", () => {
         socket.send(JSON.stringify({ _tag: "Error", code: "test", message: "Queue sent" }))
       })
     })
-    void run(relayUrl)
+    run(relayUrl)
     await queued.promise
     expect(upgrade).toHaveBeenCalledOnce()
     firstUpgrade.reject(new Error("active upgrade exited"))
@@ -1830,7 +1831,7 @@ describe("device relay connection", () => {
           }
         })
       })
-      void run(relayUrl, "/fake/gateway.json")
+      run(relayUrl, "/fake/gateway.json")
       await vi.waitFor(() => expect(finished).toHaveLength(bots.length))
       expect(finished.toSorted()).toEqual(assigned.toSorted())
       expect(disconnected).toBe(false)
@@ -1846,7 +1847,7 @@ describe("device relay connection", () => {
       })
     })
 
-    void run(relayUrl)
+    run(relayUrl)
 
     await expect(closed).resolves.toBe(1009)
   })
