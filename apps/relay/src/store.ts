@@ -68,6 +68,7 @@ import {
   maxUpgradeDevices,
   maxTaskAttachments,
   maxTaskClarifications,
+  maxThreadItems,
   taskDeadlinePassed,
   taskDeadlineError,
   now,
@@ -746,7 +747,7 @@ const recentWithin = <Row, A>(
   const items: Array<A> = []
   let bytes = 0
   for (const row of newestFirst) {
-    if (items.length === 20 || bytes >= byteBudget) return { items, truncated: true }
+    if (items.length === maxThreadItems || bytes >= byteBudget) return { items, truncated: true }
     const item = decodeRow(row)
     bytes += Buffer.byteLength(JSON.stringify(item))
     // Even fully escaped, one message plus the task budget fits the client's 2 MiB limit.
@@ -2620,24 +2621,37 @@ const makeService = (
     requester?: AuthSessionId,
   ) => {
     const tasks = recentWithin(taskRows, "tasks", decodeRow)
-    // If all this client's tasks fit, at most 20 lookups can replace a scan of
-    // everyone else's messages. For longer histories read newest first and stop early.
-    const messageSource =
-      requester !== undefined && !tasks.truncated
-        ? `SELECT messages.* FROM tasks CROSS JOIN messages INDEXED BY messages_task_id
-             ON messages.task_id = tasks.id AND messages.thread_id = tasks.thread_id
-           WHERE tasks.thread_id = ? AND tasks.requester_id = ?`
-        : `SELECT messages.* FROM messages WHERE thread_id = ?
-           ${requester === undefined ? "" : "AND EXISTS (SELECT 1 FROM tasks WHERE id = messages.task_id AND requester_id = ? AND thread_id = messages.thread_id)"}`
-    const messages = recentWithin(
-      db
-        .query<MessageRow>(
-          `${messageSource} ORDER BY messages.created_at DESC, messages.rowid DESC`,
-        )
-        .iterate(threadId, ...(requester === undefined ? [] : [requester])),
-      "messages",
-      messageFromRow,
-    )
+    // Each task writes a prompt at creation and any reply at its final update.
+    // One extra prompt proves truncation. Older tasks can still have newer replies,
+    // and matching timestamps alone never establish ownership.
+    const messageRows =
+      requester === undefined
+        ? db
+            .query<MessageRow>(
+              "SELECT * FROM messages WHERE thread_id = ? ORDER BY created_at DESC, rowid DESC",
+            )
+            .iterate(threadId)
+        : db
+            .query<MessageRow>(
+              `WITH visible AS NOT MATERIALIZED (
+               SELECT created_at, updated_at FROM tasks WHERE thread_id = ? AND requester_id = ?
+             ), prompts AS (
+               SELECT created_at FROM visible ORDER BY created_at DESC LIMIT ${maxThreadItems + 1}
+             )
+             SELECT * FROM messages WHERE thread_id = ?
+               AND created_at IN (
+                 SELECT created_at FROM prompts
+                 UNION ALL
+                 SELECT updated_at FROM visible WHERE updated_at >= COALESCE(
+                   (SELECT MIN(created_at) FROM prompts HAVING COUNT(*) > ${maxThreadItems}), ''
+                 )
+               )
+               AND EXISTS (SELECT 1 FROM tasks WHERE id = messages.task_id
+                           AND requester_id = ? AND thread_id = messages.thread_id)
+             ORDER BY created_at DESC, rowid DESC`,
+            )
+            .iterate(threadId, requester, threadId, requester)
+    const messages = recentWithin(messageRows, "messages", messageFromRow)
     return {
       messages: messages.items,
       tasks: tasks.items,

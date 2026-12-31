@@ -8,6 +8,7 @@ export const maxSocketPayloadBytes = 1024 * 1024
 export const maxAuthTokenBytes = 512
 export const maxAttachmentBytes = 256 * 1024
 export const maxTaskAttachments = 2
+export const maxThreadItems = 20
 export const maxDeviceCapabilities = 64
 export const maxDeviceWorkspaces = 64
 export const maxProgressNoteBytes = 1024
@@ -712,8 +713,8 @@ export const ThreadRootTask = Schema.Struct({
 
 export const ThreadContext = Schema.Struct({
   thread: Thread,
-  messages: boundedArray(Message, 20),
-  tasks: boundedArray(Task, 20),
+  messages: boundedArray(Message, maxThreadItems),
+  tasks: boundedArray(Task, maxThreadItems),
   latestRootTask: Schema.optionalKey(ThreadRootTask),
   truncated: Schema.Boolean,
 })
@@ -725,7 +726,7 @@ export const ThreadTask = Schema.Struct(
 export const ThreadHistory = Schema.Struct({
   thread: Thread,
   messages: ThreadContext.fields.messages,
-  tasks: boundedArray(ThreadTask, 20),
+  tasks: boundedArray(ThreadTask, maxThreadItems),
   truncated: Schema.Boolean,
 })
 export interface ThreadHistory extends Schema.Schema.Type<typeof ThreadHistory> {}
