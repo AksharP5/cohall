@@ -635,8 +635,10 @@ it.concurrent("keeps every device in order when the live overview exceeds one re
   const client = RelayClient.make({ baseUrl: url, token })
   const snapshot = await Effect.runPromise(client.deviceOverview())
   expect(snapshot).toHaveLength(1_300)
+  // Comparing the full snapshots can outlast the relay's idle timeout on a busy runner.
+  // Don't reuse this connection for the progress update.
   const legacy = await fetch(url + "/api/devices/overview", {
-    headers: { authorization: "Bearer " + token },
+    headers: { authorization: "Bearer " + token, connection: "close" },
   })
   expect(snapshot).toEqual(await legacy.json())
   const watch = client.deviceOverview("watch")
