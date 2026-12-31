@@ -1299,7 +1299,7 @@ export const runRelay = async (): Promise<void> => {
         return json(yield* store.createPairing(input), 201)
       }
       if (url.pathname === "/api/auth/sessions" && request.method === "GET") {
-        return json(yield* store.listAuthSessions())
+        return compressibleJson(yield* store.listAuthSessions())
       }
       const revoke = url.pathname.match(/^\/api\/auth\/sessions\/([^/]+)\/revoke$/)
       if (request.method === "POST" && revoke?.[1] !== undefined) {

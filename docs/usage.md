@@ -383,8 +383,9 @@ cohall configure --description 'iOS builds and simulator testing'
 cohall service install
 ```
 
-The relay owner can list credentials with `cohall sessions`. Its `lastSeenAt`
-shows when the relay last [renewed the credential](install.md#when-credentials-expire).
+The relay owner can list up to 1,000 credentials with `cohall sessions`.
+Active credentials come first, newest first within each group. The `lastSeenAt`
+field shows when the relay last [renewed the credential](install.md#when-credentials-expire).
 For the worker's current status and most recent contact, use `cohall devices`.
 
 `cohall revoke <session-id>` ends one session. `cohall forget <device-id>`
@@ -393,7 +394,7 @@ tasks first.
 
 ## Limits
 
-The relay can gzip device pages, task and inbox responses, traces and thread
+The relay can gzip device pages, session lists, task and inbox responses, traces and thread
 history of 64 KiB or more when the client accepts gzip. Size limits apply to
 the uncompressed JSON.
 

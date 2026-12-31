@@ -1,5 +1,7 @@
 import {
   AuthSession,
+  AuthSessionList,
+  maxSessionListBytes,
   CreatePairingInput,
   CreateTaskInput,
   CreateUpgradeOperationsInput,
@@ -856,7 +858,13 @@ const makeClient = <Reply extends typeof Task | typeof TaskSnapshot>(
       )
     },
     authSessions: (): Result<ReadonlyArray<AuthSession>> =>
-      request("RelayClient.authSessions", "/api/auth/sessions", Schema.Array(AuthSession)),
+      request(
+        "RelayClient.authSessions",
+        "/api/auth/sessions",
+        AuthSessionList,
+        undefined,
+        maxSessionListBytes,
+      ),
     revokeAuthSession: (sessionId: AuthSessionId): Result<AuthSession> =>
       request(
         "RelayClient.revokeAuthSession",
