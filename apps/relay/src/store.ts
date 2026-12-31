@@ -218,6 +218,17 @@ interface TaskRow {
   readonly progress_at: string | null
 }
 
+export type CancellationTarget = Pick<Task, "id" | "targetDeviceId" | "runId">
+
+type StopRow = Pick<TaskRow, "id" | "status" | "target_device_id" | "run_id" | "dispatched_at">
+type CancellationRow = StopRow & Pick<TaskRow, "provider" | "started_at" | "expires_at">
+
+const cancellationTarget = (row: StopRow): CancellationTarget => ({
+  id: TaskId.make(row.id),
+  targetDeviceId: DeviceId.make(row.target_device_id),
+  ...(row.run_id === null ? {} : { runId: TaskRunId.make(row.run_id) }),
+})
+
 interface InboxRow {
   readonly id: string
   readonly thread_id: string
@@ -372,6 +383,7 @@ const decodeAncestor = Schema.decodeUnknownSync(
   ),
 )
 const decodeTask = Schema.decodeUnknownSync(Task)
+const decodeTaskStatus = Schema.decodeUnknownSync(TaskStatus)
 const decodeThreadTask = Schema.decodeUnknownSync(ThreadTask)
 const decodeThreadRootTask = Schema.decodeUnknownSync(ThreadRootTask)
 
@@ -2942,109 +2954,100 @@ const makeService = (
   const taskFromRowSync = (row: TaskRow): Task =>
     decodeTask(taskPayloadFromRow(row, taskAttachmentNames(db, row.id)))
 
-  const transitionInTransaction = (
-    taskId: TaskId,
-    expected: TaskStatus,
-    update: Pick<Task, "status" | "error" | "completedAt">,
-    event: { readonly kind: TaskTraceEventKind; readonly detail: string },
-    prune = true,
+  const stopInTransaction = (
+    task: Pick<Task, "id" | "status">,
+    { dispatched, expired }: { readonly dispatched: boolean; readonly expired: boolean },
   ) => {
+    const stopped = task.status === "needs_input" || (task.status === "queued" && !dispatched)
+    const status = !stopped ? "cancelling" : expired ? "failed" : "cancelled"
     const timestamp = now()
-    const row = db
-      .query<TaskRow>(
+    const { changes } = db
+      .query(
         `UPDATE tasks SET status = ?, error = COALESCE(?, error),
          completed_at = COALESCE(?, completed_at), updated_at = ?
-         WHERE id = ? AND status = ? RETURNING *`,
+         WHERE id = ? AND status = ?`,
       )
-      .get(
-        update.status,
-        update.error ?? null,
-        update.completedAt ?? null,
+      .run(
+        status,
+        expired ? taskDeadlineError : null,
+        stopped ? timestamp : null,
         timestamp,
-        taskId,
-        expected,
+        task.id,
+        task.status,
       )
-    if (row === null) return undefined
-    recordTaskTraceEvent(taskId, event.kind, event.detail, timestamp)
-    if (prune && terminalTaskStatuses.has(update.status)) pruneTerminalHistory(taskId)
-    return taskFromRowSync(row)
+    if (changes === 0) return undefined
+    const detail = expired
+      ? taskDeadlineError
+      : !stopped
+        ? "Client requested task cancellation"
+        : task.status === "needs_input"
+          ? "Client cancelled the task while it awaited clarification"
+          : "Client cancelled the task before dispatch"
+    recordTaskTraceEvent(task.id, status, detail, timestamp)
+    return status
   }
 
-  const hasDispatchEvidence = Effect.fn("RelayStore.hasDispatchEvidence")((taskId: TaskId) =>
-    persist(
-      "RelayStore.hasDispatchEvidence",
-      () =>
-        db.query("SELECT 1 FROM tasks WHERE id = ? AND dispatched_at IS NOT NULL").get(taskId) !==
-        null,
-    ),
-  )
-
-  const isUndispatchedTurn = (task: Pick<Task, "status">, dispatched: boolean): boolean =>
-    task.status === "queued" && !dispatched
-
-  const expireInTransaction = (
-    task: Pick<Task, "id" | "status">,
-    dispatched: boolean,
-    prune = true,
-  ) => {
-    const stopped = task.status === "needs_input" || isUndispatchedTurn(task, dispatched)
-    const status = stopped ? "failed" : "cancelling"
-    return transitionInTransaction(
-      task.id,
-      task.status,
-      { status, error: taskDeadlineError, ...(stopped ? { completedAt: now() } : {}) },
-      { kind: status, detail: taskDeadlineError },
-      prune,
-    )
+  const taskInTransaction = (id: TaskId) => {
+    const row = queryTask(id)
+    if (row === null) throw unknownTask(id)
+    return taskFromRowSync(row)
   }
 
   const expireTask = Effect.fn("RelayStore.expireTask")(function* (task: Task) {
     if (!taskDeadlinePassed(task) || task.status === "cancelling" || isTerminalTask(task))
       return task
-    const dispatched = task.status === "queued" && (yield* hasDispatchEvidence(task.id))
-    const updated = yield* persist(
+    return yield* persist(
       "RelayStore.expireTask",
-      db.transaction(() => expireInTransaction(task, dispatched)),
+      db.transaction(() => {
+        const dispatched =
+          task.status === "queued" &&
+          db
+            .query("SELECT 1 FROM tasks WHERE id = ? AND dispatched_at IS NOT NULL")
+            .get(task.id) !== null
+        const status = stopInTransaction(task, { dispatched, expired: true })
+        if (status === "failed") pruneTerminalHistory(task.id)
+        return taskInTransaction(task.id)
+      }),
     )
-    return updated ?? (yield* getTask(task.id))
   })
 
   const deadlineBatchSize = 100
   const expireBatch = (cutoff: Timestamp) =>
     persist("RelayStore.expireTasks", () => {
       const rows = db
-        .query<{ id: string; status: TaskStatus; dispatched_at: string | null }, [string]>(
-          `SELECT id, status, dispatched_at FROM tasks
+        .query<StopRow, [string]>(
+          `SELECT id, status, dispatched_at, target_device_id, run_id FROM tasks
            WHERE expires_at <= ? AND status IN ${deadlineStatusesSql}
            ORDER BY expires_at, id LIMIT ${deadlineBatchSize}`,
         )
         .all(cutoff)
-      if (rows.length === 0) return []
-      // The relay sends cancellations only after this batch returns. Roll back the whole
-      // batch on failure so every overdue turn is still eligible on the next tick.
+      const stops: CancellationTarget[] = []
+      if (rows.length === 0) return { stops, more: false }
+      // Notify workers only after the transaction commits. A failed batch must be retryable.
       return db.transaction(() => {
-        const expired = rows.flatMap(
-          (row) =>
-            expireInTransaction(
-              { id: TaskId.make(row.id), status: row.status },
-              row.dispatched_at !== null,
-              false,
-            ) ?? [],
-        )
-        if (expired.some(isTerminalTask)) pruneTerminalHistory()
-        return expired
+        let prune = false
+        for (const row of rows) {
+          const status = stopInTransaction(
+            { id: TaskId.make(row.id), status: decodeTaskStatus(row.status) },
+            { dispatched: row.dispatched_at !== null, expired: true },
+          )
+          if (status === "cancelling") stops.push(cancellationTarget(row))
+          if (status === "failed") prune = true
+        }
+        if (prune) pruneTerminalHistory()
+        return { stops, more: rows.length === deadlineBatchSize }
       })()
     })
 
   const expireTasks = Effect.fn("RelayStore.expireTasks")(function* (
-    notify?: (task: Task) => void,
+    notify?: (task: CancellationTarget) => void,
   ) {
     // Use one cutoff so new deadlines can't keep this sweep running indefinitely.
     const cutoff = now()
     for (;;) {
-      const expired = yield* expireBatch(cutoff)
-      for (const task of expired) if (task.status === "cancelling") notify?.(task)
-      if (expired.length < deadlineBatchSize) return
+      const { stops, more } = yield* expireBatch(cutoff)
+      for (const task of stops) notify?.(task)
+      if (!more) return
       yield* Effect.promise(() => scheduler.yield())
     }
   })
@@ -3650,89 +3653,77 @@ const makeService = (
       )
       .get(deviceId) !== null
 
-  const cancelInTransaction = (row: TaskRow, rootId: TaskId, time: number): Task => {
-    const status = Schema.decodeUnknownSync(TaskStatus)(row.status)
-    if (terminalTaskStatuses.has(status)) return taskFromRowSync(row)
+  const cancelInTransaction = (row: CancellationRow, rootId: TaskId, time: number) => {
+    const status = decodeTaskStatus(row.status)
+    if (terminalTaskStatuses.has(status)) return status
     const dispatched = row.dispatched_at !== null
     if (
       botRequestInFlight(row.provider, status, row.started_at !== null, dispatched) &&
       !cancelsBotRequests(row.target_device_id)
     ) {
       // A bot child on an older worker must finish on its own.
-      if (row.id !== rootId) return taskFromRowSync(row)
+      if (row.id !== rootId) return status
       throw new BotCancellationError({
         status: 409,
         message:
           "The worker on this bot's computer is too old to cancel a request the bot may have received; upgrade it first",
       })
     }
-    if (status === "cancelling") return taskFromRowSync(row)
+    if (status === "cancelling") return status
     const id = TaskId.make(row.id)
-    const stopped = status === "needs_input" || isUndispatchedTurn({ status }, dispatched)
     const expired = row.expires_at !== null && Date.parse(row.expires_at) <= time
-    const updated = expired
-      ? expireInTransaction({ id, status }, dispatched, false)
-      : transitionInTransaction(
-          id,
-          status,
-          stopped ? { status: "cancelled", completedAt: now() } : { status: "cancelling" },
-          {
-            kind: stopped ? "cancelled" : "cancelling",
-            detail: !stopped
-              ? "Client requested task cancellation"
-              : status === "needs_input"
-                ? "Client cancelled the task while it awaited clarification"
-                : "Client cancelled the task before dispatch",
-          },
-          false,
-        )
+    const updated = stopInTransaction({ id, status }, { dispatched, expired })
     if (updated === undefined) throw new Error(`Could not cancel task ${id}`)
     return updated
   }
 
   const requestCancellation = Effect.fn("RelayStore.requestCancellation")(function* (
     taskId: TaskId,
-    notify?: (task: Task) => void,
+    notify?: (task: CancellationTarget) => void,
   ): Effect.fn.Return<Task, PersistenceError | BotCancellationError> {
-    const { root, children } = yield* Effect.try({
+    const { root, stops } = yield* Effect.try({
       try: db.transaction(() => {
-        const row = queryTask(taskId)
-        if (row === null) {
-          throw new PersistenceError({
-            operation: "RelayStore.requestCancellation",
-            message: `Unknown task ${taskId}`,
-            missingRecord: "task",
-          })
-        }
+        const columns =
+          "tasks.id, status, provider, target_device_id, run_id, dispatched_at, started_at, expires_at"
+        const row = db
+          .query<CancellationRow>(`SELECT ${columns} FROM tasks WHERE id = ?`)
+          .get(taskId)
+        if (row === null) throw unknownTask(taskId)
         const time = Date.now()
-        const root = cancelInTransaction(row, taskId, time)
+        const status = cancelInTransaction(row, taskId, time)
+        const root = taskInTransaction(taskId)
+        const stops: CancellationTarget[] = []
+        if (status === "cancelling") stops.push(cancellationTarget(row))
         if (
-          root.status !== "cancelling" &&
-          root.status !== "cancelled" &&
+          status !== "cancelling" &&
+          status !== "cancelled" &&
           !(
-            root.status === "failed" &&
+            status === "failed" &&
             root.error === taskDeadlineError &&
             taskDeadlinePassed(root, time)
           )
-        ) {
-          return { root, children: [] }
-        }
+        )
+          return { root, stops }
+        // Only the caller needs the full parent. Child prompts and context can be hundreds of KiB each.
         const children = db
-          .query<TaskRow, [string, string]>(
+          .query<CancellationRow, [string, string]>(
             `WITH RECURSIVE descendants(id) AS (
                SELECT id FROM tasks WHERE parent_task_id = ?
                UNION SELECT tasks.id FROM tasks JOIN descendants ON tasks.parent_task_id = descendants.id
              )
-             SELECT tasks.* FROM tasks JOIN descendants USING (id)
+             SELECT ${columns} FROM tasks JOIN descendants USING (id)
              WHERE tasks.id <> ?
                AND tasks.status IN ${outstandingStatusesSql}`,
           )
           .all(taskId, taskId)
-          .map((child) => cancelInTransaction(child, taskId, time))
-        if ((isTerminalTask(root) && root.status !== row.status) || children.some(isTerminalTask)) {
-          pruneTerminalHistory(isTerminalTask(root) ? root.id : undefined)
+        let prune = isTerminalTask(root) && root.status !== row.status
+        for (const child of children) {
+          const next = cancelInTransaction(child, taskId, time)
+          if (next === "cancelling") stops.push(cancellationTarget(child))
+          if (terminalTaskStatuses.has(next)) prune = true
         }
-        return { root, children }
+        if (prune) pruneTerminalHistory(isTerminalTask(root) ? root.id : undefined)
+        return { root, stops }
       }),
       catch: (cause) =>
         cause instanceof BotCancellationError || cause instanceof PersistenceError
@@ -3740,8 +3731,7 @@ const makeService = (
           : operationError("RelayStore.requestCancellation")(cause),
     })
     // A rollback must leave every worker running and eligible for the next attempt.
-    if (root.status === "cancelling") notify?.(root)
-    for (const child of children) if (child.status === "cancelling") notify?.(child)
+    for (const task of stops) notify?.(task)
     return root
   })
 
