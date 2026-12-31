@@ -3,7 +3,7 @@ import { openTestRelay, testDevice } from "../apps/relay/src/test-fixtures.ts"
 import { Effect, ManagedRuntime, Schema } from "effect"
 import { execa } from "execa"
 import * as fc from "fast-check"
-import { expect, it, onTestFinished, vi } from "vitest"
+import { expect, it, type TestContext, vi } from "vitest"
 import { once } from "node:events"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
@@ -455,7 +455,7 @@ it("rejects a child on its ancestor's worker only when the two turns need the sa
   }
 })
 
-const liveRelay = async () => {
+const liveRelay = async (onTestFinished: TestContext["onTestFinished"]) => {
   const directory = await mkdtemp(join(tmpdir(), "cohall-relay-property-"))
   const database = new Database(join(directory, "cohall.db"))
   const runtime = ManagedRuntime.make(RelayStore.layerFromDatabase(database, 1))
@@ -482,8 +482,10 @@ const liveRelay = async () => {
   return { store, database, url, token, post, directory }
 }
 
-it("confirms an automatic inbox update without returning the prompt or result a second time", async () => {
-  const { store, post } = await liveRelay()
+it.concurrent("confirms an automatic inbox update without returning the prompt or result a second time", async ({
+  onTestFinished,
+}) => {
+  const { store, post } = await liveRelay(onTestFinished)
   const run = Effect.runSync
   const device = testDevice()
   run(store.upsertDevice(device))
@@ -506,8 +508,10 @@ it("confirms an automatic inbox update without returning the prompt or result a 
   })
 })
 
-it("compresses large device pages, task results and threads only for gzip clients", async () => {
-  const { store, url, token } = await liveRelay()
+it.concurrent("compresses large device pages, task results and threads only for gzip clients", async ({
+  onTestFinished,
+}) => {
+  const { store, url, token } = await liveRelay(onTestFinished)
   const get = (path: string, encoding: string) =>
     fetch(url + path, {
       headers: { authorization: "Bearer " + token, "accept-encoding": encoding },
@@ -543,8 +547,10 @@ it("compresses large device pages, task results and threads only for gzip client
   }
 })
 
-it("rechecks access and visible work before confirming an unchanged terminal watch", async () => {
-  const { store, url, token, post } = await liveRelay()
+it.concurrent("rechecks access and visible work before confirming an unchanged terminal watch", async ({
+  onTestFinished,
+}) => {
+  const { store, url, token, post } = await liveRelay(onTestFinished)
   const run = Effect.runSync
   const allowed = testDevice({ status: "offline" })
   const hidden = testDevice()
@@ -615,8 +621,10 @@ it("rechecks access and visible work before confirming an unchanged terminal wat
   await denied.body?.cancel()
 })
 
-it("keeps every device in order when the live overview exceeds one response", async () => {
-  const { store, database, url, token } = await liveRelay()
+it.concurrent("keeps every device in order when the live overview exceeds one response", async ({
+  onTestFinished,
+}) => {
+  const { store, database, url, token } = await liveRelay(onTestFinished)
   database.exec("PRAGMA synchronous = NORMAL")
   const description = "测试站".repeat(170)
   for (let i = 0; i < 1_300; i++) {
@@ -642,8 +650,10 @@ it("keeps every device in order when the live overview exceeds one response", as
   expect(next.find((device) => device.id === worker.id)?.status).toBe("offline")
 })
 
-it("sends only the requested inventory fields and keeps cached bot targets when a gateway goes offline", async () => {
-  const { store, database, url, token } = await liveRelay()
+it.concurrent("sends only the requested inventory fields and keeps cached bot targets when a gateway goes offline", async ({
+  onTestFinished,
+}) => {
+  const { store, database, url, token } = await liveRelay(onTestFinished)
   const run = Effect.runSync
   const bot = { id: BotId.make("research"), name: "Research", description: "Reports" }
   const device = testDevice({
@@ -754,8 +764,10 @@ it("sends only the requested inventory fields and keeps cached bot targets when 
   ])
 })
 
-it("keeps every possible bot match when a slash could belong to either name", async () => {
-  const { store, url, token } = await liveRelay()
+it.concurrent("keeps every possible bot match when a slash could belong to either name", async ({
+  onTestFinished,
+}) => {
+  const { store, url, token } = await liveRelay(onTestFinished)
   const bots = [
     { id: BotId.make("whole"), name: "Café/Studio/Design" },
     { id: BotId.make("nested"), name: "Studio/Design" },
@@ -784,8 +796,10 @@ it("keeps every possible bot match when a slash could belong to either name", as
   ])
 })
 
-it("previews and replaces only the selected worker's upgrade, even with duplicate names", async () => {
-  const { store, url, token, directory } = await liveRelay()
+it.concurrent("previews and replaces only the selected worker's upgrade, even with duplicate names", async ({
+  onTestFinished,
+}) => {
+  const { store, url, token, directory } = await liveRelay(onTestFinished)
   const run = Effect.runSync
   const target = testDevice({ status: "offline" })
   const peer = testDevice({ status: "offline" })
@@ -842,8 +856,10 @@ it("previews and replaces only the selected worker's upgrade, even with duplicat
   ).resolves.toMatchObject([{ targetDeviceId: target.id }])
 })
 
-it("rejects unprivileged, forgotten and ambiguous upgrade targets without queuing work", async () => {
-  const { store, url, token, post } = await liveRelay()
+it.concurrent("rejects unprivileged, forgotten and ambiguous upgrade targets without queuing work", async ({
+  onTestFinished,
+}) => {
+  const { store, url, token, post } = await liveRelay(onTestFinished)
   const run = Effect.runSync
   const device = testDevice({ status: "offline" })
   run(store.upsertDevice(device))
@@ -873,8 +889,10 @@ it("rejects unprivileged, forgotten and ambiguous upgrade targets without queuin
   expect(run(store.listOperations())).toEqual([])
 })
 
-it("returns the field error without an exception wrapper for invalid relay requests", async () => {
-  const { post } = await liveRelay()
+it.concurrent("returns the field error without an exception wrapper for invalid relay requests", async ({
+  onTestFinished,
+}) => {
+  const { post } = await liveRelay(onTestFinished)
   for (const [path, field, valid] of [
     ["/api/tasks", "prompt", {}],
     ["/api/auth/pairings", "label", { roles: ["client"] }],
@@ -891,8 +909,10 @@ it("returns the field error without an exception wrapper for invalid relay reque
   }
 })
 
-it("names exactly the incompatible devices and returns a conflict for every blocked upgrade fleet", async () => {
-  const { post, store } = await liveRelay()
+it.concurrent("names exactly the incompatible devices and returns a conflict for every blocked upgrade fleet", async ({
+  onTestFinished,
+}) => {
+  const { post, store } = await liveRelay(onTestFinished)
   const devices = [
     testDevice({ name: "first-host" }),
     testDevice({ name: "second-host" }),
@@ -916,8 +936,10 @@ it("names exactly the incompatible devices and returns a conflict for every bloc
   }
 })
 
-it("still explains which tasks block forgetting a device whose queue is nearly full", async () => {
-  const { store, url, token } = await liveRelay()
+it.concurrent("still explains which tasks block forgetting a device whose queue is nearly full", async ({
+  onTestFinished,
+}) => {
+  const { store, url, token } = await liveRelay(onTestFinished)
   const device = testDevice({ status: "offline" })
   Effect.runSync(store.upsertDevice(device))
   for (let index = 0; index < 100; index += 1)
@@ -933,8 +955,10 @@ it("still explains which tasks block forgetting a device whose queue is nearly f
   })
 })
 
-it("keeps all recent task IDs in thread history when handoff context fills the full response", async () => {
-  const { store, url, token, directory } = await liveRelay()
+it.concurrent("keeps all recent task IDs in thread history when handoff context fills the full response", async ({
+  onTestFinished,
+}) => {
+  const { store, url, token, directory } = await liveRelay(onTestFinished)
   const run = Effect.runSync
   const target = worker()
   run(store.upsertDevice(target))
@@ -981,8 +1005,10 @@ it("keeps all recent task IDs in thread history when handoff context fills the f
   expect(JSON.parse(stdout)).toEqual(history)
 })
 
-it("keeps task inputs and past answers out of status replies, including retried submissions", async () => {
-  const { store, url, token } = await liveRelay()
+it.concurrent("keeps task inputs and past answers out of status replies, including retried submissions", async ({
+  onTestFinished,
+}) => {
+  const { store, url, token } = await liveRelay(onTestFinished)
   const run = Effect.runSync
   const target = worker()
   run(store.upsertDevice(target))
@@ -1050,8 +1076,10 @@ it("keeps task inputs and past answers out of status replies, including retried 
   expect(await post("", input, "")).toEqual(await Effect.runPromise(client.getTask(task.id)))
 })
 
-it("settles stale and legacy cancellation replies without resending the same cancellation", async () => {
-  const { store, url, token } = await liveRelay()
+it.concurrent("settles stale and legacy cancellation replies without resending the same cancellation", async ({
+  onTestFinished,
+}) => {
+  const { store, url, token } = await liveRelay(onTestFinished)
   const run = Effect.runSync
   const target = worker()
   run(store.upsertDevice(target))
@@ -1114,8 +1142,10 @@ it("settles stale and legacy cancellation replies without resending the same can
   await vi.waitFor(() => expect(run(store.getTask(taskId)).status).toBe("cancelled"))
 })
 
-it("acknowledges every kind of replayed terminal message after the original history is pruned", async () => {
-  const { store, url, token } = await liveRelay()
+it.concurrent("acknowledges every kind of replayed terminal message after the original history is pruned", async ({
+  onTestFinished,
+}) => {
+  const { store, url, token } = await liveRelay(onTestFinished)
   const run = Effect.runSync
   const target = worker()
   run(store.upsertDevice(target))
