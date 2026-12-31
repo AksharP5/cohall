@@ -3987,14 +3987,21 @@ const makeService = (
     ReadonlyArray<AuthSession>,
     PersistenceError
   > {
-    const rows = yield* persist("RelayStore.listAuthSessions", () =>
-      db
-        .query<AuthSessionRow, [string]>(
-          `SELECT * FROM auth_sessions
-           ORDER BY (revoked_at IS NULL AND expires_at > ?) DESC, created_at DESC, id LIMIT ${maxListedSessions}`,
-        )
-        .all(now()),
-    )
+    const rows = yield* persist("RelayStore.listAuthSessions", () => {
+      const timestamp = now()
+      const active = "revoked_at IS NULL AND expires_at > ?"
+      const order = "ORDER BY created_at DESC, id LIMIT ?"
+      // Sorting on a time-dependent expression would read and sort the whole history.
+      const list = (condition: string, limit: number) =>
+        db
+          .query<AuthSessionRow, [string, number]>(
+            `SELECT * FROM auth_sessions WHERE ${condition} ${order}`,
+          )
+          .all(timestamp, limit)
+      const current = list(active, maxListedSessions)
+      if (current.length === maxListedSessions) return current
+      return current.concat(list(`NOT (${active})`, maxListedSessions - current.length))
+    })
     return yield* Effect.forEach(rows, authSessionFromRow)
   })
 
@@ -4306,7 +4313,9 @@ const migrate = (db: Database): Effect.Effect<void, PersistenceError> =>
           roles_json TEXT NOT NULL, created_at TEXT NOT NULL, expires_at TEXT NOT NULL,
           last_seen_at TEXT NOT NULL, bound_device_id TEXT, revoked_at TEXT
         );
-        CREATE INDEX IF NOT EXISTS auth_sessions_token ON auth_sessions(token_hash);
+        -- UNIQUE already indexes token_hash.
+        DROP INDEX IF EXISTS auth_sessions_token;
+        CREATE INDEX IF NOT EXISTS auth_sessions_recent ON auth_sessions(created_at DESC, id, expires_at, revoked_at);
       `)
     for (const table of ["auth_pairings", "auth_sessions"]) {
       const columns = db.query<{ name: string }>(`PRAGMA table_info(${table})`).all()
