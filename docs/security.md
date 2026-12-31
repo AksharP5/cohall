@@ -103,8 +103,9 @@ clients' oldest results before they're read. Set these variables on the relay an
   the count limit. With both limits off, history can grow until the disk fills.
 
 The first limit reached applies. **Startup can remove unread results and files**,
-including after a restore. The relay checks for expired tasks every minute and
-works through large backlogs in batches. Both limits keep unfinished tasks, their
+including after a restore. With age limits enabled, the relay checks at startup
+and one minute after each cleanup finishes. It handles requests and checks
+deadlines between batches. Both limits keep unfinished tasks, their
 ancestors and replies from their direct children. Once the parent finishes,
 the next cleanup can remove those replies. The count limit can also keep extra
 tasks for thread routing. After a turn

@@ -1714,6 +1714,33 @@ it("checks every expired prompt in a thread before replacing its title", () => {
   expect(run(store.threadHistory(custom)).thread.title).toBe("Project notes")
 })
 
+it("expires an entire backlog without removing newer turns from the same thread", async () => {
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date("2030-01-01") })
+  onTestFinished(() => {
+    vi.useRealTimers()
+  })
+  const { store } = openTestRelay()
+  const run = Effect.runSync
+  const device = testDevice()
+  run(store.upsertDevice(device))
+  const first = run(store.createDelegation({ prompt: "First" }, device.id, "owner"))
+  run(store.requestCancellation(first.id))
+  const finishTurn = (prompt: string) => {
+    const turn = run(
+      store.createDelegation({ prompt, threadId: first.threadId }, device.id, "owner"),
+    )
+    return run(store.requestCancellation(turn.id))
+  }
+  for (let i = 0; i < 70; i++) finishTurn("Expired")
+  vi.setSystemTime("2030-01-03")
+  const latest = finishTurn("Keep")
+  await Effect.runPromise(store.pruneExpiredHistory(1))
+  const history = run(store.threadHistory(first.threadId))
+  expect(history.tasks.map((task) => task.id)).toEqual([latest.id])
+  expect(history.messages.map((message) => message.content)).toEqual(["Keep"])
+  expect(history.thread.title).toBe("Keep")
+})
+
 it("expires finished tasks by completion time, retaining active work and used request IDs", () => {
   const { store } = openTestRelay()
   vi.useFakeTimers({ toFake: ["Date"], now: new Date("2030-01-01T00:00:00Z") })

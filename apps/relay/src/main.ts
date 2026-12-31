@@ -1889,7 +1889,6 @@ export const runRelay = async (): Promise<void> => {
         ? `[${address.address}]:${address.port}`
         : `${address?.address ?? configuration.host}:${address?.port ?? configuration.port}`
   console.log(`Cohall relay listening on http://${listener}`)
-  let nextHistorySweep = 0
   const enforceDeadlines = Effect.gen(function* () {
     const store = yield* RelayStore.Service
     yield* store.expireTasks(sendCancellation)
@@ -1899,21 +1898,28 @@ export const runRelay = async (): Promise<void> => {
         Effect.catch(() => Effect.void),
       )
     }
-    if (configuration.historyDays !== undefined && performance.now() >= nextHistorySweep) {
-      nextHistorySweep = performance.now() + 60_000
-      const more = yield* store.pruneExpiredHistory(configuration.historyDays)
-      if (more) nextHistorySweep = 0
-    }
   }).pipe(
     Effect.catch((cause) => Effect.logError(cause)),
     Effect.repeat({ schedule: Schedule.spaced("1 second") }),
   )
-  const deadlineWork = runtime
-    .runPromise(enforceDeadlines, { signal: stopping.signal })
+  // After a restore, cleanup can span several deadline checks.
+  const { historyDays } = configuration
+  const pruneHistory =
+    historyDays === undefined
+      ? Effect.void
+      : RelayStore.Service.pipe(
+          Effect.flatMap((store) => store.pruneExpiredHistory(historyDays)),
+          Effect.catch((cause) => Effect.logError(cause)),
+          Effect.repeat({ schedule: Schedule.spaced("1 minute") }),
+        )
+  const maintenance = runtime
+    .runPromise(Effect.all([enforceDeadlines, pruneHistory], { concurrency: 2 }), {
+      signal: stopping.signal,
+    })
     .catch((cause: unknown) => {
       if (!stopping.signal.aborted)
         console.error(
-          `Task deadline enforcement failed: ${cause instanceof Error ? cause.message : String(cause)}`,
+          `Relay maintenance failed: ${cause instanceof Error ? cause.message : String(cause)}`,
         )
     })
   const shutdown = async (): Promise<void> => {
@@ -1921,7 +1927,7 @@ export const runRelay = async (): Promise<void> => {
       return
     }
     stopping.abort()
-    await deadlineWork
+    await maintenance
     for (const socket of websocketServer.clients) {
       socket.close(1001, "Relay shutting down")
     }
