@@ -120,7 +120,7 @@ it("does not count the doctor's successful self-test as a host connection", asyn
   })
 })
 
-it("records real initialization, discovery, received calls and shutdown without payloads", async () => {
+it.concurrent("records real initialization, discovery, received calls and shutdown without payloads", async () => {
   await withHost(async ({ configPath, relayUrl, connect }) => {
     const { client, stderr } = await connect()
     await vi.waitFor(
@@ -268,7 +268,7 @@ syncBuiltinESMExports();`,
   },
 )
 
-it("keeps concurrent host launches and selected configurations separate", async () => {
+it.concurrent("keeps concurrent host launches and selected configurations separate", async () => {
   await withHost(async ({ directory, configPath, connect }) => {
     const otherConfig = join(directory, "other.json")
     const hosts = await Promise.all([
@@ -293,7 +293,7 @@ it("keeps concurrent host launches and selected configurations separate", async 
   })
 })
 
-it("bounds retained launches, client identity size and stale storage", async () => {
+it.concurrent("bounds retained launches, client identity size and stale storage", async () => {
   await withHost(async ({ configPath, connect }) => {
     const directory = `${configPath}.mcp-hosts`
     await mkdir(directory, { mode: 0o700 })
@@ -339,7 +339,7 @@ it("bounds retained launches, client identity size and stale storage", async () 
   })
 })
 
-it("keeps tools available without reading, writing or pruning through a linked directory", async () => {
+it.concurrent("keeps tools available without reading, writing or pruning through a linked directory", async () => {
   await withHost(async ({ directory, configPath, connect }) => {
     const target = join(directory, "elsewhere")
     await mkdir(target, { mode: 0o700 })
@@ -369,7 +369,7 @@ it.skipIf(process.platform === "win32")("leaves shared diagnostics directories a
   })
 })
 
-it("prunes only Cohall records whose launch ID matches the file name", async () => {
+it.concurrent("prunes only Cohall records whose launch ID matches the file name", async () => {
   await withHost(async ({ configPath, connect }) => {
     const directory = `${configPath}.mcp-hosts`
     const first = await connect()
@@ -392,7 +392,7 @@ it("prunes only Cohall records whose launch ID matches the file name", async () 
   })
 })
 
-it("keeps MCP tools working when diagnostics cannot be written and reports the failure once", async () => {
+it.concurrent("keeps MCP tools working when diagnostics cannot be written and reports the failure once", async () => {
   await withHost(async ({ configPath, connect }) => {
     await writeFile(`${configPath}.mcp-hosts`, "Blocked diagnostics directory")
     const { client, stderr } = await connect()
@@ -409,7 +409,7 @@ it("keeps MCP tools working when diagnostics cannot be written and reports the f
   })
 })
 
-it.each(["invalid JSON", "x".repeat(4_097)])(
+it.concurrent.each(["invalid JSON", "x".repeat(4_097)])(
   "makes a corrupt or oversized saved record visible (%#)",
   async (body) => {
     await withHost(async ({ configPath, connect }) => {
@@ -432,7 +432,7 @@ it.each(["invalid JSON", "x".repeat(4_097)])(
   },
 )
 
-it("distinguishes a launch without initialization from a failure before MCP startup", async () => {
+it.concurrent("distinguishes a launch without initialization from a failure before MCP startup", async () => {
   await withHost(async ({ directory, configPath, relayUrl, transport }) => {
     const connection = transport()
     await connection.transport.start()
@@ -470,7 +470,7 @@ it("distinguishes a launch without initialization from a failure before MCP star
   })
 })
 
-it("explains incomplete historical discovery without claiming a live connection", async () => {
+it.concurrent("explains incomplete historical discovery without claiming a live connection", async () => {
   await withHost(async ({ configPath, connect }) => {
     const { client } = await connect()
     await client.close()
