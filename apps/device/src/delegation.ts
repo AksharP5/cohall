@@ -227,7 +227,13 @@ export const markResultSeen = async (
     .then((ack) => (ack._tag === "None" ? "The inbox update timed out." : undefined))
     .catch((cause: unknown) => {
       signal?.throwIfAborted()
-      if (cause instanceof RelayRequestError && cause.status === 404) return undefined
+      // A legacy relay may have no inbox route or no entry for this caller.
+      if (
+        task.inboxPending === undefined &&
+        cause instanceof RelayRequestError &&
+        cause.status === 404
+      )
+        return undefined
       return `The inbox update failed (${cause instanceof Error ? cause.message : String(cause)}).`
     })
   if (warning === undefined) return
