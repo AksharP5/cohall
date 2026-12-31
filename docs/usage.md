@@ -155,6 +155,10 @@ cohall delegate --thread <thread-id> --prompt 'Now fix it and run the tests.'
 If the latest top-level task went to a [named bot](#named-bots), this command
 returns to that bot. Pass `--provider codex` to switch back to a coding agent.
 
+If the relay returns a different thread, Cohall rejects the reply and leaves
+the inbox alone. If the error says the relay may have accepted the follow-up,
+check `cohall tasks` before sending it again.
+
 For a coding follow-up, Cohall prefers the last computer selected for that
 provider in the thread. It must still match the workspace, provider, files
 and deadline. If the worker no longer matches or the provider is new to this

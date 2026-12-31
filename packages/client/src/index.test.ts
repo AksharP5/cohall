@@ -340,6 +340,13 @@ it("keeps messages but drops duplicate task text and routing fields from legacy 
     tasks: [task],
     truncated: false,
   })
+
+  const other = makeThreadId()
+  for (const read of [client.threadHistory(other), client.threadContext(other, "target")]) {
+    await expect(Effect.runPromise(read)).rejects.toMatchObject({
+      message: expect.stringContaining(`different thread than ${other}`),
+    })
+  }
 })
 
 it("assembles large device pages and restores name ordering", async () => {
@@ -1237,6 +1244,30 @@ it("warns without resubmitting when an accepted task cannot be decoded", async (
   await expect(Effect.runPromise(client.createTask({ prompt: "Deploy" }))).rejects.toMatchObject({
     _tag: "RelayClient.DecodeError",
     message: expect.stringContaining("Check cohall tasks or the list_tasks tool"),
+  })
+  expect(requests).toHaveLength(1)
+})
+
+it("does not accept a different thread's result after submitting a follow-up", async ({
+  onTestFinished,
+}) => {
+  const threadId = makeThreadId()
+  const reply = {
+    id: makeTaskId(),
+    threadId: makeThreadId(),
+    targetDeviceId: makeDeviceId(),
+    provider: "codex",
+    status: "completed",
+    prompt: "Continue",
+    result: "Unrelated answer",
+    createdAt: now(),
+    updatedAt: now(),
+  }
+  const { client, requests } = await relayAnswering(onTestFinished, [[201, reply]])
+  await expect(
+    Effect.runPromise(client.createTask({ threadId, prompt: "Continue" })),
+  ).rejects.toMatchObject({
+    message: expect.stringMatching(/different thread.*Check cohall tasks/),
   })
   expect(requests).toHaveLength(1)
 })
