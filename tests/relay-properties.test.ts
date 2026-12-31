@@ -1142,6 +1142,51 @@ const connectWorker = async (
   return { socket, events, send }
 }
 
+it.concurrent("stops an expired file task before reusing a slot that lost file support", async ({
+  onTestFinished,
+}) => {
+  const { store, url, token, directory } = await liveRelay(onTestFinished)
+  const run = Effect.runSync
+  const device = worker()
+  run(store.upsertDevice(device))
+  const expiresAt = Timestamp.make(new Date(Date.now() + 60_000).toISOString())
+  const review = {
+    prompt: "Review",
+    attachments: [{ name: "report.txt", data: Buffer.from("draft").toString("base64") }],
+  }
+  const first = run(store.createDelegation({ ...review, expiresAt }, device.id, "owner"))
+  const { runId } = run(store.assignTask(first.id, { markDispatched: true })).work
+  if (!runId) throw new Error("Missing first run")
+  run(store.acceptTask(first.id, device.id, runId))
+  run(store.requeueTasksFor(device.id))
+  const second = run(store.createDelegation(review, device.id, "owner"))
+  const next = run(store.createDelegation({ prompt: "Build" }, device.id, "owner"))
+
+  expect(makeDeadlineDue(directory, expiresAt)).toBe(1)
+  const { send, events } = await connectWorker(
+    url,
+    token,
+    {
+      ...device,
+      capabilities: device.capabilities.filter(({ id }) => id !== "task-attachments"),
+    },
+    onTestFinished,
+  )
+  const turn = { taskId: first.id, runId }
+  await vi.waitFor(() => expect(events).toContainEqual({ _tag: "CancelTask", ...turn }))
+  expect(run(store.getTask(second.id)).status).toBe("queued")
+  send({ _tag: "TaskCancelled", ...turn })
+  await vi.waitFor(() => expect(run(store.getTask(next.id)).status).toBe("assigned"))
+  expect(run(store.getTask(first.id))).toMatchObject({ status: "failed", error: taskDeadlineError })
+  expect(run(store.getTask(second.id))).toMatchObject({
+    status: "failed",
+    error: expect.stringContaining("Upgrade the worker"),
+  })
+  expect(run(store.listAttachments(second.id))).toEqual([
+    { name: "report.txt", direction: "input", bytes: 5 },
+  ])
+})
+
 it.concurrent("sends each stop once when a worker cancels a parent and child together", async ({
   onTestFinished,
 }) => {

@@ -825,6 +825,12 @@ export const runRelay = async (): Promise<void> => {
     )
   }
 
+  const unassignedTask = (task: Task) => {
+    // An interrupted turn can expire while checking capabilities or claiming it.
+    if (task.status === "cancelling") sendCancellation(task)
+    return { task, slotOccupied: !isSettledTask(task) }
+  }
+
   const dispatchTask = async (
     task: Task,
   ): Promise<{ readonly task: Task; readonly slotOccupied: boolean }> => {
@@ -836,19 +842,17 @@ export const runRelay = async (): Promise<void> => {
         return { task, slotOccupied: false }
       }
       if (missing === "task-attachments") {
-        return {
-          task: await Effect.runPromise(
-            store
-              .failTask(
-                task.id,
-                task.targetDeviceId,
-                "Target worker no longer supports task file attachments. Upgrade the worker and retry.",
-                task.runId,
-              )
-              .pipe(Effect.andThen(store.getTask(task.id))),
-          ),
-          slotOccupied: false,
-        }
+        const updated = await Effect.runPromise(
+          store
+            .failTask(
+              task.id,
+              task.targetDeviceId,
+              "Target worker no longer supports task file attachments. Upgrade the worker and retry.",
+              task.runId,
+            )
+            .pipe(Effect.andThen(store.getTask(task.id))),
+        )
+        return unassignedTask(updated)
       }
     }
     const channel = hub.openChannel(task.targetDeviceId)
@@ -856,17 +860,7 @@ export const runRelay = async (): Promise<void> => {
     // Claim, materialize, size-check, and mark dispatched in one transaction so failures cannot strand work.
     const assignment = Effect.runSync(store.assignTask(task.id, { markDispatched: true }))
     const assigned = assignment.work
-    if (!assignment.claimed || assigned.status !== "assigned") {
-      if (assigned.status === "cancelling") sendCancellation(assigned)
-      return {
-        task: assigned,
-        slotOccupied:
-          assigned.status === "queued" ||
-          assigned.status === "assigned" ||
-          assigned.status === "running" ||
-          assigned.status === "cancelling",
-      }
-    }
+    if (!assignment.claimed || assigned.status !== "assigned") return unassignedTask(assigned)
     const sendOutcome = channel.send(assignment.frame)
     if (sendOutcome === "sent") {
       return { task: assigned, slotOccupied: true }
