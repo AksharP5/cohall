@@ -867,9 +867,12 @@ const activeOperationsSql = "('queued', 'assigned', 'running')"
 const terminalOperationsSql = "('completed', 'failed')"
 const codingProviders = Provider.literals.filter((provider) => provider !== "grok-bot")
 
-// octet_length avoids reading entire bot rosters. SQLite NOCASE only folds ASCII,
-// so names with multibyte characters still need JavaScript's case conversion.
+// octet_length avoids reading entire bot rosters.
 const botHostsSql = "octet_length(bots_json) > octet_length('[]') OR bots_unavailable = 1"
+// SQLite otherwise scans unrelated workers in name or ID order.
+const fromBotHosts = `FROM devices INDEXED BY devices_bot_hosts
+  WHERE forgotten_at IS NULL AND (${botHostsSql})`
+// SQLite NOCASE only folds ASCII, so multibyte names also need JavaScript's case conversion.
 const extraTargetsSql = `${botHostsSql}
   OR length(name) <> length(CAST(name AS BLOB))
   OR length(hostname) <> length(CAST(hostname AS BLOB))`
@@ -1719,15 +1722,12 @@ const makeService = (
       // A bot must match exactly one host. It has its own slot and no workspace.
       // A parent can supply a deadline even when the child didn't specify one.
       if (input.botId !== undefined) {
-        const visible = `WHERE forgotten_at IS NULL ${filter.sql}`
-        // Without the hint SQLite scans every worker to return the rows in name order.
         const hosts = db
           .query<RoutingRow, [number, string, ...string[]]>(
             `SELECT id, name, platform, status, providers_json,
                CASE WHEN ? THEN capabilities_json ELSE '[]' END AS capabilities_json,
                '[]' AS workspaces_json, ${uncachedRosters}
-             FROM devices INDEXED BY devices_extra_targets ${visible}
-               AND (${extraTargetsSql}) AND (${botHostsSql})
+             ${fromBotHosts} ${filter.sql}
              ORDER BY name COLLATE NOCASE, id`,
           )
           .iterate(
@@ -1752,7 +1752,8 @@ const makeService = (
         // Distinguish an unknown bot from a client with no visible devices.
         const first = db
           .query<RoutingRow>(
-            `SELECT ${routingColumns}, status, ${noRoster} FROM devices ${visible} LIMIT 1`,
+            `SELECT ${routingColumns}, status, ${noRoster}
+             FROM devices WHERE forgotten_at IS NULL ${filter.sql} LIMIT 1`,
           )
           .get(0, ...filter.parameters)
         return first === null ? [] : [routingDevice(first)]
@@ -1910,7 +1911,7 @@ const makeService = (
     const filter = deviceFilter(targets)
     const visible = `FROM devices WHERE forgotten_at IS NULL AND id > ? ${filter.sql}`
     if (view === "bots") {
-      const listings = bots === "only" ? `AND (${botHostsSql})` : ""
+      const listings = bots === "only" ? `${fromBotHosts} AND id > ? ${filter.sql}` : visible
       return yield* readBatchedPage(
         "RelayStore.listDevicePage",
         after,
@@ -1919,7 +1920,7 @@ const makeService = (
           db
             .query<BotHostRow>(
               `SELECT id, name, hostname, status, bots_json, bots_unavailable
-               ${visible} ${listings} ORDER BY id LIMIT ?`,
+               ${listings} ORDER BY id LIMIT ?`,
             )
             .iterate(cursor ?? "", ...filter.parameters, batch + 1),
         (row) => decodeBotHost({ ...row, ...rosterFields(row) }),
@@ -4351,6 +4352,8 @@ const migrate = (db: Database): Effect.Effect<void, PersistenceError> =>
         WHERE forgotten_at IS NULL;
       CREATE INDEX IF NOT EXISTS devices_hostname ON devices(hostname COLLATE NOCASE, id)
         WHERE forgotten_at IS NULL;
+      CREATE INDEX IF NOT EXISTS devices_bot_hosts ON devices(id)
+        WHERE forgotten_at IS NULL AND (${botHostsSql});
       CREATE INDEX IF NOT EXISTS devices_extra_targets ON devices(id)
         WHERE forgotten_at IS NULL AND (${extraTargetsSql});
     `)
