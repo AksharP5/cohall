@@ -7,14 +7,12 @@ import { commandOutput } from "./command-output.ts"
 const main = async (): Promise<void> => {
   const command = process.argv[2] ?? "help"
   if (command === "--version" || command === "version") {
-    commandOutput.print(version)
-    return
+    return commandOutput.print(version)
   }
   const commandArguments = process.argv.slice(3)
   const help = commandHelp(command, commandArguments)
   if (help !== undefined) {
-    commandOutput.print(help)
-    return
+    return commandOutput.print(help)
   }
   if (isGuideCommand(command)) {
     const { runGuide } = await import("./guides.ts")
@@ -31,8 +29,7 @@ const main = async (): Promise<void> => {
       return
     }
     const { runRelayCommand } = await import("./relay-command.ts")
-    commandOutput.print(JSON.stringify(await runRelayCommand(commandArguments), null, 2))
-    return
+    return commandOutput.print(JSON.stringify(await runRelayCommand(commandArguments), null, 2))
   }
   if (command === "device") {
     const { Effect } = await import("effect")

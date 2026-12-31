@@ -65,6 +65,23 @@ it("keeps the full result on stdout when its inbox receipt fails", async () => {
   })
 })
 
+it.skipIf(process.platform !== "linux")(
+  "reports the accepted task when a stream cannot save the submission",
+  async () => {
+    const { id, env, receipts } = await serveTask("running")
+    const send = [process.execPath, cli, "send", "--no-wait", "--target", id, "Inspect"]
+    await expect(
+      promisify(execFile)("bash", ["--norc", "-c", 'exec "$@" > /dev/full', "bash", ...send], {
+        env,
+      }),
+    ).rejects.toMatchObject({
+      code: 1,
+      stderr: expect.stringMatching(new RegExp(`ENOSPC.*cohall wait ${id}`)),
+    })
+    expect(receipts()).toBe(0)
+  },
+)
+
 it.skipIf(process.platform === "win32")(
   "reports a full disk without losing the result or leaving half a file behind",
   async () => {
