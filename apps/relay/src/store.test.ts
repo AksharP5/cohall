@@ -456,24 +456,29 @@ const orderedDeviceId = (index: number) =>
 it("keeps ambiguous names and hostnames across filtered target pages", () => {
   const { store } = openTestRelay()
   const run = Effect.runSync
-  const byName = testDevice({ id: orderedDeviceId(2), name: "Kit" })
+  const byName = testDevice({ id: orderedDeviceId(2), name: "Kit", hostname: "KIT" })
+  const alias = testDevice({ id: orderedDeviceId(3), name: "Montréal", hostname: "kit" })
   // JavaScript lowercases the Kelvin sign to ASCII k.
   const byHost = testDevice({ id: orderedDeviceId(4), hostname: "\u212AIT" })
   for (const device of [
     testDevice({ id: orderedDeviceId(1), providers: ["grok-bot"], bots: [] }),
     byName,
-    testDevice({ id: orderedDeviceId(3), name: "Montréal" }),
+    alias,
     byHost,
   ])
     run(store.upsertDevice(device))
 
   const options = { target: "\u212Ait", limit: 2 }
   const first = run(store.listDevicePage(undefined, "targets", options))
-  expect(first.devices[0]?.id).toBe(byName.id)
+  expect(first.devices.map(({ id }) => id)).toEqual([byName.id, alias.id])
   expect(first.nextCursor).toBe(first.devices.at(-1)?.id)
   const last = run(store.listDevicePage(first.nextCursor, "targets", options))
   expect(last.devices.map(({ id }) => id)).toEqual([byHost.id])
   expect(last.nextCursor).toBeUndefined()
+  const limited = run(
+    store.listDevicePage(undefined, "targets", { ...options, targets: [byHost.id] }),
+  )
+  expect(limited.devices.map(({ id }) => id)).toEqual([byHost.id])
 })
 
 it("pages Bot rosters by UUID without skipping a renamed device", async () => {
