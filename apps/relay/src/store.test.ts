@@ -11,6 +11,8 @@ import {
   version,
   maxAttachmentBytes,
   maxDevicePageResponseBytes,
+  maxDevicePageDevices,
+  maxInventoryPageDevices,
   defaultDevicePageSize,
   maxSocketPayloadBytes,
   AnswerTaskInput,
@@ -570,10 +572,10 @@ it("keeps a computer's bots while its gateway is unavailable or its worker resta
   expect(listed()?.bots).toBeUndefined()
 })
 
-it("continues after one device merges near-limit hello and heartbeat frames", async () => {
+it("keeps a large device between batches reachable when it needs a page of its own", async () => {
   const { store } = openTestRelay()
   const first = testDevice({
-    id: orderedDeviceId(1),
+    id: orderedDeviceId(maxDevicePageDevices + 1),
     name: "large",
     bots: [],
     capabilities: Array.from({ length: 64 }, (_, index) => ({
@@ -608,7 +610,7 @@ it("continues after one device merges near-limit hello and heartbeat frames", as
   await Effect.runPromise(store.heartbeat(first.id, "online", bots))
   const second = Device.make({
     ...first,
-    id: orderedDeviceId(2),
+    id: orderedDeviceId(maxDevicePageDevices + 2),
     name: "small",
     bots: [],
     capabilities: [],
@@ -616,11 +618,18 @@ it("continues after one device merges near-limit hello and heartbeat frames", as
   })
   await Effect.runPromise(store.upsertDevice(second))
 
-  const page = await Effect.runPromise(store.listDevicePage())
+  const preceding = Array.from({ length: maxDevicePageDevices }, (_, i) => orderedDeviceId(i + 1))
+  for (const id of preceding) Effect.runSync(store.upsertDevice(testDevice({ id })))
+  const read = (after?: DeviceId) =>
+    Effect.runPromise(store.listDevicePage(after, "full", { limit: maxInventoryPageDevices }))
+  const small = await read()
+  expect(small.devices.map((device) => device.id)).toEqual(preceding)
+  expect(small.nextCursor).toBe(preceding.at(-1))
+  const page = await read(small.nextCursor)
   expect(page.devices.map((device) => device.id)).toEqual([first.id])
   expect(page.nextCursor).toBe(first.id)
   expect(Buffer.byteLength(JSON.stringify(page))).toBeLessThan(maxDevicePageResponseBytes)
-  const finalPage = await Effect.runPromise(store.listDevicePage(page.nextCursor))
+  const finalPage = await read(page.nextCursor)
   expect(finalPage.devices.map((device) => device.id)).toEqual([second.id])
   expect(finalPage.nextCursor).toBeUndefined()
 })

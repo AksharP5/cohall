@@ -43,9 +43,9 @@ import {
   TaskTrace,
   makeTaskRequestId,
   maxDevicePageDevices,
+  largeDevicePageSize,
   maxOverviewPageDevices,
   pagedOverviewTagPrefix,
-  maxVersionPageDevices,
   ThreadContext,
   ThreadHistory,
   UsageSummary,
@@ -444,19 +444,16 @@ const makeClient = <Reply extends typeof Task | typeof TaskSnapshot>(
       readonly probe?: boolean
     },
   ) => {
-    const largeVersions = view === "versions" && !options?.probe
-    const schema = devicePageSchema(
-      entry,
-      largeVersions ? maxVersionPageDevices : maxDevicePageDevices,
-    )
+    const pageSize = options?.probe ? maxDevicePageDevices : largeDevicePageSize(view)
+    const schema = devicePageSchema(entry, pageSize)
     const devicePage = (after?: DeviceId) => {
       const params = new URLSearchParams()
       if (view !== "full") params.set("view", view)
       if (options?.probe) params.set("limit", "1")
-      // Older relays ignore this flag but reject explicit limits above 256.
-      else if (largeVersions) params.set("large", "1")
+      // Older relays ignore large=1 and default to 16 full profiles without an explicit limit.
       else if (defaultDevicePageSize(view) < maxDevicePageDevices)
         params.set("limit", String(maxDevicePageDevices))
+      if (pageSize > maxDevicePageDevices) params.set("large", "1")
       if (options?.bots) params.set("bots", options.bots)
       if (after !== undefined) params.set("after", after)
       return request(

@@ -66,6 +66,7 @@ import {
   maxSocketPayloadBytes,
   defaultDevicePageSize,
   maxDevicePageResponseBytes,
+  maxDevicePageDevices,
   maxOverviewPageDevices,
   maxUpgradeDevices,
   maxTaskAttachments,
@@ -94,6 +95,7 @@ import {
 import { Context, Effect, Layer, Schema, Struct } from "effect"
 import { createHash, randomBytes } from "node:crypto"
 import { EventEmitter } from "node:events"
+import { scheduler } from "node:timers/promises"
 import { Database, lockRelay } from "./database.ts"
 import type { RelayConfiguration } from "./config.ts"
 
@@ -483,19 +485,32 @@ const decodeTargetRoster = Schema.decodeUnknownSync(
   DeviceTarget.mapFields(Struct.pick(["bots", "botsUnavailable"])),
 )
 
+interface DevicePageOptions {
+  readonly limit?: number
+  readonly target?: string
+  readonly bots?: "omit" | "only"
+  readonly targets?: ClientScope["targets"]
+}
+
+interface DevicePageBuffer<D> {
+  readonly devices: D[]
+  bytes: number
+}
+
 const readDevicePage = <Row, D extends Pick<Device, "id">>(
   rows: Iterable<Row>,
   limit: number,
   decodeRow: (row: Row) => D,
+  page: DevicePageBuffer<D> = { devices: [], bytes: 0 },
 ) => {
-  const devices: D[] = []
+  const { devices } = page
+  const end = devices.length + limit
   const targetBytes = 2 * 1024 * 1024 - 1024
-  let bytes = 0
   const finish = (nextCursor?: DeviceId) => {
     const cursor = nextCursor === undefined ? {} : { nextCursor }
     if (
-      bytes > targetBytes &&
-      bytes + Buffer.byteLength(JSON.stringify({ devices: [], ...cursor })) >
+      page.bytes > targetBytes &&
+      page.bytes + Buffer.byteLength(JSON.stringify({ devices: [], ...cursor })) >
         maxDevicePageResponseBytes
     )
       throw new Error("A device page exceeds the transfer limit")
@@ -503,12 +518,12 @@ const readDevicePage = <Row, D extends Pick<Device, "id">>(
   }
   for (const row of rows) {
     const last = devices.at(-1)
-    if (last && (devices.length === limit || bytes >= targetBytes)) return finish(last.id)
+    if (last && (devices.length === end || page.bytes >= targetBytes)) return finish(last.id)
     const device = decodeRow(row)
     const size = Buffer.byteLength(JSON.stringify(device)) + (last ? 1 : 0)
-    if (last && bytes + size > targetBytes) return finish(last.id)
+    if (last && page.bytes + size > targetBytes) return finish(last.id)
     devices.push(device)
-    bytes += size
+    page.bytes += size
   }
   return finish()
 }
@@ -1785,20 +1800,11 @@ const makeService = (
     return entry
   }
 
-  const listDevicePage = (
-    after?: DeviceId,
-    view: DeviceView = "full",
-    {
-      limit = defaultDevicePageSize(view),
-      target,
-      bots,
-      targets,
-    }: {
-      readonly limit?: number
-      readonly target?: string
-      readonly bots?: "omit" | "only"
-      readonly targets?: ClientScope["targets"]
-    } = {},
+  const readDeviceBatch = (
+    after: DeviceId | undefined,
+    view: DeviceView,
+    { limit = defaultDevicePageSize(view), target, bots, targets }: DevicePageOptions,
+    page?: DevicePageBuffer<Device | DeviceHealth>,
   ) =>
     persist("RelayStore.listDevicePage", () => {
       const filter = deviceFilter(targets)
@@ -1899,8 +1905,36 @@ const makeService = (
         )
         .iterate(...parameters)
       const decodeDevice = view === "health" ? decodeDeviceHealth : decodeFullDevice
-      return readDevicePage(rows, limit, (row) => decodeDevice(deviceFields(row)))
+      return readDevicePage(rows, limit, (row) => decodeDevice(deviceFields(row)), page)
     })
+
+  const listDevicePage = (
+    after?: DeviceId,
+    view: DeviceView = "full",
+    options: DevicePageOptions = {},
+  ) => {
+    const { limit } = options
+    if (
+      limit === undefined ||
+      limit <= maxDevicePageDevices ||
+      (view !== "full" && view !== "health")
+    )
+      return readDeviceBatch(after, view, options)
+
+    return Effect.gen(function* () {
+      const page: DevicePageBuffer<Device | DeviceHealth> = { devices: [], bytes: 0 }
+      let cursor = after
+      for (;;) {
+        const batch = Math.min(maxDevicePageDevices, limit - page.devices.length)
+        const end = page.devices.length + batch
+        const result = yield* readDeviceBatch(cursor, view, { ...options, limit: batch }, page)
+        if (!result.nextCursor || page.devices.length < end || end === limit) return result
+        cursor = result.nextCursor
+        // Close each SQLite cursor before letting other requests run between batches.
+        yield* Effect.promise(() => scheduler.yield())
+      }
+    })
+  }
 
   // Group in index order so a page can stop before joining or sorting later devices.
   function* usageDevices(requester?: AuthSessionId, page?: { after?: DeviceId | undefined }) {
