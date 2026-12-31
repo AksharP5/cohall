@@ -941,7 +941,7 @@ describe("device relay connection", () => {
     },
   )
 
-  it("reruns a restored first turn without resuming a session created after the backup", async () => {
+  it("reruns a restored first turn without counting completed runs as crashes", async () => {
     const { server, relayUrl } = await startServer()
     const task = assignedTask("Unfinished in the backup", {
       runId: TaskRunId.make(crypto.randomUUID()),
@@ -958,16 +958,19 @@ describe("device relay connection", () => {
         const event = Schema.decodeUnknownSync(SocketEvent)(JSON.parse(message.toString()))
         if (event._tag === "DeviceHello")
           socket.send(JSON.stringify({ _tag: "TaskAssigned", task }))
-        if (event._tag !== "TaskFinished") return
+        if (event._tag !== "TaskFinished" && event._tag !== "TaskFailed") return
         finished.push(connection)
         socket.send(JSON.stringify({ _tag: "TaskSettled", taskId: task.id, runId: task.runId }))
-        if (connection === 1) socket.close()
+        if (connection < 4) socket.close()
       })
     })
     void run(relayUrl)
-    await vi.waitFor(() => expect(finished).toEqual([1, 2]), { timeout: 8_000 })
-    expect(provider).toHaveBeenCalledTimes(2)
-    expect(provider.mock.calls[1]?.[0].sessionId).toBeUndefined()
+    await vi.waitFor(() => expect(finished).toEqual([1, 2, 3, 4]), { timeout: 8_000 })
+    expect(provider).toHaveBeenCalledTimes(4)
+    for (const [options] of provider.mock.calls.slice(1)) {
+      expect(options.sessionId).toBeUndefined()
+      expect(options.prompt).toContain("earlier attempt")
+    }
   })
 
   it("tells the agent about interrupted attempts and gives up after three", async () => {

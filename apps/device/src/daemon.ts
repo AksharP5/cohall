@@ -273,7 +273,7 @@ const promptFor = (
   deviceName: string,
   supportsClarification: boolean,
   cohallCommand: string | undefined,
-  interruptions: number,
+  repeated: boolean,
   files?: TaskFiles,
 ): string => {
   const context =
@@ -307,11 +307,9 @@ const promptFor = (
           `Output directory: ${files.output}`,
           "To return files, write at most 2 regular files of up to 256 KiB each in the output directory and mention them in your result.",
         ]),
-    ...(interruptions === 0
-      ? []
-      : [
-          "The worker stopped during an earlier attempt at this task. Check what that attempt already did before repeating any step.",
-        ]),
+    ...(repeated
+      ? ["Check what the earlier attempt at this task already did before repeating any step."]
+      : []),
     `\nTask:\n${task.prompt}${context}`,
     ...(task.clarifications ?? []).flatMap((question) =>
       question.answer === undefined
@@ -505,10 +503,10 @@ const execute = (configuration: DeviceConfiguration, state: State, task: Task): 
           catch: runError,
         }).pipe(Effect.uninterruptible)
       }
-      const interruptions = yield* Effect.tryPromise({
-        try: () => recordTaskStart(task),
-        catch: runError,
-      })
+      const attempt = yield* Effect.acquireRelease(
+        Effect.tryPromise({ try: () => recordTaskStart(task), catch: runError }),
+        (attempt) => (state.stopping ? Effect.void : Effect.promise(attempt.finish)),
+      )
       if (!state.supportsAttachments && (task.inputAttachmentNames?.length ?? 0) > 0) {
         return yield* new Providers.ProviderRunError({
           provider,
@@ -540,7 +538,7 @@ const execute = (configuration: DeviceConfiguration, state: State, task: Task): 
           configuration.name,
           state.supportsClarification,
           cohallCommand,
-          interruptions,
+          attempt.repeated,
           files,
         ),
         ...(cohallCommand === undefined ? {} : { cohallCommand }),

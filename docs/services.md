@@ -285,9 +285,10 @@ keep their original format.
 - Tasks survive a relay restart. While the relay is down, nobody can send new work.
 - A worker reconnects by itself after sleep or a network change. A running task continues
   through the disconnect, and its result is sent afterwards.
-- A task interrupted by a worker restart can run again, and the agent is told to check
-  what the earlier attempt already did. If the worker stops three times
-  during the same turn of a coding task, it reports the task as failed instead.
+- If the worker retries its last coding turn after a restart or relay restore,
+  it tells the agent to check what the earlier attempt already did. If the worker
+  stops three times in a row during that turn, it reports the task as failed.
+  A finished attempt resets the count.
 - Only one relay can use a data directory at a time.
 
 ## Troubleshooting
