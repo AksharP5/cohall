@@ -43,6 +43,7 @@ import {
   type DeviceOperation,
   type Task,
   type TaskId as TaskIdType,
+  type TaskTrace,
 } from "@cohall/protocol"
 import { Effect, ManagedRuntime, Schema, Schedule } from "effect"
 import { createHash, hash, timingSafeEqual } from "node:crypto"
@@ -175,6 +176,9 @@ const compressibleJson = (
   ...json(value, status),
   gzipThreshold,
 })
+
+// Following a task repeats the same workspace paths and lifecycle events on every update.
+const traceResponse = (trace: TaskTrace) => compressibleJson(trace, 200, 4 * 1024)
 
 // Heartbeats change lastSeenAt even when the terminal would show the same list.
 const watchFields = Object.keys(DeviceOverview.fields).filter((key) => key !== "lastSeenAt")
@@ -1604,7 +1608,7 @@ export const runRelay = async (): Promise<void> => {
             ),
           )
           const after = trace ? url.searchParams.get("after") : undefined
-          if (after === null) return compressibleJson(yield* store.traceTask(id, traceOptions))
+          if (after === null) return traceResponse(yield* store.traceTask(id, traceOptions))
           const change = yield* store.awaitTaskChange(
             id,
             seconds,
@@ -1627,7 +1631,7 @@ export const runRelay = async (): Promise<void> => {
           )
             return json(null)
         }
-        if (trace) return compressibleJson(yield* store.traceTask(id, traceOptions))
+        if (trace) return traceResponse(yield* store.traceTask(id, traceOptions))
         const view = url.searchParams.get("view")
         if (view === "turn") return json(yield* store.getTaskTurn(id))
         if (view === "status") return compressibleJson(yield* store.getTaskStatus(id, principal))

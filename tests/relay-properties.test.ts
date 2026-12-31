@@ -509,7 +509,7 @@ it.concurrent("confirms an automatic inbox update without returning the prompt o
   })
 })
 
-it.concurrent("compresses large device pages, task results and threads only for gzip clients", async ({
+it.concurrent("compresses large pages, results, traces and threads only for gzip clients", async ({
   onTestFinished,
 }) => {
   const { store, url, token } = await liveRelay(onTestFinished)
@@ -518,7 +518,12 @@ it.concurrent("compresses large device pages, task results and threads only for 
       headers: { authorization: "Bearer " + token, "accept-encoding": encoding },
     })
   const run = Effect.runSync
-  const target = worker()
+  const target = testDevice({
+    workspaces: Array.from({ length: 64 }, (_, i) => ({
+      path: `/home/runner/work/project/packages/workspace-${i}`,
+      label: `Workspace ${i}`,
+    })),
+  })
   run(store.upsertDevice(target))
   const task = run(store.createDelegation({ prompt: "Build" }, target.id, "owner"))
   run(store.finishTask(task.id, target.id, "Build complete. ".repeat(5_000)))
@@ -534,6 +539,8 @@ it.concurrent("compresses large device pages, task results and threads only for 
     "/api/devices/page?limit=64",
     "/api/devices/overview?view=page",
     `/api/tasks/${task.id}?view=status`,
+    `/api/tasks/${task.id}/trace?wait=20`,
+    `/api/tasks/${task.id}/trace?wait=20&after=previous&view=changes`,
     `/api/threads/${task.threadId}?view=history`,
   ]) {
     const plain = await get(path, "deflate, gzip;q=0")
