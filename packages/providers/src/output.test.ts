@@ -4,6 +4,7 @@ import { expect, it } from "vitest"
 import {
   captureClaudeOutput,
   captureTail,
+  claudeResult,
   missingSession,
   parseClaude,
   readOutput,
@@ -37,6 +38,11 @@ it.each([
   },
 )
 
+it("rejects an incomplete UTF-8 sequence at the end of Claude output", async () => {
+  const bytes = Buffer.concat([Buffer.from('{"result":"Done"}'), Buffer.from([0xe2, 0x82])])
+  await expect(readOutput("claude-code", chunks(bytes, 1))).rejects.toThrow(/invalid UTF-8/)
+})
+
 it("ignores empty provider session IDs without losing answers or resumable sessions", async () => {
   const codex = events(
     [
@@ -46,7 +52,7 @@ it("ignores empty provider session IDs without losing answers or resumable sessi
     32,
   )
   await expect(readOutput("codex", codex)).resolves.toEqual({ result: "Done" })
-  expect(parseClaude('{"session_id":"","result":"Done"}', "previous")).toEqual({
+  expect(claudeResult(parseClaude('{"session_id":"","result":"Done"}'), "previous")).toEqual({
     result: "Done",
     sessionId: "previous",
   })
@@ -150,7 +156,9 @@ it("Claude reports the same explanation for structured failures across output fi
           is_error: true,
           [field]: field === "errors" ? [message] : message,
         })
-        expect(() => parseClaude(document)).toThrow(expect.objectContaining({ message }))
+        expect(() => claudeResult(parseClaude(document))).toThrow(
+          expect.objectContaining({ message }),
+        )
       },
     ),
     { seed: 322 },
