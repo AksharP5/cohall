@@ -16,6 +16,9 @@ itself starts with `@`, pass it with `--prompt`. In PowerShell, quote targets th
 start with `@`. Otherwise the shell can drop the name and let Cohall choose
 another worker.
 
+Without the `@`, the name would be part of the prompt. If the first word of an
+unquoted prompt is the name of a device or bot, Cohall stops before sending it.
+
 ```bash
 cohall devices
 cohall send "@macbook" \

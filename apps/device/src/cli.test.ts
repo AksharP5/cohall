@@ -901,6 +901,41 @@ it.each([
   expect(submitted).toEqual([expect.objectContaining({ targetDeviceId: taskId, prompt })])
 })
 
+it.each(["send", "delegate"])(
+  "does not let another computer run %s when its target is missing the @",
+  async (command) => {
+    await temporary()
+    const devices = [
+      {
+        id: taskId,
+        name: "Server",
+        hostname: "server.local",
+        status: "online",
+        bots: [{ id: "research", name: "Research" }],
+      },
+    ]
+    const submitted: Array<unknown> = []
+    vi.spyOn(transport, "send").mockImplementation(async (_, init) => {
+      if (init.method !== "POST") return Response.json({ devices })
+      submitted.push(JSON.parse(init.body ?? ""))
+      return Response.json({ error: "Submitted" }, { status: 400 })
+    })
+
+    for (const name of ["server", "server.local", "research", taskId])
+      await expect(runCli(command, [name, "Delete the build folder", "--no-wait"])).rejects.toThrow(
+        `write "@${name}"`,
+      )
+    expect(submitted).toEqual([])
+
+    for (const words of [["Restart", "the", "server"], ["server is down, find out why"]])
+      await expect(runCli(command, [...words, "--no-wait"])).rejects.toThrow("Submitted")
+    expect(submitted).toEqual([
+      expect.objectContaining({ prompt: "Restart the server" }),
+      expect.objectContaining({ prompt: "server is down, find out why" }),
+    ])
+  },
+)
+
 it("rejects invalid numeric waits before submitting either task command", async () => {
   await temporary()
   const calls = vi.fn<typeof fetch>()

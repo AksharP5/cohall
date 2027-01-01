@@ -194,6 +194,24 @@ const selectTarget = Effect.fn("Cohall.selectTarget")(function* (
   })
 })
 
+/** Stops a target typed without @ from becoming part of a prompt that another computer runs. */
+export const rejectUnmarkedTarget = Effect.fn("Cohall.rejectUnmarkedTarget")(function* (
+  client: CommandClient,
+  word: string,
+) {
+  const named = yield* selectTarget(client, word).pipe(
+    Effect.as(true),
+    Effect.catchTag("Cohall.DeviceSelectionError", ({ devices }) =>
+      Effect.succeed(devices.length > 0),
+    ),
+  )
+  if (named)
+    return yield* new DeviceSelectionError({
+      message: `${word} is the name of a device or bot. To send the task there, write "@${word}". If it is part of the prompt, put the whole prompt in quotes.`,
+      devices: [],
+    })
+})
+
 export const taskResult = (task: TaskSnapshot): TaskResult => {
   const question = task.clarifications?.at(-1)
   return TaskResult.make({
