@@ -267,8 +267,8 @@ The deadline includes time spent queued or waiting for an answer. Work past it f
 
 ## Retry safely
 
-Cohall retries submissions during brief outages (about 15 seconds). If the relay
-saves your task or answer but can't assign it yet, it returns the task ID and
+Cohall retries submissions, device and bot lists, and file downloads during brief
+outages (about 15 seconds). If the relay saves your task or answer but can't assign it yet, it returns the task ID and
 retries assignment automatically. Use `cohall wait <task-id>` to follow it.
 
 If the relay may have accepted a task but you got no task ID, check `cohall tasks`
