@@ -141,6 +141,10 @@ Codex may already have changed files.
 If OpenCode hits the model's output limit, Cohall marks the task failed.
 Follow up in the same thread to ask for a shorter answer or the next part.
 
+If OpenCode's account reaches its usage limit, Cohall also marks the task
+failed. OpenCode would otherwise wait for the limit to reset, which can take
+days, and hold the worker's coding slot.
+
 For a long provider error, `cohall status` keeps the beginning and end and
 marks where it omitted text. For command-line stderr, it keeps the end.
 

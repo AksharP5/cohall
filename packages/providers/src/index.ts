@@ -16,6 +16,7 @@ import {
   maxStderrBytes,
   MissingProviderResult,
   missingSession,
+  openCodeDiagnostics,
   parseProviderJson,
   ProviderRunError,
   readOutput,
@@ -216,16 +217,17 @@ const prepareCommand = (
   if (options.provider === "claude-code") return { args: claudeCommand(options) }
   return {
     args: opencodeCommand(options),
-    // OpenCode rejects paths outside the workspace in non-interactive runs without approval.
-    ...(options.filesDirectory === undefined || process.env.OPENCODE_PERMISSION !== undefined
-      ? {}
-      : {
-          env: {
-            OPENCODE_PERMISSION: JSON.stringify({
-              external_directory: { [join(options.filesDirectory, "*")]: "allow" },
-            }),
-          },
+    env: {
+      // OpenCode only logs why it is waiting to retry a model request.
+      OPENCODE_PRINT_LOGS: "1",
+      // OpenCode rejects paths outside the workspace in non-interactive runs without approval.
+      ...(options.filesDirectory !== undefined &&
+        process.env.OPENCODE_PERMISSION === undefined && {
+          OPENCODE_PERMISSION: JSON.stringify({
+            external_directory: { [join(options.filesDirectory, "*")]: "allow" },
+          }),
         }),
+    },
   }
 }
 
@@ -342,11 +344,11 @@ const terminateProcessTree = async (pid: number): Promise<void> => {
 const messageOf = (cause: unknown): string =>
   cause instanceof Error ? cause.message : String(cause)
 
-const settlePromise = <A>(promise: Promise<A>, onError?: () => void) =>
+const settlePromise = <A>(promise: Promise<A>, onError?: (error: unknown) => void) =>
   promise.then(
     (value) => ({ _tag: "Success", value }) as const,
     (error: unknown) => {
-      onError?.()
+      onError?.(error)
       return { _tag: "Failure", error } as const
     },
   )
@@ -488,7 +490,15 @@ const runOnce = (
         })
         const completion = Promise.all([
           settlePromise(exited),
-          settlePromise(captureTail(child.stderr, maxStderrBytes)),
+          settlePromise(
+            captureTail(
+              options.provider === "opencode" ? openCodeDiagnostics(child.stderr) : child.stderr,
+              maxStderrBytes,
+            ),
+            (error) => {
+              if (error instanceof ProviderRunError) terminate()
+            },
+          ),
         ])
         const [output, input] = await Promise.all([
           settlePromise(
@@ -508,6 +518,8 @@ const runOnce = (
           else onExit(launcher.exitCode)
         }
         const [exit, stderrResult] = await completion
+        if (stderrResult._tag === "Failure" && stderrResult.error instanceof ProviderRunError)
+          throw stderrResult.error
         const stderr: CapturedText =
           stderrResult._tag === "Success" ? stderrResult.value : { text: "", truncated: false }
         if (output._tag === "Failure" && output.error instanceof ProviderRunError)
