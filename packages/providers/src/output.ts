@@ -271,6 +271,9 @@ export const parseClaude = (stdout: string, onSession?: OnSession) => {
       : text(errors)
     message = detail?.trim() ? detail : undefined
   }
+  // Claude Code names a command that only works inside its own interactive session.
+  if (value?.is_error === true && message?.endsWith("· Please run /login"))
+    message += "\nRun claude auth login on the device that ran this task."
   return { result, sessionId, message, failed: value?.is_error === true }
 }
 
