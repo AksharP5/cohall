@@ -759,20 +759,36 @@ $workers = foreach ($instance in $instances) {
   Get-CimInstance Win32_Process -Filter "Name = 'node.exe' AND ParentProcessId = $($wrapper.ProcessId)" |
     Where-Object { $_.CreationDate -ge $wrapper.CreationDate -and $_.CommandLine -match '[\\/]cohall\.js\x22?\s+device\s*$' }
 }
-$caller = (Get-CimInstance Win32_Process -Filter "ProcessId = $PID").ParentProcessId
+$callers = @($PID)
+while ($parent = (Get-CimInstance Win32_Process -Filter "ProcessId = $($callers[-1])").ParentProcessId) {
+  if ($parent -in $callers) { break }
+  $callers += $parent
+}
+# The replacement runs the old worker's tasks again, so its agents must not keep working.
+# Find them now, because stopping the task can break the chain from a worker to its agents.
+# An agent may be running this command, so leave its processes alone.
+$running = Get-CimInstance Win32_Process
+$agents = @()
+$parents = @($workers)
+while ($parents) {
+  $parents = @(foreach ($parent in $parents) {
+    $running | Where-Object { $_.ParentProcessId -eq $parent.ProcessId -and $_.CreationDate -ge $parent.CreationDate -and $_.ProcessId -notin $callers }
+  })
+  $agents += $parents
+}
 Stop-ScheduledTask @task -ErrorAction SilentlyContinue
 while ((Get-ScheduledTask @task).State -eq 'Running') { Start-Sleep -Milliseconds 100 }
 Start-ScheduledTask @task
-foreach ($worker in ($workers | Sort-Object { $_.ProcessId -eq $caller })) {
-  $process = Get-Process -Id $worker.ProcessId -ErrorAction SilentlyContinue
+foreach ($old in @($workers | Sort-Object { $_.ProcessId -in $callers }) + $agents) {
+  $process = Get-Process -Id $old.ProcessId -ErrorAction SilentlyContinue
   # Hold a handle while verifying Windows hasn't reused the PID during the restart.
   if (!$process -or !$process.Handle) { continue }
-  $current = Get-CimInstance Win32_Process -Filter "ProcessId = $($worker.ProcessId)"
-  if ($current.CreationDate -ne $worker.CreationDate) { continue }
+  $current = Get-CimInstance Win32_Process -Filter "ProcessId = $($old.ProcessId)"
+  if ($current.CreationDate -ne $old.CreationDate) { continue }
   try {
     Stop-Process -InputObject $process -Force
   } catch {
-    # A worker can exit while Stop-Process is opening it. Check the original handle, not the PID.
+    # A process can exit while Stop-Process is opening it. Check the original handle, not the PID.
     if (!$process.WaitForExit(1000)) { throw }
   }
 }

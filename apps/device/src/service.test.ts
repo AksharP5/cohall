@@ -809,59 +809,64 @@ Invoke-Expression $Inspection
     30_000,
   )
 
-  it("stops only the worker belonging to the running Windows task", async ({ onTestFinished }) => {
-    const startWorker = async (command: (worker: string) => ReturnType<typeof spawn>) => {
-      const directory = await mkdtemp(join(tmpdir(), "cohall-task-worker-"))
-      const worker = join(directory, "cohall.js")
-      const pidFile = join(directory, "pid")
-      await writeFile(
-        worker,
-        `require("node:fs").writeFileSync(${JSON.stringify(pidFile)}, String(process.pid))
+  it.for([
+    { scheduler: "leaves", stopped: false },
+    { scheduler: "stops", stopped: true },
+  ])(
+    "stops only the running task's worker and agents when Windows $scheduler the worker",
+    { timeout: 60_000 },
+    async ({ stopped }, { onTestFinished }) => {
+      const startWorker = async (command: (worker: string) => ReturnType<typeof spawn>) => {
+        const directory = await mkdtemp(join(tmpdir(), "cohall-task-worker-"))
+        const worker = join(directory, "cohall.js")
+        const pidFile = join(directory, "pid")
+        await writeFile(
+          worker,
+          `const agent = require("node:child_process").spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"])
+require("node:fs").writeFileSync(${JSON.stringify(pidFile)}, JSON.stringify([process.pid, agent.pid]))
 setInterval(() => {}, 1000)`,
-      )
-      const parent = command(worker)
-      const pid = await vi.waitFor(
-        async () => {
-          const written = Number(await readFile(pidFile, "utf8"))
-          expect(written).toBeGreaterThan(0)
-          return written
-        },
-        { timeout: 20_000 },
-      )
-      onTestFinished(async () => {
-        if (isRunning(pid)) process.kill(pid)
-        await vi.waitFor(() => expect(isRunning(pid)).toBe(false))
-        await rm(directory, { recursive: true, force: true })
-      })
-      return { parent, pid }
-    }
-    const isRunning = (pid: number): boolean => {
-      try {
-        return process.kill(pid, 0)
-      } catch {
-        return false
+        )
+        const parent = command(worker)
+        const [pid, agent] = await vi.waitFor(
+          async (): Promise<[number, number]> => JSON.parse(await readFile(pidFile, "utf8")),
+          { timeout: 20_000 },
+        )
+        onTestFinished(async () => {
+          for (const id of [pid, agent]) {
+            if (isRunning(id)) process.kill(id)
+            await vi.waitFor(() => expect(isRunning(id)).toBe(false))
+          }
+          await rm(directory, { recursive: true, force: true })
+        })
+        return { parent, pid, agent }
       }
-    }
-    const wrappedWorker = (worker: string) => {
-      const script = `& '${process.execPath.replaceAll("'", "''")}' '${worker.replaceAll("'", "''")}' device`
-      return spawn("powershell.exe", [
-        "-NoLogo",
-        "-NoProfile",
-        "-NonInteractive",
-        "-EncodedCommand",
-        Buffer.from(script, "utf16le").toString("base64"),
-      ])
-    }
-    const byHand = await startWorker((worker) => spawn(process.execPath, [worker, "device"]))
-    const unrelated = await startWorker(wrappedWorker)
-    const orphan = await startWorker(wrappedWorker)
-    const wrapperStopped = once(orphan.parent, "exit")
-    orphan.parent.kill()
-    await wrapperStopped
-    expect(isRunning(orphan.pid)).toBe(true)
-    const managed = await startWorker(wrappedWorker)
+      const isRunning = (pid: number): boolean => {
+        try {
+          return process.kill(pid, 0)
+        } catch {
+          return false
+        }
+      }
+      const wrappedWorker = (worker: string) => {
+        const script = `& '${process.execPath.replaceAll("'", "''")}' '${worker.replaceAll("'", "''")}' device`
+        return spawn("powershell.exe", [
+          "-NoLogo",
+          "-NoProfile",
+          "-NonInteractive",
+          "-EncodedCommand",
+          Buffer.from(script, "utf16le").toString("base64"),
+        ])
+      }
+      const byHand = await startWorker((worker) => spawn(process.execPath, [worker, "device"]))
+      const unrelated = await startWorker(wrappedWorker)
+      const orphan = await startWorker(wrappedWorker)
+      const wrapperStopped = once(orphan.parent, "exit")
+      orphan.parent.kill()
+      await wrapperStopped
+      expect(isRunning(orphan.pid)).toBe(true)
+      const managed = await startWorker(wrappedWorker)
 
-    const taskScheduler = `
+      const taskScheduler = `
 class SchedulerFixture {
   [void] Connect() {}
   [object] GetFolder([string]$path) { return $this }
@@ -869,19 +874,22 @@ class SchedulerFixture {
   [object] GetInstances([int]$flags) { return @{ EnginePID = ${managed.parent.pid} } }
 }
 function New-Object { [SchedulerFixture]::new() }
-function Stop-ScheduledTask { Stop-Process -Id ${managed.parent.pid} -Force }
+function Stop-ScheduledTask { Stop-Process -Id ${[managed.parent.pid, ...(stopped ? [managed.pid] : [])].join(", ")} -Force }
 function Start-ScheduledTask {}
 function Get-ScheduledTask { @{ State = 'Ready' } }
 `
-    await promisify(execFile)(restartScheduledTask.command, [
-      ...restartScheduledTask.arguments.slice(0, -1),
-      `${taskScheduler}${restartScheduledTask.arguments.at(-1)}`,
-    ])
-    await vi.waitFor(() => expect(isRunning(managed.pid)).toBe(false))
-    expect(isRunning(byHand.pid)).toBe(true)
-    expect(isRunning(unrelated.pid)).toBe(true)
-    expect(isRunning(orphan.pid)).toBe(true)
-  }, 60_000)
+      await promisify(execFile)(restartScheduledTask.command, [
+        ...restartScheduledTask.arguments.slice(0, -1),
+        `${taskScheduler}${restartScheduledTask.arguments.at(-1)}`,
+      ])
+      for (const id of [managed.pid, managed.agent])
+        await vi.waitFor(() => expect(isRunning(id)).toBe(false))
+      for (const { pid, agent } of [byHand, unrelated, orphan]) {
+        expect(isRunning(pid)).toBe(true)
+        expect(isRunning(agent)).toBe(true)
+      }
+    },
+  )
 
   it("checks Windows task state through PowerShell before restarting", async () => {
     const directory = await mkdtemp(join(tmpdir(), "cohall-Windows-task-state-"))
