@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.17.28](https://github.com/AksharP5/cohall/compare/v0.17.27...v0.17.28) (2027-01-01)
+
+
+### Bug Fixes
+
+* **client:** reject another thread’s reply before routing or clearing results ([#917](https://github.com/AksharP5/cohall/issues/917)) ([37de56a](https://github.com/AksharP5/cohall/commit/37de56aeeeb65436fb0c48410be8cb09e6a5e84a))
+* **relay:** stop waiting as soon as the requester loses access ([#920](https://github.com/AksharP5/cohall/issues/920)) ([e3b30c6](https://github.com/AksharP5/cohall/commit/e3b30c69bc9818ee82accaef26e437e3bc460231))
+
+
+### Performance Improvements
+
+* **relay:** share each trace update across waiting clients ([#919](https://github.com/AksharP5/cohall/issues/919)) ([eed6905](https://github.com/AksharP5/cohall/commit/eed69057bd3d98e6fa3bae040138770f264655a5))
+
 ## [0.17.27](https://github.com/AksharP5/cohall/compare/v0.17.26...v0.17.27) (2026-12-31)
 
 
