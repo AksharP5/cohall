@@ -77,6 +77,7 @@ const paths = (taskId: TaskId, runId?: TaskRunId) => {
     pending: join(directory, `${key}.pending.json`),
     receipt: join(directory, `${key}.reply.json`),
     dispatch: join(directory, `${key}.dispatch.json`),
+    accepted: join(directory, `${key}.accepted.json`),
     delivered: join(directory, `${key}.delivered.json`),
   }
 }
@@ -146,7 +147,7 @@ export const shellQuote = (value: string) => `'${value.replaceAll("'", "'\\''")}
 
 export const prepareBotReply = async (
   task: Task,
-): Promise<{ deadline: number; command: string; dispatched: boolean }> => {
+): Promise<{ deadline: number; command: string; dispatched: boolean; accepted: boolean }> => {
   if (task.provider !== "grok-bot" || task.botId === undefined) {
     throw new Error("Only a named Grok Bot task can receive a bot reply")
   }
@@ -181,6 +182,7 @@ export const prepareBotReply = async (
     deadline: pending.deadline,
     command: `COHALL_CONFIG=${shellQuote(configurationPath())} cohall`,
     dispatched: dispatch !== undefined,
+    accepted: (await readJson(files.accepted, 4096)) !== undefined,
   }
 }
 
@@ -189,6 +191,11 @@ export const claimBotDispatch = async (taskId: TaskId, runId?: TaskRunId): Promi
   if (pending === undefined) throw new Error("No pending bot reply for this task")
   if (Date.now() >= pending.deadline) throw new Error("Bot reply deadline has expired")
   return publish(paths(taskId, runId).dispatch, { taskId })
+}
+
+/** Remembers that the bot has the prompt, in case its gateway later forgets the task. */
+export const recordBotAcceptance = async (taskId: TaskId, runId?: TaskRunId): Promise<void> => {
+  await publish(paths(taskId, runId).accepted, { taskId })
 }
 
 // The receipt is published by hard link, so watch its directory before the file exists.
@@ -279,7 +286,8 @@ export const cleanupBotReply = async (
       await publish(files.delivered, { taskId, digest: replyDigest(reply), settledAt: Date.now() })
     }
   }
-  for (const path of [files.pending, files.receipt, files.dispatch]) await removeRecord(path)
+  for (const path of [files.pending, files.receipt, files.dispatch, files.accepted])
+    await removeRecord(path)
 }
 
 export const cleanupExpiredBotReplies = async (signal?: AbortSignal): Promise<void> => {

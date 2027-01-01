@@ -4,7 +4,13 @@ import { constants } from "node:fs"
 import { open } from "node:fs/promises"
 import type { IncomingMessage } from "node:http"
 import { isIP } from "node:net"
-import { claimBotDispatch, prepareBotReply, readBotReply, watchBotReply } from "./bot-replies.ts"
+import {
+  claimBotDispatch,
+  prepareBotReply,
+  readBotReply,
+  recordBotAcceptance,
+  watchBotReply,
+} from "./bot-replies.ts"
 import { readBoundedFile } from "./bounded-file.ts"
 import { taskPrivacy } from "./task-privacy.ts"
 
@@ -47,6 +53,9 @@ class DiscoveryError extends GatewayError {}
 
 // A computer that has just started may run this worker before its gateway writes the discovery file.
 const discoveryStartupMs = 2 * 60_000
+const acceptanceLookupMs = 5_000
+// An interrupted request can still reach the gateway late, so one "not-found" proves nothing.
+const lookupsToConfirmMissing = 7
 
 const decode = <S extends Schema.ConstraintDecoder<unknown>>(
   schema: S,
@@ -198,9 +207,14 @@ const requireTime = (deadline: number): void => {
   if (Date.now() >= deadline) throw new Error(timeoutMessage)
 }
 
+interface FinishedReply {
+  readonly result: string
+  readonly question?: RequestTaskInput["question"]
+}
+
 const finishReply = (
   reply: NonNullable<Awaited<ReturnType<typeof readBotReply>>>,
-): { result: string; question?: RequestTaskInput["question"] } => {
+): FinishedReply => {
   if (reply.question !== undefined) return { result: "", question: reply.question }
   if (reply.error !== undefined) throw new Error(reply.error)
   if (reply.result === undefined) throw new Error("Grok Bot returned an invalid Cohall reply")
@@ -243,24 +257,31 @@ export const runGrokBot = async (
   task: Task,
   signal: AbortSignal,
   supportsClarification = false,
-): Promise<{ result: string; question?: RequestTaskInput["question"] }> => {
+): Promise<FinishedReply> => {
   const existing = await readBotReply(task.id, task.runId)
   if (existing !== undefined) return finishReply(existing)
-  const { deadline, command, dispatched } = await prepareBotReply(task)
+  const { deadline, command, dispatched, accepted } = await prepareBotReply(task)
   requireTime(deadline)
   const agentId = task.botId
   if (agentId === undefined) throw new Error("Select a Grok Bot for this task")
-  const lookup = async (lookupSignal = signal) => {
+  const call = async <S extends Schema.ConstraintDecoder<unknown>>(
+    method: string,
+    args: object,
+    schema: S,
+    callSignal: AbortSignal,
+  ) => {
     if (path === undefined)
       throw new Error("Configure this device's Grok Bot gateway discovery file first")
-    return rpc(
-      await readConnection(path),
+    return rpc(await readConnection(path), method, args, schema, callSignal)
+  }
+  const clientNonce = task.runId ?? task.id
+  const lookup = (lookupSignal: AbortSignal) =>
+    call(
       "promptAcceptanceStatus",
-      { accountSlot: "host", agentId, clientNonce: task.runId ?? task.id },
+      { accountSlot: "host", agentId, clientNonce },
       Acceptance,
       lookupSignal,
     )
-  }
   const readReceipt = Effect.tryPromise({
     try: async () => {
       const receipt = await readBotReply(task.id, task.runId)
@@ -284,26 +305,85 @@ export const runGrokBot = async (
       yield* changed.await.pipe(Effect.timeoutOption(250))
     }
   }).pipe(Effect.scoped)
-  // Acceptance ends reconciliation; only the local reply completes the task.
-  const reconcileAcceptance = Effect.tryPromise({
-    try: async (lookupSignal) => {
-      const current = await lookup(lookupSignal).catch(() => undefined)
-      if (current?.outcome !== "found") return false
-      if (current.record.status === "rejected")
-        throw new Error("Grok Bot rejected this task; check its conversation")
-      return current.record.status === "accepted"
-    },
-    catch: (cause) => cause,
-  }).pipe(
-    Effect.repeat({ schedule: Schedule.spaced(5000), until: (accepted) => accepted }),
+  const attempt = <A>(run: (attemptSignal: AbortSignal) => Promise<A>) =>
+    Effect.tryPromise({ try: run, catch: (cause) => cause })
+  const replyOr = (otherwise: Effect.Effect<FinishedReply, unknown>) =>
+    readReceipt.pipe(
+      Effect.flatMap((received) => (received === undefined ? otherwise : Effect.succeed(received))),
+    )
+  // Only the local reply completes the task.
+  const waitAsAccepted = attempt(() => recordBotAcceptance(task.id, task.runId)).pipe(
+    Effect.uninterruptible,
+    Effect.ignore,
     Effect.andThen(Effect.never),
   )
-  const waitForReply = (reconcile = false) =>
-    Effect.runPromise(
-      reconcile && path !== undefined ? Effect.raceFirst(receipt, reconcileAcceptance) : receipt,
-      { signal },
+  const sendPrompt = attempt((sendSignal) =>
+    call(
+      "sendPrompt",
+      {
+        agentId,
+        prompt: taskPrompt(task, command, supportsClarification),
+        clientNonce,
+        directAddressedAcceptance: true,
+      },
+      SendResult,
+      sendSignal,
+    ),
+  )
+  // The gateway accepts each nonce once, so a prompt it never received is safe to send again.
+  const confirmDelivery = (canResend: boolean): Effect.Effect<FinishedReply, unknown> =>
+    Effect.gen(function* () {
+      let missing = 0
+      while (missing < lookupsToConfirmMissing) {
+        const current = yield* attempt(lookup).pipe(Effect.orElseSucceed(() => undefined))
+        if (current?.outcome === "found") {
+          if (current.record.status === "rejected")
+            return yield* Effect.fail(
+              new Error("Grok Bot rejected this task; check its conversation"),
+            )
+          if (current.record.status === "accepted") return yield* waitAsAccepted
+        }
+        missing = current?.outcome === "not-found" ? missing + 1 : 0
+        if (missing < lookupsToConfirmMissing) yield* Effect.sleep(acceptanceLookupMs)
+      }
+      if (canResend) return yield* replyOr(deliver(false))
+      return yield* replyOr(
+        Effect.fail(
+          new Error(
+            "Grok Bot did not receive this task after two attempts; check its gateway before sending it again",
+          ),
+        ),
+      )
+    })
+  const deliver = (canResend: boolean): Effect.Effect<FinishedReply, unknown> =>
+    sendPrompt.pipe(
+      Effect.matchEffect({
+        onSuccess: () => replyOr(waitAsAccepted),
+        onFailure: (cause) => {
+          // A refusal means the bot never received the prompt. Other failures leave
+          // acceptance unknown until the gateway confirms it.
+          const refused =
+            cause instanceof GatewayError &&
+            cause.status !== undefined &&
+            cause.status >= 400 &&
+            cause.status < 500 &&
+            ![408, 409, 429].includes(cause.status)
+          return replyOr(
+            refused
+              ? Effect.fail(
+                  new Error(
+                    `Grok Bot refused this task (HTTP ${cause.status}); the prompt was not delivered`,
+                  ),
+                )
+              : confirmDelivery(canResend),
+          )
+        },
+      }),
     )
-  if (dispatched) return waitForReply(true)
+  const waitForReply = (delivery: Effect.Effect<FinishedReply, unknown>) =>
+    Effect.runPromise(Effect.raceFirst(receipt, delivery), { signal })
+  if (dispatched)
+    return waitForReply(accepted || path === undefined ? Effect.never : confirmDelivery(true))
   if (path === undefined)
     throw new Error("Configure this device's Grok Bot gateway discovery file first")
   const startupDeadline = Date.now() + discoveryStartupMs
@@ -343,8 +423,8 @@ export const runGrokBot = async (
     const received = await readBotReply(task.id, task.runId)
     if (received !== undefined) return finishReply(received)
     requireTime(deadline)
-    const roster = await readBeforeDispatch(async (readSignal) =>
-      rpc(await readConnection(path), "listAgents", {}, Roster, readSignal),
+    const roster = await readBeforeDispatch((readSignal) =>
+      call("listAgents", {}, Roster, readSignal),
     )
     if (!roster.some((row) => row.id === agentId && row.isGroup !== true)) {
       throw new Error("The selected Grok Bot no longer exists on this device")
@@ -352,63 +432,20 @@ export const runGrokBot = async (
     requireTime(deadline)
     acceptance = await readBeforeDispatch(lookup)
     if (acceptance.outcome === "not-found") {
-      const connection = await readBeforeDispatch(() => readConnection(path))
-      if (!(await claimBotDispatch(task.id, task.runId))) {
-        return waitForReply(true)
-      }
-      const replyAfterDispatch = (waiting: Effect.Effect<never, unknown>) =>
-        readReceipt.pipe(
-          Effect.flatMap((received) =>
-            received === undefined ? waiting : Effect.succeed(received),
-          ),
-        )
-      const dispatch = Effect.tryPromise({
-        try: (dispatchSignal) =>
-          rpc(
-            connection,
-            "sendPrompt",
-            {
-              agentId,
-              prompt: taskPrompt(task, command, supportsClarification),
-              clientNonce: task.runId ?? task.id,
-              directAddressedAcceptance: true,
-            },
-            SendResult,
-            dispatchSignal,
-          ),
-        catch: (cause) => cause,
-      }).pipe(
-        Effect.matchEffect({
-          onSuccess: () => replyAfterDispatch(Effect.never),
-          onFailure: (cause) => {
-            // A refusal means the bot never received the prompt. Other failures leave
-            // acceptance unknown, so keep checking it without sending another prompt.
-            if (
-              cause instanceof GatewayError &&
-              cause.status !== undefined &&
-              cause.status >= 400 &&
-              cause.status < 500 &&
-              ![408, 409, 429].includes(cause.status)
-            ) {
-              return replyAfterDispatch(
-                Effect.fail(
-                  new Error(
-                    `Grok Bot refused this task (HTTP ${cause.status}); the prompt was not delivered`,
-                  ),
-                ),
-              )
-            }
-            return replyAfterDispatch(reconcileAcceptance)
-          },
-        }),
-      )
+      await readBeforeDispatch(() => readConnection(path))
       // The gateway may have accepted the prompt even while its HTTP reply is still stalled.
-      return Effect.runPromise(Effect.raceFirst(receipt, dispatch), { signal })
+      return waitForReply(
+        (await claimBotDispatch(task.id, task.runId)) ? deliver(true) : confirmDelivery(true),
+      )
     }
   }
   if (acceptance.outcome === "unknown-durability")
     throw new Error("Grok Bot cannot confirm task acceptance; the prompt was not resent")
   if (acceptance.outcome === "found" && acceptance.record.status === "rejected")
     throw new Error("Grok Bot rejected this task; check its conversation")
-  return waitForReply(acceptance.outcome === "found" && acceptance.record.status === "pending")
+  return waitForReply(
+    acceptance.outcome === "found" && acceptance.record.status === "pending"
+      ? confirmDelivery(true)
+      : waitAsAccepted,
+  )
 }

@@ -30,6 +30,7 @@ import {
   cleanupExpiredBotReplies,
   prepareBotReply,
   readBotReply,
+  recordBotAcceptance,
   watchBotReply,
   writeBotReply,
 } from "./bot-replies.ts"
@@ -123,6 +124,9 @@ describe("local bot replies", () => {
     expect(await claimBotDispatch(task.id)).toBe(true)
     clock.mockReturnValue(prepared.deadline + 1)
     expect(await prepareBotReply(task)).toEqual({ ...prepared, dispatched: true })
+    await recordBotAcceptance(task.id)
+    await recordBotAcceptance(task.id)
+    expect(await prepareBotReply(task)).toEqual({ ...prepared, dispatched: true, accepted: true })
     await expect(writeBotReply(task.id, { result: "late" })).rejects.toThrow("deadline")
     clock.mockReturnValue(2_000)
     expect(await claimBotDispatch(task.id)).toBe(false)
