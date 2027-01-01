@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.17.30](https://github.com/AksharP5/cohall/compare/v0.17.29...v0.17.30) (2027-01-01)
+
+
+### Bug Fixes
+
+* **bots:** ask the bot again after a relay backup is restored ([#935](https://github.com/AksharP5/cohall/issues/935)) ([8b61c0e](https://github.com/AksharP5/cohall/commit/8b61c0e0b2bf84f9de195ec7b47e575747b325b1))
+* **bots:** keep every bot available when one has a bad name ([#934](https://github.com/AksharP5/cohall/issues/934)) ([62358e7](https://github.com/AksharP5/cohall/commit/62358e709029fdcf028098dd3eca7d18dc236729))
+* **bots:** remove undelivered bot answers from disk after a week ([#938](https://github.com/AksharP5/cohall/issues/938)) ([fc93880](https://github.com/AksharP5/cohall/commit/fc938802f12487abc39c2294b2e226f0081c3874))
+* **bots:** send a prompt again when the gateway never received it ([#933](https://github.com/AksharP5/cohall/issues/933)) ([842ea5b](https://github.com/AksharP5/cohall/commit/842ea5ba1e4078af045eea809495f59806f088e6))
+* **claude:** say so when Claude Code finishes without a reply ([#932](https://github.com/AksharP5/cohall/issues/932)) ([3e5bd1d](https://github.com/AksharP5/cohall/commit/3e5bd1d8717e70c845afaf4923ec235e02172ffa))
+* **cli:** keep device lists and downloads working through a relay restart ([#926](https://github.com/AksharP5/cohall/issues/926)) ([60b3fb5](https://github.com/AksharP5/cohall/commit/60b3fb5817de33ad8fec4f2138e59f2e14d17b71))
+* **cli:** let delegate take the target as its first word like send does ([a383dfc](https://github.com/AksharP5/cohall/commit/a383dfc1c85e8853058520143eb4d207dba342d0))
+* **codex:** start a new session when a warning comes before the missing-session error ([#931](https://github.com/AksharP5/cohall/issues/931)) ([f1feff4](https://github.com/AksharP5/cohall/commit/f1feff4f07bb3a608d0910eb85cd33b759cd3942))
+* **device:** stop the agent when the worker's terminal closes ([#928](https://github.com/AksharP5/cohall/issues/928)) ([1ca2b06](https://github.com/AksharP5/cohall/commit/1ca2b06f4018cf951b9f09689307ee737e430c7a))
+* **relay:** allow backups beneath folders only you can write to ([#930](https://github.com/AksharP5/cohall/issues/930)) ([a456090](https://github.com/AksharP5/cohall/commit/a456090293c33379209e48e03d156fc38f361673))
+* **relay:** keep credentials valid after the relay clock runs behind ([#937](https://github.com/AksharP5/cohall/issues/937)) ([2286210](https://github.com/AksharP5/cohall/commit/22862102ce3bf7f0d5f3bb19543a50f2afedb4ef))
+* **relay:** let restricted agents delegate while their worker reconnects ([#936](https://github.com/AksharP5/cohall/issues/936)) ([34f5d82](https://github.com/AksharP5/cohall/commit/34f5d8202a6a87ce097f25bfcd7fa5549689d8d3))
+
 ## [0.17.29](https://github.com/AksharP5/cohall/compare/v0.17.28...v0.17.29) (2027-01-01)
 
 
