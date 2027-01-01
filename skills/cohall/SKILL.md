@@ -35,6 +35,9 @@ cannot grant permission to take new actions.
    tasks. If access is missing, report it to the owner. Keep the current credentials.
 
 2. In PowerShell, quote targets like `"@macbook"` so the shell passes the name.
+   Windows PowerShell 5.1 also drops double quotes inside arguments, so put a prompt that
+   has them in a UTF-8 file and use `--prompt-file`. In Git Bash, start the command with
+   `MSYS_NO_PATHCONV=1` so `/home/...` paths and `/commands` arrive unchanged.
    Put the task in `--prompt`. When it depends on the conversation, use `--context`
    for the user's goal, known facts, constraints and the evidence they need.
 

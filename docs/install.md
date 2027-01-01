@@ -40,6 +40,15 @@ If npm fails with `EACCES`, install into your home directory instead, and make s
 npm install --global --prefix "$HOME/.local" @akshar5/cohall
 ```
 
+If PowerShell says that running scripts is disabled, as it does by default on Windows 10
+and 11, allow installed tools for your user:
+
+```powershell
+Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
+```
+
+If you can't change that setting, type `npm.cmd` and `cohall.cmd` instead of `npm` and `cohall`.
+
 To try Cohall or send work without a global install, choose a package runner
 and check which version it selects.
 

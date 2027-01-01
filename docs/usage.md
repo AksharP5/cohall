@@ -74,6 +74,14 @@ Text must be UTF-8. Windows PowerShell 5.1 can change non-ASCII characters in
 a pipe. Use `--prompt-file task.txt` to read the UTF-8 file directly.
 Use [attachments](#send-and-receive-files) for binary data.
 
+Two Windows shells change prompts before Cohall sees them:
+
+- Windows PowerShell 5.1 removes double quotes inside an argument, so `{"a": 1}` arrives
+  as `{a: 1}`. Put such prompts in a UTF-8 file and use `--prompt-file`.
+- Git Bash turns an argument that starts with `/` into a Windows path, such as
+  `/home/sam/project` or `/review`. Put `MSYS_NO_PATHCONV=1` before the command. Write
+  local file paths as `C:/Users/sam/task.txt` in that command.
+
 ## Wait, or come back later
 
 In a terminal, `send` and `delegate` show a `cohall wait <task-id>` command
