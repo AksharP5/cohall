@@ -84,7 +84,9 @@ Cohall checks the nonce before delivery. Return `not-found` only for a new
 nonce. For a known nonce, return `found` with status `accepted`, `pending` or
 `rejected`. If the record was lost and acceptance is uncertain, return
 `{ "outcome": "unknown-durability" }`. On the pre-delivery check this fails
-the task without resending.
+the task without resending. If a `sendPrompt` request is interrupted and the
+gateway keeps returning `not-found` for about 30 seconds, Cohall sends the
+prompt once more with the same nonce. If that isn't received either, the task fails.
 
 Require `Authorization: Bearer <token>` on every request. Once you've accepted
 a prompt, return success. Cohall treats a `sendPrompt` 4xx response as a

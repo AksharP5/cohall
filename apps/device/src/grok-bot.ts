@@ -343,7 +343,8 @@ export const runGrokBot = async (
             )
           if (current.record.status === "accepted") return yield* waitAsAccepted
         }
-        missing = current?.outcome === "not-found" ? missing + 1 : 0
+        if (current?.outcome === "not-found") missing += 1
+        else if (current !== undefined) missing = 0
         if (missing < lookupsToConfirmMissing) yield* Effect.sleep(acceptanceLookupMs)
       }
       if (canResend) return yield* replyOr(deliver(false))
