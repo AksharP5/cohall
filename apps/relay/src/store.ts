@@ -3982,7 +3982,8 @@ const makeService = (
         // RETURNING can produce a row before commit fails. Read to completion before counting it.
         const [updated] = db
           .query<AuthSessionRow, [string, string, string, string]>(
-            `UPDATE auth_sessions SET last_seen_at = ?, expires_at = ?
+            // A relay clock that runs behind must not expire credentials once it is corrected.
+            `UPDATE auth_sessions SET last_seen_at = ?, expires_at = MAX(expires_at, ?)
              WHERE id = ? AND revoked_at IS NULL AND expires_at > ?
              RETURNING *`,
           )
