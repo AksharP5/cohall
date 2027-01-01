@@ -16,6 +16,7 @@ const replies = vi.hoisted(() => ({
   receipts: new Map<string, BotReply>(),
   deadlines: new Map<string, number>(),
   dispatched: new Set<string>(),
+  accepted: new Set<string>(),
   watch: vi.fn<(_task: Task, notify: () => void) => { close: () => void } | undefined>(),
 }))
 vi.mock("./bot-replies.ts", () => ({
@@ -27,6 +28,7 @@ vi.mock("./bot-replies.ts", () => ({
       deadline,
       command: "COHALL_CONFIG='/tmp/test cohall/config.json' cohall",
       dispatched: replies.dispatched.has(task.id),
+      accepted: replies.accepted.has(task.id),
     }
   },
   readBotReply: async (id: string) => replies.receipts.get(id),
@@ -35,6 +37,7 @@ vi.mock("./bot-replies.ts", () => ({
     replies.dispatched.add(id)
     return true
   },
+  recordBotAcceptance: async (id: string) => void replies.accepted.add(id),
 }))
 
 const changes = new EventEmitter()
@@ -51,6 +54,7 @@ beforeEach(() => {
   replies.receipts.clear()
   replies.deadlines.clear()
   replies.dispatched.clear()
+  replies.accepted.clear()
 })
 
 const directories: Array<string> = []
@@ -817,6 +821,79 @@ describe("Grok Bot gateway", () => {
       }
     },
   )
+
+  it.each([
+    { resumed: false, deliveries: 1 },
+    { resumed: true, deliveries: 1 },
+    { resumed: false, deliveries: 0 },
+  ])(
+    "sends a prompt the gateway never received once more (resumed=$resumed, deliveries=$deliveries)",
+    async ({ resumed, deliveries }) => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] })
+      const task = makeTask()
+      if (resumed) replies.dispatched.add(task.id)
+      let failuresLeft = deliveries === 0 ? Infinity : resumed ? 0 : 1
+      const fixture = await gateway(({ method }, response) => {
+        if (method === "listAgents") return [bot]
+        if (method === "promptAcceptanceStatus") return { outcome: "not-found" }
+        if (failuresLeft > 0) {
+          failuresLeft -= 1
+          response.statusCode = 503
+          return {}
+        }
+        setTimeout(() => saveReply(task, { result: "Delivered" }), 100)
+        return { accepted: true }
+      })
+      const controller = new AbortController()
+      let outcome: unknown
+      const running = runGrokBot(fixture.path, task, controller.signal).then(
+        ({ result }) => (outcome = result),
+        (cause: Error) => (outcome = cause.message),
+      )
+      try {
+        await vi.waitFor(
+          async () => {
+            await vi.advanceTimersByTimeAsync(1_000)
+            expect(outcome).toBeDefined()
+          },
+          { interval: 5, timeout: 10_000 },
+        )
+        expect(outcome).toEqual(
+          deliveries === 1 ? "Delivered" : expect.stringContaining("did not receive this task"),
+        )
+        const sent = fixture.calls.filter((call) => call.method === "sendPrompt")
+        expect(sent).toHaveLength(resumed ? 1 : 2)
+        expect(new Set(sent.map((call) => call.args.clientNonce)).size).toBe(1)
+      } finally {
+        controller.abort()
+        await running
+      }
+    },
+  )
+
+  it("never resends an accepted prompt after its gateway forgets it", async () => {
+    const task = makeTask()
+    const controller = new AbortController()
+    const first = await gateway(({ method }) => {
+      if (method === "listAgents") return [bot]
+      if (method === "promptAcceptanceStatus") return { outcome: "not-found" }
+      return { accepted: true }
+    })
+    const interrupted = runGrokBot(first.path, task, controller.signal).catch(() => undefined)
+    await vi.waitFor(() => expect(replies.accepted.has(task.id)).toBe(true))
+    controller.abort()
+    await interrupted
+
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] })
+    const restarted = runGrokBot(first.path, task, new AbortController().signal)
+    for (let second = 0; second < 60; second += 1) {
+      await vi.advanceTimersByTimeAsync(1_000)
+      await new Promise((resolve) => setImmediate(resolve))
+    }
+    saveReply(task, { result: "Completed after the restart" })
+    await expect(restarted).resolves.toEqual({ result: "Completed after the restart" })
+    expect(first.calls.filter((call) => call.method === "sendPrompt")).toHaveLength(1)
+  })
 
   it("fails unknown acceptance without sending", async () => {
     const task = makeTask()
