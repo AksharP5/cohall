@@ -1216,7 +1216,7 @@ it("finishes setup when one agent cannot install its skill", async () => {
 })
 
 it("does not install a service for a computer that is not paired", async () => {
-  const directory = await temporary()
+  await temporary()
   await expect(runCli("service", ["install"])).rejects.toThrow("No device credential")
 })
 
