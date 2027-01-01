@@ -90,7 +90,7 @@ it.skipIf(process.platform === "win32").each([false, true])(
   },
 )
 
-it.skipIf(process.platform === "win32").each(["SIGTERM", "SIGINT"] as const)(
+it.skipIf(process.platform === "win32").each(["SIGTERM", "SIGINT", "SIGHUP"] as const)(
   "stops the provider before the standalone worker exits on %s",
   async (signal) => {
     const directory = await mkdtemp(join(tmpdir(), "cohall-worker-stop-"))

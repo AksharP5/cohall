@@ -38,8 +38,9 @@ const main = async (): Promise<void> => {
     const configuration = await Effect.runPromise(loadDeviceConfiguration)
     const controller = new AbortController()
     const stop = () => controller.abort()
-    process.on("SIGINT", stop)
-    process.on("SIGTERM", stop)
+    // Agents run in their own process groups, so closing the worker's terminal doesn't reach them.
+    const signals = ["SIGINT", "SIGTERM", "SIGHUP"] as const
+    for (const signal of signals) process.on(signal, stop)
     try {
       await Effect.runPromise(runDaemon(configuration), { signal: controller.signal }).catch(
         (cause: unknown) => {
@@ -47,8 +48,7 @@ const main = async (): Promise<void> => {
         },
       )
     } finally {
-      process.off("SIGINT", stop)
-      process.off("SIGTERM", stop)
+      for (const signal of signals) process.off(signal, stop)
     }
     return
   }
