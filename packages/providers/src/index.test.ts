@@ -253,6 +253,20 @@ it.each([
   })
 })
 
+it("says where to sign in when Claude Code is signed out", async () => {
+  const directory = await providerFixture(
+    "claude-code",
+    `
+    console.log(JSON.stringify({ is_error: true, result: "Not logged in · Please run /login" }))
+    process.exitCode = 1
+  `,
+  )
+  await expect(runIn("claude-code", directory)).rejects.toMatchObject({
+    message:
+      "Not logged in · Please run /login\nRun claude auth login on the device that ran this task.",
+  })
+})
+
 it.skipIf(process.platform !== "darwin").each([
   [undefined, "UTF-8"],
   ["C", "US-ASCII"],
