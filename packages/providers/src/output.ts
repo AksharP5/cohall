@@ -101,7 +101,10 @@ export const captureClaudeOutput = async (
 }
 
 /** Keeps the end, because a CLI prints the reason it failed last. */
-export const captureTail = async (stream: Readable, limit: number): Promise<CapturedText> => {
+export const captureTail = async (
+  stream: AsyncIterable<unknown>,
+  limit: number,
+): Promise<CapturedText> => {
   let chunks: Buffer[] = []
   let captured = 0
   let truncated = false
@@ -306,6 +309,53 @@ const openCodeError = (event: JsonRecord): string | undefined => {
   if (message === undefined) return "OpenCode reported an error"
   const label = name === undefined ? "OpenCode" : `OpenCode ${name}`
   return shortenWorkerError(`${label}: ${message.trim()}`)
+}
+
+const openCodeLog = /^timestamp=\S+ level=/
+
+const openCodeUsageLimit = (log: string): string | undefined => {
+  // Small requests only write titles, and OpenCode carries on without them.
+  if (!log.includes(' message="stream error" ') || !log.includes(" small=false ")) return undefined
+  const error = /\berror\.error=("(?:[^"\\]|\\.)*")/.exec(log)?.[1]
+  const message = error === undefined ? undefined : text(tryProviderJson(error))
+  return message !== undefined && /\busage limit\b/i.test(message)
+    ? message.replace(/^AI_\w+: /, "")
+    : undefined
+}
+
+/**
+ * Leaves OpenCode's log out of its stderr. When an account reaches its usage limit, OpenCode says
+ * so only in the log and waits for the limit to reset, which can take days, so fail the turn.
+ */
+export async function* openCodeDiagnostics(stderr: Readable): AsyncGenerator<string> {
+  const decoder = new TextDecoder()
+  let pending = ""
+  for await (const chunk of stderr) {
+    pending += decoder.decode(Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk)), {
+      stream: true,
+    })
+    const lines = pending.split("\n")
+    pending = lines.pop() ?? ""
+    for (const line of lines) {
+      if (!openCodeLog.test(line)) {
+        yield `${line}\n`
+        continue
+      }
+      const message = openCodeUsageLimit(line)
+      if (message !== undefined)
+        throw new ProviderRunError({
+          provider: "opencode",
+          message: shortenWorkerError(`OpenCode: ${message}`),
+        })
+    }
+    if (pending.length <= maxJsonBytes) continue
+    // Keep the start of a log line, which identifies it, and the end of anything else.
+    pending = openCodeLog.test(pending)
+      ? pending.slice(0, maxStderrBytes)
+      : pending.slice(-maxStderrBytes)
+  }
+  pending += decoder.decode()
+  if (!openCodeLog.test(pending)) yield pending
 }
 
 const parseOpenCode = async (

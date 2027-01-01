@@ -422,3 +422,45 @@ process.exitCode = 1`,
   if (expected.status === "fulfilled") expect(outcome).toEqual(expected)
   else expect(outcome).toMatchObject(expected)
 })
+
+const openCodeStreamError = (small: boolean, error: string) =>
+  `timestamp=2027-01-01T00:26:43.790Z level=ERROR run=3293abc4 message="stream error" providerID=opencode modelID=big-pickle session.id=ses_fixture small=${small} agent=build mode=primary error.error=${JSON.stringify(error)}\n`
+
+it("fails as soon as OpenCode starts waiting for a usage limit to reset", async () => {
+  const log = openCodeStreamError(false, "AI_APICallError: Free usage limit reached. Try later.")
+  const directory = await providerFixture(
+    "opencode",
+    `if (process.env.OPENCODE_PRINT_LOGS === "1") process.stderr.write(${JSON.stringify(log)})
+setInterval(() => {}, 1_000)`,
+  )
+  await expect(runIn("opencode", directory)).rejects.toMatchObject({
+    _tag: "CohallProvider.RunError",
+    message: "OpenCode: Free usage limit reached. Try later.",
+  })
+})
+
+it("keeps working through OpenCode errors that it can recover from", async () => {
+  const logs =
+    openCodeStreamError(true, "AI_RetryError: Free usage limit reached.") +
+    openCodeStreamError(false, "AI_APICallError: Overloaded")
+  const directory = await providerFixture(
+    "opencode",
+    `process.stderr.write(${JSON.stringify(logs)})
+console.log(JSON.stringify(${JSON.stringify(openCodeText("msg_answer", "prt_answer", "Done."))}))`,
+  )
+  await expect(runIn("opencode", directory)).resolves.toMatchObject({ result: "Done." })
+})
+
+it("leaves OpenCode's log out of the error it reports", async () => {
+  const log = "timestamp=2027-01-01T00:29:18.801Z level=INFO run=b486bdc9 message=loading\n"
+  const directory = await providerFixture(
+    "opencode",
+    `process.stderr.write(${JSON.stringify(log)})
+process.stderr.write("Error: Model not found\\n")
+process.stderr.write(${JSON.stringify(log)})
+process.exitCode = 1`,
+  )
+  await expect(runIn("opencode", directory)).rejects.toMatchObject({
+    message: "Error: Model not found\nopencode exited with status 1",
+  })
+})
