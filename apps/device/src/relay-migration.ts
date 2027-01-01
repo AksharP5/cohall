@@ -26,6 +26,7 @@ import {
   type RelayKey,
 } from "@cohall/relay/storage"
 import { relayDataDirectory } from "@cohall/relay/paths"
+import { ownsPrivateGroup } from "./private-group.ts"
 
 const sha256 = Schema.String.check(
   Schema.isPattern(/^[a-f0-9]{64}$/, { expected: "a lowercase SHA-256 digest" }),
@@ -130,7 +131,13 @@ const verifyBackupDestinationParent = async (path: string): Promise<void> => {
   }
   for (let current = await realpath(path); ; current = dirname(current)) {
     const metadata = await stat(current)
-    const writableByOthers = (metadata.mode & 0o022) !== 0
+    const writableByOthers =
+      (metadata.mode & 0o002) !== 0 ||
+      ((metadata.mode & 0o020) !== 0 &&
+        !(
+          metadata.uid === process.getuid?.() &&
+          (await ownsPrivateGroup(metadata.uid, metadata.gid))
+        ))
     const sticky = (metadata.mode & 0o1000) !== 0
     if (writableByOthers && !sticky) {
       throw new Error(
