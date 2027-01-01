@@ -12,7 +12,7 @@ import {
 import { execFile, spawn, type ExecFileException } from "node:child_process"
 import { once } from "node:events"
 import { tmpdir } from "node:os"
-import { dirname, join, resolve } from "node:path"
+import { basename, dirname, join, resolve } from "node:path"
 import { promisify } from "node:util"
 import * as fc from "fast-check"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
@@ -365,9 +365,10 @@ describe("device service plans", () => {
   )
 
   it.each([
-    ["one that restarts a crashed worker", true],
-    ["one installed by 0.17.1", false],
-  ])("recognizes a Windows task with typographic apostrophes: %s", (_case, restarts) => {
+    ["a hidden one", true, "--headless"],
+    ["one installed by 0.17.30", true, "-WindowStyle Hidden"],
+    ["one installed by 0.17.1", false, ""],
+  ])("recognizes a Windows task with typographic apostrophes: %s", (_case, restarts, hiding) => {
     const bootstrap = [
       "$ErrorActionPreference = 'Stop'",
       "$env:COHALL_CONFIG = 'C:\\Users\\O\u2019\u2019Brien\\config.json'",
@@ -378,9 +379,16 @@ describe("device service plans", () => {
         ? ["  if ($LASTEXITCODE -eq 0) { exit 0 }", "  Start-Sleep -Seconds 3", "}"]
         : ["exit $LASTEXITCODE"]),
     ].join("\r\n")
+    const powerShell = "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"
+    const headless = hiding === "--headless"
     const action = JSON.stringify({
-      Execute: "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
-      Arguments: `-NoLogo -NoProfile -NonInteractive ${restarts ? "-WindowStyle Hidden " : ""}-EncodedCommand ${Buffer.from(bootstrap, "utf16le").toString("base64")}`,
+      Execute: headless ? "C:\\Windows\\System32\\conhost.exe" : powerShell,
+      Arguments: [
+        ...(headless ? ["--headless", `"${powerShell}"`] : []),
+        "-NoLogo -NoProfile -NonInteractive",
+        ...(headless || hiding === "" ? [] : [hiding]),
+        `-EncodedCommand ${Buffer.from(bootstrap, "utf16le").toString("base64")}`,
+      ].join(" "),
     })
     expect(serviceCandidates("win32", undefined)[0]?.entrypoint?.parse(action)).toBe(
       "C:\\Users\\O\u2019Brien\\cohall.js",
@@ -777,16 +785,18 @@ Invoke-Expression $Inspection
         ) {
           throw new Error("Installer did not register a runnable task")
         }
-        expect(action.Execute.toLowerCase()).toBe(powerShell.toLowerCase())
+        expect(basename(action.Execute)).toBe("conhost.exe")
         expect(inspection.parse(installed.stdout)).toBe(entrypoint)
-        const executable = action.Execute
-        const arguments_ = action.Arguments.split(" ")
+        // conhost would mix terminal codes into the output, so run the command it hosts.
+        const hosted = `--headless "${powerShell}" `.toLowerCase()
+        expect(action.Arguments.toLowerCase().startsWith(hosted)).toBe(true)
+        const arguments_ = action.Arguments.slice(hosted.length).split(" ")
         const encoded = arguments_.at(-1)
         expect(encoded).toBeDefined()
         expect(Buffer.from(encoded ?? "", "base64").toString("utf16le")).not.toContain(
           "not-service-state",
         )
-        const executed = await promisify(execFile)(executable, arguments_, { env, timeout: 20_000 })
+        const executed = await promisify(execFile)(powerShell, arguments_, { env, timeout: 20_000 })
         // PowerShell writes a progress record here when Start-Sleep first loads its module.
         expect(executed.stderr).not.toContain('S="Error"')
         const output: unknown = JSON.parse(executed.stdout)
