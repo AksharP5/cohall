@@ -79,6 +79,8 @@ to Muse. The worker sends JSON to these endpoints.
 | `POST /api/sendPrompt`             | `agentId`, `prompt`, `clientNonce`, `directAddressedAcceptance: true` | `{ "accepted": true }`                                                                        |
 | `POST /api/promptAcceptanceStatus` | `agentId`, `clientNonce`, `accountSlot: "host"`                       | `{ "outcome": "not-found" }`, or `{ "outcome": "found", "record": { "status": "accepted" } }` |
 
+Cohall shows the first 128 characters of a bot's name, or its ID if it has none.
+
 Store each `clientNonce` across restarts and accept each prompt once.
 Cohall checks the nonce before delivery. Return `not-found` only for a new
 nonce. For a known nonce, return `found` with status `accepted`, `pending` or

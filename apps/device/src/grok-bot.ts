@@ -1,4 +1,10 @@
-import { Bot, maxBotDescriptionLength, type RequestTaskInput, type Task } from "@cohall/protocol"
+import {
+  Bot,
+  maxBotDescriptionLength,
+  maxBotNameLength,
+  type RequestTaskInput,
+  type Task,
+} from "@cohall/protocol"
 import { Effect, Latch, Schedule, Schema } from "effect"
 import { constants } from "node:fs"
 import { open } from "node:fs/promises"
@@ -25,7 +31,7 @@ const Discovery = Schema.Struct({
 })
 const Agent = Schema.Struct({
   id: Bot.fields.id,
-  name: Bot.fields.name,
+  name: Schema.optionalKey(Schema.NullOr(Schema.String)),
   description: Schema.optionalKey(Schema.String),
   isGroup: Schema.optionalKey(Schema.Boolean),
 })
@@ -178,6 +184,9 @@ const rpc = async <S extends Schema.ConstraintDecoder<unknown>>(
   }
 }
 
+const shorten = (value: string, maxLength: number) =>
+  value.slice(0, maxLength).replace(/\p{Surrogate}$/u, "")
+
 export const discoverGrokBots = async (
   path: string,
   signal?: AbortSignal,
@@ -191,12 +200,10 @@ export const discoverGrokBots = async (
   }
   return bots.map(({ id, name, description }) => ({
     id,
-    name,
+    name: shorten(name?.trim() ? name : id, maxBotNameLength),
     ...(description === undefined
       ? {}
-      : {
-          description: description.slice(0, maxBotDescriptionLength).replace(/\p{Surrogate}$/u, ""),
-        }),
+      : { description: shorten(description, maxBotDescriptionLength) }),
   }))
 }
 
