@@ -73,7 +73,8 @@ npm install --global @akshar5/cohall
 cohall --version
 ```
 
-Bun and pnpm work too. See [installation](docs/install.md) if npm asks for root.
+Bun and pnpm work too. See [installation](docs/install.md) if npm asks for root or
+PowerShell says that running scripts is disabled.
 
 ### 1. Start the relay
 
