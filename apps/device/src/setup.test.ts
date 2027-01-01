@@ -322,6 +322,35 @@ it("rejects an invalid device name before exchanging credentials or replacing co
   }
 })
 
+it("does not send the pairing token when the address is not a Cohall relay", async () => {
+  const workspace = await temporary()
+  const requests: Array<string | undefined> = []
+  const server = createServer((request, response) => {
+    requests.push(request.url)
+    response.end("<h1>Welcome</h1>")
+  })
+  servers.push(server)
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve))
+  const address = server.address()
+  if (address === null || typeof address === "string")
+    throw new Error("Test server did not expose a TCP address")
+  const join = (relayUrl: string) =>
+    joinRelay({
+      relayUrl,
+      readToken: async () => "pairing-secret",
+      clientOnly: false,
+      workspaces: [workspace],
+    })
+
+  await expect(join(`http://127.0.0.1:${address.port}`)).rejects.toThrow(
+    "The pairing token was not used. Invalid Cohall health response",
+  )
+  await expect(join(`https://127.0.0.1:${address.port}`)).rejects.toThrow(
+    "use http:// if the relay has no TLS",
+  )
+  expect(requests).toEqual(["/api/health"])
+})
+
 it.each([true, false])(
   "persists the intended credentials and reuses a worker-only=%s join",
   async (workerOnly) => {
@@ -329,6 +358,10 @@ it.each([true, false])(
     const deviceId = "22222222-2222-4222-8222-222222222222"
     const timestamp = "2026-08-09T12:00:00.000Z"
     const server = createServer((request, response) => {
+      if (request.url === "/api/health") {
+        response.end(JSON.stringify({ ok: true }))
+        return
+      }
       expect(request.url).toBe("/api/auth/pair")
       response.writeHead(200, { "content-type": "application/json" })
       response.end(

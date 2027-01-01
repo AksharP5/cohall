@@ -3965,7 +3965,8 @@ const makeService = (
     if (created instanceof InvalidPairingError) return yield* created
     if (created === undefined) {
       return yield* new InvalidPairingError({
-        message: "Pairing credential is invalid, expired, or already used",
+        message:
+          "Pairing credential is invalid, expired, or already used. Run cohall pair on the relay computer for a new one.",
       })
     }
     const credentials = yield* Effect.forEach(created, ({ token: sessionToken, row }) =>

@@ -79,11 +79,8 @@ const relayRelease = (version: string | undefined) => {
   }
 }
 
-export const checkRelay = async (
-  relayUrl: string,
-  clientToken: string | undefined,
-  deviceToken: string | undefined,
-) => {
+/** Checks that a Cohall relay answers at this address, without sending it a credential. */
+export const checkRelayAddress = async (relayUrl: string) => {
   let relayProblem: string | undefined
   const response = await transport
     .send(`${relayUrl}/api/health`, { signal: AbortSignal.timeout(10_000) })
@@ -108,13 +105,22 @@ export const checkRelay = async (
 
   const release = relayRelease(health?.version)
   const relayWarning = relayRedirected
-    ? "Relay redirected the health check. Use the final relay address in your Cohall configuration."
+    ? "Relay redirected the health check. Use the final relay address."
     : response?.ok !== true
       ? (relayProblem ??
         `${relayUrl} answered the health check with HTTP ${response?.status}. Check the relay address and any proxy.`)
       : health === undefined
         ? "Invalid Cohall health response. Check the relay address and any login page or proxy."
         : undefined
+  return { health, release, relayWarning }
+}
+
+export const checkRelay = async (
+  relayUrl: string,
+  clientToken: string | undefined,
+  deviceToken: string | undefined,
+) => {
+  const { health, release, relayWarning } = await checkRelayAddress(relayUrl)
 
   const canCheckDevice = deviceToken !== undefined && release?.supportsDeviceCheck === true
   const needDeviceList = deviceToken !== undefined && !release?.reportsDeviceStatus

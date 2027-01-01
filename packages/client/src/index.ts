@@ -280,6 +280,16 @@ const responseMessage = async (
     : message
 }
 
+/** OpenSSL and the HTTP parser answer a wrong http:// or https:// with codes instead of a reason. */
+const schemeProblem = (url: string, failure: Error): string | undefined => {
+  const secure = url.startsWith("https:")
+  if (secure && /wrong version number|packet length too long/.test(failure.message))
+    return "this port does not use HTTPS. Check the port, or use http:// if the relay has no TLS"
+  if (!secure && "code" in failure && String(failure.code).startsWith("HPE_"))
+    return "this port did not answer in HTTP. Check the port, or use https:// if the relay has TLS"
+  return undefined
+}
+
 /** Says which relay a request could not reach and why. */
 export const connectionProblem = (url: string, cause: unknown): string => {
   if (!(cause instanceof Error)) return String(cause)
@@ -294,7 +304,7 @@ export const connectionProblem = (url: string, cause: unknown): string => {
           .map((error: unknown) => (error instanceof Error ? error.message : error))
           .join("; ")
       : failure instanceof Error
-        ? failure.message
+        ? (schemeProblem(url, failure) ?? failure.message)
         : ""
   const problem = cause.message === "fetch failed" ? unreachable : cause.message
   return reason === "" ? problem : `${problem}: ${reason}`
