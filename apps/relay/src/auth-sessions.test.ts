@@ -105,13 +105,15 @@ it.each(["client", "device"] as const)(
       lastSeenAt: "2030-01-01T00:01:00.000Z",
       expiresAt: new Date(Date.parse("2030-01-01T00:01:00.000Z") + lifetime).toISOString(),
     })
-    // A backward clock correction must renew instead of keeping a future last-seen time.
-    vi.setSystemTime("2029-12-31T20:00:00.000Z")
+    // A clock that runs behind updates the last-seen time but never shortens access.
+    vi.setSystemTime("2029-06-01T00:00:00.000Z")
     expect(authenticate()).toEqual({
       ...session,
-      lastSeenAt: "2029-12-31T20:00:00.000Z",
-      expiresAt: new Date(Date.parse("2029-12-31T20:00:00.000Z") + lifetime).toISOString(),
+      lastSeenAt: "2029-06-01T00:00:00.000Z",
+      expiresAt: new Date(Date.parse("2030-01-01T00:01:00.000Z") + lifetime).toISOString(),
     })
+    vi.setSystemTime("2030-01-01T00:02:00.000Z")
+    expect(authenticate()).toMatchObject({ lastSeenAt: "2030-01-01T00:02:00.000Z" })
   },
 )
 
