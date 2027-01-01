@@ -10,13 +10,16 @@ import {
 import { Schema } from "effect"
 import { createHash, randomUUID } from "node:crypto"
 import { watch } from "node:fs"
-import { chmod, link, mkdir, open, readdir, unlink } from "node:fs/promises"
+import { chmod, link, mkdir, open, readdir, stat, unlink } from "node:fs/promises"
 import { basename, dirname, join } from "node:path"
 import { platform } from "node:os"
 import { readBoundedFile } from "./bounded-file.ts"
 import { configurationPath } from "./config.ts"
 
 const replyLifetimeMs = 6 * 60 * 60 * 1_000
+// An unsettled reply may be waiting for a relay that is offline for days.
+const abandonedAfterMs = 7 * 24 * 60 * 60 * 1_000
+const taskRecord = /\.(?:pending|reply|dispatch|accepted|delivered)\.json(?:\.[0-9a-f-]{36}\.tmp)?$/
 const Pending = Schema.Struct({
   taskId: TaskId,
   botId: BotId,
@@ -298,10 +301,13 @@ export const cleanupExpiredBotReplies = async (signal?: AbortSignal): Promise<vo
   })
   for (const name of names) {
     if (signal?.aborted) return
-    if (!name.endsWith(".delivered.json")) continue
+    if (!taskRecord.test(name)) continue
     const path = join(directory, name)
     try {
-      if ((await readDelivery(path))?.expired) await unlink(path)
+      const expired = name.endsWith(".delivered.json")
+        ? (await readDelivery(path))?.expired
+        : Date.now() - (await stat(path)).mtimeMs >= abandonedAfterMs
+      if (expired) await unlink(path)
     } catch (cause) {
       if (!isMissing(cause)) console.error("Could not check or remove an expired bot reply", cause)
     }
