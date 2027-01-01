@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.18.0](https://github.com/AksharP5/cohall/compare/v0.17.30...v0.18.0) (2027-01-01)
+
+
+### Features
+
+* **device:** keep a dated worker log where the system doesn't ([#939](https://github.com/AksharP5/cohall/issues/939)) ([a6e7972](https://github.com/AksharP5/cohall/commit/a6e79722fd51411673cd02a34ae4161661e4771b))
+
+
+### Bug Fixes
+
+* **cli:** stop a target without @ from running on another computer ([#941](https://github.com/AksharP5/cohall/issues/941)) ([e40d4c1](https://github.com/AksharP5/cohall/commit/e40d4c1a23b86eac6da9ae8aac1ea03a7afadf66))
+* **device:** connect workers to the relay through a proxy ([#943](https://github.com/AksharP5/cohall/issues/943)) ([3b2b004](https://github.com/AksharP5/cohall/commit/3b2b004fc9b9786c2ccc8537fbedf971c3ece6b9))
+* **join:** check the relay address before sending the pairing token ([#942](https://github.com/AksharP5/cohall/issues/942)) ([8901e36](https://github.com/AksharP5/cohall/commit/8901e36a83da167bf5f1a58bda4c0205c43ea3e0))
+* **join:** reserve disk space before using the one-use pairing token ([#944](https://github.com/AksharP5/cohall/issues/944)) ([58983b7](https://github.com/AksharP5/cohall/commit/58983b7b978b29c34ba58f6fa82335707dbe36ed))
+* **service:** explain why the worker service cannot be installed ([#945](https://github.com/AksharP5/cohall/issues/945)) ([f254306](https://github.com/AksharP5/cohall/commit/f2543068ba89f2558286d7e5c46c6802f54cfa95))
+* **upgrade:** say which account can upgrade Cohall ([#946](https://github.com/AksharP5/cohall/issues/946)) ([e452f1c](https://github.com/AksharP5/cohall/commit/e452f1cfdbead7db1f98434a681cade47b299195))
+* **windows:** run the worker without a window ([#948](https://github.com/AksharP5/cohall/issues/948)) ([47830c8](https://github.com/AksharP5/cohall/commit/47830c8b6ac614aa440847abdb620dd1770c4829))
+* **windows:** stop a busy worker's agents when it restarts ([#947](https://github.com/AksharP5/cohall/issues/947)) ([ed033fb](https://github.com/AksharP5/cohall/commit/ed033fbfe6b4202222515b70bec48354c2e17da4))
+
 ## [0.17.30](https://github.com/AksharP5/cohall/compare/v0.17.29...v0.17.30) (2027-01-01)
 
 
