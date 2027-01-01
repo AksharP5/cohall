@@ -386,6 +386,12 @@ it.each([
     { type: "item.completed", item: { type: "agent_message", text: "Done." } },
   ],
   [
+    "codex",
+    "WARNING: proceeding, even though we could not create PATH aliases: Permission denied (os error 13)\nError: thread/resume: thread/resume failed: no rollout found for thread id gone (code -32600)\n",
+    { type: "thread.started", thread_id: "new" },
+    { type: "item.completed", item: { type: "agent_message", text: "Done." } },
+  ],
+  [
     "claude-code",
     "No conversation found with session ID: gone",
     { result: "Done.", session_id: "new" },

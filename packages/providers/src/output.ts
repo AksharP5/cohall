@@ -545,11 +545,13 @@ export const missingSession = (provider: CliProvider, diagnostic: string, id: st
   const message = stripVTControlCharacters(diagnostic).trim()
   switch (provider) {
     case "codex": {
+      // Codex can print startup warnings first.
+      const reason = message.split("\n").at(-1)
       const missing = `no rollout found for thread id ${id}`
       return (
-        message === missing ||
-        message === `Error: ${missing}` ||
-        message === `Error: thread/resume: thread/resume failed: ${missing} (code -32600)`
+        reason === missing ||
+        reason === `Error: ${missing}` ||
+        reason === `Error: thread/resume: thread/resume failed: ${missing} (code -32600)`
       )
     }
     case "claude-code":
