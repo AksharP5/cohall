@@ -27,6 +27,7 @@ import {
   mkdir,
   mkdtemp,
   open,
+  readdir,
   readFile,
   realpath,
   rename,
@@ -100,6 +101,24 @@ describe("device workspace configuration", () => {
 
     await profile.update(async () => ({ configuration: profile.initial }))
     expect(await readStoredConfiguration()).toBeDefined()
+  })
+
+  it("holds disk space for the new settings before spending a pairing token", async () => {
+    const directory = await temporary()
+    const path = join(directory, "config.json")
+    vi.stubEnv("COHALL_CONFIG", path)
+    const profile = await configurationForUpdate()
+    let held = 0
+    await profile.update(async () => {
+      const [reserved = ""] = await readdir(directory)
+      held = (await stat(join(directory, reserved))).size
+      return { configuration: { ...profile.initial, clientToken: "new-client" } }
+    })
+    const saved = await readFile(path, "utf8")
+    expect(held).toBeGreaterThan(saved.length)
+    expect(saved).toBe(
+      `${JSON.stringify({ ...profile.initial, clientToken: "new-client" }, null, 2)}\n`,
+    )
   })
 
   it.skipIf(platform() === "win32")(

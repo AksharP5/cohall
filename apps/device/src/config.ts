@@ -220,6 +220,8 @@ export const readStoredConfiguration = async (): Promise<StoredConfiguration | u
 export const writePrivateConfigurationFile = async (path: string, value: unknown): Promise<void> =>
   writePrivateFile(path, `${JSON.stringify(value, null, 2)}\n`)
 
+const reservedBytes = 64 * 1024
+
 export const configurationForUpdate = async () => {
   const path = configurationPath()
   const resolveTarget = async () => {
@@ -249,13 +251,18 @@ export const configurationForUpdate = async () => {
       )
     }
   }
-  // Reserve a private file beside the original profile before exchanging a one-use token.
+  // Reserve a private file and its disk space beside the original profile before exchanging a one-use token.
   const update = async <T extends { readonly configuration: StoredConfiguration }>(
     prepare: () => Promise<T>,
   ): Promise<T> =>
     replacePrivateFile(target.path, async (file) => {
+      await file.writeFile(Buffer.alloc(reservedBytes, " "))
+      await file.sync()
       const result = await prepare()
-      await file.writeFile(`${JSON.stringify(result.configuration, null, 2)}\n`)
+      const content = Buffer.from(`${JSON.stringify(result.configuration, null, 2)}\n`)
+      const { bytesWritten } = await file.write(content, 0, content.byteLength, 0)
+      if (bytesWritten < content.byteLength) throw new Error("No space left to save configuration")
+      await file.truncate(content.byteLength)
       await check()
       return result
     })
