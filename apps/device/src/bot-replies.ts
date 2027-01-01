@@ -21,6 +21,7 @@ const Pending = Schema.Struct({
   taskId: TaskId,
   botId: BotId,
   threadId: ThreadId,
+  nonce: Schema.optionalKey(Schema.NonEmptyString),
   deadline: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
 })
 const Dispatch = Schema.Struct({ taskId: TaskId })
@@ -147,7 +148,13 @@ export const shellQuote = (value: string) => `'${value.replaceAll("'", "'\\''")}
 
 export const prepareBotReply = async (
   task: Task,
-): Promise<{ deadline: number; command: string; dispatched: boolean; accepted: boolean }> => {
+): Promise<{
+  deadline: number
+  nonce: string
+  command: string
+  dispatched: boolean
+  accepted: boolean
+}> => {
   if (task.provider !== "grok-bot" || task.botId === undefined) {
     throw new Error("Only a named Grok Bot task can receive a bot reply")
   }
@@ -159,13 +166,14 @@ export const prepareBotReply = async (
     taskId: task.id,
     botId: task.botId,
     threadId: task.threadId,
+    nonce: randomUUID(),
     deadline:
       task.expiresAt === undefined
         ? localDeadline
         : Math.min(localDeadline, Date.parse(task.expiresAt)),
   })
   // A relay restored from a backup can assign the same settled run again.
-  // The previous answer must not count as a retry of this new attempt.
+  // Neither its answer nor its nonce may be reused, or the bot would ignore the new attempt.
   if (await publish(files.pending, record)) await removeRecord(files.delivered)
   const pending = await pendingReply(task.id, task.runId)
   if (pending === undefined || pending.botId !== task.botId || pending.threadId !== task.threadId) {
@@ -180,6 +188,7 @@ export const prepareBotReply = async (
   }
   return {
     deadline: pending.deadline,
+    nonce: pending.nonce ?? task.runId ?? task.id,
     command: `COHALL_CONFIG=${shellQuote(configurationPath())} cohall`,
     dispatched: dispatch !== undefined,
     accepted: (await readJson(files.accepted, 4096)) !== undefined,

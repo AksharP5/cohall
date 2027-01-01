@@ -26,6 +26,7 @@ vi.mock("./bot-replies.ts", () => ({
     replies.deadlines.set(task.id, deadline)
     return {
       deadline,
+      nonce: task.id,
       command: "COHALL_CONFIG='/tmp/test cohall/config.json' cohall",
       dispatched: replies.dispatched.has(task.id),
       accepted: replies.accepted.has(task.id),
