@@ -50,6 +50,7 @@ import {
   gatewayWarnings,
   listBots,
   markResultSeen,
+  rejectUnmarkedTarget,
   reportProgress,
   taskResult,
   waitForTask,
@@ -1009,6 +1010,9 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
       throw new Error("Use either a positional target or --target, not both")
     }
     const target = positionalTarget ?? explicitTarget
+    const [firstWord] = positionals
+    if (target === undefined && firstWord !== undefined && positionals.length > 1)
+      await Effect.runPromise(rejectUnmarkedTarget(relay, firstWord))
     const thread = option(arguments_, "thread")
     const provider = option(arguments_, "provider")
     const parent = option(arguments_, "parent")
