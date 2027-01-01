@@ -20,10 +20,10 @@ import * as FastCheck from "fast-check"
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest"
 import { DeviceId, DeviceOperation, OperationId, now } from "@cohall/protocol"
 import { performDeviceOperation } from "./daemon.ts"
+import { isPrivateGroup } from "./private-group.ts"
 import { installDeviceService } from "./service.ts"
 import {
   deviceVersionWarning,
-  isPrivateGroup,
   isTrustedGroupWritablePath,
   isTrustedHiddenOwnerPath,
   isTrustedSystemPath,

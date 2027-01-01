@@ -12,8 +12,11 @@ import { DatabaseSync } from "node:sqlite"
 import { WebSocket, WebSocketServer } from "ws"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { StoredConfiguration, readStoredConfiguration, writeStoredConfiguration } from "./config.ts"
+import { ownsPrivateGroup } from "./private-group.ts"
 import { backupRelay, restoreRelay } from "./relay-migration.ts"
 import { switchRelay } from "./relay-switch.ts"
+
+vi.mock("./private-group.ts", { spy: true })
 
 const directories: Array<string> = []
 
@@ -32,6 +35,7 @@ const temporary = async (): Promise<string> => {
 }
 
 afterEach(async () => {
+  vi.mocked(ownsPrivateGroup).mockReset()
   vi.unstubAllEnvs()
   await Promise.all(directories.splice(0).map((directory) => rm(directory, { recursive: true })))
 })
@@ -166,6 +170,30 @@ describe("relay migration", () => {
         "must not be group- or world-writable",
       )
       await expect(readFile(join(shared, "backup", "owner-token"), "utf8")).rejects.toThrow()
+    },
+  )
+
+  it.skipIf(process.platform === "win32")(
+    "backs up beneath a folder writable only by the user's own group",
+    async () => {
+      const root = await temporary()
+      const source = join(root, "source")
+      const backups = join(root, "backups")
+      await Promise.all([mkdir(source), mkdir(backups)])
+      await chmod(backups, 0o775)
+      const database = new DatabaseSync(join(source, "cohall.db"))
+      database.exec("CREATE TABLE sample (value TEXT NOT NULL)")
+      database.close()
+      await writeFile(join(source, "owner-token"), `${"x".repeat(64)}\n`)
+      vi.stubEnv("COHALL_DATA_DIR", source)
+
+      vi.mocked(ownsPrivateGroup).mockResolvedValue(false)
+      await expect(backupRelay(join(backups, "shared"))).rejects.toThrow("group- or world-writable")
+      vi.mocked(ownsPrivateGroup).mockResolvedValue(true)
+      await backupRelay(join(backups, "private"), { plaintext: true })
+      await expect(readFile(join(backups, "private", "owner-token"), "utf8")).resolves.toBe(
+        `${"x".repeat(64)}\n`,
+      )
     },
   )
 
