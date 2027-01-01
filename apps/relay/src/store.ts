@@ -1200,7 +1200,10 @@ const makeService = (
       const parent = yield* persist("RelayStore.checkDelegation.parent", () =>
         db
           .query(
-            "SELECT 1 FROM tasks WHERE id = ? AND (requester_id = ? OR (target_device_id = ? AND status = 'running'))",
+            // A started turn is queued again while its worker reconnects, but its agent keeps working.
+            `SELECT 1 FROM tasks WHERE id = ? AND (requester_id = ? OR (target_device_id = ? AND (
+               status = 'running' OR (status IN ('queued', 'assigned')
+                 AND started_at IS NOT NULL AND dispatched_at IS NOT NULL))))`,
           )
           .get(parentTaskId, client.id, client.deviceId ?? null),
       )
