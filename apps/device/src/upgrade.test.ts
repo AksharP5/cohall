@@ -1056,6 +1056,30 @@ describe("package installation", () => {
     expect(commands).toEqual([expect.stringMatching(/^cache add /)])
   })
 
+  it("says which account can upgrade when npm may not replace the package", async () => {
+    const { run } = await linuxUpgradeFixture("1.2.3")
+    await expect(
+      run({
+        currentVersion: "1.2.3",
+        target: "1.2.4",
+        runner: {
+          run: async (command, args) => {
+            if (command !== "npm") return { ...success(), exitCode: 3 }
+            if (args[0] !== "install") return success()
+            return {
+              ...success(),
+              exitCode: 243,
+              stderr:
+                "npm error code EACCES\nnpm error syscall rename\nnpm error path /usr/lib/node_modules/@akshar5/cohall\nnpm error dest /usr/lib/node_modules/@akshar5/.cohall-x",
+            }
+          },
+        },
+      }),
+    ).rejects.toThrow(
+      "This account may not change /usr/lib/node_modules/@akshar5/cohall. Cohall 1.2.3 is still installed. Upgrade as the account that installed Cohall, or with sudo if that was root.",
+    )
+  })
+
   it.each([packageName, "another-package"])(
     "reports a missing npm version of %s without retrying or installing",
     async (name) => {
