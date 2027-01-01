@@ -56,6 +56,10 @@ it("ignores empty provider session IDs without losing answers or resumable sessi
     result: "Done",
     sessionId: "previous",
   })
+  expect(claudeResult(parseClaude('{"session_id":"s","result":" \\n"}'))).toEqual({
+    result: "Claude Code completed the task without a text response.",
+    sessionId: "s",
+  })
   const openCode = events(
     [
       { type: "text", sessionID: "ses_valid", part: { text: "Done" } },

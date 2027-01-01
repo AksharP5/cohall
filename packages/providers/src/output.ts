@@ -292,7 +292,12 @@ export const claudeResult = (output: ClaudeOutput, existingSession?: string): Ru
   }
   if (output.result === undefined) throw new Error("Claude Code returned JSON without a result")
   const sessionId = output.sessionId || existingSession
-  return { result: output.result, ...(sessionId === undefined ? {} : { sessionId }) }
+  return {
+    result: output.result.trim()
+      ? output.result
+      : "Claude Code completed the task without a text response.",
+    ...(sessionId === undefined ? {} : { sessionId }),
+  }
 }
 
 const textFromPart = (part: JsonRecord | undefined): string | undefined =>
