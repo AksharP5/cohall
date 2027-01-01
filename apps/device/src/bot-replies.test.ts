@@ -17,6 +17,7 @@ import Filesystem, {
   readdir,
   rm,
   stat,
+  utimes,
   writeFile,
 } from "node:fs/promises"
 import { syncBuiltinESMExports } from "node:module"
@@ -261,6 +262,27 @@ describe("local bot replies", () => {
     expect(await readdir(records)).toContain(`${expired}.delivered.json`)
     await cleanupExpiredBotReplies()
     expect((await readdir(records)).sort()).toEqual([`${task.id}.delivered.json`, "keep.txt"])
+  })
+
+  it("removes the files of a task that never settled after a week", async () => {
+    await prepareBotReply(task)
+    await claimBotDispatch(task.id)
+    await recordBotAcceptance(task.id)
+    await writeBotReply(task.id, { result: "Private answer" })
+    await writeFile(join(records, `${task.id}.reply.json.${crypto.randomUUID()}.tmp`), "partial")
+    await writeFile(join(records, "keep.txt"), "unrelated")
+    const age = async (days: number) => {
+      const modified = new Date(Date.now() - days * 24 * 60 * 60 * 1_000)
+      for (const name of await readdir(records))
+        await utimes(join(records, name), modified, modified)
+    }
+    await age(6)
+    await cleanupExpiredBotReplies()
+    expect(await readBotReply(task.id)).toEqual({ result: "Private answer" })
+    expect(await readdir(records)).toHaveLength(6)
+    await age(8)
+    await cleanupExpiredBotReplies()
+    expect(await readdir(records)).toEqual(["keep.txt"])
   })
 
   it("accepts exactly the settled reply until its six-hour retention expires", async () => {
