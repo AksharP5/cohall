@@ -1215,6 +1215,11 @@ it("finishes setup when one agent cannot install its skill", async () => {
   expect(await readStoredConfiguration()).toEqual(config)
 })
 
+it("does not install a service for a computer that is not paired", async () => {
+  const directory = await temporary()
+  await expect(runCli("service", ["install"])).rejects.toThrow("No device credential")
+})
+
 it("requires a workspace for a new device set up without a terminal", async () => {
   await temporary()
   await expect(runCli("init", ["--relay", "https://relay.example"])).rejects.toThrow(

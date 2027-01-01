@@ -35,6 +35,7 @@ import {
   environmentProviders,
   environmentWorkspaces,
   loadClientConfiguration,
+  loadDeviceConfiguration,
   loadOwnerConfiguration,
   loadTaskUpdateConfiguration,
   makeStoredConfiguration,
@@ -450,6 +451,8 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
     if (arguments_.positionals.length !== 1 || arguments_.positionals[0] !== "install") {
       throw new Error("Usage: cohall service install")
     }
+    // An unpaired worker would fail at once, and the service would restart it forever.
+    await Effect.runPromise(loadDeviceConfiguration)
     const { installDeviceService } = await import("./service.ts")
     return print(await installDeviceService())
   }

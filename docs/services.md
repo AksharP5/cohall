@@ -24,6 +24,10 @@ loginctl enable-linger "$USER"
 
 If that says `Access denied`, run it with `sudo`.
 
+After `su` or `sudo -iu`, a shell has no login session, so `cohall service install` can't
+reach the user's services. Log in directly instead, for example over SSH, or run the two
+commands that the error prints.
+
 Run `cohall service install` again after you change settings, move the configuration file,
 or install Node.js or a coding agent in a different place. It restarts the worker. The service does not
 copy other environment variables from your shell, so save settings with
