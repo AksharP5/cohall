@@ -659,8 +659,9 @@ const requesterIdFor = (principal: AuthSession | "owner") =>
 
 type InboxState = Pick<TaskRow, "requester_id" | "completion_seen_at">
 
-export interface TaskSettlement {
+export interface TaskChange {
   readonly id: TaskId
+  revision?: string | null
   task?: Task
   statusFor?: (principal: AuthSession | "owner") => TaskSnapshot
 }
@@ -990,6 +991,12 @@ const makeService = (
     const task = yield* taskFromRow(db, row)
     return { task, inboxPending: isTerminalTask(task) ? inboxPending(row, principal) : undefined }
   })
+
+  const notifyWaiters = (waiters: EventEmitter, taskId: TaskId) => {
+    const shared = waiters.listenerCount(taskId) > 1 ? { id: taskId } : undefined
+    waiters.emit(taskId, shared)
+  }
+
   const recordTaskTraceEvent = (
     taskId: TaskId,
     kind: TaskTraceEventKind,
@@ -1006,16 +1013,14 @@ const makeService = (
        )`,
     ).run(taskId, taskId)
     // Recheck the committed row after the synchronous transaction, including on rollback.
-    if (traceChanges.listenerCount(taskId) > 0) setImmediate(() => traceChanges.emit(taskId))
+    if (traceChanges.listenerCount(taskId) > 0)
+      setImmediate(() => notifyWaiters(traceChanges, taskId))
     if (
       taskSettlements.listenerCount(taskId) > 0 &&
       Schema.is(TaskStatus)(kind) &&
       isSettledTask({ status: kind })
     )
-      setImmediate(() => {
-        const shared = taskSettlements.listenerCount(taskId) > 1 ? { id: taskId } : undefined
-        taskSettlements.emit(taskId, shared)
-      })
+      setImmediate(() => notifyWaiters(taskSettlements, taskId))
   }
 
   const activeAncestors = `ancestors(id) AS (
@@ -1217,7 +1222,7 @@ const makeService = (
     }
   })
 
-  const getTask = Effect.fn("RelayStore.getTask")(function* (key: TaskId | TaskSettlement) {
+  const getTask = Effect.fn("RelayStore.getTask")(function* (key: TaskId | TaskChange) {
     if (typeof key !== "string" && key.task) return key.task
     const taskId = typeof key === "string" ? key : key.id
     const row = yield* persist("RelayStore.getTask", () => queryTask(taskId))
@@ -1241,7 +1246,7 @@ const makeService = (
   })
 
   const getTaskStatus = Effect.fn("RelayStore.getTaskStatus")(function* (
-    key: TaskId | TaskSettlement,
+    key: TaskId | TaskChange,
     principal: AuthSession | "owner",
   ) {
     if (typeof key !== "string" && key.statusFor) return key.statusFor(principal)
@@ -1317,8 +1322,26 @@ const makeService = (
       .update(JSON.stringify([eventId, at, note]))
       .digest("hex")
 
+  const readTraceRevision = (taskId: TaskId) => {
+    const row = db
+      .query<
+        Pick<TaskRow, "progress_at" | "progress_note"> & {
+          status: TaskStatus
+          event_id: number | null
+        }
+      >(
+        `SELECT status, progress_at, progress_note,
+           (SELECT MAX(id) FROM task_trace_events WHERE task_id = tasks.id) AS event_id
+         FROM tasks WHERE id = ?`,
+      )
+      .get(taskId)
+    return row === null || terminalTaskStatuses.has(row.status)
+      ? null
+      : traceRevision(row.event_id, row.progress_at, row.progress_note)
+  }
+
   const awaitTaskChange = (taskId: TaskId, seconds: number, signal: AbortSignal, after?: string) =>
-    Effect.callback<TaskSettlement | undefined>((resume) => {
+    Effect.callback<TaskChange | undefined>((resume) => {
       const changes = after === undefined ? taskSettlements : traceChanges
       const abort = () => finish()
       // Effect runs the returned cleanup only when the wait is interrupted, not when it finishes.
@@ -1326,37 +1349,25 @@ const makeService = (
         changes.off(taskId, check)
         signal.removeEventListener("abort", abort)
       }
-      const finish = (settlement?: TaskSettlement) => {
+      const finish = (change?: TaskChange) => {
         stopListening()
-        resume(Effect.succeed(settlement))
+        resume(Effect.succeed(change))
       }
-      const check = (settlement?: TaskSettlement) => {
+      const check = (change?: TaskChange) => {
         try {
           if (after !== undefined) {
-            const row = db
-              .query<
-                Pick<TaskRow, "progress_at" | "progress_note"> & {
-                  status: TaskStatus
-                  event_id: number | null
-                }
-              >(
-                `SELECT status, progress_at, progress_note,
-                   (SELECT MAX(id) FROM task_trace_events WHERE task_id = tasks.id) AS event_id
-                 FROM tasks WHERE id = ?`,
-              )
-              .get(taskId)
-            if (
-              row === null ||
-              terminalTaskStatuses.has(row.status) ||
-              traceRevision(row.event_id, row.progress_at, row.progress_note) !== after
-            )
-              finish()
+            let revision = change?.revision
+            if (revision === undefined) {
+              revision = readTraceRevision(taskId)
+              if (change) change.revision = revision
+            }
+            if (revision !== after) finish(change)
             return
           }
           const task = db
             .query<Pick<Task, "status">, [string]>("SELECT status FROM tasks WHERE id = ?")
             .get(taskId)
-          if (task === null || isSettledTask(task)) finish(settlement)
+          if (task === null || isSettledTask(task)) finish(change)
         } catch {
           // The caller reads the task next and reports the storage failure.
           finish()
@@ -3276,7 +3287,7 @@ const makeService = (
         ),
       )
       if (changed === 1) {
-        traceChanges.emit(taskId)
+        notifyWaiters(traceChanges, taskId)
         return progress
       }
     }

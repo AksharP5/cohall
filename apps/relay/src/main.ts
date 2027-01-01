@@ -66,7 +66,7 @@ import {
   type RoutingDevice,
   type RoutingMatch,
   type RoutingTool,
-  type TaskSettlement,
+  type TaskChange,
 } from "./store.ts"
 
 export type PendingTaskLoad<T> =
@@ -833,6 +833,8 @@ export const runRelay = async (): Promise<void> => {
   const stopping = new AbortController()
   const overviewPage = makeOverviewReader(store)
   const taskResponses = new WeakMap<TaskSnapshot | Task, RelayResponse>()
+  const fullTraces = new WeakMap<TaskChange, RelayResponse>()
+  const commandTraces = new WeakMap<TaskChange, RelayResponse>()
   let connections = 0
   const unauthenticated = new Set<ConnectionSocket>()
   const dropOldestUnauthenticated = (): boolean => {
@@ -1629,7 +1631,7 @@ export const runRelay = async (): Promise<void> => {
         const id = yield* pathId(TaskId, task[1])
         const trace = task[2] !== undefined
         const view = url.searchParams.get("view")
-        let key: TaskIdType | TaskSettlement = id
+        let key: TaskIdType | TaskChange = id
         const wait = url.searchParams.get("wait")
         const traceOptions = {
           includeRevision: wait !== null,
@@ -1661,7 +1663,17 @@ export const runRelay = async (): Promise<void> => {
           if (change._tag === "None" && after !== undefined && view === "changes") return json(null)
           if (change._tag === "Some" && change.value) key = change.value
         }
-        if (trace) return traceResponse(yield* store.traceTask(id, traceOptions))
+        if (trace) {
+          // Only readers woken by the same event share a response, after authorization.
+          const traces = traceOptions.omitBots ? commandTraces : fullTraces
+          if (typeof key !== "string") {
+            const previous = traces.get(key)
+            if (previous) return previous
+          }
+          const response = traceResponse(yield* store.traceTask(id, traceOptions))
+          if (typeof key !== "string") traces.set(key, response)
+          return response
+        }
         if (view === "turn") return json(yield* store.getTaskTurn(id))
         const result =
           view === "status" ? yield* store.getTaskStatus(key, principal) : yield* store.getTask(key)
