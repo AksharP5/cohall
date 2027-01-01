@@ -55,8 +55,12 @@ launchctl print gui/"$(id -u)"/com.cohall.device
 ```
 
 On Windows, look for the Cohall task in Task Scheduler. The worker runs without a
-window and starts again a few seconds after a crash. To see its output, [stop it](#stop-it)
-and run `cohall device`.
+window and starts again a few seconds after a crash.
+
+On macOS, Windows and anywhere else without systemd's journal, the worker saves its output
+with timestamps to `config.json.log` beside its config. `cohall doctor` shows the path as
+`worker_log`. The log has no prompts or results. When the worker starts with a log over
+1 MiB, it renames it to `config.json.log.old` and begins a new one.
 
 Services installed by Cohall 0.17.11 or earlier on Linux make every file an agent creates
 readable only by you, so containers and web servers that run as another user cannot read them.

@@ -32,6 +32,8 @@ const main = async (): Promise<void> => {
     return commandOutput.print(JSON.stringify(await runRelayCommand(commandArguments), null, 2))
   }
   if (command === "device") {
+    const { keepWorkerLog } = await import("./worker-log.ts")
+    keepWorkerLog()
     const { Effect } = await import("effect")
     const { loadDeviceConfiguration } = await import("./config.ts")
     const { runDaemon } = await import("./daemon.ts")

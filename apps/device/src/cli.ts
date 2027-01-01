@@ -62,6 +62,7 @@ import { readInputAttachments } from "./task-attachments.ts"
 import { readBoundedFile } from "./bounded-file.ts"
 import { commandOutput } from "./command-output.ts"
 import { createPrivateFile } from "./private-file.ts"
+import { existingWorkerLog } from "./worker-log.ts"
 import {
   allowOptions,
   noPositionals,
@@ -808,6 +809,7 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
       device_status:
         hasDeviceCredential === false ? "not configured" : (currentDevice?.status ?? "unknown"),
       device_version: currentDevice?.version,
+      worker_log: existingWorkerLog(),
       warnings,
     })
   }
