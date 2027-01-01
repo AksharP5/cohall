@@ -1478,9 +1478,24 @@ export const upgrade = async (options: UpgradeOptions): Promise<UpgradeResult> =
         installation.manager === "npm" &&
         diagnostic.includes("code ETARGET") &&
         diagnostic.includes(`No matching version found for ${packageName}@${resolvedTarget}.`)
-      if (!missingVersion && !missingTarball(diagnostic, resolvedTarget)) throw cause
+      const refusedPath =
+        installation.manager === "npm" && diagnostic.includes("code EACCES")
+          ? /^npm (?:error|ERR!) path (.+)$/m.exec(diagnostic)?.[1]
+          : undefined
+      if (
+        !missingVersion &&
+        refusedPath === undefined &&
+        !missingTarball(diagnostic, resolvedTarget)
+      )
+        throw cause
       const installed = await installedVersion(installation.entrypoint).catch(() => undefined)
       if (installed === undefined || installed !== nextVersion) throw cause
+      if (refusedPath !== undefined) {
+        throw new Error(
+          `This account may not change ${refusedPath}. Cohall ${installed} is still installed. Upgrade as the account that installed Cohall, or with sudo if that was root.`,
+          { cause },
+        )
+      }
       if (missingVersion) {
         throw new Error(
           `npm could not find Cohall ${resolvedTarget}. Cohall ${installed} is still installed. Check the version or try again in a few minutes if it was just published.`,
