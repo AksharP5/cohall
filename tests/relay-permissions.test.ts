@@ -279,3 +279,25 @@ it("keeps provider continuations separate and lets a paired worker delegate an a
     run(client.createTask({ prompt: "root", threadId: parent.threadId })),
   ).rejects.toMatchObject({ status: 404 })
 })
+
+it("lets a restricted worker's running agent delegate before the worker reconnects", async () => {
+  const { worker, owner, restart } = await fixture()
+  const a = await worker("A")
+  const b = await worker("B", { tasks: "own" })
+  if (!b.client) throw new Error("Missing restricted client")
+  const client = b.client.relay
+  const parent = await run(owner.createTask({ targetDeviceId: b.id, prompt: "parent" }))
+  b.socket.send(JSON.stringify({ _tag: "TaskAccepted", taskId: parent.id, runId: parent.runId }))
+  await vi.waitFor(async () => expect((await run(owner.getTask(parent.id))).status).toBe("running"))
+  const waiting = await run(owner.createTask({ targetDeviceId: b.id, prompt: "not started" }))
+
+  await restart()
+  expect((await run(owner.getTask(parent.id))).status).toBe("queued")
+  const child = await run(
+    client.createTask({ prompt: "child", parentTaskId: parent.id, targetDeviceId: a.id }),
+  )
+  expect(child.threadId).toBe(parent.threadId)
+  await expect(
+    run(client.createTask({ prompt: "child", parentTaskId: waiting.id, targetDeviceId: a.id })),
+  ).rejects.toMatchObject({ status: 404 })
+})
