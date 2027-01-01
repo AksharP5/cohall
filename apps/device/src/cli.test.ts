@@ -886,6 +886,21 @@ it("rejects malformed timeouts and conflicting targets before looking up a bot",
   expect(calls).not.toHaveBeenCalled()
 })
 
+it.each([
+  ["send", [`@${taskId}`, "Delete the build folder"], "Delete the build folder"],
+  ["delegate", [`@${taskId}`, "Delete the build folder"], "Delete the build folder"],
+  ["delegate", ["--target", taskId, "@README.md fix the typos"], "@README.md fix the typos"],
+])("sends %s %j to the named computer", async (command, args, prompt) => {
+  await temporary()
+  const submitted: Array<unknown> = []
+  vi.spyOn(transport, "send").mockImplementation(async (_, init) => {
+    if (init.method === "POST") submitted.push(JSON.parse(init.body ?? ""))
+    return Response.json({ error: "Submitted" }, { status: 400 })
+  })
+  await expect(runCli(command, [...args, "--no-wait"])).rejects.toThrow("Submitted")
+  expect(submitted).toEqual([expect.objectContaining({ targetDeviceId: taskId, prompt })])
+})
+
 it("rejects invalid numeric waits before submitting either task command", async () => {
   await temporary()
   const calls = vi.fn<typeof fetch>()

@@ -994,13 +994,15 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
     ])
     const workspace = option(arguments_, "workspace")
     const waitSeconds = timeout(arguments_)
+    const explicitTarget = option(arguments_, "target")
+    // With --target, a prompt for delegate can still start with an @file mention.
     const positionalTarget =
-      command === "send" && arguments_.positionals[0]?.startsWith("@")
+      arguments_.positionals[0]?.startsWith("@") &&
+      (command === "send" || explicitTarget === undefined)
         ? arguments_.positionals[0]
         : undefined
     const positionals =
       positionalTarget === undefined ? arguments_.positionals : arguments_.positionals.slice(1)
-    const explicitTarget = option(arguments_, "target")
     if (positionalTarget !== undefined && explicitTarget !== undefined) {
       throw new Error("Use either a positional target or --target, not both")
     }

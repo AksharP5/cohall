@@ -35,7 +35,7 @@ const usages = [
   ["answer", "<task-id> --request-id uuid", "(--message <text|-> | --message-file <path|->)"],
   ["bots"],
   ["send", '["@device-or-bot" | --target device-or-bot]', ...taskArguments],
-  ["delegate", "[--target device-or-bot]", ...taskArguments],
+  ["delegate", '["@device-or-bot" | --target device-or-bot]', ...taskArguments],
   ["status", "<task-id>"],
   ["tasks", "[--active] [--after <cursor>]"],
   ["inbox", "[--after <cursor>]"],

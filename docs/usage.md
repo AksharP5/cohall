@@ -11,8 +11,10 @@ it as a prompt, and `cohall relay backup help` uses it as a directory name.
 ## Send work
 
 `cohall send "@macbook"` is short for `cohall delegate --target macbook`. Both
-take the same options. In PowerShell, quote targets that start with `@`.
-Otherwise the shell can drop the name and let Cohall choose another worker.
+take the same options, and `cohall delegate "@macbook"` also works. If your prompt
+itself starts with `@`, pass it with `--prompt`. In PowerShell, quote targets that
+start with `@`. Otherwise the shell can drop the name and let Cohall choose
+another worker.
 
 ```bash
 cohall devices
