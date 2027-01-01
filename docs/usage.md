@@ -426,6 +426,9 @@ removes an offline computer along with its credentials. If tasks block removal,
 the error gives the total and lists the IDs to cancel with `cohall cancel <task-id>`.
 Retry `forget` for the next group if the list was too long to fit.
 
+When either command revokes a client credential, the relay ends its pending
+task waits and trace requests immediately. Tasks on other workers keep running.
+
 ## Limits
 
 When the client accepts gzip, the relay can compress task traces and MCP thread
