@@ -1650,6 +1650,7 @@ export const runRelay = async (): Promise<void> => {
             seconds,
             AbortSignal.any([disconnected, stopping.signal]),
             after,
+            principal === "owner" ? undefined : principal,
           )
           if (disconnected.aborted) return null
           // The session may have been revoked even if the wait timed out.

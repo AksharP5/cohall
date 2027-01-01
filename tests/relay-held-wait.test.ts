@@ -109,24 +109,24 @@ it("holds a task request until the worker finishes, the session is revoked, or t
   const { revision } = await Effect.runPromise(client.traceTask(open.id, { waitSeconds: 2 }))
   if (!revision) throw new Error("Missing trace revision")
   const rejected = Promise.all([
-    expect(Effect.runPromise(client.getTask(open.id, 2))).rejects.toMatchObject({ status: 401 }),
-    expect(Effect.runPromise(client.getTaskStatus(open.id, 2))).rejects.toMatchObject({
+    expect(Effect.runPromise(client.getTask(open.id, 20))).rejects.toMatchObject({ status: 401 }),
+    expect(Effect.runPromise(client.getTaskStatus(open.id, 20))).rejects.toMatchObject({
       status: 401,
     }),
     expect(
-      Effect.runPromise(client.traceTask(open.id, { waitSeconds: 2, after: revision })),
+      Effect.runPromise(client.traceTask(open.id, { waitSeconds: 20, after: revision })),
     ).rejects.toMatchObject({ status: 401 }),
     expect(
-      Effect.runPromise(client.waitForTraceChange(open.id, revision, 2)),
+      Effect.runPromise(client.waitForTraceChange(open.id, revision, 20)),
     ).rejects.toMatchObject({
       status: 401,
     }),
   ])
-  await Effect.runPromise(owner.revokeAuthSession(credential.session.id))
-  await rejected
-
   const held = Effect.runPromise(owner.getTask(open.id, 20))
   await Effect.runPromise(owner.devices())
+  await Effect.runPromise(owner.revokeAuthSession(credential.session.id))
+  await Effect.runPromise(Effect.promise(() => rejected).pipe(Effect.timeout("5 seconds")))
+
   const exited = once(relay, "exit", { signal: AbortSignal.timeout(2_000) })
   relay.kill("SIGTERM")
   await expect(held).resolves.toMatchObject({ status: "assigned" })

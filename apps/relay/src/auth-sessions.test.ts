@@ -148,6 +148,23 @@ it("keeps a watch current across heartbeats until the worker changes status", ()
   expect(run(store.overviewRevisions)?.watch).not.toBe(revoked)
 })
 
+it("ends a paired client's wait for another worker when its own device is forgotten", async () => {
+  const { store } = openTestRelay()
+  const run = Effect.runSync
+  const { session } = pair(store).client
+  if (!session.deviceId) throw new Error("Expected a paired client")
+  const worker = testDevice()
+  run(store.upsertDevice(worker))
+  run(store.upsertDevice(testDevice({ id: session.deviceId, status: "offline" })))
+  const task = run(store.createDelegation({ prompt: "Build" }, worker.id, session))
+  const waiting = Effect.runPromise(
+    store.awaitTaskChange(task.id, 20, new AbortController().signal, undefined, session),
+  )
+  run(store.forgetDevice(session.deviceId))
+  expect((await waiting)._tag).toBe("Some")
+  expect(run(store.getTask(task.id)).status).toBe("queued")
+}, 5_000)
+
 it("leaves last-seen and expiry intact for wrong-role and revoked credentials of either role", () => {
   vi.useFakeTimers({ toFake: ["Date"] })
   vi.setSystemTime("2030-01-01T00:00:00.000Z")

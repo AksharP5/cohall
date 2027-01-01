@@ -920,6 +920,7 @@ const makeService = (
 ) => {
   const traceChanges = new EventEmitter().setMaxListeners(0)
   const taskSettlements = new EventEmitter().setMaxListeners(0)
+  const revocations = new EventEmitter().setMaxListeners(0)
 
   const requestHash = (input: CreateTaskInput): string => {
     const { requestId: _requestId, attachments, ...fields } = input
@@ -1340,14 +1341,23 @@ const makeService = (
       : traceRevision(row.event_id, row.progress_at, row.progress_note)
   }
 
-  const awaitTaskChange = (taskId: TaskId, seconds: number, signal: AbortSignal, after?: string) =>
+  const awaitTaskChange = (
+    taskId: TaskId,
+    seconds: number,
+    signal: AbortSignal,
+    after?: string,
+    session?: AuthSession,
+  ) =>
     Effect.callback<TaskChange | undefined>((resume) => {
       const changes = after === undefined ? taskSettlements : traceChanges
       const abort = () => finish()
+      const deviceKey = session?.deviceId === undefined ? undefined : `device:${session.deviceId}`
       // Effect runs the returned cleanup only when the wait is interrupted, not when it finishes.
       const stopListening = () => {
         changes.off(taskId, check)
         signal.removeEventListener("abort", abort)
+        if (session) revocations.off(session.id, abort)
+        if (deviceKey) revocations.off(deviceKey, abort)
       }
       const finish = (change?: TaskChange) => {
         stopListening()
@@ -1375,6 +1385,8 @@ const makeService = (
       }
       changes.on(taskId, check)
       signal.addEventListener("abort", abort, { once: true })
+      if (session) revocations.on(session.id, abort)
+      if (deviceKey) revocations.on(deviceKey, abort)
       if (signal.aborted) finish()
       else check()
       return Effect.sync(stopListening)
@@ -2437,6 +2449,7 @@ const makeService = (
         return device
       })(),
     )
+    revocations.emit(`device:${deviceId}`)
     return yield* deviceFromRow(row)
   })
 
@@ -4066,6 +4079,7 @@ const makeService = (
         }),
       )
     }
+    revocations.emit(sessionId)
     const row = db
       .query<AuthSessionRow, [string]>("SELECT * FROM auth_sessions WHERE id = ?")
       .get(sessionId)
