@@ -46,7 +46,8 @@ while (`$true) {
 "@
 $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($bootstrap))
 $powerShell = [Diagnostics.Process]::GetCurrentProcess().MainModule.FileName
-$action = New-ScheduledTaskAction -Execute $powerShell -Argument "-NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand $encoded"
+# Windows Terminal only minimizes a window that PowerShell hides, and closing it stops the worker.
+$action = New-ScheduledTaskAction -Execute (Join-Path ([Environment]::SystemDirectory) 'conhost.exe') -Argument "--headless `"$powerShell`" -NoLogo -NoProfile -NonInteractive -EncodedCommand $encoded"
 $trigger = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME
 # The default, 7, is below normal. A busy computer can then starve the worker and its agents.
 $settings = New-ScheduledTaskSettingsSet `

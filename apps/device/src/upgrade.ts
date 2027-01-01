@@ -705,10 +705,15 @@ const scheduledTaskEntrypoint = (output: string): string | undefined => {
   const decoded = Schema.decodeUnknownOption(ScheduledTaskAction)(value)
   if (decoded._tag === "None") return undefined
   const action = decoded.value
-  if (!/(?:^|[/\\])(?:powershell|pwsh)\.exe$/i.test(action.Execute)) return undefined
+  // Tasks installed by 0.17.30 and earlier start PowerShell without conhost.
+  const headless = /(?:^|[/\\])conhost\.exe$/i.test(action.Execute)
+    ? /^--headless\s+"([^"]+)"\s+(.+)$/s.exec(action.Arguments)
+    : undefined
+  const [, executable, arguments_] = headless ?? ["", action.Execute, action.Arguments]
+  if (!/(?:^|[/\\])(?:powershell|pwsh)\.exe$/i.test(executable ?? "")) return undefined
   const encoded =
     /^-NoLogo\s+-NoProfile\s+-NonInteractive\s+(?:-WindowStyle\s+Hidden\s+)?-EncodedCommand\s+([A-Za-z0-9+/]+={0,2})\s*$/i.exec(
-      action.Arguments,
+      arguments_ ?? "",
     )?.[1]
   if (encoded === undefined) return undefined
   const bytes = Buffer.from(encoded, "base64")
@@ -755,6 +760,10 @@ $scheduler.Connect()
 $instances = $scheduler.GetFolder($task.TaskPath).GetTask($task.TaskName).GetInstances(0)
 $workers = foreach ($instance in $instances) {
   $wrapper = Get-CimInstance Win32_Process -Filter "ProcessId = $($instance.EnginePID)"
+  if ($wrapper.Name -eq 'conhost.exe') {
+    $wrapper = Get-CimInstance Win32_Process -Filter "ParentProcessId = $($wrapper.ProcessId)" |
+      Where-Object { $_.CreationDate -ge $wrapper.CreationDate } | Select-Object -First 1
+  }
   if ($wrapper.Name -notin 'powershell.exe', 'pwsh.exe' -or !$wrapper.CreationDate) { continue }
   Get-CimInstance Win32_Process -Filter "Name = 'node.exe' AND ParentProcessId = $($wrapper.ProcessId)" |
     Where-Object { $_.CreationDate -ge $wrapper.CreationDate -and $_.CommandLine -match '[\\/]cohall\.js\x22?\s+device\s*$' }
