@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.17.29](https://github.com/AksharP5/cohall/compare/v0.17.28...v0.17.29) (2027-01-01)
+
+
+### Bug Fixes
+
+* **claude:** say where to sign in when Claude Code is signed out ([#923](https://github.com/AksharP5/cohall/issues/923)) ([c50a20e](https://github.com/AksharP5/cohall/commit/c50a20ecaf7b18a0026f0d8888c8d0cedaf8c672))
+* **opencode:** finish the task when one action is refused ([#925](https://github.com/AksharP5/cohall/issues/925)) ([106cf06](https://github.com/AksharP5/cohall/commit/106cf067c493ade397e828d9d0e5f962775ac741))
+* **opencode:** report a usage limit instead of waiting for it to reset ([#922](https://github.com/AksharP5/cohall/issues/922)) ([b898b3e](https://github.com/AksharP5/cohall/commit/b898b3ed11882bf91bff42976278a5e924c0ba95))
+
 ## [0.17.28](https://github.com/AksharP5/cohall/compare/v0.17.27...v0.17.28) (2027-01-01)
 
 
