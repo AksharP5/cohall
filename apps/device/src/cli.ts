@@ -932,7 +932,7 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
   const { configuration, relay } = await client(
     loadClientConfiguration,
     // The live device view redraws the screen and shows outages itself.
-    command !== "devices",
+    !arguments_.options.has("watch"),
   )
   if (command === "answer") {
     allowOptions(arguments_, ["request-id", "message", "message-file"])
@@ -953,7 +953,7 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
     noPositionals(arguments_, command)
     if (!arguments_.options.has("watch")) {
       if (arguments_.options.has("interval")) throw new Error("--interval requires --watch")
-      return print(await Effect.runPromise(relay.devices()))
+      return print(await Effect.runPromise(relay.devices().pipe(Effect.retry(outageRetry))))
     }
     const interval = Number(option(arguments_, "interval") ?? "5")
     if (!Number.isInteger(interval) || interval < 1 || interval > 300)
@@ -969,7 +969,7 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
   if (command === "bots") {
     allowOptions(arguments_, [])
     noPositionals(arguments_, command)
-    const devices = await Effect.runPromise(relay.botHosts())
+    const devices = await Effect.runPromise(relay.botHosts().pipe(Effect.retry(outageRetry)))
     await print(listBots(devices))
     // Stdout stays the bot list that scripts parse; the reason it is short goes to stderr.
     for (const warning of gatewayWarnings(devices)) console.error(warning)
@@ -1086,7 +1086,9 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
       directionInput === undefined
         ? undefined
         : decodeArgument(AttachmentDirection, "--direction", directionInput)
-    const data = await Effect.runPromise(relay.readAttachment(id, name, direction))
+    const data = await Effect.runPromise(
+      relay.readAttachment(id, name, direction).pipe(Effect.retry(outageRetry)),
+    )
     await createPrivateFile(destination, data)
     return print({ task_id: id, name, path: resolve(destination), bytes: data.length })
   }

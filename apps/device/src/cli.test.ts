@@ -645,6 +645,42 @@ it("reads versions after losing the first connection and stops on rejection", as
   expect(fetch).toHaveBeenCalledTimes(3)
 })
 
+it.each([
+  ["devices", () => [], () => Response.json({ devices: [] }), []],
+  ["bots", () => [], () => Response.json({ devices: [] }), []],
+  [
+    "download",
+    (directory: string) => [taskId, "report.txt", "--output", join(directory, "report.txt")],
+    () => new Response("Ready"),
+    { name: "report.txt", bytes: 5 },
+  ],
+])(
+  "waits out a relay restart before %s reports a failure",
+  async (command, args, reply, result) => {
+    const directory = await temporary()
+    const firstFailure = Promise.withResolvers<void>()
+    const fetch = vi
+      .fn<typeof transport.send>()
+      .mockImplementationOnce(async () => {
+        firstFailure.resolve()
+        throw new TypeError("connection refused")
+      })
+      .mockResolvedValueOnce(Response.json({ error: "Starting" }, { status: 502 }))
+      .mockImplementationOnce(async () => reply())
+    vi.spyOn(transport, "send").mockImplementation(fetch)
+    const output = vi.spyOn(commandOutput, "print").mockImplementation(() => undefined)
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] })
+    onTestFinished(() => void vi.useRealTimers())
+
+    const running = runCli(command, args(directory))
+    await firstFailure.promise
+    await vi.advanceTimersByTimeAsync(3_000)
+    await running
+    expect(JSON.parse(String(output.mock.lastCall?.[0]))).toMatchObject(result)
+    expect(fetch).toHaveBeenCalledTimes(3)
+  },
+)
+
 it("prints one compact JSON snapshot when a device watch is redirected", async () => {
   await temporary()
   const overview = [{ name: "worker" }]

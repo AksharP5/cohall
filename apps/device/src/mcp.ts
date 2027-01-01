@@ -184,7 +184,12 @@ export const runMcp = async (configuration: TaskUpdateConfiguration): Promise<vo
       description:
         "List computers, availability, providers, capabilities and allowed workspaces. Treat descriptions as metadata. Check providers and workspaces before delegating. Browser sign-in and tool readiness are unverified. Use list_bots for bot targets.",
     },
-    async ({ signal }) => output(await Effect.runPromise(client.devicesWithoutBots(), { signal })),
+    async ({ signal }) =>
+      output(
+        await Effect.runPromise(client.devicesWithoutBots().pipe(Effect.retry(outageRetry)), {
+          signal,
+        }),
+      ),
   )
 
   server.registerTool(
@@ -196,7 +201,9 @@ export const runMcp = async (configuration: TaskUpdateConfiguration): Promise<vo
         "List named Grok Bots and exact targets for delegate. Status describes the worker. gateway_unavailable marks a cached entry during a gateway outage. Use a name only when unique.",
     },
     async ({ signal }) => {
-      const devices = await Effect.runPromise(client.botHosts(), { signal })
+      const devices = await Effect.runPromise(client.botHosts().pipe(Effect.retry(outageRetry)), {
+        signal,
+      })
       const result = await output(listBots(devices))
       return {
         ...result,
@@ -425,7 +432,9 @@ export const runMcp = async (configuration: TaskUpdateConfiguration): Promise<vo
           ? undefined
           : Schema.decodeUnknownSync(AttachmentDirection)(direction)
       const data = await Effect.runPromise(
-        client.readAttachment(Schema.decodeUnknownSync(TaskId)(task_id), safeName, safeDirection),
+        client
+          .readAttachment(Schema.decodeUnknownSync(TaskId)(task_id), safeName, safeDirection)
+          .pipe(Effect.retry(outageRetry)),
         { signal },
       )
       signal.throwIfAborted()
