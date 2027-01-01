@@ -835,7 +835,8 @@ it.skipIf(process.platform === "win32").each(["init", "join"] as const)(
 it("prompts for a hidden join token in a terminal and submits it on Enter", async () => {
   await temporary()
   const exchanged = vi.fn()
-  vi.spyOn(transport, "send").mockImplementation(async (_url: string, init: RequestInit) => {
+  vi.spyOn(transport, "send").mockImplementation(async (url: string, init: RequestInit) => {
+    if (url.endsWith("/api/health")) return Response.json({ ok: true })
     exchanged(JSON.parse(String(init.body)))
     return Response.json({ error: "Pairing credential is invalid" }, { status: 401 })
   })
@@ -1215,7 +1216,9 @@ it.each(["init", "join"] as const)(
         }),
       ),
     )
-    vi.spyOn(transport, "send").mockImplementation(fetch)
+    vi.spyOn(transport, "send").mockImplementation(async (url, init) =>
+      url.endsWith("/api/health") ? Response.json({ ok: true }) : fetch(url, init),
+    )
     vi.spyOn(commandOutput, "print").mockImplementation(() => undefined)
     await runCli(command, ["--client-only", "--token-file", path])
     expect(fetch).toHaveBeenCalledOnce()

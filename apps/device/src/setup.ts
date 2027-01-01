@@ -15,6 +15,7 @@ import {
   configurationForUpdate,
   type ConfigurationProfile,
 } from "./config.ts"
+import { checkRelayAddress } from "./relay-diagnostics.ts"
 
 export interface JoinOptions {
   readonly relayUrl: string
@@ -43,6 +44,10 @@ export const joinRelay = async (
   return profile.update(async () => {
     const token = await options.readToken()
     await profile.check()
+    const { relayWarning } = await checkRelayAddress(draft.relayUrl)
+    if (relayWarning !== undefined) {
+      throw new Error(`Could not join. The pairing token was not used. ${relayWarning}`)
+    }
     const paired = await Effect.runPromise(
       exchangePairing(draft.relayUrl, {
         token,
