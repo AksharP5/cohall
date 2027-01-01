@@ -101,12 +101,14 @@ describe("local bot replies", () => {
     const turn = Task.make({ ...task, runId })
     const original = { result: "Before restore" }
     const restored = { result: "After restore" }
+    const nonces = new Set<string>()
     for (const reply of [original, restored]) {
-      await prepareBotReply(turn)
+      nonces.add((await prepareBotReply(turn)).nonce)
       await writeBotReply(task.id, reply, runId)
       await cleanupBotReply(task.id, runId)
       await expect(writeBotReply(task.id, reply, runId)).resolves.toBeUndefined()
     }
+    expect(nonces.size).toBe(2)
     await expect(writeBotReply(task.id, original, runId)).rejects.toThrow("different reply")
 
     await prepareBotReply(turn)

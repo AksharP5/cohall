@@ -58,7 +58,6 @@ it("routes native bot replies, child delegation, follow-ups, and clarification t
     )
     const taskId = Schema.decodeUnknownSync(TaskId)(callback?.[1])
     const runId = Schema.decodeUnknownSync(TaskRunId)(callback?.[2])
-    expect(runId).toBe(input.clientNonce)
     return ["reply", taskId, "--run-id", runId]
   }
   const nativeReply = async (input: typeof Prompt.Type) => {

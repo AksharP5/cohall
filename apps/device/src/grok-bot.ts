@@ -267,7 +267,13 @@ export const runGrokBot = async (
 ): Promise<FinishedReply> => {
   const existing = await readBotReply(task.id, task.runId)
   if (existing !== undefined) return finishReply(existing)
-  const { deadline, command, dispatched, accepted } = await prepareBotReply(task)
+  const {
+    deadline,
+    nonce: clientNonce,
+    command,
+    dispatched,
+    accepted,
+  } = await prepareBotReply(task)
   requireTime(deadline)
   const agentId = task.botId
   if (agentId === undefined) throw new Error("Select a Grok Bot for this task")
@@ -281,7 +287,6 @@ export const runGrokBot = async (
       throw new Error("Configure this device's Grok Bot gateway discovery file first")
     return rpc(await readConnection(path), method, args, schema, callSignal)
   }
-  const clientNonce = task.runId ?? task.id
   const lookup = (lookupSignal: AbortSignal) =>
     call(
       "promptAcceptanceStatus",
