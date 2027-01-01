@@ -135,6 +135,20 @@ COHALL_RELAY_URL=https://your-relay.example COHALL_TOKEN="$owner_token" \
 unset owner_token
 ```
 
+### Behind a proxy
+
+If this computer can only reach the relay through a proxy, tell Node to use the one named
+in `HTTPS_PROXY`:
+
+```bash
+export HTTPS_PROXY=http://proxy.example:3128
+export NODE_USE_ENV_PROXY=1
+```
+
+This needs an `https://` relay address, and Node 24.5 or newer for the worker. Hosts listed
+in `NO_PROXY` skip the proxy. The background service doesn't read your shell, so
+[give it the same settings](services.md#behind-a-proxy).
+
 ### When credentials expire
 
 Client requests and worker heartbeats renew the credential they use for

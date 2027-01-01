@@ -43,6 +43,21 @@ Some cloud computers have no systemd user manager. There, have the host's own su
 run `cohall device`, and run only one worker per pairing. If it restarts the worker
 on a clean exit, it can also [pick up remote upgrades](upgrade.md#custom-worker-supervisors).
 
+### Behind a proxy
+
+On Linux, run `systemctl --user edit cohall-device`, add the
+[proxy settings](install.md#behind-a-proxy), and restart the worker with
+`systemctl --user restart cohall-device`:
+
+```ini
+[Service]
+Environment=HTTPS_PROXY=http://proxy.example:3128
+Environment=NODE_USE_ENV_PROXY=1
+```
+
+On macOS and Windows, `cohall service install` can't pass these settings on. Run
+`cohall device` from a shell or supervisor that has them.
+
 ### Check it
 
 ```bash
