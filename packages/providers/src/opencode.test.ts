@@ -200,10 +200,14 @@ it("recovers an identified OpenCode answer when a new message starts after a dis
   })
 })
 
-const openCodeStep = (type: "step_start" | "step_finish", messageId: string) => ({
+const openCodeStep = (
+  type: "step_start" | "step_finish",
+  messageId: string,
+  reason?: "tool-calls",
+) => ({
   type,
   sessionID: "ses_fixture",
-  part: { id: `prt_${type}_${messageId}`, messageID: messageId },
+  part: { id: `prt_${type}_${messageId}`, messageID: messageId, reason },
 })
 
 it("keeps OpenCode's answer when its last step ends without text", async () => {
@@ -463,4 +467,32 @@ process.exitCode = 1`,
   await expect(runIn("opencode", directory)).rejects.toMatchObject({
     message: "Error: Model not found\nopencode exited with status 1",
   })
+})
+
+it("lets OpenCode carry on after it refuses an action nobody can approve", async () => {
+  const refused = {
+    type: "tool_use",
+    sessionID: "ses_fixture",
+    part: {
+      messageID: "msg_tool",
+      tool: "bash",
+      state: { status: "error", error: "The user rejected permission" },
+    },
+  }
+  const directory = await providerFixture(
+    "opencode",
+    `const print = (event) => console.log(JSON.stringify(event))
+print(${JSON.stringify(openCodeStep("step_start", "msg_tool"))})
+print(${JSON.stringify(refused)})
+print(${JSON.stringify(openCodeStep("step_finish", "msg_tool", "tool-calls"))})
+if (!JSON.parse(process.env.OPENCODE_CONFIG_CONTENT ?? "{}").experimental?.continue_loop_on_deny) return
+print(${JSON.stringify(openCodeStep("step_start", "msg_answer"))})
+print(${JSON.stringify(openCodeText("msg_answer", "prt_answer", "Found it another way."))})
+print(${JSON.stringify(openCodeStep("step_finish", "msg_answer"))})`,
+  )
+  await expect(runIn("opencode", directory)).resolves.toMatchObject({
+    result: "Found it another way.",
+  })
+  vi.stubEnv("OPENCODE_CONFIG_CONTENT", "{}")
+  await expect(runIn("opencode", directory)).rejects.toThrow("The user rejected permission")
 })

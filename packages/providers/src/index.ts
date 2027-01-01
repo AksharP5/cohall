@@ -220,6 +220,10 @@ const prepareCommand = (
     env: {
       // OpenCode only logs why it is waiting to retry a model request.
       OPENCODE_PRINT_LOGS: "1",
+      // OpenCode otherwise ends the turn when it refuses an action nobody is there to approve.
+      ...(process.env.OPENCODE_CONFIG_CONTENT === undefined && {
+        OPENCODE_CONFIG_CONTENT: JSON.stringify({ experimental: { continue_loop_on_deny: true } }),
+      }),
       // OpenCode rejects paths outside the workspace in non-interactive runs without approval.
       ...(options.filesDirectory !== undefined &&
         process.env.OPENCODE_PERMISSION === undefined && {
