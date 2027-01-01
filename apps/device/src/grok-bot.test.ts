@@ -199,6 +199,23 @@ describe("Grok Bot gateway", () => {
     },
   )
 
+  it("lists every bot when a bot or group has a missing or overlong name", async () => {
+    const fixture = await gateway(() => [
+      bot,
+      { id: "unnamed-id" },
+      { id: "blank-id", name: " " },
+      { id: "long-id", name: "x".repeat(140) },
+      { id: "group-id", name: "", isGroup: true },
+      { id: "long-group-id", name: "Reacher, Scout, ".repeat(10), isGroup: true },
+    ])
+    await expect(discoverGrokBots(fixture.path)).resolves.toEqual([
+      { id: bot.id, name: bot.name },
+      { id: "unnamed-id", name: "unnamed-id" },
+      { id: "blank-id", name: "blank-id" },
+      { id: "long-id", name: "x".repeat(128) },
+    ])
+  })
+
   it("discovers all named bots, including hidden bots, without credentials or groups", async () => {
     const fixture = await gateway(() => [
       bot,
