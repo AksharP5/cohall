@@ -15,7 +15,7 @@ import { createServer } from "node:http"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { promisify } from "node:util"
-import { expect, it, vi } from "vitest"
+import { expect, it } from "vitest"
 
 it("returns an accepted task despite a lost HTTP response or restart, to its original requester only", async () => {
   const directory = await mkdtemp(join(tmpdir(), "cohall-retry-"))
@@ -33,7 +33,18 @@ it("returns an accepted task despite a lost HTTP response or restart, to its ori
   )
   await seed.dispose()
 
-  const initial = await startRelay(directory, token)
+  // Only the first relay sees a future deadline. The restarted relay, CLI and MCP see it expired.
+  const submittedAt = Date.now() - 120_000
+  const clock = `import { mock } from "node:test"
+    mock.timers.enable({ apis: ["Date"], now: ${submittedAt} })`
+  const initial = await startRelay(directory, token, {
+    args: [
+      "--import",
+      `data:text/javascript,${encodeURIComponent(clock)}`,
+      "bin/cohall.js",
+      "relay",
+    ],
+  })
   const { port, baseUrl: relayUrl } = initial
   let relay = initial.relay
   let accepted: Task | undefined
@@ -84,7 +95,7 @@ it("returns an accepted task despite a lost HTTP response or restart, to its ori
       requestId: TaskRequestId.make(crypto.randomUUID()),
       prompt: "Build",
       targetDeviceId: target.id,
-      expiresAt: Timestamp.make(new Date(Date.now() + 2_000).toISOString()),
+      expiresAt: Timestamp.make(new Date(submittedAt + 60_000).toISOString()),
     }
     const original = await Effect.runPromise(client.createTask(input))
     if (accepted === undefined) throw new Error("Relay did not accept the lost request")
@@ -123,9 +134,6 @@ it("returns an accepted task despite a lost HTTP response or restart, to its ori
     expect(botContext.messages).toHaveLength(1)
     for (const current of [original, unidentified, separate, ownerTask, botTask])
       await Effect.runPromise(owner.cancelTask(current.id))
-    await vi.waitFor(() => expect(Date.now()).toBeGreaterThan(Date.parse(input.expiresAt)), {
-      timeout: 10_000,
-    })
     await Effect.runPromise(owner.forgetDevice(target.id))
     await stop(relay)
     relay = (await startRelay(directory, token, { port })).relay
