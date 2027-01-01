@@ -154,7 +154,7 @@ describe("device service plans", () => {
       expect((await install(replies("no\n"))).note).toContain("enable-linger")
       const missing = await install(() => Promise.reject(new Error("Could not find loginctl")))
       expect(missing.note).toContain("enable-linger")
-      await expect(
+      const fail = () =>
         installDeviceService({
           platform: "linux",
           entrypoint,
@@ -163,8 +163,15 @@ describe("device service plans", () => {
           runner: {
             run: () => Promise.reject(new Error("Could not find systemctl on PATH")),
           },
-        }),
-      ).rejects.toThrow("run `cohall device`")
+        })
+      vi.stubEnv("XDG_RUNTIME_DIR", "/run/user/501")
+      await expect(fail()).rejects.toThrow("run `cohall device`")
+      await expect(fail()).rejects.not.toThrow("login session")
+      // After su, the variable is missing or still names the previous user.
+      for (const runtime of [undefined, "/run/user/1000"]) {
+        vi.stubEnv("XDG_RUNTIME_DIR", runtime)
+        await expect(fail()).rejects.toThrow("XDG_RUNTIME_DIR=/run/user/501 cohall service install")
+      }
     },
   )
 

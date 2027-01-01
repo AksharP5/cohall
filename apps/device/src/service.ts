@@ -1,5 +1,5 @@
 import { execFile, type ExecFileException } from "node:child_process"
-import { homedir } from "node:os"
+import { homedir, userInfo } from "node:os"
 import { dirname, isAbsolute, join } from "node:path"
 import { providerDirectories } from "@cohall/providers"
 import { configurationPath } from "./config.ts"
@@ -272,8 +272,19 @@ export const installDeviceService = async (
       platform === "darwin" && index === 0,
     ).catch((cause: unknown) => {
       if (platform !== "linux") throw cause
+      const session = `XDG_RUNTIME_DIR=/run/user/${uid}`
       throw new Error(
-        `${cause instanceof Error ? cause.message : String(cause)}\nIf this computer has no systemd user services, have its own supervisor run \`cohall device\`.`,
+        [
+          cause instanceof Error ? cause.message : String(cause),
+          ...(session === `XDG_RUNTIME_DIR=${process.env.XDG_RUNTIME_DIR}`
+            ? []
+            : [
+                "This shell has no login session for your user, which is normal after su or sudo. Log in directly, for example over SSH, or run:",
+                `  sudo loginctl enable-linger ${userInfo().username}`,
+                `  ${session} cohall service install`,
+              ]),
+          "If this computer has no systemd user services, have its own supervisor run `cohall device`.",
+        ].join("\n"),
         { cause },
       )
     })
