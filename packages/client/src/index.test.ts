@@ -4,7 +4,7 @@ import { createServer } from "node:http"
 import { type AddressInfo } from "node:net"
 import { Effect } from "effect"
 import { expect, it, onTestFinished, vi } from "vitest"
-import { exchangePairing, make, transport } from "./index.ts"
+import { connectionProblem, exchangePairing, make, transport } from "./index.ts"
 import {
   AttachmentName,
   AuthSession,
@@ -1291,4 +1291,16 @@ it.each([
   })
   while (message === undefined) await vi.advanceTimersByTimeAsync(1_000)
   expect(message).toBe(`Cannot reach the relay at https://relay.test: ${reason}`)
+})
+
+it("mentions a proxy that Node was not told to use", () => {
+  onTestFinished(() => void vi.unstubAllEnvs())
+  const refused = new TypeError("fetch failed", { cause: new Error("getaddrinfo ENOTFOUND") })
+  const problem = (url: string) => connectionProblem(url, refused)
+  vi.stubEnv("NODE_USE_ENV_PROXY", undefined)
+  vi.stubEnv("HTTPS_PROXY", "http://proxy.example:3128")
+  expect(problem("https://relay.test")).toContain("set NODE_USE_ENV_PROXY=1")
+  expect(problem("http://relay.test")).not.toContain("NODE_USE_ENV_PROXY")
+  vi.stubEnv("NODE_USE_ENV_PROXY", "1")
+  expect(problem("https://relay.test")).not.toContain("NODE_USE_ENV_PROXY")
 })

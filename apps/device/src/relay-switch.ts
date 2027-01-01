@@ -1,7 +1,6 @@
 import { RelayClient, RelayRequestError } from "@cohall/client"
 import { SocketEvent } from "@cohall/protocol"
 import { Effect, Schema } from "effect"
-import { WebSocket } from "ws"
 import {
   StoredConfiguration,
   devicePairingMismatch,
@@ -9,25 +8,15 @@ import {
   normalizeRelayUrl,
   configurationForUpdate,
 } from "./config.ts"
+import { openDeviceSocket } from "./device-socket.ts"
 import { restartDeviceService, type DeviceServiceRestart } from "./service.ts"
-
-const websocketUrl = (relayUrl: string): string => {
-  const url = new URL(relayUrl)
-  url.protocol = url.protocol === "https:" ? "wss:" : "ws:"
-  url.pathname = "/ws/device"
-  return url.toString()
-}
 
 const verifyClientCredential = (relayUrl: string, token: string): Promise<void> =>
   Effect.runPromise(RelayClient.make({ baseUrl: relayUrl, token }).verifyClientCredential())
 
 const verifyLegacyDeviceCredential = (relayUrl: string, token: string): Promise<void> =>
   new Promise((resolvePromise, reject) => {
-    const socket = new WebSocket(websocketUrl(relayUrl), {
-      handshakeTimeout: 10_000,
-      maxPayload: 1024 * 1024,
-      perMessageDeflate: false,
-    })
+    const socket = openDeviceSocket(relayUrl, { handshakeTimeout: 10_000 })
     let settled = false
     const finish = (error?: Error): void => {
       if (settled) {

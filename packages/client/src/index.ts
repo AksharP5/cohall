@@ -290,11 +290,20 @@ const schemeProblem = (url: string, failure: Error): string | undefined => {
   return undefined
 }
 
+/** Node ignores a proxy named in the environment unless it is told to use it. */
+export const proxyHint = (url: string): string =>
+  url.startsWith("https:") &&
+  process.env.NODE_USE_ENV_PROXY !== "1" &&
+  (process.env.HTTPS_PROXY || process.env.https_proxy)
+    ? ". If this computer needs the proxy in HTTPS_PROXY to reach it, set NODE_USE_ENV_PROXY=1"
+    : ""
+
 /** Says which relay a request could not reach and why. */
 export const connectionProblem = (url: string, cause: unknown): string => {
   if (!(cause instanceof Error)) return String(cause)
   const unreachable = `Cannot reach the relay at ${new URL(url).origin}`
-  if (cause.name === "TimeoutError") return `${unreachable}: it did not answer in time`
+  if (cause.name === "TimeoutError")
+    return `${unreachable}: it did not answer in time${proxyHint(url)}`
   // The transport reports a network failure as "fetch failed" and keeps the reason in its cause.
   // A host with several addresses, such as localhost, fails with one error for each and no message.
   const failure = cause.cause
@@ -307,7 +316,7 @@ export const connectionProblem = (url: string, cause: unknown): string => {
         ? (schemeProblem(url, failure) ?? failure.message)
         : ""
   const problem = cause.message === "fetch failed" ? unreachable : cause.message
-  return reason === "" ? problem : `${problem}: ${reason}`
+  return `${reason === "" ? problem : `${problem}: ${reason}`}${proxyHint(url)}`
 }
 
 const requestError = (operation: string, url: string, cause: unknown): RelayClientError =>

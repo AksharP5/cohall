@@ -1,3 +1,4 @@
+import { proxyHint } from "@cohall/client"
 import {
   Device,
   SocketEvent,
@@ -27,6 +28,7 @@ import { setTimeout as sleep } from "node:timers/promises"
 import { isDeepStrictEqual } from "node:util"
 import { WebSocket, type RawData } from "ws"
 import type { DeviceConfiguration } from "./config.ts"
+import { openDeviceSocket } from "./device-socket.ts"
 import { discoverGrokBots, runGrokBot } from "./grok-bot.ts"
 import { cleanupBotReply, cleanupExpiredBotReplies, shellQuote } from "./bot-replies.ts"
 import { upgrade } from "./upgrade.ts"
@@ -80,13 +82,6 @@ interface State {
   // Unknown until the first discovery, so a restarted worker does not report having no bots.
   roster: BotRoster | undefined
   gatewayProblem: string | undefined
-}
-
-const socketUrl = (configuration: DeviceConfiguration): string => {
-  const url = new URL(configuration.relayUrl)
-  url.protocol = url.protocol === "https:" ? "wss:" : "ws:"
-  url.pathname = "/ws/device"
-  return url.toString()
 }
 
 const providerLabel = (provider: Provider): string => {
@@ -338,8 +333,12 @@ const reportConnectionProblem = (state: State, kind: string, message: string): v
 }
 
 // Each retry in one outage can fail differently, so only the first reason is logged.
-const reportUnreachable = (state: State, reason: string): void =>
-  reportConnectionProblem(state, "unreachable", `Cannot reach the relay: ${reason}`)
+const reportUnreachable = (state: State, relayUrl: string, reason: string): void =>
+  reportConnectionProblem(
+    state,
+    "unreachable",
+    `Cannot reach the relay: ${reason}${proxyHint(relayUrl)}`,
+  )
 
 const failureDetail = (cause: unknown, action: "Task" | "Upgrade"): string => {
   const message = cause instanceof Error ? cause.message : String(cause)
@@ -829,14 +828,12 @@ const connect = (
   Effect.tryPromise({
     try: (signal) =>
       new Promise<void>((complete) => {
-        const socket = new WebSocket(socketUrl(configuration), {
-          maxPayload: maxSocketPayloadBytes,
-          perMessageDeflate: false,
+        const socket = openDeviceSocket(configuration.relayUrl, {
           allowSynchronousEvents: false,
         })
         let closed = false
         const connectionDeadline = setTimeout(() => {
-          reportUnreachable(state, "it did not answer within 10 seconds")
+          reportUnreachable(state, configuration.relayUrl, "it did not answer within 10 seconds")
           socket.terminate()
         }, 10_000)
         let heardAt = Date.now()
@@ -1058,7 +1055,8 @@ const connect = (
         })
         socket.once("error", (cause: NodeJS.ErrnoException) => {
           // A host with several addresses, such as localhost, fails without a message.
-          if (!signal.aborted) reportUnreachable(state, cause.message || String(cause.code))
+          if (!signal.aborted)
+            reportUnreachable(state, configuration.relayUrl, cause.message || String(cause.code))
           socket.close()
         })
       }),

@@ -122,8 +122,8 @@ the new pairing, [revoke the old client session](security.md#choose-access-when-
 - Each prompt tells Muse to return its answer with `cohall reply`. Muse's shells need
   `cohall` on their `PATH`, the same `COHALL_CONFIG`, and write access to the
   `bot-replies` folder beside that file.
-- The worker's connection to the relay is a WebSocket, which ignores the proxy settings
-  above. A sandbox that has only a proxy needs a local tunnel to the relay.
+- The worker uses the proxy settings above too, for an `https://` relay address on
+  Node 24.5 or newer. Set them where the sandbox's scheduler starts the worker.
 - Start one worker, from the sandbox's own scheduler.
 - Muse handles one request at a time. A request waiting for your approval in the Muse chat
   holds up the rest, so give requests a [deadline](usage.md#stop-work).
