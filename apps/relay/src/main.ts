@@ -1054,6 +1054,47 @@ export const runRelay = async (): Promise<void> => {
     return assigned
   }
 
+  const dispatchOperations = (
+    operations: ReadonlyArray<DeviceOperation>,
+  ): ReadonlyArray<DeviceOperation> => {
+    const candidates: Array<{
+      readonly index: number
+      readonly operation: DeviceOperation
+      readonly channel: NonNullable<ReturnType<Hub["openChannel"]>>
+    }> = []
+    for (const [index, operation] of operations.entries()) {
+      const channel = hub.openChannel(operation.targetDeviceId)
+      if (channel !== undefined) candidates.push({ index, operation, channel })
+    }
+    if (candidates.length === 0) return operations
+    let assignments
+    try {
+      assignments = Effect.runSync(
+        store.assignOperations(candidates.map((candidate) => candidate.operation)),
+      )
+    } catch (cause: unknown) {
+      if (!(cause instanceof RelayStore.PersistenceError)) throw cause
+      // The upgrades are already durable. Keep their IDs visible and retry the claims, not the request.
+      for (const candidate of candidates)
+        retryDispatchDevices.add(candidate.operation.targetDeviceId)
+      console.error(cause)
+      return operations
+    }
+    const dispatched = [...operations]
+    for (const [position, candidate] of candidates.entries()) {
+      const assignment = assignments[position]
+      if (assignment === undefined) continue
+      dispatched[candidate.index] = assignment.work
+      if (assignment.claimed && assignment.work.status === "assigned") {
+        // A failed send closes the socket. Disconnect recovery requeues the claim even if storage is down.
+        candidate.channel.send(
+          SocketEvent.make({ _tag: "OperationAssigned", operation: assignment.work }),
+        )
+      }
+    }
+    return dispatched
+  }
+
   const dispatchPending = async (deviceId: DeviceIdType): Promise<void> => {
     // Reconcile tasks the worker may still be running before an upgrade can occupy the device.
     const retrying = retryDispatchDevices.delete(deviceId)
@@ -1515,12 +1556,7 @@ export const runRelay = async (): Promise<void> => {
         if (request.method === "GET") return json(yield* store.previewDeviceUpgrade(id))
         const input = yield* body(request, decodeCreateUpgradeOperationsInput)
         const operations = yield* store.createUpgradeOperations(input, id)
-        return json(
-          yield* Effect.try(() =>
-            operations.map((operation) => dispatchOperation(operation, false)),
-          ),
-          201,
-        )
+        return json(yield* Effect.try(() => dispatchOperations(operations)), 201)
       }
       const operationId = url.pathname.match(/^\/api\/operations\/([^/]+)$/)?.[1]
       if (request.method === "GET" && operationId !== undefined) {

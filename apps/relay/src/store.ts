@@ -2568,6 +2568,40 @@ const makeService = (
     return operation
   })
 
+  const claimOperation = (
+    operation: DeviceOperation,
+    timestamp: Timestamp,
+  ): Assignment<DeviceOperation> => {
+    if (operation.status !== "queued") {
+      return { work: operation, claimed: false }
+    }
+    const updated = db
+      .query(
+        `UPDATE device_operations SET status = 'assigned', updated_at = ?
+           WHERE id = ? AND status = 'queued'
+             AND NOT EXISTS (
+               SELECT 1 FROM tasks WHERE target_device_id = ?
+                 AND status IN ('queued', 'assigned', 'running', 'cancelling')
+                 AND (status <> 'queued' OR dispatched_at IS NOT NULL)
+             )
+             AND NOT EXISTS (
+               SELECT 1 FROM device_operations active
+               WHERE active.target_device_id = ? AND active.id <> ?
+                 AND active.status IN ('assigned', 'running')
+             )`,
+      )
+      .run(
+        timestamp,
+        operation.id,
+        operation.targetDeviceId,
+        operation.targetDeviceId,
+        operation.id,
+      )
+    if (updated.changes === 0) return { work: operation, claimed: false }
+    // A second read could fail after committing the claim and leave the worker without an assignment.
+    return { work: { ...operation, status: "assigned", updatedAt: timestamp }, claimed: true }
+  }
+
   const assignOperation = Effect.fn("RelayStore.assignOperation")(function* (
     operationId: OperationId,
   ): Effect.fn.Return<Assignment<DeviceOperation>, PersistenceError> {
@@ -2576,27 +2610,40 @@ const makeService = (
       return { work: current, claimed: false }
     }
     const timestamp = now()
-    const updated = yield* persist("RelayStore.assignOperation", () =>
-      db
-        .query(
-          `UPDATE device_operations SET status = 'assigned', updated_at = ?
-             WHERE id = ? AND status = 'queued'
-               AND NOT EXISTS (
-                 SELECT 1 FROM tasks WHERE target_device_id = ?
-                   AND status IN ('queued', 'assigned', 'running', 'cancelling')
-                   AND (status <> 'queued' OR dispatched_at IS NOT NULL)
-               )
-               AND NOT EXISTS (
-                 SELECT 1 FROM device_operations active
-                 WHERE active.target_device_id = ? AND active.id <> ?
-                   AND active.status IN ('assigned', 'running')
-               )`,
-        )
-        .run(timestamp, operationId, current.targetDeviceId, current.targetDeviceId, operationId),
+    const assignment = yield* persist("RelayStore.assignOperation", () =>
+      claimOperation(current, timestamp),
     )
-    if (updated.changes === 0) return { work: yield* getOperation(operationId), claimed: false }
-    // A second read could fail after committing the claim and leave the worker without an assignment.
-    return { work: { ...current, status: "assigned", updatedAt: timestamp }, claimed: true }
+    return assignment.claimed
+      ? assignment
+      : { work: yield* getOperation(operationId), claimed: false }
+  })
+
+  const assignOperations = Effect.fn("RelayStore.assignOperations")(function* (
+    operations: ReadonlyArray<DeviceOperation>,
+  ): Effect.fn.Return<ReadonlyArray<Assignment<DeviceOperation>>, PersistenceError> {
+    if (operations.length === 0) return []
+    const timestamp = now()
+    const results = yield* persist("RelayStore.assignOperations", () =>
+      db.transaction(() =>
+        operations.map((operation) => {
+          const assignment = claimOperation(operation, timestamp)
+          if (assignment.claimed) return { assignment, row: undefined }
+          const row = queryOperation(operation.id)
+          if (
+            row === null ||
+            (row.status === operation.status && row.updated_at === operation.updatedAt)
+          ) {
+            return { assignment, row: undefined }
+          }
+          return { assignment, row }
+        }),
+      )(),
+    )
+    return yield* Effect.forEach(results, ({ assignment, row }) =>
+      row === undefined
+        ? Effect.succeed(assignment)
+        : operationFromRow(row).pipe(Effect.map((work) => ({ work, claimed: false }))),
+    )
   })
 
   const acceptOperation = (operationId: OperationId, deviceId: DeviceId) =>
@@ -4544,6 +4591,7 @@ const makeService = (
     abandonOperation,
     pendingOperationsFor,
     assignOperation,
+    assignOperations,
     acceptOperation,
     finishOperation,
     failOperation,
@@ -4786,12 +4834,15 @@ const migrate = (db: Database): Effect.Effect<void, PersistenceError> =>
         );
         CREATE INDEX IF NOT EXISTS device_operations_target_status
           ON device_operations(target_device_id, status);
-        CREATE INDEX IF NOT EXISTS device_operations_active
-          ON device_operations(created_at) WHERE status IN ${activeOperationsSql};
-        CREATE INDEX IF NOT EXISTS device_operations_recent
-          ON device_operations(created_at) WHERE status IN ${terminalOperationsSql};
-        CREATE INDEX IF NOT EXISTS device_operations_history
-          ON device_operations(completed_at) WHERE status IN ${terminalOperationsSql};
+        CREATE INDEX IF NOT EXISTS device_operations_active_order
+          ON device_operations(created_at DESC, id DESC) WHERE status IN ${activeOperationsSql};
+        DROP INDEX IF EXISTS device_operations_active;
+        CREATE INDEX IF NOT EXISTS device_operations_recent_order
+          ON device_operations(created_at DESC, id DESC) WHERE status IN ${terminalOperationsSql};
+        DROP INDEX IF EXISTS device_operations_recent;
+        CREATE INDEX IF NOT EXISTS device_operations_history_order
+          ON device_operations(completed_at, updated_at, id) WHERE status IN ${terminalOperationsSql};
+        DROP INDEX IF EXISTS device_operations_history;
         ${terminalCountSql("device_operations")}
         CREATE TABLE IF NOT EXISTS auth_pairings (
           token_hash TEXT PRIMARY KEY, label TEXT NOT NULL, roles_json TEXT NOT NULL,
