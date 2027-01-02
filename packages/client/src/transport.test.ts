@@ -100,3 +100,16 @@ it("gives up after 10 seconds when a host accepts no connection", async () => {
   await vi.advanceTimersByTimeAsync(10_000)
   await failed
 })
+
+it("matches response header names case-insensitively", async () => {
+  const server = createServer((_request, response) => {
+    response.writeHead(200, { "Content-Type": "application/json", ETag: '"abc"' }).end("{}")
+  })
+  onTestFinished(() => void server.close())
+  const response = await transport.send(`http://127.0.0.1:${await listen(server)}/api/health`, {
+    signal: new AbortController().signal,
+  })
+  expect(response.headers.get("Content-Type")).toBe("application/json")
+  expect(response.headers.get("ETag")).toBe('"abc"')
+  expect(response.headers.get("X-Missing")).toBeNull()
+})
