@@ -1,6 +1,6 @@
 import { testDevice } from "../apps/relay/src/test-fixtures.ts"
 import { RelayClient, exchangePairing } from "../packages/client/src/index.ts"
-import { startRelay, stop } from "../apps/relay/src/test-process.ts"
+import { relayTimerArgs, startRelay, stop } from "../apps/relay/src/test-process.ts"
 import { Effect } from "effect"
 import { randomUUID } from "node:crypto"
 import { once } from "node:events"
@@ -15,7 +15,9 @@ it.concurrent.for(["paired", "owner"] as const)(
   async (kind, { onTestFinished }) => {
     const directory = await mkdtemp(join(tmpdir(), "cohall-returning-workers-"))
     const owner = "returning-workers-owner-token".padEnd(64, "0")
-    const { relay, baseUrl } = await startRelay(directory, owner)
+    const { relay, baseUrl } = await startRelay(directory, owner, {
+      args: relayTimerArgs({ 5_000: 300 }),
+    })
     const sockets: Array<WebSocket> = []
     onTestFinished(async () => {
       for (const socket of sockets) socket.terminate()

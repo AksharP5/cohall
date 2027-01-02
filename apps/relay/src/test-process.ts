@@ -22,6 +22,23 @@ interface RelayOptions {
   readonly port?: number
 }
 
+export const relayTimerArgs = (
+  overrides: Readonly<Record<number, number>>,
+): ReadonlyArray<string> => {
+  const preload = `
+    const overrides = ${JSON.stringify(overrides)};
+    const original = globalThis.setTimeout;
+    globalThis.setTimeout = (fn, delay, ...args) =>
+      original(fn, typeof delay === "number" && Object.hasOwn(overrides, delay) ? overrides[delay] : delay, ...args);
+  `
+  return [
+    "--import",
+    `data:text/javascript,${encodeURIComponent(preload)}`,
+    "bin/cohall.js",
+    "relay",
+  ]
+}
+
 export const spawnRelay = (
   directory: string,
   port: number,

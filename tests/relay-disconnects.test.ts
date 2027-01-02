@@ -1,6 +1,6 @@
 import { Database } from "../apps/relay/src/database.ts"
 import { testDevice } from "../apps/relay/src/test-fixtures.ts"
-import { startRelay, stop } from "../apps/relay/src/test-process.ts"
+import { relayTimerArgs, startRelay, stop } from "../apps/relay/src/test-process.ts"
 import { RelayClient } from "../packages/client/src/index.ts"
 import { Effect } from "effect"
 import { once } from "node:events"
@@ -13,11 +13,17 @@ import { WebSocket } from "ws"
 
 const listeningRelay = async (
   onTestFinished: TestContext["onTestFinished"],
-  onError?: (chunk: string) => void,
+  options?: {
+    readonly onError?: (chunk: string) => void
+    readonly timers?: Readonly<Record<number, number>>
+  },
 ) => {
   const directory = await mkdtemp(join(tmpdir(), "cohall-relay-disconnects-"))
   const token = "relay-disconnects-owner-token".padEnd(64, "0")
-  const { relay, baseUrl, port } = await startRelay(directory, token, { onError })
+  const { relay, baseUrl, port } = await startRelay(directory, token, {
+    ...(options?.onError === undefined ? {} : { onError: options.onError }),
+    ...(options?.timers === undefined ? {} : { args: relayTimerArgs(options.timers) }),
+  })
   onTestFinished(async () => {
     await stop(relay)
     await rm(directory, { recursive: true, force: true })
@@ -27,9 +33,12 @@ const listeningRelay = async (
 
 const connectedRelay = async (
   onTestFinished: TestContext["onTestFinished"],
-  onError?: (chunk: string) => void,
+  options?: {
+    readonly onError?: (chunk: string) => void
+    readonly timers?: Readonly<Record<number, number>>
+  },
 ) => {
-  const { baseUrl, token, directory, port, relay } = await listeningRelay(onTestFinished, onError)
+  const { baseUrl, token, directory, port, relay } = await listeningRelay(onTestFinished, options)
   const client = RelayClient.make({ baseUrl, token })
   const device = testDevice()
   const worker = new WebSocket(`${baseUrl.replace("http", "ws")}/ws/device`)
@@ -63,7 +72,9 @@ it.concurrent("records connected workers as offline and requeues their tasks bef
 it.concurrent("stops within seconds while a worker sleeps and another connection stays silent", async ({
   onTestFinished,
 }) => {
-  const { port, relay, worker } = await connectedRelay(onTestFinished)
+  const { port, relay, worker } = await connectedRelay(onTestFinished, {
+    timers: { 2_000: 150 },
+  })
   // A paused socket never answers the relay's close, like a laptop with its lid shut.
   worker.pause()
   const silent = connect(port, "127.0.0.1")
@@ -81,8 +92,11 @@ it.concurrent("records a departed worker as offline once storage recovers", asyn
   onTestFinished,
 }) => {
   let errors = ""
-  const { client, device, directory, worker } = await connectedRelay(onTestFinished, (chunk) => {
-    errors += chunk
+  const { client, device, directory, worker } = await connectedRelay(onTestFinished, {
+    onError: (chunk) => {
+      errors += chunk
+    },
+    timers: { 5_000: 250 },
   })
   const task = await Effect.runPromise(
     client.createTask({ prompt: "Interrupted", targetDeviceId: device.id }),
@@ -110,7 +124,7 @@ it.concurrent("records a departed worker as offline once storage recovers", asyn
 it.concurrent("closes an authenticated connection that never registers a device", async ({
   onTestFinished,
 }) => {
-  const { baseUrl, token } = await listeningRelay(onTestFinished)
+  const { baseUrl, token } = await listeningRelay(onTestFinished, { timers: { 5_000: 250 } })
   const socket = new WebSocket(baseUrl.replace("http", "ws") + "/ws/device")
   onTestFinished(() => socket.terminate())
   await once(socket, "open")
