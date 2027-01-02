@@ -7,7 +7,7 @@ import {
 } from "@cohall/protocol"
 import { Effect, Latch, Schedule, Schema } from "effect"
 import { constants } from "node:fs"
-import { open } from "node:fs/promises"
+import { open, stat } from "node:fs/promises"
 import type { IncomingMessage } from "node:http"
 import { isIP } from "node:net"
 import {
@@ -89,11 +89,17 @@ const readConnection = async (path: string) => {
     } finally {
       await file.close()
     }
-  })().catch((cause: unknown) => {
-    if (cause instanceof Error && "code" in cause && cause.code === "EACCES")
+  })().catch(async (cause: unknown) => {
+    if (cause instanceof Error && "code" in cause && cause.code === "EACCES") {
+      const file = await stat(path).catch(() => undefined)
+      const access =
+        file === undefined
+          ? ""
+          : `. User ID ${file.uid} owns it, with mode ${(file.mode & 0o777).toString(8).padStart(3, "0")}`
       throw new GatewayError(
-        "Cohall's user has no permission to read the Grok Bot gateway discovery file",
+        `Cohall's user has no permission to read the Grok Bot gateway discovery file${access}`,
       )
+    }
     throw new DiscoveryError(
       "Cannot read Grok Bot gateway discovery; check its configured file and running gateway",
     )

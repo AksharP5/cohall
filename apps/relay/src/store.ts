@@ -9,6 +9,7 @@ import {
   DeviceHealth,
   DeviceOverview,
   DeviceTarget,
+  DeviceConnection,
   DeviceVersion,
   BotHost,
   type DeviceView,
@@ -358,6 +359,7 @@ const threadFromRow = (row: ThreadRow): Effect.Effect<Thread, PersistenceError> 
   })
 
 const decodeDeviceVersion = Schema.decodeUnknownSync(DeviceVersion)
+const decodeDeviceConnection = Schema.decodeUnknownSync(DeviceConnection)
 const decodeDeviceOverview = Schema.decodeUnknownSync(DeviceOverview)
 const decodeMessage = Schema.decodeUnknownSync(Message)
 const decodeAncestor = Schema.decodeUnknownSync(
@@ -1862,14 +1864,14 @@ const makeService = (
       return queues.flat()
     })
 
-  const deviceVersion = (id: DeviceId) =>
-    persist("RelayStore.deviceVersion", () => {
+  const deviceConnection = (id: DeviceId) =>
+    persist("RelayStore.deviceConnection", () => {
       const row = db
         .query(
-          "SELECT id, name, status, version FROM devices WHERE id = ? AND forgotten_at IS NULL",
+          "SELECT id, name, status, version, last_seen_at AS lastSeenAt FROM devices WHERE id = ? AND forgotten_at IS NULL",
         )
         .get(id)
-      return row === null ? undefined : decodeDeviceVersion(row)
+      return row === null ? undefined : decodeDeviceConnection(row)
     })
 
   const listDevices = Effect.fn("RelayStore.listDevices")(function* (
@@ -4104,7 +4106,7 @@ const makeService = (
     recover,
     requireOwnTask,
     checkDelegation,
-    deviceVersion,
+    deviceConnection,
     pruneExpiredHistory,
     findRoutingDevice,
     routingDevices,

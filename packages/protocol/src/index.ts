@@ -251,6 +251,12 @@ export const DeviceVersion = Schema.Struct({
 })
 export interface DeviceVersion extends Schema.Schema.Type<typeof DeviceVersion> {}
 
+export const DeviceConnection = Schema.Struct({
+  ...DeviceVersion.fields,
+  // Relays on 0.18.0 and older leave this out.
+  lastSeenAt: Schema.optionalKey(Device.fields.lastSeenAt),
+})
+
 export const DeviceHealth = Device.mapFields(Struct.omit(["bots", "capabilities", "connectedAt"]))
 export interface DeviceHealth extends Schema.Schema.Type<typeof DeviceHealth> {}
 

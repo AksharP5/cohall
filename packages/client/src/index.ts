@@ -16,6 +16,7 @@ import {
   type DeviceView,
   DeviceOverview,
   DeviceOperation,
+  DeviceConnection,
   DeviceVersion,
   ErrorResponse,
   relayStorageUnavailable,
@@ -626,7 +627,7 @@ const makeClient = <Reply extends typeof Task | typeof TaskSnapshot>(
         Schema.Struct({
           ok: Schema.Literal(true),
           deviceId: Schema.optionalKey(DeviceId),
-          device: Schema.optionalKey(Schema.NullOr(DeviceVersion)),
+          device: Schema.optionalKey(Schema.NullOr(DeviceConnection)),
         }),
       ).pipe(
         Effect.map((result) => ({ ...result, deviceId: result.device?.id ?? result.deviceId })),
