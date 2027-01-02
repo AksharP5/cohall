@@ -224,24 +224,65 @@ describe("device service plans", () => {
         await mkdir(dirname(packageEntry), { recursive: true })
         await mkdir(join(prefix, "bin"))
         await writeFile(packageEntry, "#!/usr/bin/env node\n")
+        await writeFile(join(prefix, "bin/node"), "#!/bin/sh\n")
         await symlink(packageEntry, join(prefix, "bin/cohall"))
         await mkdir(dirname(shell))
         await symlink(prefix, shell)
         const { installed } = await installDeviceService({
           platform,
           entrypoint: join(shell, "bin/cohall"),
+          nodeExecutable: join(shell, "bin/node"),
           home: directory,
           uid: 501,
           runner: { run: async () => ({ exitCode: 0, stdout: "", stderr: "" }) },
         })
         const content = await readFile(installed, "utf8")
         expect(content).toContain(join(prefix, "bin/cohall"))
+        expect(content).toContain(join(prefix, "bin"))
         expect(content).not.toContain("fnm_multishells")
       } finally {
         await rm(directory, { recursive: true, force: true })
       }
     },
   )
+
+  it("starts a Windows fnm installation after the shell that installed the service is gone", async () => {
+    const directory = await realpath(await mkdtemp(join(tmpdir(), "cohall-service-fnm-win-")))
+    const prefix = join(directory, "fnm", "node-versions", "v24.1.0", "installation")
+    const packageEntry = join(prefix, "node_modules", "@akshar5", "cohall", "bin", "cohall.js")
+    const nodeBinary = join(prefix, "node.exe")
+    const shell = join(directory, "fnm_multishells", "9330_1798185196100")
+    try {
+      await mkdir(dirname(packageEntry), { recursive: true })
+      await writeFile(packageEntry, "#!/usr/bin/env node\n")
+      await writeFile(nodeBinary, "")
+      await writeFile(
+        join(prefix, "cohall.cmd"),
+        '"%dp0%\\node.exe" "%dp0%\\node_modules\\@akshar5\\cohall\\bin\\cohall.js" %*\r\n',
+      )
+      await mkdir(dirname(shell))
+      await symlink(prefix, shell, "junction")
+      const commands: Array<ReadonlyArray<string>> = []
+      await installDeviceService({
+        platform: "win32",
+        entrypoint: join(shell, "node_modules", "@akshar5", "cohall", "bin", "cohall.js"),
+        nodeExecutable: join(shell, "node.exe"),
+        runner: {
+          run: async (command, args) => {
+            commands.push([command, ...args])
+            return { exitCode: 0, stdout: "", stderr: "" }
+          },
+        },
+      })
+      const install = commands[0]
+      if (install === undefined) throw new Error("Missing installer command")
+      expect(install[install.indexOf("-NodeExecutable") + 1]).toBe(nodeBinary)
+      expect(install[install.indexOf("-Entrypoint") + 1]).toBe(packageEntry)
+      expect(install.join(" ")).not.toContain("fnm_multishells")
+    } finally {
+      await rm(directory, { recursive: true, force: true })
+    }
+  })
 
   it.skipIf(process.platform === "win32").each(["linux", "darwin"] as const)(
     "preserves the existing %s service when a replacement cannot be written",
