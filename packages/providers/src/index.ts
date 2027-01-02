@@ -580,6 +580,8 @@ const runOnce = (
             "Codex did not confirm completion. Check the workspace before retrying.",
           )
         const result = "claude" in value ? claudeResult(value.claude, options.sessionId) : value
+        const refusedTools =
+          "claude" in value && !value.claude.invalid ? value.claude.refusedTools : []
         if (Buffer.byteLength(result.result) > maxResultBytes) {
           throw new ProviderRunError({
             provider: options.provider,
@@ -596,7 +598,7 @@ const runOnce = (
           })
         }
         return {
-          result: result.result,
+          result: withRefusalNote(result.result, refusedTools),
           ...(result.sessionId === undefined ? {} : { sessionId: result.sessionId }),
         }
       } finally {
@@ -673,6 +675,19 @@ const withNotice = (result: string, notice: string): string => {
   const prefix = Buffer.allocUnsafe(budget)
   const written = prefix.write(result)
   return prefix.toString("utf8", 0, written) + notice
+}
+
+const maxRefusedToolsListed = 5
+
+const withRefusalNote = (result: string, tools: ReadonlyArray<string>): string => {
+  if (tools.length === 0) return result
+  const listed = tools.slice(0, maxRefusedToolsListed).map((tool) => tool.slice(0, 80))
+  const others = tools.length - listed.length
+  const names = [...listed, ...(others > 0 ? [`${others} more`] : [])].join(", ")
+  return withNotice(
+    result,
+    `\n\n[Claude Code's permission settings on this worker refused some actions: ${names}. Nobody can approve them during a task. To allow them, add them to permissions.allow in Claude Code's settings there, usually ~/.claude/settings.json.]`,
+  )
 }
 
 export const withSessionNotice = (result: string, provider: CliProvider): string =>
