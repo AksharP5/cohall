@@ -121,6 +121,73 @@ describe("device workspace configuration", () => {
     )
   })
 
+  it("syncs private replacements before renaming and completes short configuration writes", async () => {
+    const directory = await temporary()
+    const path = join(directory, "config.json")
+    vi.stubEnv("COHALL_CONFIG", path)
+    const probe = await open(join(directory, "probe"), "w")
+    const prototype = Object.getPrototypeOf(probe) as typeof probe
+    await probe.close()
+
+    const originalSync = prototype.sync
+    const originalWrite = prototype.write as (
+      this: typeof probe,
+      buffer: NodeJS.ArrayBufferView,
+      offset?: number | null,
+      length?: number | null,
+      position?: number | null,
+    ) => Promise<{ bytesWritten: number; buffer: NodeJS.ArrayBufferView }>
+    let syncedBeforeDestination = false
+    vi.spyOn(prototype, "sync").mockImplementation(async function (this: typeof probe) {
+      if ((await stat(path).catch(() => undefined)) === undefined) syncedBeforeDestination = true
+      return originalSync.call(this)
+    })
+    let writeCalls = 0
+    const writeSpy = vi.spyOn(prototype, "write").mockImplementation(async function (
+      this: typeof probe,
+      buffer: NodeJS.ArrayBufferView,
+      offset?: number | null,
+      length?: number | null,
+      position?: number | null,
+    ) {
+      if (position === undefined || position === null) {
+        return originalWrite.call(this, buffer, offset, length, position)
+      }
+      writeCalls += 1
+      const chunk = Math.min(length ?? buffer.byteLength, 17)
+      return originalWrite.call(this, buffer, offset ?? 0, chunk, position)
+    } as typeof prototype.write)
+
+    const profile = await configurationForUpdate()
+    await profile.update(async () => ({
+      configuration: { ...profile.initial, clientToken: "chunked-client" },
+    }))
+    expect(syncedBeforeDestination).toBe(true)
+    expect(writeCalls).toBeGreaterThan(5)
+    expect(await readStoredConfiguration()).toMatchObject({ clientToken: "chunked-client" })
+
+    const beforeZeroWrite = await readFile(path, "utf8")
+    writeSpy.mockImplementation(async function (
+      this: typeof probe,
+      buffer: NodeJS.ArrayBufferView,
+      offset?: number | null,
+      length?: number | null,
+      position?: number | null,
+    ) {
+      if (position === undefined || position === null) {
+        return originalWrite.call(this, buffer, offset, length, position)
+      }
+      return { bytesWritten: 0, buffer }
+    } as typeof prototype.write)
+    const next = await configurationForUpdate()
+    await expect(
+      next.update(async () => ({
+        configuration: { ...next.initial, clientToken: "never-saved" },
+      })),
+    ).rejects.toThrow("No space left to save configuration")
+    expect(await readFile(path, "utf8")).toBe(beforeZeroWrite)
+  })
+
   it.skipIf(platform() === "win32")(
     "rejects a newly linked directory while waiting to create a profile",
     async () => {

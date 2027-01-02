@@ -260,8 +260,17 @@ export const configurationForUpdate = async () => {
       await file.sync()
       const result = await prepare()
       const content = Buffer.from(`${JSON.stringify(result.configuration, null, 2)}\n`)
-      const { bytesWritten } = await file.write(content, 0, content.byteLength, 0)
-      if (bytesWritten < content.byteLength) throw new Error("No space left to save configuration")
+      let offset = 0
+      while (offset < content.byteLength) {
+        const { bytesWritten } = await file.write(
+          content,
+          offset,
+          content.byteLength - offset,
+          offset,
+        )
+        if (bytesWritten === 0) throw new Error("No space left to save configuration")
+        offset += bytesWritten
+      }
       await file.truncate(content.byteLength)
       await check()
       return result

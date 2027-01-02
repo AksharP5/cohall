@@ -15,6 +15,7 @@ export const replacePrivateFile = async <T>(
     try {
       if (platform() !== "win32") await file.chmod(0o600)
       result = await write(file)
+      await file.sync()
     } finally {
       await file.close()
     }
@@ -36,6 +37,7 @@ export const createPrivateFile = async (
   const file = await open(path, "wx", 0o600)
   try {
     await file.writeFile(data, signal === undefined ? {} : { signal })
+    await file.sync()
     await file.close()
   } catch (cause) {
     await file.close().catch(() => undefined)
