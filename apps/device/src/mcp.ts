@@ -22,7 +22,6 @@ import type { RequestHandlerExtra } from "@modelcontextprotocol/sdk/shared/proto
 import type { ServerNotification, ServerRequest } from "@modelcontextprotocol/sdk/types.js"
 import { Effect, Schema } from "effect"
 import * as z from "zod/v4"
-import { once } from "node:events"
 import { resolve } from "node:path"
 import type { TaskUpdateConfiguration } from "./config.ts"
 import {
@@ -64,8 +63,25 @@ export const reportWaitProgress = <A>(
   }
   report()
   const heartbeat = setInterval(report, 20_000)
+  heartbeat.unref()
   return waiting.finally(() => clearInterval(heartbeat))
 }
+
+export const waitForStdinClose = (input: {
+  once(event: "end" | "close" | "error", listener: () => void): unknown
+  off(event: "end" | "close" | "error", listener: () => void): unknown
+}): Promise<void> =>
+  new Promise((resolve) => {
+    const done = () => {
+      input.off("end", done)
+      input.off("close", done)
+      input.off("error", done)
+      resolve()
+    }
+    input.once("end", done)
+    input.once("close", done)
+    input.once("error", done)
+  })
 
 // Zod's own uuid() adds a 180-character pattern to every ID, and agents load the tool list each session.
 const uuid = z.string().refine(Schema.is(TaskId), "Expected a UUID v4").meta({ format: "uuid" })
@@ -81,12 +97,15 @@ export const runMcp = async (configuration: TaskUpdateConfiguration): Promise<vo
     buildNotice({ content: [{ type: "text", text: JSON.stringify(value) }] })
   const server = new McpServer({ name: "cohall", version })
   const serve = async () => {
-    const disconnected = once(process.stdin, "end")
+    const disconnected = waitForStdinClose(process.stdin)
     const transport = new StdioServerTransport()
     recordMcpHostDiagnostics(server.server, transport)
     await server.connect(transport)
-    await disconnected
-    await server.close()
+    try {
+      await disconnected
+    } finally {
+      await server.close()
+    }
   }
 
   server.registerTool(
