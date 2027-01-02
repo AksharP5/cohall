@@ -845,16 +845,38 @@ require("node:fs").writeFileSync(${JSON.stringify(pidFile)}, JSON.stringify([pro
 setInterval(() => {}, 1000)`,
         )
         const parent = command(worker)
+        let exited: { code: number | null; signal: NodeJS.Signals | null } | undefined
+        parent.once("exit", (code, signal) => {
+          exited = { code, signal }
+        })
         onTestFinished(async () => {
+          parent.stdin?.destroy()
+          parent.stdout?.destroy()
+          parent.stderr?.destroy()
           if (parent.pid !== undefined && parent.pid !== process.pid && isRunning(parent.pid)) {
             process.kill(parent.pid)
           }
         })
-        const [wrapper, pid, agent] = await vi.waitFor(
-          async (): Promise<[number, number, number]> =>
-            JSON.parse(await readFile(pidFile, "utf8")),
+        const started = await vi.waitFor(
+          async (): Promise<
+            | [number, number, number]
+            | { readonly exited: { code: number | null; signal: NodeJS.Signals | null } }
+          > => {
+            try {
+              return JSON.parse(await readFile(pidFile, "utf8"))
+            } catch (cause) {
+              if (exited !== undefined) return { exited }
+              throw cause
+            }
+          },
           { timeout: 20_000 },
         )
+        if (!Array.isArray(started)) {
+          throw new Error(
+            `Worker launcher exited before writing ${pidFile} (code ${started.exited.code}, signal ${started.exited.signal})`,
+          )
+        }
+        const [wrapper, pid, agent] = started
         onTestFinished(async () => {
           for (const id of [wrapper, pid, agent]) {
             if (id !== process.pid && isRunning(id)) process.kill(id)
@@ -891,7 +913,8 @@ setInterval(() => {}, 1000)`,
           "powershell.exe",
         )
         const script = `while ($true) { & '${process.execPath.replaceAll("'", "''")}' '${worker.replaceAll("'", "''")}' device; if ($LASTEXITCODE -eq 0) { exit 0 }; Start-Sleep -Milliseconds 100 }`
-        return spawn(
+        // conhost --headless exits immediately on Windows when stdio is redirected to NUL ("ignore").
+        const child = spawn(
           join(systemRoot, "System32", "conhost.exe"),
           [
             "--headless",
@@ -902,8 +925,11 @@ setInterval(() => {}, 1000)`,
             "-EncodedCommand",
             Buffer.from(script, "utf16le").toString("base64"),
           ],
-          { stdio: "ignore", windowsHide: true },
+          { stdio: "pipe", windowsHide: true },
         )
+        child.stdout.resume()
+        child.stderr.resume()
+        return child
       }
       const byHand = await startWorker((worker) => spawn(process.execPath, [worker, "device"]))
       const unrelated = await startWorker(wrappedWorker)
