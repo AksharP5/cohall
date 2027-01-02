@@ -348,7 +348,7 @@ export const runMcp = async (configuration: TaskUpdateConfiguration): Promise<vo
       title: "List pending questions and completed work",
       annotations: readOnly,
       description:
-        "List up to 20 open questions and unseen results for this client, oldest first. Pass nextCursor as after to read the next page without clearing entries. Answer questions with task_answer. Use task_status for full results and acknowledge only handled completions.",
+        "List up to 20 open questions and unseen results for this client, newest first. Pass nextCursor as after to read the next page without clearing entries. Answer questions with task_answer. Use task_status for full results and acknowledge only handled completions.",
       inputSchema: z.strictObject({ after: z.string().optional() }),
     },
     async ({ after }, { signal }) =>

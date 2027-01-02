@@ -324,7 +324,8 @@ it("shows only each requester's retained, unacknowledged results after settlemen
               expect(items.map(({ id, status }) => [id, status])).toEqual(
                 recent
                   .filter((item) => item.client === own && !item.seen)
-                  .map(({ id, status }) => [id, status]),
+                  .map(({ id, status }) => [id, status])
+                  .reverse(),
               )
             }
           }
