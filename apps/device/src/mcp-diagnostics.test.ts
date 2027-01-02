@@ -13,7 +13,7 @@ const entrypoint = fileURLToPath(new URL("../../../bin/cohall.js", import.meta.u
 const relayUrl = "http://127.0.0.1:1"
 
 describe("MCP doctor check", () => {
-  it.each([
+  it.concurrent.each([
     { name: "valid client", status: 200, deviceCredential: false },
     { name: "rejected client", status: 401, deviceCredential: false },
     { name: "rejected client on a device", status: 401, deviceCredential: true },
@@ -102,7 +102,7 @@ describe("MCP doctor check", () => {
     }
   })
 
-  it("lists packaged tools through a self-test without claiming a host connection", async () => {
+  it.concurrent("lists packaged tools through a self-test without claiming a host connection", async () => {
     const { stdout } = await execa(process.execPath, [entrypoint, "doctor"], {
       env: {
         ...process.env,
@@ -128,12 +128,15 @@ describe("MCP doctor check", () => {
     expect(report.mcp.tool_count).toBeGreaterThan(0)
   })
 
-  it("reports a server that cannot start", async () => {
+  it("reports a server that cannot start with its stderr diagnostic", async () => {
     const directory = await mkdtemp(join(tmpdir(), "cohall-doctor-failure-"))
     vi.stubEnv("COHALL_CONFIG", join(directory, "config.json"))
     try {
       const result = await checkMcp(join(directory, "missing.js"), relayUrl, "test-token")
       expect(result.status).toBe("error")
+      if (result.status === "error") {
+        expect(result.error).toMatch(/Cannot find module|ENOENT|missing\.js/)
+      }
     } finally {
       vi.unstubAllEnvs()
       await rm(directory, { recursive: true, force: true })

@@ -34,9 +34,11 @@ const main = async (): Promise<void> => {
   if (command === "device") {
     const { keepWorkerLog } = await import("./worker-log.ts")
     keepWorkerLog()
-    const { Effect } = await import("effect")
-    const { loadDeviceConfiguration } = await import("./config.ts")
-    const { runDaemon } = await import("./daemon.ts")
+    const [{ Effect }, { loadDeviceConfiguration }, { runDaemon }] = await Promise.all([
+      import("effect"),
+      import("./config.ts"),
+      import("./daemon.ts"),
+    ])
     const configuration = await Effect.runPromise(loadDeviceConfiguration)
     const controller = new AbortController()
     const stop = () => controller.abort()
@@ -59,9 +61,11 @@ const main = async (): Promise<void> => {
   const { enableCompileCache } = await import("node:module")
   enableCompileCache?.()
   if (command === "mcp") {
-    const { Effect } = await import("effect")
-    const { loadTaskUpdateConfiguration } = await import("./config.ts")
-    const { runMcp } = await import("./mcp.ts")
+    const [{ Effect }, { loadTaskUpdateConfiguration }, { runMcp }] = await Promise.all([
+      import("effect"),
+      import("./config.ts"),
+      import("./mcp.ts"),
+    ])
     const configuration = await Effect.runPromise(loadTaskUpdateConfiguration)
     await runMcp(configuration)
     return

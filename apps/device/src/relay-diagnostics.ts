@@ -149,3 +149,11 @@ export const checkRelay = async (
     ...(typeof deviceCheck === "string" ? {} : deviceCheck),
   }
 }
+
+export const deviceVersionWarning = (
+  cliVersion: string,
+  deviceVersion: string | undefined,
+): string | undefined =>
+  deviceVersion === undefined || deviceVersion === cliVersion
+    ? undefined
+    : `Running device daemon uses Cohall ${deviceVersion}, while this CLI is ${cliVersion}. Run upgrade through the executable configured by the device service.`

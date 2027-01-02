@@ -146,13 +146,7 @@ export const normalizeUpgradeTarget = (target: string | undefined): string => {
   return normalized
 }
 
-export const deviceVersionWarning = (
-  cliVersion: string,
-  deviceVersion: string | undefined,
-): string | undefined =>
-  deviceVersion === undefined || deviceVersion === cliVersion
-    ? undefined
-    : `Running device daemon uses Cohall ${deviceVersion}, while this CLI is ${cliVersion}. Run upgrade through the executable configured by the device service.`
+export { deviceVersionWarning } from "./relay-diagnostics.ts"
 
 export const packageInstallation = (
   canonicalEntrypoint: string,
