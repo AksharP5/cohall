@@ -504,12 +504,19 @@ const runOnce = (
             },
           ),
         ])
+        const isClosedPipeError = (cause: unknown): boolean =>
+          cause instanceof Error &&
+          "code" in cause &&
+          (cause.code === "EPIPE" || cause.code === "ERR_STREAM_DESTROYED" || cause.code === "EOF")
         const [output, input] = await Promise.all([
           settlePromise(
             readOutput(options.provider, child.stdout, options.sessionId, onSession),
             terminate,
           ),
-          settlePromise(written, terminate),
+          settlePromise(written, (cause) => {
+            // A provider that rejects a session or fails early closes stdin before flushing stderr.
+            if (!isClosedPipeError(cause)) terminate()
+          }),
         ])
         // A helper can inherit stderr. Once the prompt and answer are complete, only a
         // failed exit needs diagnostics. The launcher can exit before or after stdout ends.
