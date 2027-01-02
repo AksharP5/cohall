@@ -994,6 +994,21 @@ it("rejects invalid numeric waits before submitting either task command", async 
   )
 })
 
+it("validates send and delegate arguments locally before probing unmarked targets over the network", async () => {
+  await temporary()
+  const calls = vi.fn<typeof transport.send>().mockRejectedValue(new Error("Unexpected network"))
+  vi.spyOn(transport, "send").mockImplementation(calls)
+  for (const args of [
+    ["server", "run tests", "--provider", "bogus"],
+    ["server", "run tests", "--deadline", "not-a-timestamp"],
+    ["server", "run tests", "--thread", "not-a-uuid"],
+    ["server", "run tests", "--prompt", "duplicate"],
+  ]) {
+    await expect(runCli("send", args)).rejects.toThrow()
+  }
+  expect(calls).not.toHaveBeenCalled()
+})
+
 const terminalOutput = (stdout: boolean, stderr: boolean) => {
   for (const [stream, isTTY] of [
     [process.stdout, stdout],
