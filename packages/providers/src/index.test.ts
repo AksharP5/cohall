@@ -452,6 +452,40 @@ it("keeps a replacement session even when its first turn fails", async () => {
   })
 })
 
+it("preserves provider diagnostics and session recovery when a large prompt hits EPIPE", async () => {
+  const directory = await testDirectory(join(tmpdir(), "cohall-epipe-"))
+  const script = `const fs = require("node:fs")
+if (process.argv.includes("gone")) {
+  try { fs.closeSync(0) } catch {}
+  setTimeout(() => {
+    process.stderr.write("No conversation found with session ID: gone\\n")
+    process.exit(1)
+  }, 60)
+} else {
+  process.stdin.resume()
+  process.stdin.on("end", () => {
+    console.log(JSON.stringify({ result: "Recovered.", session_id: "fresh" }))
+  })
+}
+`
+  if (process.platform === "win32") {
+    await writeFile(join(directory, "provider.cjs"), script)
+    await writeFile(
+      join(directory, "claude.cmd"),
+      `@ECHO off\r\n"${process.execPath}" "%~dp0provider.cjs" %*\r\n`,
+    )
+  } else {
+    await writeFile(join(directory, "claude"), `#!${process.execPath}\n${script}`, { mode: 0o755 })
+  }
+  vi.stubEnv("PATH", directory)
+  const turn = await runIn("claude-code", directory, {
+    sessionId: "gone",
+    prompt: "x".repeat(256 * 1024),
+  })
+  expect(turn.sessionId).toBe("fresh")
+  expect(turn.result).toMatch(/^Recovered\.\n\n\[Started a new claude session/)
+})
+
 it("keeps the recovery notice on a full-size Codex answer", async () => {
   const directory = await providerFixture(
     "codex",
