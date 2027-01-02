@@ -247,6 +247,103 @@ it("prunes history without scanning retained task and message bodies", async () 
   }
 })
 
+it("prunes incrementally behind unprunable roots and unblocks them when children settle", async () => {
+  const database = new Database(":memory:")
+  const runtime = ManagedRuntime.make(RelayStore.layerFromDatabase(database, 2))
+  vi.useFakeTimers({ toFake: ["Date"] })
+  onTestFinished(() => {
+    vi.useRealTimers()
+  })
+  try {
+    const store = runtime.runSync(RelayStore.Service)
+    const run = Effect.runSync
+    const worker = testDevice({ name: "incremental-prune-worker" })
+    run(store.upsertDevice(worker))
+    let clock = Date.parse("2026-06-01T00:00:00.000Z")
+    const tick = () => {
+      clock += 1_000
+      vi.setSystemTime(clock)
+    }
+
+    tick()
+    const root = run(
+      store.createDelegation({ prompt: "Root with active child" }, worker.id, "owner"),
+    )
+    tick()
+    const child = run(
+      store.createDelegation(
+        { prompt: "Still active child", threadId: root.threadId, parentTaskId: root.id },
+        worker.id,
+        "owner",
+      ),
+    )
+    tick()
+    run(store.finishTask(root.id, worker.id, "Root done"))
+
+    const finishSolo = (prompt: string) => {
+      tick()
+      const task = run(store.createDelegation({ prompt }, worker.id, "owner"))
+      tick()
+      run(store.finishTask(task.id, worker.id, `Done ${prompt}`))
+      return task
+    }
+    const first = finishSolo("Solo 1")
+    const second = finishSolo("Solo 2")
+    const third = finishSolo("Solo 3")
+    const fourth = finishSolo("Solo 4")
+
+    expect(run(store.getTask(root.id)).id).toBe(root.id)
+    expect(run(Effect.flip(store.getTask(first.id))).missingRecord).toBe("task")
+    expect(run(Effect.flip(store.getTask(second.id))).missingRecord).toBe("task")
+    expect(run(store.getTask(third.id)).id).toBe(third.id)
+    expect(run(store.getTask(fourth.id)).id).toBe(fourth.id)
+
+    tick()
+    run(store.finishTask(child.id, worker.id, "Child done"))
+    expect(run(store.getTask(root.id)).id).toBe(root.id)
+
+    finishSolo("Solo 5")
+    finishSolo("Solo 6")
+    expect(run(Effect.flip(store.getTask(root.id))).missingRecord).toBe("task")
+    expect(run(Effect.flip(store.getTask(child.id))).missingRecord).toBe("task")
+  } finally {
+    await runtime.dispose()
+    database.close()
+  }
+})
+
+it("uses partial indexes for active session listing and offline tool routing", async () => {
+  const database = new Database(":memory:")
+  const runtime = ManagedRuntime.make(RelayStore.layerFromDatabase(database))
+  try {
+    const store = runtime.runSync(RelayStore.Service)
+    const queries = vi.spyOn(database, "query")
+    let calls: Array<string>
+    try {
+      Effect.runSync(store.listAuthSessions())
+      Effect.runSync(store.toolTargets("codex", "offline", ["xcode"]))
+      calls = queries.mock.calls.map(([sql]) => sql)
+    } finally {
+      queries.mockRestore()
+    }
+    const activeSessionsSql = calls.find((sql) =>
+      sql.includes("FROM auth_sessions WHERE revoked_at IS NULL"),
+    )
+    const offlineToolsSql = calls.find((sql) => sql.includes("devices_offline_routing"))
+    expect(activeSessionsSql).toBeDefined()
+    expect(offlineToolsSql).toBeDefined()
+    expect(
+      queryPlan(database, activeSessionsSql!, "2027-01-01T00:00:00.000Z", 1_000),
+    ).toContainEqual(expect.stringContaining("auth_sessions_active"))
+    expect(queryPlan(database, offlineToolsSql!, "codex", "xcode")).toContainEqual(
+      expect.stringContaining("devices_offline_routing"),
+    )
+  } finally {
+    await runtime.dispose()
+    database.close()
+  }
+})
+
 it("looks up a restricted follow-up without reading turns from other providers or clients", async () => {
   const database = new Database(":memory:")
   const runtime = ManagedRuntime.make(RelayStore.layerFromDatabase(database))

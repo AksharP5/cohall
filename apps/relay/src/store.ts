@@ -725,11 +725,16 @@ const taskTraceEventFromRow = (
     ...(row.detail === null ? {} : { detail: row.detail }),
   })
 
+const clientRoles: ReadonlyArray<ConnectionRole> = ["client"]
+const deviceRoles: ReadonlyArray<ConnectionRole> = ["device"]
 const decodeRoles = Schema.decodeUnknownSync(Schema.Array(ConnectionRole))
-const rolesFromRow = (row: Pick<AuthSessionRow, "roles_json">) =>
-  decodeRoles(JSON.parse(row.roles_json))
+const rolesFromRow = (row: Pick<AuthSessionRow, "roles_json">) => {
+  if (row.roles_json === '["client"]') return clientRoles
+  if (row.roles_json === '["device"]') return deviceRoles
+  return decodeRoles(JSON.parse(row.roles_json))
+}
 
-const decodeStoredSession = Schema.decodeUnknownEffect(
+const decodeStoredSession = Schema.decodeUnknownSync(
   Schema.Struct({
     ...AuthSession.fields,
     scope: Schema.optionalKey(Schema.fromJsonString(ClientScope)),
@@ -737,35 +742,30 @@ const decodeStoredSession = Schema.decodeUnknownEffect(
   { onExcessProperty: "error" },
 )
 
-const authSessionFromRow = (row: AuthSessionRow): Effect.Effect<AuthSession, PersistenceError> => {
-  if (row.token_hash.startsWith("restricted:") !== (row.scope_json !== null))
-    return Effect.fail(
-      new PersistenceError({
-        operation: "RelayStore.decodeAuthSession",
-        message: "Invalid client scope",
-      }),
-    )
+const authSessionFromRowSync = (row: AuthSessionRow): AuthSession => {
+  if (row.token_hash.startsWith("restricted:") !== (row.scope_json !== null)) {
+    throw new Error("Invalid client scope")
+  }
   const roles = rolesFromRow(row)
   const role = roles[0]
-  return role === undefined
-    ? Effect.fail(
-        new PersistenceError({
-          operation: "RelayStore.decodeAuthSession",
-          message: `Session ${row.id} has no role`,
-        }),
-      )
-    : decodeStoredSession({
-        id: row.id,
-        label: row.label,
-        role,
-        ...(row.scope_json === null ? {} : { scope: row.scope_json }),
-        createdAt: row.created_at,
-        expiresAt: row.expires_at,
-        lastSeenAt: row.last_seen_at,
-        ...(row.bound_device_id === null ? {} : { deviceId: row.bound_device_id }),
-        ...(row.revoked_at === null ? {} : { revokedAt: row.revoked_at }),
-      }).pipe(Effect.mapError(operationError("RelayStore.decodeAuthSession")))
+  if (role === undefined) {
+    throw new Error(`Session ${row.id} has no role`)
+  }
+  return decodeStoredSession({
+    id: row.id,
+    label: row.label,
+    role,
+    ...(row.scope_json === null ? {} : { scope: row.scope_json }),
+    createdAt: row.created_at,
+    expiresAt: row.expires_at,
+    lastSeenAt: row.last_seen_at,
+    ...(row.bound_device_id === null ? {} : { deviceId: row.bound_device_id }),
+    ...(row.revoked_at === null ? {} : { revokedAt: row.revoked_at }),
+  })
 }
+
+const authSessionFromRow = (row: AuthSessionRow): Effect.Effect<AuthSession, PersistenceError> =>
+  persist("RelayStore.decodeAuthSession", () => authSessionFromRowSync(row))
 
 const secret = (prefix: "pair" | "session", scoped: boolean): string => {
   return `cohall_${scoped ? "restricted_" : ""}${prefix}_${randomBytes(32).toString("hex")}`
@@ -1088,8 +1088,201 @@ const makeService = (
     return { count: pruned.length, threadIds: threads.keys() }
   }
 
+  interface StaleTaskCandidate {
+    readonly id: string
+    readonly thread_id: string
+    readonly parent_task_id: string | null
+    readonly provider: string
+    readonly completed_at: string | null
+    readonly updated_at: string
+    readonly sequence: number
+  }
+
+  const resetPruneState = (): void => {
+    db.query("DELETE FROM temp.deferred_prunes").run()
+    db.query("DELETE FROM temp.dirty_prune_threads").run()
+    db.query(
+      "UPDATE temp.prune_state SET completed_at = NULL, updated_at = NULL, task_id = NULL, full_scan = 1",
+    ).run()
+  }
+
+  const canPruneCandidate = (
+    candidate: StaleTaskCandidate,
+    watermark: {
+      readonly completed_at: string
+      readonly updated_at: string
+      readonly task_id: string
+    },
+    preserveTaskId?: TaskId,
+  ): boolean => {
+    const activeDescendant = db
+      .query(
+        `WITH RECURSIVE descendants(id) AS (
+           SELECT id FROM tasks WHERE parent_task_id = ?
+           UNION
+           SELECT child.id FROM tasks child JOIN descendants ON child.parent_task_id = descendants.id
+           WHERE child.parent_task_id IS NOT NULL
+         )
+         SELECT 1 FROM tasks WHERE id IN (SELECT id FROM descendants)
+           AND status NOT IN ${terminalStatusesSql} LIMIT 1`,
+      )
+      .get(candidate.id)
+    if (activeDescendant !== null) return false
+    if (candidate.parent_task_id !== null) {
+      const activeParent = db
+        .query(`SELECT 1 FROM tasks WHERE id = ? AND status NOT IN ${terminalStatusesSql}`)
+        .get(candidate.parent_task_id)
+      return activeParent === null
+    }
+    const latestRoot = db
+      .query<{ readonly sequence: number }>(
+        `SELECT rowid AS sequence FROM tasks
+         WHERE thread_id = ? AND provider = ? AND parent_task_id IS NULL
+         ORDER BY created_at DESC, rowid DESC LIMIT 1`,
+      )
+      .get(candidate.thread_id, candidate.provider)
+    if (latestRoot?.sequence !== candidate.sequence) return true
+    const retainedInThread = db
+      .query(
+        `SELECT 1 FROM tasks AS retained
+         WHERE retained.thread_id = ?
+           AND (
+             retained.status NOT IN ${terminalStatusesSql}
+             OR (? IS NOT NULL AND retained.id = ?)
+             OR retained.completed_at IS NULL
+             OR (retained.completed_at, retained.updated_at, retained.id) > (?, ?, ?)
+           )
+         LIMIT 1`,
+      )
+      .get(
+        candidate.thread_id,
+        preserveTaskId ?? null,
+        preserveTaskId ?? null,
+        watermark.completed_at,
+        watermark.updated_at,
+        watermark.task_id,
+      )
+    return retainedInThread === null
+  }
+
   const pruneTerminalHistory = (preserveTaskId?: TaskId): void => {
     if (retainedTerminalTasks === "unlimited") return
+    const total =
+      db.query<{ readonly total: number }>("SELECT total FROM terminal_tasks_count").get()?.total ??
+      0
+    const excess = Math.max(0, total - retainedTerminalTasks)
+    const state =
+      excess === 0
+        ? undefined
+        : db
+            .query<{
+              readonly completed_at: string | null
+              readonly updated_at: string | null
+              readonly task_id: string | null
+              readonly full_scan: number
+            }>("SELECT completed_at, updated_at, task_id, full_scan FROM temp.prune_state")
+            .get()
+
+    if (
+      excess > 0 &&
+      state !== undefined &&
+      state !== null &&
+      state.full_scan === 0 &&
+      state.completed_at !== null &&
+      state.updated_at !== null &&
+      state.task_id !== null
+    ) {
+      const deferredCount =
+        db
+          .query<{ readonly count: number }>("SELECT COUNT(*) AS count FROM temp.deferred_prunes")
+          .get()?.count ?? 0
+      if (deferredCount > 0 && excess >= deferredCount) {
+        const newCount = excess - deferredCount
+        const newRows =
+          newCount === 0
+            ? []
+            : db
+                .query<StaleTaskCandidate>(
+                  `SELECT id, thread_id, parent_task_id, provider, completed_at, updated_at, rowid AS sequence
+                   FROM tasks INDEXED BY tasks_terminal_history
+                   WHERE status IN ${terminalStatusesSql}
+                     AND (completed_at, updated_at, id) > (?, ?, ?)
+                   ORDER BY completed_at, updated_at, id
+                   LIMIT ?`,
+                )
+                .all(state.completed_at, state.updated_at, state.task_id, newCount)
+        const incrementalValid =
+          newRows.length === newCount &&
+          newRows.every(
+            (row) =>
+              row.completed_at !== null &&
+              (preserveTaskId === undefined || row.id !== preserveTaskId),
+          )
+        if (incrementalValid) {
+          const lastNew = newRows.at(-1)
+          const watermark =
+            lastNew !== undefined && lastNew.completed_at !== null
+              ? {
+                  completed_at: lastNew.completed_at,
+                  updated_at: lastNew.updated_at,
+                  task_id: lastNew.id,
+                }
+              : {
+                  completed_at: state.completed_at,
+                  updated_at: state.updated_at,
+                  task_id: state.task_id,
+                }
+          for (const row of newRows) {
+            db.query(
+              `INSERT OR IGNORE INTO temp.dirty_prune_threads (thread_id)
+               SELECT ? WHERE EXISTS (SELECT 1 FROM temp.deferred_prunes WHERE thread_id = ?)`,
+            ).run(row.thread_id, row.thread_id)
+          }
+          const hasDirtyThreads =
+            db.query("SELECT 1 FROM temp.dirty_prune_threads LIMIT 1").get() !== null
+          const recheckRows = !hasDirtyThreads
+            ? []
+            : db
+                .query<StaleTaskCandidate>(
+                  `SELECT tasks.id, tasks.thread_id, tasks.parent_task_id, tasks.provider,
+                          tasks.completed_at, tasks.updated_at, tasks.rowid AS sequence
+                   FROM temp.dirty_prune_threads
+                   CROSS JOIN temp.deferred_prunes
+                     ON temp.deferred_prunes.thread_id = temp.dirty_prune_threads.thread_id
+                   JOIN tasks ON tasks.id = temp.deferred_prunes.id`,
+                )
+                .all()
+          const toDelete: Array<string> = []
+          const toDefer: Array<{ readonly id: string; readonly thread_id: string }> = []
+          for (const candidate of recheckRows) {
+            if (canPruneCandidate(candidate, watermark, preserveTaskId)) toDelete.push(candidate.id)
+          }
+          for (const candidate of newRows) {
+            if (canPruneCandidate(candidate, watermark, preserveTaskId)) toDelete.push(candidate.id)
+            else toDefer.push({ id: candidate.id, thread_id: candidate.thread_id })
+          }
+          if (toDelete.length > 0) {
+            removeHistory("SELECT value FROM json_each(?)", JSON.stringify(toDelete))
+          }
+          for (const row of toDefer) {
+            db.query(
+              "INSERT OR REPLACE INTO temp.deferred_prunes (id, thread_id) VALUES (?, ?)",
+            ).run(row.id, row.thread_id)
+          }
+          db.query("DELETE FROM temp.dirty_prune_threads").run()
+          const remainingDeferred = db.query("SELECT 1 FROM temp.deferred_prunes LIMIT 1").get()
+          if (remainingDeferred === null) {
+            resetPruneState()
+          } else {
+            db.query(
+              "UPDATE temp.prune_state SET completed_at = ?, updated_at = ?, task_id = ?, full_scan = 0",
+            ).run(watermark.completed_at, watermark.updated_at, watermark.task_id)
+          }
+          return
+        }
+      }
+    }
+
     const exclusion = preserveTaskId === undefined ? "" : "AND id <> ?"
     const parameters =
       preserveTaskId === undefined
@@ -1122,6 +1315,74 @@ const makeService = (
          )`,
       ...parameters,
     )
+
+    const remainingTotal =
+      db.query<{ readonly total: number }>("SELECT total FROM terminal_tasks_count").get()?.total ??
+      0
+    const remainingExcess = Math.max(0, remainingTotal - retainedTerminalTasks)
+    if (remainingExcess === 0) {
+      if (state?.full_scan === 0) resetPruneState()
+      return
+    }
+    const crossThread = db
+      .query(
+        `SELECT 1 FROM tasks child JOIN tasks parent ON parent.id = child.parent_task_id
+         WHERE child.parent_task_id IS NOT NULL
+           AND child.status NOT IN ${terminalStatusesSql}
+           AND child.thread_id <> parent.thread_id
+         LIMIT 1`,
+      )
+      .get()
+    if (crossThread !== null) {
+      resetPruneState()
+      return
+    }
+    const surviving = db
+      .query<{
+        readonly id: string
+        readonly thread_id: string
+        readonly completed_at: string | null
+        readonly updated_at: string
+      }>(
+        `SELECT id, thread_id, completed_at, updated_at FROM tasks INDEXED BY tasks_terminal_history
+         WHERE status IN ${terminalStatusesSql} ${exclusion}
+         ORDER BY completed_at, updated_at, id
+         LIMIT ?`,
+      )
+      .all(
+        ...(preserveTaskId === undefined ? [remainingExcess] : [preserveTaskId, remainingExcess]),
+      )
+    const last = surviving.at(-1)
+    if (
+      surviving.length !== remainingExcess ||
+      last === undefined ||
+      surviving.some((row) => row.completed_at === null) ||
+      last.completed_at === null
+    ) {
+      resetPruneState()
+      return
+    }
+    if (preserveTaskId !== undefined) {
+      const preservedBehind = db
+        .query(
+          `SELECT 1 FROM tasks WHERE id = ?
+           AND (completed_at IS NULL OR (completed_at, updated_at, id) <= (?, ?, ?))`,
+        )
+        .get(preserveTaskId, last.completed_at, last.updated_at, last.id)
+      if (preservedBehind !== null) {
+        resetPruneState()
+        return
+      }
+    }
+    db.query("DELETE FROM temp.deferred_prunes").run()
+    db.query("DELETE FROM temp.dirty_prune_threads").run()
+    const insertDeferred = db.query(
+      "INSERT INTO temp.deferred_prunes (id, thread_id) VALUES (?, ?)",
+    )
+    for (const row of surviving) insertDeferred.run(row.id, row.thread_id)
+    db.query(
+      "UPDATE temp.prune_state SET completed_at = ?, updated_at = ?, task_id = ?, full_scan = 0",
+    ).run(last.completed_at, last.updated_at, last.id)
   }
 
   const pruneExpiredHistory = Effect.fn("RelayStore.pruneExpiredHistory")(function* (days: number) {
@@ -1146,6 +1407,7 @@ const makeService = (
              )`,
         ).run(threadId)
       }
+      if (removed.count > 0) resetPruneState()
       return removed.count === batchSize
     })
     while (yield* persist("RelayStore.pruneExpiredHistory", batch)) {
@@ -1714,7 +1976,9 @@ const makeService = (
           // A common tool can match the entire fleet. Keep the ordered scan for
           // those searches so the first idle worker can win without a sort.
           const index =
-            state === "connected" ? "INDEXED BY devices_connected_routing" : "NOT INDEXED"
+            state === "connected"
+              ? "INDEXED BY devices_connected_routing"
+              : "INDEXED BY devices_offline_routing"
           const rows = db
             .query<{ id: string }>(
               `SELECT id FROM devices ${index}
@@ -4085,7 +4349,7 @@ const makeService = (
     ReadonlyArray<AuthSession>,
     PersistenceError
   > {
-    const rows = yield* persist("RelayStore.listAuthSessions", () => {
+    return yield* persist("RelayStore.listAuthSessions", () => {
       const timestamp = now()
       const active = "revoked_at IS NULL AND expires_at > ?"
       const order = "ORDER BY created_at DESC, id LIMIT ?"
@@ -4097,10 +4361,12 @@ const makeService = (
           )
           .all(timestamp, limit)
       const current = list(active, maxListedSessions)
-      if (current.length === maxListedSessions) return current
-      return current.concat(list(`NOT (${active})`, maxListedSessions - current.length))
+      const rows =
+        current.length === maxListedSessions
+          ? current
+          : current.concat(list(`NOT (${active})`, maxListedSessions - current.length))
+      return rows.map(authSessionFromRowSync)
     })
-    return yield* Effect.forEach(rows, authSessionFromRow)
   })
 
   const revokeAuthSession = Effect.fn("RelayStore.revokeAuthSession")(function* (
@@ -4297,6 +4563,77 @@ const makeService = (
 // Updating the count in the same transaction also handles rollbacks.
 const terminalCountSql = (table: "tasks" | "device_operations") => {
   const statuses = table === "tasks" ? terminalStatusesSql : terminalOperationsSql
+  const pruneTracking =
+    table !== "tasks"
+      ? ""
+      : `
+    CREATE TEMP TABLE IF NOT EXISTS deferred_prunes (
+      id TEXT PRIMARY KEY,
+      thread_id TEXT NOT NULL
+    ) WITHOUT ROWID;
+    CREATE INDEX IF NOT EXISTS temp.deferred_prunes_thread ON deferred_prunes(thread_id);
+    CREATE TEMP TABLE IF NOT EXISTS dirty_prune_threads (
+      thread_id TEXT PRIMARY KEY
+    ) WITHOUT ROWID;
+    CREATE TEMP TABLE IF NOT EXISTS prune_state (
+      id INTEGER PRIMARY KEY CHECK(id = 1),
+      completed_at TEXT,
+      updated_at TEXT,
+      task_id TEXT,
+      full_scan INTEGER NOT NULL DEFAULT 1
+    ) WITHOUT ROWID;
+    INSERT OR IGNORE INTO temp.prune_state (id, full_scan) VALUES (1, 1);
+    CREATE TEMP TRIGGER IF NOT EXISTS track_prune_tasks_insert AFTER INSERT ON main.tasks
+      WHEN (SELECT full_scan FROM temp.prune_state) = 0
+      BEGIN
+        INSERT OR IGNORE INTO temp.dirty_prune_threads (thread_id)
+          SELECT NEW.thread_id WHERE EXISTS (
+            SELECT 1 FROM temp.deferred_prunes WHERE thread_id = NEW.thread_id
+          );
+        UPDATE temp.prune_state SET full_scan = 1
+          WHERE (NEW.status IN ${statuses}
+                 AND (NEW.completed_at IS NULL
+                      OR (NEW.completed_at, NEW.updated_at, NEW.id) <= (completed_at, updated_at, task_id)))
+             OR (NEW.parent_task_id IS NOT NULL
+                 AND COALESCE((SELECT thread_id FROM main.tasks WHERE id = NEW.parent_task_id), NEW.thread_id) <> NEW.thread_id);
+      END;
+    CREATE TEMP TRIGGER IF NOT EXISTS track_prune_tasks_update
+      AFTER UPDATE OF status, parent_task_id, completed_at, updated_at, thread_id ON main.tasks
+      WHEN (SELECT full_scan FROM temp.prune_state) = 0
+      BEGIN
+        INSERT OR IGNORE INTO temp.dirty_prune_threads (thread_id)
+          SELECT OLD.thread_id WHERE EXISTS (
+            SELECT 1 FROM temp.deferred_prunes WHERE thread_id = OLD.thread_id
+          );
+        INSERT OR IGNORE INTO temp.dirty_prune_threads (thread_id)
+          SELECT NEW.thread_id WHERE NEW.thread_id <> OLD.thread_id AND EXISTS (
+            SELECT 1 FROM temp.deferred_prunes WHERE thread_id = NEW.thread_id
+          );
+        UPDATE temp.prune_state SET full_scan = 1
+          WHERE (EXISTS (SELECT 1 FROM temp.deferred_prunes WHERE id = OLD.id)
+                 AND (NEW.status NOT IN ${statuses}
+                      OR NEW.completed_at IS NOT OLD.completed_at
+                      OR NEW.updated_at IS NOT OLD.updated_at
+                      OR NEW.thread_id <> OLD.thread_id))
+             OR (NEW.status IN ${statuses}
+                 AND (OLD.status NOT IN ${statuses}
+                      OR NEW.completed_at IS NOT OLD.completed_at
+                      OR NEW.updated_at IS NOT OLD.updated_at)
+                 AND (NEW.completed_at IS NULL
+                      OR (NEW.completed_at, NEW.updated_at, NEW.id) <= (completed_at, updated_at, task_id)))
+             OR (NEW.parent_task_id IS NOT NULL
+                 AND COALESCE((SELECT thread_id FROM main.tasks WHERE id = NEW.parent_task_id), NEW.thread_id) <> NEW.thread_id);
+      END;
+    CREATE TEMP TRIGGER IF NOT EXISTS track_prune_tasks_delete AFTER DELETE ON main.tasks
+      WHEN (SELECT full_scan FROM temp.prune_state) = 0
+      BEGIN
+        DELETE FROM temp.deferred_prunes WHERE id = OLD.id;
+        INSERT OR IGNORE INTO temp.dirty_prune_threads (thread_id)
+          SELECT OLD.thread_id WHERE EXISTS (
+            SELECT 1 FROM temp.deferred_prunes WHERE thread_id = OLD.thread_id
+          );
+      END;
+  `
   return `
     CREATE TEMP TABLE IF NOT EXISTS terminal_${table}_count AS
       SELECT COUNT(*) AS total FROM ${table}
@@ -4313,6 +4650,7 @@ const terminalCountSql = (table: "tasks" | "device_operations") => {
     CREATE TEMP TRIGGER IF NOT EXISTS count_terminal_${table}_delete AFTER DELETE ON main.${table}
       WHEN OLD.status IN ${statuses}
       BEGIN UPDATE terminal_${table}_count SET total = total - 1; END;
+    ${pruneTracking}
   `
 }
 
@@ -4467,6 +4805,9 @@ const migrate = (db: Database): Effect.Effect<void, PersistenceError> =>
         -- UNIQUE already indexes token_hash.
         DROP INDEX IF EXISTS auth_sessions_token;
         CREATE INDEX IF NOT EXISTS auth_sessions_recent ON auth_sessions(created_at DESC, id, expires_at, revoked_at);
+        CREATE INDEX IF NOT EXISTS auth_sessions_active
+          ON auth_sessions(created_at DESC, id, expires_at)
+          WHERE revoked_at IS NULL;
         CREATE INDEX IF NOT EXISTS auth_sessions_bound ON auth_sessions(bound_device_id)
           WHERE bound_device_id IS NOT NULL AND revoked_at IS NULL;
       `)
