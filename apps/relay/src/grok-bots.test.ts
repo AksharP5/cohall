@@ -77,6 +77,17 @@ it("routes only advertised bots and refreshes a roster without reconnecting the 
     expect(saved()?.botsUnavailable).toBe(true)
     run(store.heartbeat(device.id, "online", []))
     expect(saved()?.botsUnavailable).toBeUndefined()
+    // Gateway unavailability updates must also work when bots is omitted on heartbeat or upsert.
+    run(store.heartbeat(device.id, "online", undefined, true))
+    expect(saved()?.botsUnavailable).toBe(true)
+    expect(hosts()).toMatchObject([{ id: device.id, botsUnavailable: true }])
+    run(store.heartbeat(device.id, "online", undefined, false))
+    expect(saved()?.botsUnavailable).toBeUndefined()
+    const { bots: _omitted, ...withoutBots } = device
+    run(store.upsertDevice({ ...withoutBots, botsUnavailable: true }))
+    expect(saved()?.botsUnavailable).toBe(true)
+    run(store.upsertDevice({ ...withoutBots, botsUnavailable: false }))
+    expect(saved()?.botsUnavailable).toBeUndefined()
     await expect(
       Effect.runPromise(
         resolveDelegation({

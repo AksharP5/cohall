@@ -2905,11 +2905,11 @@ const makeService = (
           device.connectedAt ?? null,
           botsJson(device.bots, device.botsUnavailable) ?? known?.bots_json ?? null,
           device.description ?? null,
-          device.bots === undefined
-            ? (known?.bots_unavailable ?? 0)
-            : device.botsUnavailable === true
-              ? 1
-              : 0,
+          device.botsUnavailable === true
+            ? 1
+            : device.bots !== undefined || device.botsUnavailable === false
+              ? 0
+              : (known?.bots_unavailable ?? 0),
         )
         if (previous) db.query("DELETE FROM unicode_aliases WHERE id = ?").run(device.id)
         indexAliases(db, device)
@@ -2927,7 +2927,7 @@ const makeService = (
     const timestamp = now()
     const result = yield* persist("RelayStore.updateDeviceStatus", () =>
       db.withoutSync(() => {
-        if (bots === undefined && status !== "offline") {
+        if (bots === undefined && botsUnavailable === undefined && status !== "offline") {
           const heartbeat = db
             .query("UPDATE devices SET last_seen_at = ? WHERE id = ? AND status = ?")
             .run(timestamp, deviceId, status)
@@ -2944,7 +2944,7 @@ const makeService = (
         ) {
           routingTools.clear()
         }
-        if (bots !== undefined) targetRosters.delete(deviceId)
+        if (bots !== undefined || botsUnavailable !== undefined) targetRosters.delete(deviceId)
         return db
           .query(
             `UPDATE devices SET status = ?, last_seen_at = ?, bots_json = COALESCE(?, bots_json),
@@ -2954,8 +2954,12 @@ const makeService = (
             status,
             timestamp,
             botsJson(bots, botsUnavailable),
-            // A heartbeat without a roster says nothing about the gateway.
-            bots === undefined ? null : botsUnavailable === true ? 1 : 0,
+            // A heartbeat without a roster or gateway status says nothing about the gateway.
+            botsUnavailable === true
+              ? 1
+              : bots !== undefined || botsUnavailable === false
+                ? 0
+                : null,
             deviceId,
           )
       }),
