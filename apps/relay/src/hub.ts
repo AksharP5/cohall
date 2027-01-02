@@ -5,6 +5,7 @@ export interface ConnectionData {
   processing: Promise<void>
   stageDeadline: ReturnType<typeof setTimeout> | undefined
   probeDeadline: ReturnType<typeof setTimeout> | undefined
+  closeDeadline?: ReturnType<typeof setTimeout> | undefined
   preAuthFrameReceived: boolean
   queuedMessages: number
   closed: boolean
@@ -36,10 +37,41 @@ export const sendSocketEvent = (
 }
 
 const probeTimeoutMs = 5_000
+const closeGraceMs = 2_000
 
 export const settleProbe = (socket: ConnectionSocket): void => {
   clearTimeout(socket.data.probeDeadline)
   socket.data.probeDeadline = undefined
+}
+
+export const clearCloseDeadline = (socket: ConnectionSocket): void => {
+  if (socket.data.closeDeadline === undefined) return
+  clearTimeout(socket.data.closeDeadline)
+  socket.data.closeDeadline = undefined
+}
+
+// A peer that ignores Close frames otherwise keeps ws waiting 30s before releasing the socket.
+export const closeSocket = (
+  socket: ConnectionSocket,
+  code: number,
+  reason: string,
+  graceMs = closeGraceMs,
+): void => {
+  if (socket.readyState === WebSocket.OPEN || socket.readyState === WebSocket.CONNECTING) {
+    socket.close(code, reason)
+  }
+  if (
+    socket.data.closeDeadline === undefined &&
+    socket.readyState !== WebSocket.CLOSED &&
+    typeof socket.terminate === "function"
+  ) {
+    const deadline = setTimeout(() => {
+      socket.data.closeDeadline = undefined
+      if (socket.readyState !== WebSocket.CLOSED) socket.terminate()
+    }, graceMs)
+    deadline.unref?.()
+    socket.data.closeDeadline = deadline
+  }
 }
 
 // A worker that lost power or its network leaves an open socket that would lock out its return.
@@ -55,10 +87,16 @@ export class Hub {
   readonly #deviceIds = new Map<ConnectionSocket, DeviceId>()
   readonly #sessions = new Map<AuthSessionId, ConnectionSocket>()
   readonly #ownerSockets = new Set<ConnectionSocket>()
+  readonly #pending = new Set<ConnectionSocket>()
 
   attach(socket: ConnectionSocket, principal: Principal): boolean {
     if (socket.readyState !== WebSocket.OPEN) return false
     if (principal.sessionId === undefined) {
+      if (this.#ownerSockets.size >= 16) {
+        for (const existing of this.#ownerSockets) {
+          if (existing.readyState !== WebSocket.OPEN) this.#ownerSockets.delete(existing)
+        }
+      }
       if (this.#ownerSockets.size >= 16) {
         return false
       }
@@ -72,6 +110,7 @@ export class Hub {
       this.#sessions.set(principal.sessionId, socket)
     }
     this.#principals.set(socket, principal)
+    this.#pending.add(socket)
     if (socket.data.stageDeadline !== undefined) {
       clearTimeout(socket.data.stageDeadline)
       socket.data.stageDeadline = undefined
@@ -88,7 +127,7 @@ export class Hub {
       return false
     }
     if (principal.expiresAt !== undefined && Date.parse(principal.expiresAt) <= Date.now()) {
-      socket.close(4003, "Session expired")
+      closeSocket(socket, 4003, "Session expired")
       return false
     }
     return true
@@ -120,6 +159,7 @@ export class Hub {
     }
     this.#devices.set(deviceId, socket)
     this.#deviceIds.set(socket, deviceId)
+    this.#pending.delete(socket)
     if (socket.data.stageDeadline !== undefined) {
       clearTimeout(socket.data.stageDeadline)
       socket.data.stageDeadline = undefined
@@ -128,17 +168,22 @@ export class Hub {
   }
 
   pendingConnections(): number {
-    return this.#principals.size - this.#deviceIds.size
+    for (const socket of this.#pending) {
+      if (socket.readyState !== WebSocket.OPEN) this.#pending.delete(socket)
+    }
+    return this.#pending.size
   }
 
   detach(socket: ConnectionSocket): DeviceId | undefined {
     settleProbe(socket)
+    clearCloseDeadline(socket)
     if (socket.data.stageDeadline !== undefined) {
       clearTimeout(socket.data.stageDeadline)
     }
     const principal = this.#principals.get(socket)
     this.#principals.delete(socket)
     this.#ownerSockets.delete(socket)
+    this.#pending.delete(socket)
     if (principal?.sessionId !== undefined && this.#sessions.get(principal.sessionId) === socket) {
       this.#sessions.delete(principal.sessionId)
     }
@@ -158,7 +203,7 @@ export class Hub {
   closeSession(sessionId: AuthSessionId): void {
     for (const [socket, principal] of this.#principals) {
       if (principal.sessionId === sessionId) {
-        socket.close(4003, "Session revoked")
+        closeSocket(socket, 4003, "Session revoked")
       }
     }
   }
@@ -166,7 +211,7 @@ export class Hub {
   closeDevice(deviceId: DeviceId): void {
     for (const [socket, principal] of this.#principals) {
       if (principal.boundDeviceId === deviceId || this.#deviceIds.get(socket) === deviceId) {
-        socket.close(4003, "Device forgotten")
+        closeSocket(socket, 4003, "Device forgotten")
       }
     }
   }

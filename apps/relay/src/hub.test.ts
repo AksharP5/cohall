@@ -1,7 +1,7 @@
 import { AuthSessionId, DeviceId, SocketEvent, Timestamp, makeTaskId } from "@cohall/protocol"
 import { expect, it, vi } from "vitest"
 import { WebSocket } from "ws"
-import { Hub, sendSocketEvent, type ConnectionSocket } from "./hub.ts"
+import { Hub, closeSocket, sendSocketEvent, type ConnectionSocket } from "./hub.ts"
 
 const socket = (): ConnectionSocket =>
   ({
@@ -180,3 +180,38 @@ it.each(["channel", "device", "reply"] as const)(
     expect(replacement.send).toHaveBeenCalledWith(JSON.stringify(event))
   },
 )
+
+it("releases owner and pending caps when sockets are closing and force-terminates silent closes", () => {
+  vi.useFakeTimers()
+  try {
+    const hub = new Hub()
+    const owners = Array.from({ length: 16 }, () => {
+      const connection = socket()
+      connection.close = () => {
+        Object.defineProperty(connection, "readyState", { value: WebSocket.CLOSING })
+      }
+      connection.terminate = vi.fn(() => {
+        Object.defineProperty(connection, "readyState", { value: WebSocket.CLOSED })
+      })
+      return connection
+    })
+    expect(owners.every((connection) => hub.attach(connection, {}))).toBe(true)
+    expect(hub.pendingConnections()).toBe(16)
+
+    const stalled = owners[0]!
+    closeSocket(stalled, 4003, "Device registration timeout", 2_000)
+    expect(stalled.readyState).toBe(WebSocket.CLOSING)
+    expect(hub.pendingConnections()).toBe(15)
+
+    const replacement = socket()
+    expect(hub.attach(replacement, {})).toBe(true)
+    expect(hub.pendingConnections()).toBe(16)
+
+    vi.advanceTimersByTime(1_999)
+    expect(stalled.terminate).not.toHaveBeenCalled()
+    vi.advanceTimersByTime(1)
+    expect(stalled.terminate).toHaveBeenCalledOnce()
+  } finally {
+    vi.useRealTimers()
+  }
+})
