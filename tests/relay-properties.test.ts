@@ -1,4 +1,3 @@
-import type { ChildProcess } from "node:child_process"
 import { makeDeadlineDue, openTestRelay, testDevice } from "../apps/relay/src/test-fixtures.ts"
 import { Effect, ManagedRuntime, Schema } from "effect"
 import { execa } from "execa"
@@ -9,12 +8,16 @@ import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { WebSocket } from "ws"
-import { startRelay, stop } from "../apps/relay/src/test-process.ts"
 import { connectTestWorker } from "../apps/relay/src/test-worker.ts"
 import { Database } from "../apps/relay/src/database.ts"
 import { RelayStore } from "../apps/relay/src/store.ts"
 import { RelayClient } from "../packages/client/src/index.ts"
-import { canDispatchTaskToDevice, resolveDelegation } from "../apps/relay/src/main.ts"
+import {
+  canDispatchTaskToDevice,
+  resolveDelegation,
+  startRelayServer,
+  type RunningRelay,
+} from "../apps/relay/src/main.ts"
 import {
   AnswerTaskInput,
   AttachmentName,
@@ -462,13 +465,14 @@ it("rejects a child on its ancestor's worker only when the two turns need the sa
 
 const liveRelay = async (onTestFinished: TestContext["onTestFinished"]) => {
   const directory = await mkdtemp(join(tmpdir(), "cohall-relay-property-"))
-  const database = new Database(join(directory, "cohall.db"))
+  const databasePath = join(directory, "cohall.db")
+  const database = new Database(databasePath)
   const runtime = ManagedRuntime.make(RelayStore.layerFromDatabase(database, 1))
   const token = crypto.randomUUID().repeat(2)
-  let relay: ChildProcess | undefined
+  let relay: RunningRelay | undefined
   onTestFinished(async () => {
     try {
-      await stop(relay)
+      await relay?.shutdown()
     } finally {
       await runtime.dispose()
       database.close()
@@ -476,8 +480,19 @@ const liveRelay = async (onTestFinished: TestContext["onTestFinished"]) => {
     }
   })
   const store = await runtime.runPromise(RelayStore.Service)
-  const { relay: child, baseUrl: url } = await startRelay(directory, token)
-  relay = child
+  relay = await startRelayServer(
+    {
+      host: "127.0.0.1",
+      port: 0,
+      token,
+      dataDirectory: directory,
+      databasePath,
+      allowRemote: false,
+      historyTaskLimit: 1_000,
+    },
+    { quiet: true },
+  )
+  const url = relay.baseUrl
   const post = (path: string, body: unknown) =>
     fetch(url + path, {
       method: "POST",

@@ -1,5 +1,5 @@
 import { testDevice } from "../apps/relay/src/test-fixtures.ts"
-import { startRelay, stop } from "../apps/relay/src/test-process.ts"
+import { startRelayServer } from "../apps/relay/src/main.ts"
 import { RelayClient, exchangePairing } from "../packages/client/src/index.ts"
 import {
   type CreatePairingInput,
@@ -20,14 +20,26 @@ const run = Effect.runPromise
 const fixture = async () => {
   const directory = await mkdtemp(join(tmpdir(), "cohall-restrictions-"))
   const token = "permissions-owner".padEnd(64, "0")
-  const initial = await startRelay(directory, token)
-  const { port, baseUrl } = initial
+  const open = (port: number) =>
+    startRelayServer(
+      {
+        host: "127.0.0.1",
+        port,
+        token,
+        dataDirectory: directory,
+        databasePath: join(directory, "cohall.db"),
+        allowRemote: false,
+        historyTaskLimit: 1_000,
+      },
+      { quiet: true },
+    )
+  let relay = await open(0)
+  const { port, baseUrl } = relay
   const owner = RelayClient.make({ baseUrl, token })
   const sockets: WebSocket[] = []
-  let relay = initial.relay
   onTestFinished(async () => {
     for (const socket of sockets) socket.terminate()
-    await stop(relay)
+    await relay.shutdown()
     await rm(directory, { recursive: true, force: true })
   })
   const pair = async (input: CreatePairingInput) => {
@@ -82,8 +94,8 @@ const fixture = async () => {
     http,
     token,
     restart: async () => {
-      await stop(relay)
-      relay = (await startRelay(directory, token, { port })).relay
+      await relay.shutdown()
+      relay = await open(port)
     },
   }
 }
