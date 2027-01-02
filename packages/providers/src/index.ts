@@ -472,9 +472,16 @@ const runOnce = (
         cleanup: false,
       })
       let finished = false
+      let stdinGrace: ReturnType<typeof setTimeout> | undefined
+      const clearStdinGrace = () => {
+        if (stdinGrace === undefined) return
+        clearTimeout(stdinGrace)
+        stdinGrace = undefined
+      }
       const exited = child.then(
         ({ exitCode, failed, originalMessage, shortMessage, signal: exitSignal }) => {
           finished = true
+          clearStdinGrace()
           if (failed && exitCode === undefined) {
             if (exitSignal)
               throw new Error(`${executables[options.provider]} terminated by ${exitSignal}`)
@@ -507,15 +514,25 @@ const runOnce = (
         const isClosedPipeError = (cause: unknown): boolean =>
           cause instanceof Error &&
           "code" in cause &&
-          (cause.code === "EPIPE" || cause.code === "ERR_STREAM_DESTROYED" || cause.code === "EOF")
+          (cause.code === "EPIPE" ||
+            cause.code === "ECONNRESET" ||
+            cause.code === "ERR_STREAM_DESTROYED" ||
+            cause.code === "EOF")
         const [output, input] = await Promise.all([
           settlePromise(
             readOutput(options.provider, child.stdout, options.sessionId, onSession),
             terminate,
           ),
           settlePromise(written, (cause) => {
-            // A provider that rejects a session or fails early closes stdin before flushing stderr.
-            if (!isClosedPipeError(cause)) terminate()
+            if (!isClosedPipeError(cause)) {
+              terminate()
+              return
+            }
+            // Give an exiting provider a brief grace period to flush stderr before terminating a hung child.
+            if (!finished && stdinGrace === undefined) {
+              stdinGrace = setTimeout(terminate, 500)
+              stdinGrace.unref()
+            }
           }),
         ])
         // A helper can inherit stderr. Once the prompt and answer are complete, only a
@@ -609,6 +626,7 @@ const runOnce = (
           ...(result.sessionId === undefined ? {} : { sessionId: result.sessionId }),
         }
       } finally {
+        clearStdinGrace()
         if (!finished) {
           terminate()
           await exited.catch(() => undefined)
