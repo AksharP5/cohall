@@ -277,7 +277,15 @@ export const parseClaude = (stdout: string, onSession?: OnSession) => {
   // Claude Code names a command that only works inside its own interactive session.
   if (value?.is_error === true && message?.endsWith("· Please run /login"))
     message += "\nRun claude auth login on the device that ran this task."
-  return { result, sessionId, message, failed: value?.is_error === true }
+  const denials = Array.isArray(value?.permission_denials) ? value.permission_denials : []
+  const refusedTools = new Set(denials.flatMap((denial) => text(record(denial)?.tool_name) ?? []))
+  return {
+    result,
+    sessionId,
+    message,
+    failed: value?.is_error === true,
+    refusedTools: [...refusedTools],
+  }
 }
 
 type ClaudeOutput = ReturnType<typeof parseClaude>

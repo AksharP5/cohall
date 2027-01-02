@@ -92,7 +92,9 @@ it("returns Claude's small answer independently of large denied-write records", 
     for (const excess of [-1024, 1024]) {
       const prompt = JSON.stringify({ count, bytes: (1_048_576 + excess) / count })
       await expect(runIn("claude-code", directory, { prompt })).resolves.toEqual({
-        result: "Could not write the reports.",
+        result: expect.stringMatching(
+          /^Could not write the reports\.\n\n\[.* refused some actions: Write\. .*\]$/,
+        ),
         sessionId: "session",
       })
     }
