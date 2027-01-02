@@ -446,6 +446,33 @@ it.each([
   },
 )
 
+it("says when the relay last heard from an offline worker", async () => {
+  vi.stubEnv("COHALL_DEVICE_TOKEN", "test-device-token")
+  vi.stubEnv("COHALL_DEVICE_ID", taskId)
+  vi.stubEnv("COHALL_DEVICE_WORKSPACES_JSON", JSON.stringify([await temporary()]))
+  const diagnostics = await import("./mcp-diagnostics.ts")
+  vi.spyOn(diagnostics, "checkMcp").mockResolvedValue({ status: "ok", tool_count: 1 })
+  const lastSeenAt = "2027-01-02T00:43:02.000Z"
+  const worker = { id: taskId, name: "worker", version: "0.18.0", status: "offline" }
+  vi.spyOn(transport, "send").mockImplementation(
+    vi.fn<typeof transport.send>(async (input) => {
+      const { pathname } = new URL(String(input))
+      if (pathname === "/api/health") return Response.json({ ok: true, version: "0.18.0" })
+      if (pathname === "/api/device/credential")
+        return Response.json({ ok: true, device: { ...worker, lastSeenAt } })
+      return Response.json({ devices: [worker] })
+    }),
+  )
+  const output = vi.spyOn(commandOutput, "print").mockImplementation(() => undefined)
+  await runCli("doctor", [])
+  expect(JSON.parse(String(output.mock.lastCall?.[0]))).toMatchObject({
+    device_status: "offline",
+    warnings: expect.arrayContaining([
+      expect.stringContaining(`last heard from it at ${lastSeenAt}`),
+    ]),
+  })
+})
+
 it("warns when the relay cannot verify the credential of an online device", async () => {
   const directory = await temporary()
   vi.stubEnv("COHALL_DEVICE_TOKEN", "test-device-token")

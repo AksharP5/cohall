@@ -182,7 +182,7 @@ describe("Grok Bot gateway", () => {
     async () => {
       const fixture = await gateway(() => [bot])
       await chmod(fixture.path, 0o000)
-      const reason = "no permission to read the Grok Bot gateway discovery file"
+      const reason = `no permission to read the Grok Bot gateway discovery file. User ID ${process.getuid?.()} owns it, with mode 000`
       await expect(discoverGrokBots(fixture.path)).rejects.toThrow(reason)
       await expect(
         runGrokBot(fixture.path, makeTask(), new AbortController().signal),
