@@ -1,7 +1,7 @@
 import { execFile, type ExecFileException } from "node:child_process"
 import { homedir, userInfo } from "node:os"
 import { dirname, isAbsolute, join } from "node:path"
-import { providerDirectories } from "@cohall/providers"
+import { providerDirectories } from "@cohall/providers/executables"
 import { configurationPath } from "./config.ts"
 import { writePrivateFile } from "./private-file.ts"
 import {

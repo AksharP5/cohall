@@ -58,7 +58,7 @@ import {
   requestInput,
 } from "./delegation.ts"
 import { allDeviceHealth, deviceVersions } from "./device-overview.ts"
-import { checkRelay } from "./relay-diagnostics.ts"
+import { checkRelay, deviceVersionWarning } from "./relay-diagnostics.ts"
 import type { Prompter } from "./setup.ts"
 import { readInputAttachments } from "./task-attachments.ts"
 import { readBoundedFile } from "./bounded-file.ts"
@@ -676,10 +676,11 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
       const { relay } = await client()
       return print(allDeviceHealth(await Effect.runPromise(relay.deviceHealth()), version))
     }
-    const { readMcpHostDiagnostics } = await import("./mcp-host-diagnostics.ts")
-    const { findExecutable } = await import("@cohall/providers")
-    const { deviceVersionWarning } = await import("./upgrade.ts")
-    const configuration = await readStoredConfiguration()
+    const [{ readMcpHostDiagnostics }, { findExecutable }, configuration] = await Promise.all([
+      import("./mcp-host-diagnostics.ts"),
+      import("@cohall/providers/executables"),
+      readStoredConfiguration(),
+    ])
     const relayUrl = normalizeRelayUrl(
       process.env.COHALL_RELAY_URL ?? configuration?.relayUrl ?? "http://127.0.0.1:8787",
     )

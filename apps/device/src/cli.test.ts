@@ -12,7 +12,7 @@ import { Effect } from "effect"
 import * as FastCheck from "fast-check"
 import * as z from "zod/v4"
 import { DeviceId } from "@cohall/protocol"
-import * as Providers from "@cohall/providers"
+import * as ProviderExecutables from "@cohall/providers/executables"
 import * as BotReplies from "./bot-replies.ts"
 import { standardSkills } from "./install-skill.ts"
 import * as Upgrade from "./upgrade.ts"
@@ -317,7 +317,7 @@ it.each(
     vi.stubEnv("COHALL_RELAY_URL", undefined)
     vi.stubEnv("COHALL_DEVICE_PROVIDERS", "auto")
     vi.stubEnv("COHALL_GROK_GATEWAY", undefined)
-    vi.spyOn(Providers, "findExecutable").mockImplementation((command) =>
+    vi.spyOn(ProviderExecutables, "findExecutable").mockImplementation((command) =>
       installed && command === "codex" ? join(directory, "codex") : undefined,
     )
     const workspace = join(directory, "removed-workspace")
