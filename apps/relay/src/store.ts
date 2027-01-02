@@ -847,8 +847,15 @@ const awaitingWorker = {
   status: 503,
   message: "The worker running this task has not reconnected yet; try again shortly",
 } as const
-const isInterruptedRun = (status: string, startedAt: string | null | undefined): boolean =>
-  (status === "queued" || status === "assigned") && startedAt != null
+const isInterruptedRun = (
+  status: string,
+  provider: string,
+  startedAt: string | null | undefined,
+  dispatchedAt: string | null | undefined,
+): boolean =>
+  (status === "queued" || status === "assigned") &&
+  startedAt != null &&
+  (provider === "grok-bot" || dispatchedAt != null)
 
 // A coding provider may still be running after its connection drops.
 const interruptedTaskStatus = `CASE
@@ -1310,15 +1317,22 @@ const makeService = (
   const getTaskTarget = Effect.fn("RelayStore.getTaskTarget")(function* (taskId: TaskId) {
     const row = yield* persist("RelayStore.getTaskTarget", () =>
       db
-        .query<Pick<TaskRow, "target_device_id" | "status" | "started_at">, [string]>(
-          "SELECT target_device_id, status, started_at FROM tasks WHERE id = ?",
+        .query<
+          Pick<
+            TaskRow,
+            "target_device_id" | "status" | "provider" | "started_at" | "dispatched_at" | "run_id"
+          >,
+          [string]
+        >(
+          "SELECT target_device_id, status, provider, started_at, dispatched_at, run_id FROM tasks WHERE id = ?",
         )
         .get(taskId),
     )
     if (row === null) return yield* unknownTask(taskId)
     return {
       targetDeviceId: yield* decode("RelayStore.decodeTaskTarget", DeviceId, row.target_device_id),
-      interrupted: isInterruptedRun(row.status, row.started_at),
+      runId: row.run_id ?? undefined,
+      interrupted: isInterruptedRun(row.status, row.provider, row.started_at, row.dispatched_at),
     }
   })
 
@@ -3258,12 +3272,16 @@ const makeService = (
   const taskState = Effect.fn("RelayStore.taskState")(function* (taskId: TaskId) {
     const state = yield* persist("RelayStore.taskState", () => {
       const row = db
-        .query<ThreadTaskRow & Pick<TaskRow, "requester_id">, [string]>(
-          `SELECT ${threadTaskColumns}, requester_id FROM tasks WHERE id = ?`,
+        .query<ThreadTaskRow & Pick<TaskRow, "requester_id" | "dispatched_at">, [string]>(
+          `SELECT ${threadTaskColumns}, requester_id, dispatched_at FROM tasks WHERE id = ?`,
         )
         .get(taskId)
       if (row === null) return null
-      return { task: decodeThreadTask(threadTaskFields(row, [])), requester: row.requester_id }
+      return {
+        task: decodeThreadTask(threadTaskFields(row, [])),
+        requester: row.requester_id,
+        dispatchedAt: row.dispatched_at,
+      }
     })
     if (state === null) return yield* unknownTask(taskId)
     return state
@@ -3317,7 +3335,11 @@ const makeService = (
         message: "Only the target device can report progress",
       })
     }
-    if (task.interrupted) return yield* new TaskProgressError(awaitingWorker)
+    if (
+      task.interrupted &&
+      (runId === undefined || task.runId === undefined || task.runId === runId)
+    )
+      return yield* new TaskProgressError(awaitingWorker)
     return yield* new TaskProgressError({
       status: 409,
       message: "Only the current worker turn can report progress on a running task",
@@ -3328,6 +3350,7 @@ const makeService = (
     task: typeof ThreadTask.Type,
     deviceId: DeviceId,
     input: RequestTaskInput,
+    dispatchedAt: string | null,
     turnFinished = false,
   ): Effect.fn.Return<TaskClarification, PersistenceError | TaskInputError> {
     if (task.targetDeviceId !== deviceId) {
@@ -3341,7 +3364,11 @@ const makeService = (
     const active =
       task.status === "running" ||
       (turnFinished && (task.status === "queued" || task.status === "assigned"))
-    if (task.runId === input.runId && !active && isInterruptedRun(task.status, task.startedAt))
+    if (
+      task.runId === input.runId &&
+      !active &&
+      isInterruptedRun(task.status, task.provider, task.startedAt, dispatchedAt)
+    )
       return yield* new TaskInputError(awaitingWorker)
     if (!active || task.runId !== input.runId) {
       return yield* new TaskInputError({
@@ -3561,10 +3588,11 @@ const makeService = (
           if (current.provider === "grok-bot" || providerSessionId === undefined) return
           const updated = db
             .query(
-              `UPDATE tasks SET provider_session_id = ?, updated_at = ?
+              `UPDATE tasks SET provider_session_id = ?, started_at = COALESCE(started_at, ?),
+                 updated_at = ?
                  WHERE id = ? AND status = 'needs_input' AND run_id IS ?`,
             )
-            .run(providerSessionId, timestamp, taskId, current.runId ?? null)
+            .run(providerSessionId, timestamp, timestamp, taskId, current.runId ?? null)
           if (updated.changes === 1) saveProviderSession()
           return
         }
@@ -3575,7 +3603,8 @@ const makeService = (
         ) {
           const changed = db
             .query(
-              `UPDATE tasks SET status = 'needs_input', provider_session_id = ?, updated_at = ?,
+              `UPDATE tasks SET status = 'needs_input', provider_session_id = ?,
+               started_at = COALESCE(started_at, ?), updated_at = ?,
                progress_note = NULL, progress_at = NULL
                WHERE id = ? AND status = ? AND run_id IS ?`,
             )
@@ -3583,6 +3612,7 @@ const makeService = (
               current.provider === "grok-bot"
                 ? null
                 : (providerSessionId ?? current.providerSessionId ?? null),
+              timestamp,
               timestamp,
               taskId,
               current.status,
@@ -3599,9 +3629,11 @@ const makeService = (
           }
           return
         }
+        const recordStart = finalStatus === "completed" || providerSessionId !== undefined
         const updated = db
           .query(
             `UPDATE tasks SET status = ?, result = ?, error = ?, provider_session_id = ?,
+             started_at = CASE WHEN ? THEN COALESCE(started_at, ?) ELSE started_at END,
              completed_at = ?, updated_at = ?, progress_note = NULL, progress_at = NULL WHERE id = ?
              AND status NOT IN ${terminalStatusesSql}
              AND (status <> 'needs_input' OR ? = 'cancelled')
@@ -3614,6 +3646,8 @@ const makeService = (
             current.provider === "grok-bot"
               ? null
               : (providerSessionId ?? current.providerSessionId ?? null),
+            Number(recordStart),
+            timestamp,
             timestamp,
             timestamp,
             taskId,
@@ -3697,7 +3731,7 @@ const makeService = (
     )
       return task
     // A terminal reply can arrive before the reconnect assignment is accepted.
-    return yield* recordQuestion(task, deviceId, input, true).pipe(
+    return yield* recordQuestion(task, deviceId, input, null, true).pipe(
       Effect.andThen(
         terminal(taskId, deviceId, "completed", "", undefined, undefined, undefined, input.runId),
       ),
@@ -4152,7 +4186,11 @@ const makeService = (
     awaitTaskChange,
     reportTaskProgress,
     requestTaskInput: (taskId: TaskId, deviceId: DeviceId, input: RequestTaskInput) =>
-      taskState(taskId).pipe(Effect.flatMap(({ task }) => recordQuestion(task, deviceId, input))),
+      taskState(taskId).pipe(
+        Effect.flatMap(({ task, dispatchedAt }) =>
+          recordQuestion(task, deviceId, input, dispatchedAt),
+        ),
+      ),
     pauseTaskForInput,
     answerTaskInput,
     listAttachments,

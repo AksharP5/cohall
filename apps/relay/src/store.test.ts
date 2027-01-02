@@ -1887,6 +1887,32 @@ it("keeps the restricted client's provider session when a queued follow-up outli
   expect(run(store.assignTask(reply.id)).work.providerSessionId).toBe("client-session")
 })
 
+it("keeps a restricted client's provider session when TaskFinished arrives without TaskAccepted", () => {
+  const { store } = openTestRelay()
+  const run = Effect.runSync
+  const worker = testDevice()
+  run(store.upsertDevice(worker))
+  const invite = run(
+    store.createPairing({
+      label: "Limited",
+      roles: ["client"],
+      scope: { tasks: "own", targets: [worker.id] },
+    }),
+  )
+  const client = run(store.exchangePairing(invite.token, "client-only")).credentials[0]?.session
+  if (!client) throw new Error("Expected a restricted client session")
+
+  const root = run(store.createDelegation({ prompt: "Start" }, worker.id, client))
+  const assigned = run(store.assignTask(root.id, { markDispatched: true })).work
+  run(store.finishTask(root.id, worker.id, "Done", "client-session", undefined, assigned.runId))
+
+  expect(run(store.sessionFor(root.threadId, worker.id, "codex", client.id))).toBe("client-session")
+  const followup = run(
+    store.createDelegation({ prompt: "Continue", threadId: root.threadId }, worker.id, client),
+  )
+  expect(run(store.assignTask(followup.id)).work.providerSessionId).toBe("client-session")
+})
+
 it("keeps a finished child's answer while the parent waits, then forgets child-only sessions", () => {
   const { store } = openTestRelay()
   vi.useFakeTimers({ toFake: ["Date"], now: new Date("2030-01-01T00:00:00Z") })

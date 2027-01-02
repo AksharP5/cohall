@@ -606,5 +606,39 @@ it("asks a worker to retry an update until it reconnects, unless its run was rep
   await Effect.runPromise(store.acceptTask(task.id, target.id, runId))
   await Effect.runPromise(store.requeueTasksFor(target.id))
   expect(await update(runId)).toMatchObject([{ status: 503 }, { status: 503 }])
-  expect((await update(TaskRunId.make(crypto.randomUUID())))[1]).toMatchObject({ status: 409 })
+  const staleRunId = TaskRunId.make(crypto.randomUUID())
+  const { note } = Schema.decodeUnknownSync(TaskProgressInput)({ note: "Halfway" })
+  await expect(
+    Effect.runPromise(Effect.flip(store.reportTaskProgress(task.id, target.id, note, staleRunId))),
+  ).resolves.toMatchObject({ status: 409 })
+  expect((await update(staleRunId))[1]).toMatchObject({ status: 409 })
+
+  const resumed = (await Effect.runPromise(store.assignTask(task.id, { markDispatched: true })))
+    .work
+  if (resumed.runId === undefined) throw new Error("Missing replayed worker turn")
+  await Effect.runPromise(store.acceptTask(task.id, target.id, resumed.runId))
+  const asked = await Effect.runPromise(
+    store.requestTaskInput(
+      task.id,
+      target.id,
+      Schema.decodeUnknownSync(RequestTaskInput)({ runId: resumed.runId, question: "Which one?" }),
+    ),
+  )
+  await Effect.runPromise(
+    store.finishTask(task.id, target.id, "Asked", "session-1", undefined, resumed.runId),
+  )
+  const queuedTurn = await Effect.runPromise(
+    store.answerTaskInput(
+      task.id,
+      "owner",
+      Schema.decodeUnknownSync(AnswerTaskInput)({ requestId: asked.id, answer: "First" }),
+    ),
+  )
+  if (queuedTurn.runId === undefined) throw new Error("Missing resumed worker turn")
+  expect(await update(queuedTurn.runId)).toMatchObject([{ status: 409 }, { status: 409 }])
+  await expect(
+    Effect.runPromise(
+      Effect.flip(store.reportTaskProgress(task.id, target.id, note, resumed.runId)),
+    ),
+  ).resolves.toMatchObject({ status: 409 })
 })
