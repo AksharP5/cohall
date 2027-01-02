@@ -1,4 +1,5 @@
 import { execFile, type ExecFileException } from "node:child_process"
+import { realpath } from "node:fs/promises"
 import { homedir, userInfo } from "node:os"
 import { dirname, isAbsolute, join } from "node:path"
 import { providerDirectories } from "@cohall/providers/executables"
@@ -182,9 +183,15 @@ const checked = async (
   )
 }
 
+const stableNodeExecutable = async (executable: string): Promise<string> =>
+  /[\\/]fnm_multishells[\\/]/.test(executable)
+    ? realpath(executable).catch(() => executable)
+    : executable
+
 export const installDeviceService = async (
   options: {
     readonly entrypoint?: string
+    readonly nodeExecutable?: string
     readonly platform?: NodeJS.Platform
     readonly home?: string
     readonly uid?: number
@@ -197,6 +204,7 @@ export const installDeviceService = async (
     options,
   )
   const { entrypoint, canonicalEntrypoint, pnpmExecutable, globalDir, globalRoot } = installation
+  const nodeExecutable = await stableNodeExecutable(options.nodeExecutable ?? process.execPath)
   const platform = options.platform ?? process.platform
   const home = options.home ?? homedir()
   const pnpm =
@@ -223,7 +231,7 @@ export const installDeviceService = async (
       "-File",
       script,
       "-NodeExecutable",
-      process.execPath,
+      nodeExecutable,
       "-Entrypoint",
       entrypoint,
       "-ConfigurationPath",
@@ -251,7 +259,7 @@ export const installDeviceService = async (
     platform,
     entrypoint,
     home,
-    nodeExecutable: process.execPath,
+    nodeExecutable,
     configPath: configurationPath(),
     providerDirectories: providerDirectories(),
     ...(installation.manager === "npm" && installation.prefix !== undefined
