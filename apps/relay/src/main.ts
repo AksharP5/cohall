@@ -826,20 +826,30 @@ export const canDispatchTaskToDevice = (
   device: DispatchDevice | undefined,
 ): boolean => missingDispatchCapability(task, device) === undefined
 
-export const runRelay = async (): Promise<void> => {
-  const configuration = await Effect.runPromise(loadEnvironmentConfiguration)
-  process.umask(0o077)
+export interface RunningRelay {
+  readonly baseUrl: string
+  readonly port: number
+  readonly shutdown: () => Promise<void>
+}
+
+export const startRelayServer = async (
+  configuration: RelayConfiguration,
+  options: { readonly quiet?: boolean; readonly registerSignals?: boolean } = {},
+): Promise<RunningRelay> => {
+  if (!options.quiet) process.umask(0o077)
   const runtime = ManagedRuntime.make(
     RelayStore.layer(configuration.databasePath, configuration.historyTaskLimit),
   )
   const run = <A, E>(effect: Effect.Effect<A, E, RelayStore.Service>): Promise<A> =>
     runtime.runPromise(effect)
   const store = await run(RelayStore.Service)
-  if (store.keyFile)
-    console.warn(
-      `Encrypted relay. Save a private copy of ${store.keyFile} separately from the data and backups. Without it, you can't restore them.`,
-    )
-  else console.warn(plaintextRelayWarning)
+  if (!options.quiet) {
+    if (store.keyFile)
+      console.warn(
+        `Encrypted relay. Save a private copy of ${store.keyFile} separately from the data and backups. Without it, you can't restore them.`,
+      )
+    else console.warn(plaintextRelayWarning)
+  }
   if (
     platform() !== "win32" &&
     (await access(configuration.databasePath)
@@ -2023,17 +2033,20 @@ export const runRelay = async (): Promise<void> => {
     Effect.runSync(store.recover())
   } catch (cause) {
     server.close()
+    await runtime.dispose()
     throw cause
   }
 
   const address = server.address()
+  const port = typeof address === "object" && address !== null ? address.port : configuration.port
   const listener =
     typeof address === "string"
       ? address
       : address?.family === "IPv6"
         ? `[${address.address}]:${address.port}`
         : `${address?.address ?? configuration.host}:${address?.port ?? configuration.port}`
-  console.log(`Cohall relay listening on http://${listener}`)
+  const baseUrl = `http://${listener}`
+  if (!options.quiet) console.log(`Cohall relay listening on ${baseUrl}`)
   const enforceDeadlines = Effect.gen(function* () {
     const store = yield* RelayStore.Service
     yield* store.expireTasks(sendCancellation)
@@ -2082,15 +2095,26 @@ export const runRelay = async (): Promise<void> => {
       server.closeAllConnections()
     }, 2_000)
     await Promise.all([
-      new Promise<void>((resolve) => server.close(() => resolve())),
+      new Promise<void>((resolve) => {
+        server.close(() => resolve())
+        server.closeIdleConnections()
+      }),
       // Calls back after every socket's disconnect cleanup, which still needs the database.
       new Promise<void>((resolve) => websocketServer.close(() => resolve())),
     ])
     clearTimeout(lingering)
     await runtime.dispose()
   }
-  process.once("SIGINT", () => void shutdown())
-  process.once("SIGTERM", () => void shutdown())
+  if (options.registerSignals) {
+    process.once("SIGINT", () => void shutdown())
+    process.once("SIGTERM", () => void shutdown())
+  }
+  return { baseUrl, port, shutdown }
+}
+
+export const runRelay = async (): Promise<void> => {
+  const configuration = await Effect.runPromise(loadEnvironmentConfiguration)
+  await startRelayServer(configuration, { quiet: false, registerSignals: true })
 }
 
 if (import.meta.main) {

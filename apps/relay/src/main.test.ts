@@ -23,6 +23,7 @@ import {
   maxTaskRequestBodyBytes,
   relayListenOptions,
   socketByteLength,
+  startRelayServer,
 } from "./main.ts"
 
 const configuration = { host: "127.0.0.1", port: 8787 }
@@ -248,4 +249,30 @@ it("retries transient task read failures before advancing a slot and only skips 
   expect(dispatchedAfterClaimError).toEqual([botTask])
   expect(claimErrorOutcome.hadUnavailable).toBe(true)
   expect(claimErrorOutcome.claimError).toBeInstanceOf(Error)
+})
+
+it("starts and shuts down an in-process relay server cleanly on an ephemeral port", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "cohall-relay-inproc-"))
+  const relay = await startRelayServer(
+    {
+      host: "127.0.0.1",
+      port: 0,
+      token: "in-process-relay-token".padEnd(64, "0"),
+      dataDirectory: directory,
+      databasePath: join(directory, "cohall.db"),
+      allowRemote: false,
+      historyTaskLimit: 1_000,
+    },
+    { quiet: true },
+  )
+  onTestFinished(async () => {
+    await relay.shutdown()
+    await rm(directory, { recursive: true, force: true })
+  })
+  expect(relay.port).toBeGreaterThan(0)
+  const response = await fetch(`${relay.baseUrl}/api/health`)
+  expect(response.status).toBe(200)
+  expect(await response.json()).toMatchObject({ ok: true })
+  await relay.shutdown()
+  await expect(fetch(`${relay.baseUrl}/api/health`)).rejects.toThrow()
 })
