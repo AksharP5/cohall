@@ -192,11 +192,11 @@ Nobody is there to approve a command while a worker runs, so set permissions in 
   [Cohall MCP server](integrations.md#codex) to report progress and ask questions.
 - **Claude Code and OpenCode** follow their own permission settings. An action that would
   need approval is refused, and the agent carries on without it. A Claude Code result ends
-  with a note naming the tools it refused. To let a worker run commands and edit files,
-  add them to `permissions.allow` in `~/.claude/settings.json` there, for example
-  `["Bash(npm *)", "Edit"]`. Unless your settings deny
-  these actions or ask about them, a task can always return files, report progress and ask
-  the sender a question.
+  with a note naming the tools it refused. To allow them, add them to `permissions.allow` in
+  `~/.claude/settings.json` on the worker, such as `["Bash(npm *)", "Edit", "Write"]`.
+  Claude Code ignores a project's own allow rules until you open that folder in `claude`
+  once and trust it. Unless your settings deny these actions or ask about them, a task can
+  always return files, report progress and ask the sender a question.
 
 `cohall configure --model <id>` sets a model for the machine. Clear it with `--model ''`.
 
