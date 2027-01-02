@@ -1015,32 +1015,29 @@ export const runCli = async (command: string, raw: ReadonlyArray<string>): Promi
       throw new Error("Use either a positional target or --target, not both")
     }
     const target = positionalTarget ?? explicitTarget
-    const [firstWord] = positionals
-    if (target === undefined && firstWord !== undefined && positionals.length > 1)
-      await Effect.runPromise(rejectUnmarkedTarget(relay, firstWord))
     const thread = option(arguments_, "thread")
     const provider = option(arguments_, "provider")
     const parent = option(arguments_, "parent")
     const deadline = option(arguments_, "deadline")
     const requestId = option(arguments_, "request-id")
-    const task = await Effect.runPromise(
-      createDelegation(relay, configuration, {
-        ...(requestId === undefined
-          ? {}
-          : { requestId: decodeArgument(TaskRequestId, "--request-id", requestId) }),
-        ...(target === undefined ? {} : { target }),
-        ...(thread === undefined ? {} : { threadId: decodeArgument(ThreadId, "--thread", thread) }),
-        ...(parent === undefined
-          ? {}
-          : { parentTaskId: decodeArgument(TaskId, "--parent", parent) }),
-        ...(workspace === undefined ? {} : { workspace }),
-        ...(provider === undefined ? {} : { provider: parseProvider(provider) }),
-        ...(deadline === undefined
-          ? {}
-          : { expiresAt: decodeArgument(TaskDeadline, "--deadline", deadline) }),
-        ...(await readTaskInput(arguments_, positionals)),
-      }),
-    )
+    const delegationInput = {
+      ...(requestId === undefined
+        ? {}
+        : { requestId: decodeArgument(TaskRequestId, "--request-id", requestId) }),
+      ...(target === undefined ? {} : { target }),
+      ...(thread === undefined ? {} : { threadId: decodeArgument(ThreadId, "--thread", thread) }),
+      ...(parent === undefined ? {} : { parentTaskId: decodeArgument(TaskId, "--parent", parent) }),
+      ...(workspace === undefined ? {} : { workspace }),
+      ...(provider === undefined ? {} : { provider: parseProvider(provider) }),
+      ...(deadline === undefined
+        ? {}
+        : { expiresAt: decodeArgument(TaskDeadline, "--deadline", deadline) }),
+      ...(await readTaskInput(arguments_, positionals)),
+    }
+    const [firstWord] = positionals
+    if (target === undefined && firstWord !== undefined && positionals.length > 1)
+      await Effect.runPromise(rejectUnmarkedTarget(relay, firstWord))
+    const task = await Effect.runPromise(createDelegation(relay, configuration, delegationInput))
     if (arguments_.options.has("no-wait")) return printTaskResult(task)
     await collectResult(relay, task, waitSeconds)
     return
