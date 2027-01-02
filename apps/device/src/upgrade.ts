@@ -758,25 +758,37 @@ $task = @{ TaskName = 'Cohall Device'; TaskPath = '\' }
 $scheduler = New-Object -ComObject Schedule.Service
 $scheduler.Connect()
 $instances = $scheduler.GetFolder($task.TaskPath).GetTask($task.TaskName).GetInstances(0)
-$workers = foreach ($instance in $instances) {
-  $wrapper = Get-CimInstance Win32_Process -Filter "ProcessId = $($instance.EnginePID)"
+$running = Get-CimInstance Win32_Process
+$wrappers = @()
+$workers = @()
+foreach ($instance in $instances) {
+  if (!$instance) { continue }
+  $wrapper = $running | Where-Object { $_.ProcessId -eq $instance.EnginePID } | Select-Object -First 1
+  if (!$wrapper -or !$wrapper.CreationDate) { continue }
   if ($wrapper.Name -eq 'conhost.exe') {
-    $wrapper = Get-CimInstance Win32_Process -Filter "ParentProcessId = $($wrapper.ProcessId)" |
-      Where-Object { $_.CreationDate -ge $wrapper.CreationDate } | Select-Object -First 1
+    $wrapper = $running | Where-Object {
+      $_.ParentProcessId -eq $wrapper.ProcessId -and
+      $_.CreationDate -ge $wrapper.CreationDate -and
+      $_.Name -in 'powershell.exe', 'pwsh.exe'
+    } | Select-Object -First 1
   }
-  if ($wrapper.Name -notin 'powershell.exe', 'pwsh.exe' -or !$wrapper.CreationDate) { continue }
-  Get-CimInstance Win32_Process -Filter "Name = 'node.exe' AND ParentProcessId = $($wrapper.ProcessId)" |
-    Where-Object { $_.CreationDate -ge $wrapper.CreationDate -and $_.CommandLine -match '[\\/]cohall\.js\x22?\s+device\s*$' }
+  if (!$wrapper -or $wrapper.Name -notin 'powershell.exe', 'pwsh.exe' -or !$wrapper.CreationDate) { continue }
+  if ($wrapper.ProcessId -ne $PID) { $wrappers += $wrapper }
+  $workers += @($running | Where-Object {
+    $_.Name -eq 'node.exe' -and
+    $_.ParentProcessId -eq $wrapper.ProcessId -and
+    $_.CreationDate -ge $wrapper.CreationDate -and
+    $_.CommandLine -match '[\\/]cohall\.js\x22?\s+device\s*$'
+  })
 }
 $callers = @($PID)
-while ($parent = (Get-CimInstance Win32_Process -Filter "ProcessId = $($callers[-1])").ParentProcessId) {
+while ($parent = ($running | Where-Object { $_.ProcessId -eq $callers[-1] } | Select-Object -First 1).ParentProcessId) {
   if ($parent -in $callers) { break }
   $callers += $parent
 }
 # The replacement runs the old worker's tasks again, so its agents must not keep working.
 # Find them now, because stopping the task can break the chain from a worker to its agents.
 # An agent may be running this command, so leave its processes alone.
-$running = Get-CimInstance Win32_Process
 $agents = @()
 $parents = @($workers)
 while ($parents) {
@@ -788,7 +800,10 @@ while ($parents) {
 Stop-ScheduledTask @task -ErrorAction SilentlyContinue
 while ((Get-ScheduledTask @task).State -eq 'Running') { Start-Sleep -Milliseconds 100 }
 Start-ScheduledTask @task
-foreach ($old in @($workers | Sort-Object { $_.ProcessId -in $callers }) + $agents) {
+# Stop wrappers before their workers so the respawn loop cannot launch a duplicate worker,
+# and stop caller ancestors last so other wrappers, workers and agents are stopped first.
+$targets = @($wrappers) + @($workers) + @($agents)
+foreach ($old in @($targets | Where-Object { $_.ProcessId -notin $callers }) + @($targets | Where-Object { $_.ProcessId -in $callers })) {
   $process = Get-Process -Id $old.ProcessId -ErrorAction SilentlyContinue
   # Hold a handle while verifying Windows hasn't reused the PID during the restart.
   if (!$process -or !$process.Handle) { continue }

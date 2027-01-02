@@ -827,12 +827,13 @@ Invoke-Expression $Inspection
   )
 
   it.for([
-    { scheduler: "leaves", stopped: false },
-    { scheduler: "stops", stopped: true },
+    { scheduler: "leaves", stopped: false, headless: false },
+    { scheduler: "stops", stopped: true, headless: false },
+    { scheduler: "stops conhost around", stopped: false, headless: true },
   ])(
-    "stops only the running task's worker and agents when Windows $scheduler the worker",
+    "stops only the running task's wrapper, worker and agents when Windows $scheduler the worker",
     { timeout: 60_000 },
-    async ({ stopped }, { onTestFinished }) => {
+    async ({ stopped, headless }, { onTestFinished }) => {
       const startWorker = async (command: (worker: string) => ReturnType<typeof spawn>) => {
         const directory = await mkdtemp(join(tmpdir(), "cohall-task-worker-"))
         const worker = join(directory, "cohall.js")
@@ -840,22 +841,23 @@ Invoke-Expression $Inspection
         await writeFile(
           worker,
           `const agent = require("node:child_process").spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"])
-require("node:fs").writeFileSync(${JSON.stringify(pidFile)}, JSON.stringify([process.pid, agent.pid]))
+require("node:fs").writeFileSync(${JSON.stringify(pidFile)}, JSON.stringify([process.ppid, process.pid, agent.pid]))
 setInterval(() => {}, 1000)`,
         )
         const parent = command(worker)
-        const [pid, agent] = await vi.waitFor(
-          async (): Promise<[number, number]> => JSON.parse(await readFile(pidFile, "utf8")),
+        const [wrapper, pid, agent] = await vi.waitFor(
+          async (): Promise<[number, number, number]> =>
+            JSON.parse(await readFile(pidFile, "utf8")),
           { timeout: 20_000 },
         )
         onTestFinished(async () => {
-          for (const id of [pid, agent]) {
-            if (isRunning(id)) process.kill(id)
-            await vi.waitFor(() => expect(isRunning(id)).toBe(false))
+          for (const id of [wrapper, pid, agent]) {
+            if (id !== process.pid && isRunning(id)) process.kill(id)
+            if (id !== process.pid) await vi.waitFor(() => expect(isRunning(id)).toBe(false))
           }
           await rm(directory, { recursive: true, force: true })
         })
-        return { parent, pid, agent }
+        return { parent, wrapper, pid, agent }
       }
       const isRunning = (pid: number): boolean => {
         try {
@@ -874,6 +876,30 @@ setInterval(() => {}, 1000)`,
           Buffer.from(script, "utf16le").toString("base64"),
         ])
       }
+      const headlessWorker = (worker: string) => {
+        const systemRoot = process.env.SystemRoot ?? "C:\\Windows"
+        const powerShell = join(
+          systemRoot,
+          "System32",
+          "WindowsPowerShell",
+          "v1.0",
+          "powershell.exe",
+        )
+        const script = `while ($true) { & '${process.execPath.replaceAll("'", "''")}' '${worker.replaceAll("'", "''")}' device; if ($LASTEXITCODE -eq 0) { exit 0 }; Start-Sleep -Milliseconds 100 }`
+        return spawn(
+          join(systemRoot, "System32", "conhost.exe"),
+          [
+            "--headless",
+            powerShell,
+            "-NoLogo",
+            "-NoProfile",
+            "-NonInteractive",
+            "-EncodedCommand",
+            Buffer.from(script, "utf16le").toString("base64"),
+          ],
+          { stdio: "ignore" },
+        )
+      }
       const byHand = await startWorker((worker) => spawn(process.execPath, [worker, "device"]))
       const unrelated = await startWorker(wrappedWorker)
       const orphan = await startWorker(wrappedWorker)
@@ -881,7 +907,7 @@ setInterval(() => {}, 1000)`,
       orphan.parent.kill()
       await wrapperStopped
       expect(isRunning(orphan.pid)).toBe(true)
-      const managed = await startWorker(wrappedWorker)
+      const managed = await startWorker(headless ? headlessWorker : wrappedWorker)
 
       const taskScheduler = `
 class SchedulerFixture {
@@ -899,7 +925,7 @@ function Get-ScheduledTask { @{ State = 'Ready' } }
         ...restartScheduledTask.arguments.slice(0, -1),
         `${taskScheduler}${restartScheduledTask.arguments.at(-1)}`,
       ])
-      for (const id of [managed.pid, managed.agent])
+      for (const id of [managed.wrapper, managed.pid, managed.agent])
         await vi.waitFor(() => expect(isRunning(id)).toBe(false))
       for (const { pid, agent } of [byHand, unrelated, orphan]) {
         expect(isRunning(pid)).toBe(true)
