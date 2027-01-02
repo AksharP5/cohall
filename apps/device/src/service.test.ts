@@ -845,6 +845,11 @@ require("node:fs").writeFileSync(${JSON.stringify(pidFile)}, JSON.stringify([pro
 setInterval(() => {}, 1000)`,
         )
         const parent = command(worker)
+        onTestFinished(async () => {
+          if (parent.pid !== undefined && parent.pid !== process.pid && isRunning(parent.pid)) {
+            process.kill(parent.pid)
+          }
+        })
         const [wrapper, pid, agent] = await vi.waitFor(
           async (): Promise<[number, number, number]> =>
             JSON.parse(await readFile(pidFile, "utf8")),
@@ -897,7 +902,7 @@ setInterval(() => {}, 1000)`,
             "-EncodedCommand",
             Buffer.from(script, "utf16le").toString("base64"),
           ],
-          { stdio: "ignore" },
+          { stdio: "ignore", windowsHide: true },
         )
       }
       const byHand = await startWorker((worker) => spawn(process.execPath, [worker, "device"]))
