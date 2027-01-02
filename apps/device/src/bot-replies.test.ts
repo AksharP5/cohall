@@ -76,6 +76,42 @@ describe("local bot replies", () => {
     expect(await readBotReply(task.id, turn.runId)).toEqual({ result: "Saved" })
   })
 
+  it("reads small and multi-chunk bounded files without eagerly allocating the maximum limit", async () => {
+    const { readBoundedFile } = await import("./bounded-file.ts")
+    const smallPath = join(directory, "small.bin")
+    const largePath = join(directory, "large.bin")
+    const smallContent = Buffer.from("small-payload")
+    const largeContent = Buffer.alloc(100_000, 0x61)
+    await writeFile(smallPath, smallContent)
+    await writeFile(largePath, largeContent)
+
+    const smallHandle = await Filesystem.open(smallPath, "r")
+    try {
+      const readSpy = vi.spyOn(smallHandle, "read")
+      const read = await readBoundedFile(smallHandle, 1024 * 1024)
+      expect(read.equals(smallContent)).toBe(true)
+      const firstRequest = readSpy.mock.calls[0]?.[0] as { readonly length?: number } | undefined
+      expect(firstRequest?.length).toBeLessThanOrEqual(4096)
+      expect(read.buffer.byteLength).toBeLessThan(1024 * 1024)
+    } finally {
+      await smallHandle.close()
+    }
+
+    const largeHandle = await Filesystem.open(largePath, "r")
+    try {
+      expect((await readBoundedFile(largeHandle, 100_000)).equals(largeContent)).toBe(true)
+    } finally {
+      await largeHandle.close()
+    }
+
+    const cappedHandle = await Filesystem.open(largePath, "r")
+    try {
+      expect((await readBoundedFile(cappedHandle, 10_000)).length).toBe(10_001)
+    } finally {
+      await cappedHandle.close()
+    }
+  })
+
   it("isolates resumed turns from old replies, dispatch receipts, and cleanup", async () => {
     const oldRun = TaskRunId.make(crypto.randomUUID())
     const newRun = TaskRunId.make(crypto.randomUUID())

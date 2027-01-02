@@ -17,7 +17,11 @@ const replies = vi.hoisted(() => ({
   deadlines: new Map<string, number>(),
   dispatched: new Set<string>(),
   accepted: new Set<string>(),
-  watch: vi.fn<(_task: Task, notify: () => void) => { close: () => void } | undefined>(),
+  reads: 0,
+  watch:
+    vi.fn<
+      (_task: Task, notify: () => void, onError?: () => void) => { close: () => void } | undefined
+    >(),
 }))
 vi.mock("./bot-replies.ts", () => ({
   watchBotReply: replies.watch,
@@ -32,7 +36,10 @@ vi.mock("./bot-replies.ts", () => ({
       accepted: replies.accepted.has(task.id),
     }
   },
-  readBotReply: async (id: string) => replies.receipts.get(id),
+  readBotReply: async (id: string) => {
+    replies.reads += 1
+    return replies.receipts.get(id)
+  },
   claimBotDispatch: async (id: string) => {
     if (replies.dispatched.has(id)) return false
     replies.dispatched.add(id)
@@ -56,6 +63,7 @@ beforeEach(() => {
   replies.deadlines.clear()
   replies.dispatched.clear()
   replies.accepted.clear()
+  replies.reads = 0
 })
 
 const directories: Array<string> = []
@@ -806,6 +814,34 @@ describe("Grok Bot gateway", () => {
       }
     },
   )
+
+  it("backs off fallback polling while directory watching is healthy and resumes 250ms polling on watcher error", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] })
+    const task = makeTask()
+    replies.dispatched.add(task.id)
+    let triggerError: (() => void) | undefined
+    replies.watch.mockImplementationOnce((_task, notify, onError) => {
+      changes.on(task.id, notify)
+      triggerError = onError
+      return { close: () => changes.off(task.id, notify) }
+    })
+    const controller = new AbortController()
+    const running = runGrokBot(undefined, task, controller.signal)
+    try {
+      await vi.advanceTimersByTimeAsync(10_000)
+      // Initial check before preparing + first loop read + 2 backed-off 5s checks (4 reads vs 40+ at 250ms).
+      expect(replies.reads).toBeLessThanOrEqual(5)
+
+      triggerError?.()
+      await vi.advanceTimersByTimeAsync(0)
+      replies.receipts.set(task.id, { result: "Recovered via fallback poll" })
+      await vi.advanceTimersByTimeAsync(250)
+      await expect(running).resolves.toEqual({ result: "Recovered via fallback poll" })
+    } finally {
+      controller.abort()
+      await running.catch(() => undefined)
+    }
+  })
 
   it.each(["not-found", "unknown-durability", "unavailable"])(
     "awaits the receipt without resending after an ambiguous send and %s acceptance",
