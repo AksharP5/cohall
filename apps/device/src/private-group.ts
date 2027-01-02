@@ -1,4 +1,4 @@
-import { readFile } from "node:fs/promises"
+import { readFile, stat } from "node:fs/promises"
 
 // Ubuntu, Debian, and Fedora give each user a group of their own, and Ubuntu makes new files writable by it.
 export const isPrivateGroup = (
@@ -22,10 +22,31 @@ export const isPrivateGroup = (
   )
 }
 
+interface CachedPrivateGroups {
+  readonly stamp: string
+  readonly passwd: string
+  readonly group: string
+  readonly results: Map<string, boolean>
+}
+
+let cached: CachedPrivateGroups | undefined
+
 export const ownsPrivateGroup = async (uid: number, gid: number): Promise<boolean> => {
-  const files = await Promise.all([
-    readFile("/etc/passwd", "utf8"),
-    readFile("/etc/group", "utf8"),
-  ]).catch(() => undefined)
-  return files !== undefined && isPrivateGroup(uid, gid, ...files)
+  const stats = await Promise.all([stat("/etc/passwd"), stat("/etc/group")]).catch(() => undefined)
+  if (stats === undefined) return false
+  const stamp = `${stats[0].mtimeMs}:${stats[0].size}:${stats[1].mtimeMs}:${stats[1].size}`
+  if (cached === undefined || cached.stamp !== stamp) {
+    const files = await Promise.all([
+      readFile("/etc/passwd", "utf8"),
+      readFile("/etc/group", "utf8"),
+    ]).catch(() => undefined)
+    if (files === undefined) return false
+    cached = { stamp, passwd: files[0], group: files[1], results: new Map() }
+  }
+  const key = `${uid}:${gid}`
+  const existing = cached.results.get(key)
+  if (existing !== undefined) return existing
+  const result = isPrivateGroup(uid, gid, cached.passwd, cached.group)
+  cached.results.set(key, result)
+  return result
 }

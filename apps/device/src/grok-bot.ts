@@ -311,8 +311,20 @@ export const runGrokBot = async (
   })
   const receipt = Effect.gen(function* () {
     const changed = yield* Latch.make()
+    let watching = false
     yield* Effect.acquireRelease(
-      Effect.sync(() => watchBotReply(task, () => changed.openUnsafe())),
+      Effect.sync(() => {
+        const watcher = watchBotReply(
+          task,
+          () => changed.openUnsafe(),
+          () => {
+            watching = false
+            changed.openUnsafe()
+          },
+        )
+        watching = watcher !== undefined
+        return watcher
+      }),
       (watcher) => Effect.sync(() => watcher?.close()),
     )
     while (true) {
@@ -320,7 +332,8 @@ export const runGrokBot = async (
       yield* changed.close
       const received = yield* readReceipt
       if (received !== undefined) return received
-      yield* changed.await.pipe(Effect.timeoutOption(250))
+      const remaining = Math.max(0, deadline - Date.now())
+      yield* changed.await.pipe(Effect.timeoutOption(Math.min(remaining, watching ? 5_000 : 250)))
     }
   }).pipe(Effect.scoped)
   const attempt = <A>(run: (attemptSignal: AbortSignal) => Promise<A>) =>

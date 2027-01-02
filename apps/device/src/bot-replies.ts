@@ -211,14 +211,17 @@ export const recordBotAcceptance = async (taskId: TaskId, runId?: TaskRunId): Pr
 }
 
 // The receipt is published by hard link, so watch its directory before the file exists.
-export const watchBotReply = (task: Task, notify: () => void) => {
+export const watchBotReply = (task: Task, notify: () => void, onError?: () => void) => {
   const { directory, receipt } = paths(task.id, task.runId)
   const filename = basename(receipt)
   try {
     const watcher = watch(directory, (_, name) => {
       if (name === null || name === filename) notify()
     })
-    watcher.on("error", () => watcher.close())
+    watcher.on("error", () => {
+      watcher.close()
+      onError?.()
+    })
     return watcher
   } catch {
     // Polling also covers filesystems without notifications and exhausted watch limits.
