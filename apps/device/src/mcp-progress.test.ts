@@ -1,7 +1,8 @@
 import { makeTaskId } from "@cohall/protocol"
+import { EventEmitter } from "node:events"
 import * as FastCheck from "fast-check"
 import { expect, it, vi } from "vitest"
-import { reportWaitProgress } from "./mcp.ts"
+import { reportWaitProgress, waitForStdinClose } from "./mcp.ts"
 
 it("renews only active waits throughout the host timeout and stops on either settlement", async () => {
   vi.useFakeTimers()
@@ -50,3 +51,16 @@ it("renews only active waits throughout the host timeout and stops on either set
     vi.useRealTimers()
   }
 })
+
+it.each(["end", "close", "error"] as const)(
+  "resolves MCP disconnect on stdin %s and removes all listeners",
+  async (event) => {
+    const stdin = new EventEmitter()
+    const closed = waitForStdinClose(stdin)
+    stdin.emit(event, event === "error" ? new Error("EPIPE") : undefined)
+    await expect(closed).resolves.toBeUndefined()
+    expect(stdin.listenerCount("end")).toBe(0)
+    expect(stdin.listenerCount("close")).toBe(0)
+    expect(stdin.listenerCount("error")).toBe(0)
+  },
+)
