@@ -56,7 +56,14 @@ import { promisify } from "node:util"
 import { constants, gzip } from "node:zlib"
 import { WebSocketServer, type RawData } from "ws"
 import { loadEnvironmentConfiguration, type RelayConfiguration } from "./config.ts"
-import { Hub, sendSocketEvent, settleProbe, type ConnectionSocket } from "./hub.ts"
+import {
+  Hub,
+  clearCloseDeadline,
+  closeSocket,
+  sendSocketEvent,
+  settleProbe,
+  type ConnectionSocket,
+} from "./hub.ts"
 import { plaintextRelayWarning } from "./storage.ts"
 import {
   RelayStore,
@@ -283,6 +290,7 @@ const requestBody = (request: IncomingMessage, limit: number): Promise<Buffer | 
         return
       }
       cleanup()
+      request.pause()
       reject(new Error(`Request body exceeded ${Math.floor(limit / 1024)} KiB`))
     }
     const onEnd = (): void => {
@@ -333,6 +341,7 @@ const sendResponse = async (
   response: RelayResponse,
   stopping: AbortSignal,
 ): Promise<void> => {
+  if (target.destroyed || target.headersSent || target.writableEnded) return
   const { status, body, compression, etag } = response
   target.statusCode = status
   if (etag !== undefined) target.setHeader("etag", etag)
@@ -343,6 +352,7 @@ const sendResponse = async (
     typeof body === "string" ? "application/json" : "application/octet-stream",
   )
   const end = (payload = body) => {
+    if (target.destroyed || target.writableEnded) return
     // Shutdown can start during compression. Don't leave an idle connection holding it up.
     if (stopping.aborted) target.setHeader("connection", "close")
     target.end(payload)
@@ -354,10 +364,20 @@ const sendResponse = async (
   if (!accepted?.split(",").some((item) => item.trim().toLowerCase() === "gzip")) return end()
   compression.pending ??= compress(body, { level: constants.Z_BEST_SPEED }).catch(() => undefined)
   const compressed = await compression.pending
-  if (target.destroyed) return
+  if (target.destroyed || target.headersSent || target.writableEnded) return
   if (!compressed || compressed.length >= compression.bytes) return end()
   target.setHeader("content-encoding", "gzip")
   end(compressed)
+}
+
+export const socketByteLength = (message: RawData): number => {
+  if (Buffer.isBuffer(message)) return message.byteLength
+  if (Array.isArray(message)) {
+    let total = 0
+    for (const chunk of message) total += chunk.byteLength
+    return total
+  }
+  return message.byteLength
 }
 
 const socketText = (message: RawData): string => {
@@ -1094,20 +1114,20 @@ export const runRelay = async (): Promise<void> => {
 
     if (!hub.isAuthorized(socket)) {
       if (event._tag !== "Authenticate") {
-        socket.close(4003, "Authentication required")
+        closeSocket(socket, 4003, "Authentication required")
         return
       }
       const principal = await authenticate(event.token, "device")
       if (principal === "unavailable") {
-        socket.close(1011, "Relay storage is unavailable")
+        closeSocket(socket, 1011, "Relay storage is unavailable")
         return
       }
       if (principal === undefined) {
-        socket.close(4003, "Authentication failed")
+        closeSocket(socket, 4003, "Authentication failed")
         return
       }
       if (hub.pendingConnections() >= 64) {
-        socket.close(4008, "Pending device connection limit reached")
+        closeSocket(socket, 4008, "Pending device connection limit reached")
         return
       }
       const attached = hub.attach(socket, {
@@ -1118,7 +1138,8 @@ export const runRelay = async (): Promise<void> => {
         ...(principal === "owner" ? {} : { expiresAt: principal.expiresAt }),
       })
       if (!attached) {
-        socket.close(
+        closeSocket(
+          socket,
           4008,
           principal === "owner"
             ? "Credential connection limit reached"
@@ -1128,7 +1149,7 @@ export const runRelay = async (): Promise<void> => {
       }
       socket.data.stageDeadline = setTimeout(() => {
         if (hub.deviceId(socket) === undefined) {
-          socket.close(4003, "Device registration timeout")
+          closeSocket(socket, 4003, "Device registration timeout")
         }
       }, 5_000)
       sendSocketEvent(
@@ -1151,7 +1172,7 @@ export const runRelay = async (): Promise<void> => {
     if (event._tag === "DeviceHello") {
       const bound = hub.boundDeviceId(socket)
       if (bound !== undefined && bound !== event.device.id) {
-        socket.close(4003, "Device identity does not match its session")
+        closeSocket(socket, 4003, "Device identity does not match its session")
         return
       }
       const device = Device.make({
@@ -1161,7 +1182,7 @@ export const runRelay = async (): Promise<void> => {
         lastSeenAt: now(),
       })
       if (!hub.registerDevice(device.id, socket)) {
-        socket.close(4009, "Device is already connected")
+        closeSocket(socket, 4009, "Device is already connected")
         return
       }
       await run(
@@ -1202,7 +1223,7 @@ export const runRelay = async (): Promise<void> => {
               if (sessionId !== undefined) {
                 const session = yield* store.renewAuthSession(sessionId)
                 if (session === undefined) {
-                  socket.close(4003, "Session expired or revoked")
+                  closeSocket(socket, 4003, "Session expired or revoked")
                   return
                 }
                 hub.updateSessionExpiry(socket, session.expiresAt)
@@ -1279,7 +1300,7 @@ export const runRelay = async (): Promise<void> => {
           cause.operation !== "RelayStore.requireOperationTarget"
         ) {
           // Reconnect so the worker replays the reply it still has pending.
-          socket.close(1011, "Could not persist worker reply")
+          closeSocket(socket, 1011, "Could not persist worker reply")
         }
         return undefined
       })
@@ -1821,7 +1842,7 @@ export const runRelay = async (): Promise<void> => {
     unauthenticated.add(socket)
     socket.data.stageDeadline = setTimeout(() => {
       if (!hub.isAuthorized(socket)) {
-        socket.close(4003, "Authentication timeout")
+        closeSocket(socket, 4003, "Authentication timeout")
       }
     }, 5_000)
     let alive = true
@@ -1844,10 +1865,10 @@ export const runRelay = async (): Promise<void> => {
 
     socket.on("message", (message: RawData) => {
       if (!hub.isAuthorized(socket)) {
-        const size = Buffer.byteLength(socketText(message))
+        const size = socketByteLength(message)
         // JSON escaping can expand each decoded token byte to six bytes.
         if (socket.data.preAuthFrameReceived || size > maxAuthTokenBytes * 6 + 64) {
-          socket.close(4003, "Only one authentication frame is allowed")
+          closeSocket(socket, 4003, "Only one authentication frame is allowed")
           return
         }
         socket.data.preAuthFrameReceived = true
@@ -1857,7 +1878,7 @@ export const runRelay = async (): Promise<void> => {
         return
       }
       if (socket.data.queuedMessages >= 8) {
-        socket.close(4008, "Message queue limit reached")
+        closeSocket(socket, 4008, "Message queue limit reached")
         return
       }
       socket.data.queuedMessages += 1
@@ -1866,7 +1887,7 @@ export const runRelay = async (): Promise<void> => {
         .catch((cause: unknown) => {
           sendError(socket, "event_failed", cause instanceof Error ? cause.message : String(cause))
           if (cause instanceof RelayStore.PersistenceError)
-            socket.close(1011, "Could not persist device event")
+            closeSocket(socket, 1011, "Could not persist device event")
         })
         .finally(() => {
           socket.data.queuedMessages = Math.max(0, socket.data.queuedMessages - 1)
@@ -1875,6 +1896,7 @@ export const runRelay = async (): Promise<void> => {
 
     socket.once("close", () => {
       clearInterval(heartbeat)
+      clearCloseDeadline(socket)
       socket.data.closed = true
       connections = Math.max(0, connections - 1)
       unauthenticated.delete(socket)
@@ -1913,16 +1935,26 @@ export const runRelay = async (): Promise<void> => {
         if (response === null || disconnected.signal.aborted) return
         return sendResponse(outgoing, response, stopping.signal)
       })
-      .catch((cause: unknown) =>
-        sendResponse(
+      .catch((cause: unknown) => {
+        if (
+          disconnected.signal.aborted ||
+          outgoing.destroyed ||
+          outgoing.headersSent ||
+          outgoing.writableEnded
+        ) {
+          return
+        }
+        const tooLarge = cause instanceof Error && cause.message.includes("Request body exceeded")
+        if (tooLarge) outgoing.setHeader("connection", "close")
+        return sendResponse(
           outgoing,
           json(
             { error: cause instanceof Error ? cause.message : "Invalid request" },
-            cause instanceof Error && cause.message.includes("Request body exceeded") ? 413 : 400,
+            tooLarge ? 413 : 400,
           ),
           stopping.signal,
-        ),
-      )
+        ).catch(() => {})
+      })
   })
   server.on("upgrade", (request, socket, head) => {
     const url = URL.parse(request.url ?? "/", "http://cohall.local")

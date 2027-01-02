@@ -22,6 +22,7 @@ import {
   dispatchPendingQueue,
   maxTaskRequestBodyBytes,
   relayListenOptions,
+  socketByteLength,
 } from "./main.ts"
 
 const configuration = { host: "127.0.0.1", port: 8787 }
@@ -40,6 +41,12 @@ it("accepts a schema-valid task with maximum escaped text and two maximum files"
   })
 
   expect(Buffer.byteLength(JSON.stringify(task))).toBeLessThan(maxTaskRequestBodyBytes)
+})
+
+it("measures raw WebSocket frame byte length across Buffer, Buffer[], and ArrayBuffer inputs", () => {
+  expect(socketByteLength(Buffer.from("hello"))).toBe(5)
+  expect(socketByteLength([Buffer.from("hel"), Buffer.from("lo!")])).toBe(6)
+  expect(socketByteLength(new ArrayBuffer(12))).toBe(12)
 })
 
 describe("relay listener", () => {
@@ -155,6 +162,14 @@ it("tells a storage failure apart from a bad credential and names a full disk", 
   expect(await refused.json()).toEqual({
     error: "The relay's disk is full. Free up space on the relay computer, then try again.",
   })
+
+  const oversized = await fetch(`${baseUrl}/api/auth/pair`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: "x".repeat(70 * 1024),
+  })
+  expect(oversized.status).toBe(413)
+  expect(oversized.headers.get("connection")).toBe("close")
 })
 
 it("retries transient task read failures before advancing a slot and only skips disappeared rows", async () => {
