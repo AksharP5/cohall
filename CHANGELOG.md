@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.18.1](https://github.com/AksharP5/cohall/compare/v0.18.0...v0.18.1) (2027-01-02)
+
+
+### Bug Fixes
+
+* **claude:** say how to allow actions the worker refused ([#952](https://github.com/AksharP5/cohall/issues/952)) ([297c664](https://github.com/AksharP5/cohall/commit/297c6644de9ce7748bd2579add3fe35afb0e12d5))
+* **claude:** start a new session when a warning comes before the missing-session error ([#954](https://github.com/AksharP5/cohall/issues/954)) ([54a8c65](https://github.com/AksharP5/cohall/commit/54a8c655357429d684de6cabb12307a7bc3dada4))
+* **doctor:** show when the worker was last connected and who owns the gateway file ([#953](https://github.com/AksharP5/cohall/issues/953)) ([da3646a](https://github.com/AksharP5/cohall/commit/da3646a7acd5ac6bb8604cd13f7220ece8f1ac8a))
+* **inbox:** show work that just finished first ([#950](https://github.com/AksharP5/cohall/issues/950)) ([fd33b2d](https://github.com/AksharP5/cohall/commit/fd33b2d3ce59c158f98f6dd699ebef7f3392bfda))
+
 ## [0.18.0](https://github.com/AksharP5/cohall/compare/v0.17.30...v0.18.0) (2027-01-01)
 
 
