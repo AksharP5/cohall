@@ -1,5 +1,31 @@
 # Changelog
 
+## [0.18.2](https://github.com/AksharP5/cohall/compare/v0.18.1...v0.18.2) (2027-01-02)
+
+
+### Bug Fixes
+
+* **cli:** validate send and delegate arguments locally before network target checks ([#971](https://github.com/AksharP5/cohall/issues/971)) ([8a45442](https://github.com/AksharP5/cohall/commit/8a454425ecfeb8d4c1762494e9ef1209ba046b70))
+* **device:** rotate worker log at runtime and guard stderr journal check ([#968](https://github.com/AksharP5/cohall/issues/968)) ([edbdfc4](https://github.com/AksharP5/cohall/commit/edbdfc44be19850a97f3e650b3ff72b559f14e71))
+* **device:** sync private files before rename and handle short config writes ([#967](https://github.com/AksharP5/cohall/issues/967)) ([d7a32b4](https://github.com/AksharP5/cohall/commit/d7a32b4538d872a8e90c3cba1239e105d798d1a0))
+* **mcp:** close server cleanly on abrupt stdin close or error and unref wait heartbeat ([#964](https://github.com/AksharP5/cohall/issues/964)) ([a1984ce](https://github.com/AksharP5/cohall/commit/a1984ce5da9bd68f4a4fdef4798d6f339de88b1c))
+* **providers:** preserve diagnostics and session recovery when large prompts hit EPIPE ([#965](https://github.com/AksharP5/cohall/issues/965)) ([f7d6092](https://github.com/AksharP5/cohall/commit/f7d6092754df36f9dbb39193f68d89ebb9423407))
+* **relay:** keep restricted sessions without TaskAccepted and stop retrying stale turns ([#960](https://github.com/AksharP5/cohall/issues/960)) ([c496aae](https://github.com/AksharP5/cohall/commit/c496aae88a08bf26617c91be2f83cdc3a12d1833))
+* **relay:** persist botsUnavailable updates even when bots list is omitted ([#972](https://github.com/AksharP5/cohall/issues/972)) ([604abbc](https://github.com/AksharP5/cohall/commit/604abbc044470645b6de7f816dca49eb55269b93))
+* **relay:** release slow-closing socket caps and harden HTTP error responses ([#961](https://github.com/AksharP5/cohall/issues/961)) ([2400573](https://github.com/AksharP5/cohall/commit/2400573b163e9b5a0450a645a636aac77c836ef2))
+* **windows:** resolve fnm_multishells paths for both entrypoint and node executable ([#973](https://github.com/AksharP5/cohall/issues/973)) ([36d05a0](https://github.com/AksharP5/cohall/commit/36d05a0015b4c5c94a0a794d64aba1432e24f257))
+* **windows:** stop the worker's PowerShell respawn loop on restart ([#956](https://github.com/AksharP5/cohall/issues/956)) ([1fd1f44](https://github.com/AksharP5/cohall/commit/1fd1f449b5ed2a6fac3ab221ab8f79888034fae3))
+
+
+### Performance Improvements
+
+* **client:** cache confirmed relay health capabilities and normalize header lookups ([#969](https://github.com/AksharP5/cohall/issues/969)) ([1862ce6](https://github.com/AksharP5/cohall/commit/1862ce6127c8bf4e793c9fa6a49e1978abc4079e))
+* **device:** cut Grok Bot idle polling by 20x, shrink bounded reads, and cache private groups ([#970](https://github.com/AksharP5/cohall/issues/970)) ([911ef2f](https://github.com/AksharP5/cohall/commit/911ef2fa5833112965744c7481a3ba1d7a67dbfc))
+* **doctor:** cut cohall doctor latency in half and surface MCP startup stderr ([#963](https://github.com/AksharP5/cohall/issues/963)) ([8f98afe](https://github.com/AksharP5/cohall/commit/8f98afe1552404f1ff4fc8b661835e5f40dbea3b))
+* **relay:** cut fleet upgrade dispatch time by 65x with batched claims ([#958](https://github.com/AksharP5/cohall/issues/958)) ([fb57e9f](https://github.com/AksharP5/cohall/commit/fb57e9fc767897aa676b4813e8d6a2ec383cda34))
+* **relay:** eliminate O(N) history pruning and full scans on sessions and offline tools ([#959](https://github.com/AksharP5/cohall/issues/959)) ([157d273](https://github.com/AksharP5/cohall/commit/157d273ee44d11e000e682a2d36f5b493938ab21))
+* **relay:** export startRelayServer to run live property and permission tests in-process ([#974](https://github.com/AksharP5/cohall/issues/974)) ([c3f9b22](https://github.com/AksharP5/cohall/commit/c3f9b22fe9d78d801df7baa0e85fcef5860cd84b))
+
 ## [0.18.1](https://github.com/AksharP5/cohall/compare/v0.18.0...v0.18.1) (2027-01-02)
 
 
