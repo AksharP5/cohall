@@ -1454,14 +1454,14 @@ const makeService = (
         // SQLite needs the explicit time bound to seek into the expression index.
         const separator = after.indexOf("_")
         const at = after.slice(0, separator)
-        range = `AND ${time} >= ? AND (${time}, id) > (?, ?)`
+        range = `AND ${time} <= ? AND (${time}, id) < (?, ?)`
         parameters.push(at, at, after.slice(separator + 1))
       }
       return db
         .query<InboxRow & { readonly inbox_at: string }>(
           `SELECT ${inboxColumns}, ${time} AS inbox_at FROM tasks
              WHERE requester_id = ? AND ${unseenInboxSql} ${range}
-             ORDER BY ${time}, id LIMIT ${inboxPageSize + 1}`,
+             ORDER BY ${time} DESC, id DESC LIMIT ${inboxPageSize + 1}`,
         )
         .all(...parameters)
     })

@@ -107,7 +107,7 @@ const tips: Partial<Record<(typeof usages)[number][0], string>> = {
   status: "Read the result without clearing it from the inbox.",
   tasks: `List tasks sent from this client, newest first. --active hides finished work.
 Use nextCursor from the previous page with --after.`,
-  inbox: `Finished work and open questions, oldest first.
+  inbox: `Finished work and open questions, newest first.
 Use nextCursor from the previous page with --after.`,
   "inbox ack": `--all clears every finished entry, read or not. Open questions stay.
 The relay keeps the tasks and their files.`,

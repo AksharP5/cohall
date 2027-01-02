@@ -119,13 +119,14 @@ Each page has up to 20 tasks with the worker's name and the start of the prompt.
 If `hasMore` is true, add `--after <nextCursor>`. The list covers this client's
 own tasks, like the inbox. If the relay is older, the command asks you to upgrade it.
 
-The inbox shows up to 20 finished tasks and open questions, oldest first.
+The inbox shows up to 20 finished tasks and open questions, newest first.
 Each entry previews up to 160 characters of the prompt and 512 of the result
 or error.
 
 If `hasMore` is true, run `cohall inbox --after <nextCursor>` with the value
 from that page. Reading another page leaves earlier entries untouched.
-On older relays without `nextCursor`, handle earlier entries and check again.
+Relays on 0.18.0 or older list the oldest first, so new results can be on a later
+page. If one leaves out `nextCursor`, handle those entries and check again.
 
 - `status` shows the full result without changing the inbox. After handling
   a finished task, run `cohall inbox ack <task-id>`. This prints the entry

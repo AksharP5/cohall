@@ -1299,6 +1299,32 @@ it("pages past simultaneous completions even if an earlier entry is acknowledged
   }
 })
 
+it("shows work that just finished before a backlog of unread results", () => {
+  const database = new Database(":memory:")
+  const runtime = ManagedRuntime.make(RelayStore.layerFromDatabase(database))
+  onTestFinished(async () => {
+    await runtime.dispose()
+    database.close()
+  })
+  const store = runtime.runSync(RelayStore.Service)
+  const run = Effect.runSync
+  const device = testDevice()
+  run(store.upsertDevice(device))
+  const finished = Array.from({ length: 25 }, (_, day) => {
+    const { id } = run(store.createDelegation({ prompt: "Check the build" }, device.id, "owner"))
+    run(store.finishTask(id, device.id, "Done"))
+    database
+      .query("UPDATE tasks SET completed_at = ? WHERE id = ?")
+      .run(new Date(Date.UTC(2026, 9, 1 + day)).toISOString(), id)
+    return id
+  })
+
+  const first = run(store.inboxFor("owner"))
+  const second = run(store.inboxFor("owner", first.nextCursor))
+  expect([...first.items, ...second.items].map((item) => item.id)).toEqual(finished.reverse())
+  expect(second.hasMore).toBe(false)
+})
+
 it("clears the whole backlog but keeps open questions, later results and other inboxes", () => {
   const { store } = openTestRelay()
   const run = Effect.runSync
@@ -1375,10 +1401,10 @@ it("migrates the inbox index without changing mixed-state ordering or visibility
     insert.run(id(6), "completed", "owner", earlier, earlier, earlier, null, seed.id)
     const expected = {
       items: [
-        expect.objectContaining({ id: id(2), status: "failed", completedAt: earlier }),
-        expect.objectContaining({ id: id(4), status: "needs_input", inputRequest: question }),
-        expect.objectContaining({ id: id(1), status: "completed", completedAt: later }),
         expect.objectContaining({ id: id(3), status: "cancelled", completedAt: latest }),
+        expect.objectContaining({ id: id(1), status: "completed", completedAt: later }),
+        expect.objectContaining({ id: id(4), status: "needs_input", inputRequest: question }),
+        expect.objectContaining({ id: id(2), status: "failed", completedAt: earlier }),
       ],
       hasMore: false,
     }
