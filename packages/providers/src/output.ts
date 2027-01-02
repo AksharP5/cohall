@@ -556,10 +556,10 @@ export const readOutput = (
 // OpenCode's message names no session, so it must be the whole error rather than part of one.
 export const missingSession = (provider: CliProvider, diagnostic: string, id: string): boolean => {
   const message = stripVTControlCharacters(diagnostic).trim()
+  // Codex and Claude Code can print startup warnings first.
+  const reason = message.split("\n").at(-1)
   switch (provider) {
     case "codex": {
-      // Codex can print startup warnings first.
-      const reason = message.split("\n").at(-1)
       const missing = `no rollout found for thread id ${id}`
       return (
         reason === missing ||
@@ -568,7 +568,7 @@ export const missingSession = (provider: CliProvider, diagnostic: string, id: st
       )
     }
     case "claude-code":
-      return message === `No conversation found with session ID: ${id}`
+      return reason === `No conversation found with session ID: ${id}`
     case "opencode":
       return message === "Session not found" || message === "Error: Session not found"
   }

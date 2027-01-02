@@ -399,6 +399,11 @@ it.each([
     { result: "Done.", session_id: "new" },
   ],
   [
+    "claude-code",
+    "Ignoring 1 permissions.allow entry from .claude/settings.json: this workspace has not been trusted.\nNo conversation found with session ID: gone\n",
+    { result: "Done.", session_id: "new" },
+  ],
+  [
     "opencode",
     "\u001b[91m\u001b[1mError: \u001b[0mSession not found",
     { type: "text", sessionID: "new", part: { text: "Done." } },
