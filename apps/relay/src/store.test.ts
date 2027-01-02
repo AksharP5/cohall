@@ -2346,6 +2346,33 @@ it("keeps upgrades behind a dispatched bot task while the worker reconnects", ()
   expect(run(store.assignOperation(upgrade.id)).claimed).toBe(true)
 })
 
+it("claims a batch of upgrades in order while leaving busy devices queued", () => {
+  const { store } = openTestRelay()
+  const run = Effect.runSync
+  const idle = testDevice({ name: "alpha" })
+  const busy = testDevice({ name: "beta" })
+  const changed = testDevice({ name: "gamma" })
+  run(store.upsertDevice(idle))
+  run(store.upsertDevice(busy))
+  run(store.upsertDevice(changed))
+  const task = run(store.createDelegation({ prompt: "Working" }, busy.id, "owner"))
+  run(store.assignTask(task.id, { markDispatched: true }))
+
+  const operations = run(store.createUpgradeOperations({ target: "latest", restart: true }))
+  const changedOperation = operations.find((item) => item.targetDeviceId === changed.id)
+  if (!changedOperation) throw new Error("Expected an upgrade for gamma")
+  run(store.abandonOperation(changedOperation.id))
+
+  const assignments = run(store.assignOperations(operations))
+  expect(assignments).toMatchObject([
+    { claimed: true, work: { targetDeviceId: idle.id, status: "assigned" } },
+    { claimed: false, work: { targetDeviceId: busy.id, status: "queued" } },
+    { claimed: false, work: { targetDeviceId: changed.id, status: "failed" } },
+  ])
+  expect(run(store.getOperation(operations[0]!.id)).status).toBe("assigned")
+  expect(run(store.getOperation(operations[1]!.id)).status).toBe("queued")
+})
+
 it("keeps every unfinished upgrade visible when the fleet exceeds the history limit", () => {
   const { store } = openTestRelay()
   const run = Effect.runSync
