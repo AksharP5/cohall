@@ -1277,9 +1277,10 @@ it.each([
   "relay.test did not connect within 10 seconds",
   "certificate has expired",
 ])("doesn't claim a task may be running after %s", async (reason) => {
-  vi.spyOn(transport, "send").mockRejectedValue(
-    new TypeError("fetch failed", { cause: new Error(reason) }),
-  )
+  const send = vi
+    .spyOn(transport, "send")
+    .mockRejectedValue(new TypeError("fetch failed", { cause: new Error(reason) }))
+  onTestFinished(() => void send.mockRestore())
   const client = make({ baseUrl: "https://relay.test", token: "test" })
   vi.useFakeTimers({ toFake: ["Date", "performance", "setTimeout", "clearTimeout"] })
   onTestFinished(() => void vi.useRealTimers())
@@ -1291,6 +1292,97 @@ it.each([
   })
   while (message === undefined) await vi.advanceTimersByTimeAsync(1_000)
   expect(message).toBe(`Cannot reach the relay at https://relay.test: ${reason}`)
+})
+
+it("caches confirmed relay capabilities across calls while rechecking unconfirmed ones", async ({
+  onTestFinished,
+}) => {
+  let healthCalls = 0
+  let upgraded = false
+  const timestamp = now()
+  const taskId = makeTaskId()
+  const server = createServer((request, response) => {
+    request.resume()
+    response.setHeader("content-type", "application/json")
+    if (request.url === "/api/health") {
+      healthCalls += 1
+      response.end(
+        JSON.stringify(
+          upgraded
+            ? {
+                ok: true,
+                taskIdempotency: true,
+                taskDeadlines: true,
+                taskProgress: true,
+                taskClarification: true,
+              }
+            : { ok: true, taskProgress: true },
+        ),
+      )
+      return
+    }
+    if (request.url?.endsWith("/progress")) {
+      response.end(JSON.stringify({ note: "Working", at: timestamp }))
+      return
+    }
+    response.writeHead(201).end(
+      JSON.stringify({
+        id: taskId,
+        threadId: makeThreadId(),
+        targetDeviceId: makeDeviceId(),
+        provider: "codex",
+        status: "queued",
+        prompt: "Build",
+        createdAt: timestamp,
+        updatedAt: timestamp,
+      }),
+    )
+  })
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve))
+  onTestFinished(() => {
+    server.closeAllConnections()
+    return new Promise<void>((resolve) => server.close(() => resolve()))
+  })
+  const { port } = server.address() as AddressInfo
+  const client = make({ baseUrl: `http://127.0.0.1:${port}`, token: "test" })
+
+  for (let count = 0; count < 10; count += 1) {
+    await Effect.runPromise(
+      client.reportTaskProgress(
+        taskId,
+        Schema.decodeUnknownSync(TaskProgressInput)({ note: `Step ${count}` }),
+      ),
+    )
+  }
+  expect(healthCalls).toBe(1)
+
+  // Missing flags are not cached so an upgraded relay is picked up without restarting the client.
+  await expect(
+    Effect.runPromise(
+      client.createTask({
+        prompt: "Deadline",
+        expiresAt: Timestamp.make("2100-01-01T00:00:00Z"),
+      }),
+    ),
+  ).rejects.toMatchObject({ message: "Upgrade the Cohall relay before using task deadlines" })
+  expect(healthCalls).toBe(2)
+
+  upgraded = true
+  await Effect.runPromise(
+    client.createTask({
+      prompt: "Deadline",
+      requestId: TaskRequestId.make(crypto.randomUUID()),
+      expiresAt: Timestamp.make("2100-01-01T00:00:00Z"),
+    }),
+  )
+  await Effect.runPromise(
+    client.createTask({
+      prompt: "Deadline 2",
+      requestId: TaskRequestId.make(crypto.randomUUID()),
+      expiresAt: Timestamp.make("2100-01-01T00:00:00Z"),
+    }),
+  )
+  expect(healthCalls).toBe(3)
 })
 
 it("mentions a proxy that Node was not told to use", () => {

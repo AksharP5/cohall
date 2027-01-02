@@ -518,6 +518,26 @@ const makeClient = <Reply extends typeof Task | typeof TaskSnapshot>(
     }
   }
 
+  const RelayCapabilities = Schema.Struct({
+    taskIdempotency: Schema.optionalKey(Schema.Boolean),
+    taskDeadlines: Schema.optionalKey(Schema.Boolean),
+    taskAttachments: Schema.optionalKey(Schema.Boolean),
+    taskProgress: Schema.optionalKey(Schema.Boolean),
+    taskClarification: Schema.optionalKey(Schema.Boolean),
+  })
+  type RelayCapability = keyof typeof RelayCapabilities.Type
+  const confirmedCapabilities = new Set<RelayCapability>()
+  const readCapabilities = (operation: string) =>
+    request(operation, "/api/health", RelayCapabilities).pipe(
+      Effect.tap((health) =>
+        Effect.sync(() => {
+          for (const capability of Object.keys(health) as Array<RelayCapability>) {
+            if (health[capability] === true) confirmedCapabilities.add(capability)
+          }
+        }),
+      ),
+    )
+
   const updateRunningTask = <S extends typeof TaskProgress | typeof TaskClarification>(update: {
     readonly operation: string
     readonly support: "taskProgress" | "taskClarification"
@@ -528,15 +548,10 @@ const makeClient = <Reply extends typeof Task | typeof TaskSnapshot>(
   }): Result<S["Type"]> =>
     rideOutOutage(
       Effect.gen(function* () {
-        const health = yield* request(
-          `${update.operation}.support`,
-          "/api/health",
-          Schema.Struct({
-            taskProgress: Schema.optionalKey(Schema.Boolean),
-            taskClarification: Schema.optionalKey(Schema.Boolean),
-          }),
-        )
-        if (health[update.support] !== true) return undefined
+        if (!confirmedCapabilities.has(update.support)) {
+          const health = yield* readCapabilities(`${update.operation}.support`)
+          if (health[update.support] !== true) return undefined
+        }
         return yield* request(update.operation, update.path, update.schema, {
           method: "POST",
           body: JSON.stringify(update.input),
@@ -664,34 +679,30 @@ const makeClient = <Reply extends typeof Task | typeof TaskSnapshot>(
     /** Waits out a brief relay outage without creating the task twice. */
     createTask: (input: CreateTaskInput): Result<Reply["Type"]> =>
       Effect.gen(function* () {
-        const support = request(
-          "RelayClient.taskSupport",
-          "/api/health",
-          Schema.Struct({
-            taskIdempotency: Schema.optionalKey(Schema.Boolean),
-            taskDeadlines: Schema.optionalKey(Schema.Boolean),
-            taskAttachments: Schema.optionalKey(Schema.Boolean),
-          }),
-        ).pipe(Effect.retry(outageRetry))
-        const hasAttachments = (input.attachments?.length ?? 0) > 0
-        if (input.requestId !== undefined || input.expiresAt !== undefined || hasAttachments) {
+        const support = readCapabilities("RelayClient.taskSupport").pipe(Effect.retry(outageRetry))
+        const needed: ReadonlyArray<readonly [RelayCapability, string]> = [
+          ...(input.requestId === undefined
+            ? []
+            : ([
+                ["taskIdempotency", "Upgrade the Cohall relay before using task request IDs"],
+              ] as const)),
+          ...(input.expiresAt === undefined
+            ? []
+            : ([
+                ["taskDeadlines", "Upgrade the Cohall relay before using task deadlines"],
+              ] as const)),
+          ...((input.attachments?.length ?? 0) === 0
+            ? []
+            : ([
+                ["taskAttachments", "Upgrade the Cohall relay before sending file attachments"],
+              ] as const)),
+        ]
+        if (needed.some(([capability]) => !confirmedCapabilities.has(capability))) {
           const health = yield* support
-          if (input.requestId !== undefined && health.taskIdempotency !== true) {
-            return yield* new RelayRequestError({
-              operation: "RelayClient.createTask",
-              message: "Upgrade the Cohall relay before using task request IDs",
-            })
-          }
-          if (input.expiresAt !== undefined && health.taskDeadlines !== true)
-            return yield* new RelayRequestError({
-              operation: "RelayClient.createTask",
-              message: "Upgrade the Cohall relay before using task deadlines",
-            })
-          if (hasAttachments && health.taskAttachments !== true) {
-            return yield* new RelayRequestError({
-              operation: "RelayClient.createTask",
-              message: "Upgrade the Cohall relay before sending file attachments",
-            })
+          for (const [capability, message] of needed) {
+            if (health[capability] !== true) {
+              return yield* new RelayRequestError({ operation: "RelayClient.createTask", message })
+            }
           }
         }
         const requestId = input.requestId ?? makeTaskRequestId()
@@ -716,13 +727,16 @@ const makeClient = <Reply extends typeof Task | typeof TaskSnapshot>(
         )
         return yield* submit.pipe(
           Effect.catchIf(isRelayOutage, (cause) =>
-            support.pipe(
-              Effect.mapError(() => cause),
+            (confirmedCapabilities.has("taskIdempotency")
+              ? Effect.succeed(true)
+              : support.pipe(
+                  Effect.map((health) => health.taskIdempotency === true),
+                  Effect.mapError(() => cause),
+                )
+            ).pipe(
               // The relay may have accepted the task already; an older one would create it again.
-              Effect.flatMap((health) =>
-                health.taskIdempotency === true
-                  ? submit.pipe(Effect.retry(outageRetry))
-                  : Effect.fail(cause),
+              Effect.flatMap((idempotent) =>
+                idempotent ? submit.pipe(Effect.retry(outageRetry)) : Effect.fail(cause),
               ),
             ),
           ),

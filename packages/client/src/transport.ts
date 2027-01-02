@@ -88,8 +88,9 @@ const requestOverHttp = (url: string, init: RelayRequest): Promise<RelayResponse
         ok: status >= 200 && status < 300,
         headers: {
           get: (name) => {
-            const value = response.headers[name]
-            return value === undefined ? null : String(value)
+            const value = response.headers[name.toLowerCase()]
+            if (value === undefined) return null
+            return Array.isArray(value) ? value.join(", ") : value
           },
         },
         body: redirected || empty ? null : readBody(response, init.signal),
